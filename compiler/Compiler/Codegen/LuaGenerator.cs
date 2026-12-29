@@ -526,6 +526,19 @@ public sealed class LuaGenerator(Config config)
 
     #region TypeOf / InstanceOf Helpers
 
+    /// <summary>
+    /// Lua that walks the class chain of a value whose metatable <c>mt</c> is the proxy from
+    /// <see cref="GetClassProxyHelper"/>, running <paramref name="check"/> for each class <c>c</c>.
+    /// The proxy's <c>__index</c> is a function, so the class is only reachable through <c>__class</c>.
+    /// </summary>
+    private static string WalkProxiedClasses(string check) =>
+        $"local c = type(mt) == \"table\" and rawget(mt, \"__class\") " +
+        $"while type(c) == \"table\" do " +
+        $"{check} " +
+        $"local parent = getmetatable(c) " +
+        $"c = type(parent) == \"table\" and parent.__index " +
+        $"end ";
+
     public string GetTypeOfHelper()
     {
         return RequireHelper("typeof", name =>
@@ -533,6 +546,7 @@ public sealed class LuaGenerator(Config config)
             $"local t = type(v) " +
             $"if t == \"table\" then " +
             $"local mt = getmetatable(v) " +
+            WalkProxiedClasses("if c.__name then return c.__name end") +
             $"while mt ~= nil do " +
             $"if type(mt) == \"table\" and type(mt.__index) == \"table\" and mt.__index.__name then return mt.__index.__name end " +
             $"if type(mt) == \"table\" and mt.__name then return mt.__name end " +
@@ -601,6 +615,7 @@ public sealed class LuaGenerator(Config config)
             $"local function {name}(v, iface) " +
             $"if type(v) ~= \"table\" then return false end " +
             $"local mt = getmetatable(v) " +
+            WalkProxiedClasses("if type(c.__interfaces) == \"table\" and c.__interfaces[iface] then return true end") +
             $"while type(mt) == \"table\" do " +
             $"if type(mt.__interfaces) == \"table\" and mt.__interfaces[iface] then return true end " +
             $"if type(mt.__index) == \"table\" then " +
@@ -651,6 +666,7 @@ public sealed class LuaGenerator(Config config)
             $"local function {name}(v, cls) " +
             $"if type(v) ~= \"table\" or cls == nil then return false end " +
             $"local mt = getmetatable(v) " +
+            WalkProxiedClasses("if c == cls then return true end") +
             $"while mt ~= nil do " +
             $"if mt == cls then return true end " +
             $"if type(mt) == \"table\" and mt.__index == cls then return true end " +

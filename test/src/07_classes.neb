@@ -275,6 +275,44 @@ class Greeter
     end
 end
 
+interface Measured
+    method measure(): number
+end
+
+class Gauge implements Measured
+    function measure(): number
+        return 1
+    end
+
+    get level(): number
+        return 1
+    end
+end
+
+class PressureGauge extends Gauge
+end
+
+class DigitalGauge extends PressureGauge
+    get digits(): number
+        return 3
+    end
+end
+
+class PlainVehicle
+end
+
+class PlainCar extends PlainVehicle
+end
+
+class MeteredCar extends PlainCar
+    set speed(value: number)
+        rawset(self, "lastSpeed", value)
+    end
+end
+
+class RacingCar extends MeteredCar
+end
+
 export function run(): nil
     section("classes")
 
@@ -401,4 +439,28 @@ export function run(): nil
     expectEq("binary operator overload for the class", price * price, 25)
     expectEq("binary operator taking a string is not concatenation", (price + "3").cents, 8)
 
+    -- Runtime type checks see the class behind the metatable accessors need
+    local digital: any = new DigitalGauge()
+    expect("is against a class with a getter", digital is DigitalGauge)
+    expect("is against a base without accessors of its own", digital is PressureGauge)
+    expect("is against the base declaring a getter", digital is Gauge)
+    expect("instanceof with a getter", digital instanceof Gauge)
+    expect("is against an interface with a getter", digital is Measured)
+    expectEq("typeof with a getter", typeof digital, "DigitalGauge")
+    local racing: any = new RacingCar()
+    expect("is against a class inheriting a setter", racing is RacingCar)
+    expect("is against the class declaring a setter", racing is MeteredCar)
+    expect("is against a plain base below accessors", racing is PlainCar)
+    expect("is against a plain root below accessors", racing is PlainVehicle)
+    expectEq("typeof inheriting a setter", typeof racing, "RacingCar")
+    expect("is rejects an unrelated class with accessors", not (racing is Gauge))
+    local basic: any = new Gauge()
+    expect("is rejects a subclass with accessors", not (basic is DigitalGauge))
+    local mut matched = ""
+    match digital
+        case car: PlainCar then matched = "car"
+        case gauge: Gauge then matched = "gauge"
+        case _ then matched = "none"
+    end
+    expectEq("match on a class with a getter", matched, "gauge")
 end
