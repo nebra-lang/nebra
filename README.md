@@ -33,7 +33,7 @@
 
 Lua is small, fast and embeddable - but writing big programs in it hurts: no static types, no module discipline, no class story, no async story. Nebra fixes that **without leaving Lua**:
 
-- Every valid Lua program is valid Nebra - **types are optional**.
+- Nebra extends the syntax of Lua and **types are optional**, so existing Lua moves over file by file with few changes.
 - The output is **idiomatic Lua** for any target between 5.1 and 5.4 (plus LuaJIT). No runtime library shipped, no magic at run-time.
 - A full set of modern features are **lowered at compile time**: classes, generics, interfaces, pattern matching, `async/await`, doc comments, decorators-via-annotations, an ES-style module system, a strict-nil mode, and an immutability mode.
 - A complete **toolchain** ships in one binary: compiler, interactive REPL, test runner, native binary bundler, package manager, language server, docs generator.

@@ -21,7 +21,7 @@
     },
     "entry": {
       "type": "string",
-      "description": "The Nebra file `nebra run` and `nebra compile` start from."
+      "description": "The Nebra file `nebra run` and `nebra compile` start from, relative to `source`: `main.neb` for `src/main.neb`."
     },
     "extends": {
       "type": "array",
