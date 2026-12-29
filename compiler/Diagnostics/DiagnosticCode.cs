@@ -160,6 +160,12 @@ public enum DiagnosticCode
     ErrDuplicateConstructor = 0x1011,
 
     [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'goto' is not available on the '{0}' target")]
+    [Help("use a loop with 'break' or 'continue', or raise the target to a Lua version with 'goto'")]
+    ErrGotoUnsupported = 0x1012,
+
+    [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]
     ErrAltBooleanOperatorsDisabled = 0x0006,
@@ -196,6 +202,18 @@ public enum DiagnosticCode
     [Format("'self' is not available in {0}: it belongs to the class, not to an instance")]
     [Help("make it an instance method, or pass the instance in as a parameter")]
     ErrSelfOutsideInstance = 0x2013,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'any' is not allowed as a type, since 'allow_any' is off")]
+    [Help("name the type, use a union or a type parameter, or set [rules] allow_any = true")]
+    ErrAnyNotAllowed = 0x2014,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("The type of '{0}' is inferred as 'any', which is not allowed since 'allow_any' is off")]
+    [Help("annotate the variable with its type, or set [rules] allow_any = true")]
+    ErrInferredAnyNotAllowed = 0x2015,
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
@@ -498,6 +516,24 @@ public enum DiagnosticCode
     [Category(DiagnosticCategory.Semantic)]
     [Format("@{0} cannot be used on a field of type '{1}'")]
     ErrContractRuleType = 0x404C,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("Method '{0}' on class '{1}' is marked 'override' but takes ({2}), while class '{3}' declares it with ({4})")]
+    [Help("an override takes the same parameter types and may only add optional ones; remove 'override' to add an overload instead")]
+    ErrOverrideParameters = 0x404D,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("The override of '{0}' on class '{1}' has the type '{2}', but class '{3}' declares '{4}'")]
+    [Help("code using a '{3}' relies on '{4}', so the type of the override has to fit it")]
+    ErrOverrideType = 0x404E,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("The override of '{0}' on class '{1}' and the method of class '{2}' have to be both 'async' or neither")]
+    [Help("a caller either awaits the method or does not, whichever class it gets")]
+    ErrOverrideAsync = 0x404F,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

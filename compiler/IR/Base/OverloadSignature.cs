@@ -28,6 +28,23 @@ public static class OverloadSignature
     }
 
     /// <summary>
+    /// Whether <paramref name="method"/> takes the parameters of <paramref name="inherited"/>
+    /// followed by optional ones, which makes a dispatcher prefer it wherever both fit. A variadic
+    /// tail or an extra parameter without a type makes the dispatcher try the inherited one first.
+    /// </summary>
+    public static bool AddsOptionalParameters(FunctionType method, FunctionType inherited)
+    {
+        var shared = inherited.ParamTypes.Count;
+        if (method.IsVararg || inherited.IsVararg || method.ParamTypes.Count <= shared || method.MinParamCount > shared) return false;
+        if (method.ParamTypes.Skip(shared).Any(IsUntyped)) return false;
+
+        return method.ParamTypes.Skip(1).Zip(inherited.ParamTypes.Skip(1)).All(pair => TypeName(pair.First) == TypeName(pair.Second));
+    }
+
+    private static bool IsUntyped(Type type) =>
+        type.Kind == TypeKind.PrimitiveAny || type is UnionType union && union.Types.Any(IsUntyped);
+
+    /// <summary>
     /// The overloads of the instance method <paramref name="name"/> that <paramref name="classType"/>
     /// declares or inherits, each with the class declaring it. An overload a class declares hides
     /// the one of the same parameter types it inherits.

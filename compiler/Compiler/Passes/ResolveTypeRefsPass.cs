@@ -984,6 +984,8 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         {
             case TypeKind.PrimitiveAny:
                 result = tt.PrimAny;
+                if (InferTypesPass.RejectsAny(_ctx, tr.Span))
+                    _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrAnyNotAllowed);
                 break;
             case TypeKind.PrimitiveNil:
                 result = tt.PrimNil;

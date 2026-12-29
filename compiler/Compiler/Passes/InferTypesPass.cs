@@ -696,6 +696,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case GotoStmt gotoStmt:
                 if (_tryDepth > 0) pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "goto");
+                else if (!Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
+                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoUnsupported, pc.Config.Target);
                 break;
             case TryStmt tryStmt:
                 ResolveTry(pc, tryStmt);
@@ -1308,6 +1310,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             CheckInterfaceImplementation(pc, cd, classType);
             CheckAbstractImplementation(pc, cd, classType);
+            CheckOverrides(pc, cd, classType);
             CheckHostInheritedMembers(pc, cd, classType);
         }
         finally
@@ -1962,6 +1965,100 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
     }
 
+    /// <summary>
+    /// Compares every member marked <c>override</c> with the one it replaces, so code holding the
+    /// base class can use it unchanged. A method with other parameter types would not replace
+    /// anything: it becomes an overload next to the inherited one, which stays reachable.
+    /// </summary>
+    private void CheckOverrides(PassContext pc, ClassDecl cd, ClassType classType)
+    {
+        if (cd.IsDeclare || classType.BaseClass == null) return;
+
+        var overloadIndexes = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var method in cd.Methods.Where(method => !method.IsStatic))
+        {
+            var name = method.Name.Name;
+            var index = overloadIndexes.GetValueOrDefault(name);
+            overloadIndexes[name] = index + 1;
+            if (method.IsOverride) CheckMethodOverride(pc, cd, classType.BaseClass, method, classType.MethodOverloads[name][index]);
+        }
+
+        foreach (var accessor in cd.Accessors.Where(accessor => accessor.IsOverride))
+        {
+            CheckAccessorOverride(pc, cd, classType, accessor);
+        }
+    }
+
+    private void CheckMethodOverride(PassContext pc, ClassDecl cd, ClassType baseClass, ClassMethodNode method, FunctionType function)
+    {
+        var name = method.Name.Name;
+        var inherited = OverloadSignature.InstanceOverloads(baseClass, name);
+        if (inherited.Count == 0) return;
+
+        var replaced = inherited
+            .Where(overload => ReplacesOverload(pc, WithTypeParametersOf(pc, function, overload.Function), overload.Function, inherited.Count == 1))
+            .ToList();
+        if (replaced.Count == 0)
+        {
+            pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideParameters, name, cd.Name.Name,
+                ParameterList(pc, function, true), inherited[0].Owner.Name,
+                string.Join(") or (", inherited.Select(overload => ParameterList(pc, overload.Function, true))));
+            return;
+        }
+
+        var (owner, declared) = replaced[0];
+        if (function.IsAsync != declared.IsAsync)
+        {
+            pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideAsync, name, cd.Name.Name, owner.Name);
+            return;
+        }
+
+        if (method.ReturnType == null) return;
+
+        var returned = WithTypeParametersOf(pc, function, declared).ReturnType;
+        if (declared.ReturnType.ID == pc.Types.PrimNil.ID || IsTypeAssignable(pc, declared.ReturnType.ID, returned.ID)) return;
+
+        pc.Diag.Report(method.ReturnType.Span, DiagnosticCode.ErrOverrideType, name, cd.Name.Name,
+            TypeName(pc, returned.ID), owner.Name, TypeName(pc, declared.ReturnType.ID));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> takes the place of <paramref name="inherited"/> at
+    /// runtime and accepts every argument it accepts. Optional parameters may only be added to the
+    /// <paramref name="only"/> overload of a name, as calls reach one of several by its exact types.
+    /// </summary>
+    private bool ReplacesOverload(PassContext pc, FunctionType method, FunctionType inherited, bool only)
+    {
+        var sameParameters = OverloadSignature.Suffix(method, true) == OverloadSignature.Suffix(inherited, true);
+        if (!sameParameters && !(only && OverloadSignature.AddsOptionalParameters(method, inherited))) return false;
+
+        return inherited.ParamTypes.Zip(method.ParamTypes).Skip(1)
+            .All(pair => IsTypeAssignable(pc, pair.Second.ID, pair.First.ID));
+    }
+
+    private void CheckAccessorOverride(PassContext pc, ClassDecl cd, ClassType classType, ClassAccessorNode accessor)
+    {
+        var isGetter = accessor.Kind == AccessorKind.Getter;
+        var name = accessor.Name.Name;
+        for (var owner = classType.BaseClass; owner != null; owner = owner.BaseClass)
+        {
+            if (!(isGetter ? owner.Getters : owner.Setters).TryGetValue(name, out var declared)) continue;
+
+            var own = (isGetter ? classType.Getters : classType.Setters)[name];
+            if (!isGetter && (own.ParamTypes.Count == 0 || declared.ParamTypes.Count == 0)) return;
+
+            var ownType = isGetter ? own.ReturnType : own.ParamTypes[^1];
+            var declaredType = isGetter ? declared.ReturnType : declared.ParamTypes[^1];
+            var fits = isGetter
+                ? IsTypeAssignable(pc, declaredType.ID, ownType.ID)
+                : IsTypeAssignable(pc, ownType.ID, declaredType.ID);
+            if (!fits)
+                pc.Diag.Report(accessor.Name.Span, DiagnosticCode.ErrOverrideType, name, cd.Name.Name,
+                    TypeName(pc, ownType.ID), owner.Name, TypeName(pc, declaredType.ID));
+            return;
+        }
+    }
+
     private void CheckAbstractImplementation(PassContext pc, ClassDecl cd, ClassType classType)
     {
         if (cd.IsAbstract || classType.BaseClass == null) return;
@@ -2420,6 +2517,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             else
             {
                 finalType = inferred != TypID.Invalid ? inferred : pc.Types.PrimAny.ID;
+                if (finalType == pc.Types.PrimAny.ID && variable.Name.Name != "_" && RejectsAny(pc, variable.Span))
+                    pc.Diag.Report(variable.Span, DiagnosticCode.ErrInferredAnyNotAllowed, variable.Name.Name);
             }
 
             if (variable.Name.Sym != SymID.Invalid)
@@ -2427,6 +2526,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 pc.Pkg!.Syms.SetType(variable.Name.Sym, finalType);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the code at <paramref name="span"/> has to do without <c>any</c>. Declaration files
+    /// and installed packages are exempt, since the project using them cannot change them.
+    /// </summary>
+    internal static bool RejectsAny(PassContext pc, TextSpan span)
+    {
+        if (pc.Config.Rules.AllowAny || pc.Config.ReplMode || pc.Config.AnnotationFile || span.File == null) return false;
+        if (span.File.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase)) return false;
+
+        return !span.File.Split('/', '\\').Contains("nebra_modules");
     }
 
     /// <summary>

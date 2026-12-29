@@ -7,18 +7,24 @@
 /// </summary>
 public sealed class RulesSection
 {
+    private bool? _allowAny;
+    private bool? _strictNil;
+    private bool? _immutableDefault;
+    private bool? _deepFreeze;
+    private ExhaustiveMatchLevel? _exhaustiveMatch;
+
     /// <summary>
     /// Whether to allow any type. If true, the compiler will not report any errors for any type. This is useful for
     /// quick prototyping and for gradually adding types to an existing codebase. However, it is not recommended for
     /// production code, as it can lead to poor code quality and maintainability.
     /// </summary>
-    public bool AllowAny { get; set; } = true;
+    public bool AllowAny { get => _allowAny ?? true; set => _allowAny = value; }
     
     /// <summary>
     /// Whether to enable strict nil checking. If true, the compiler will report an error if a variable is assigned nil
     /// without being marked as nilable by the ? operator.
     /// </summary>
-    public bool StrictNil { get; set; } = false;
+    public bool StrictNil { get => _strictNil ?? false; set => _strictNil = value; }
     
     /// <summary>
     /// Whether to apply immutable by default. This will make all variables immutable by default, unless they are
@@ -27,7 +33,7 @@ public sealed class RulesSection
     /// inconvenient for quick prototyping and for codebases that heavily rely on mutable state, so it is not enabled
     /// by default.
     /// </summary>
-    public bool ImmutableDefault { get; set; } = false;
+    public bool ImmutableDefault { get => _immutableDefault ?? false; set => _immutableDefault = value; }
 
     /// <summary>
     /// When enabled in combination with <see cref="ImmutableDefault"/>, it will apply a deep immutability to all
@@ -43,7 +49,7 @@ public sealed class RulesSection
     /// used by other codebases. For codebases that heavily rely on mutable state, it is recommended to only enable
     /// <see cref="ImmutableDefault"/> without deep freeze.
     /// </remarks>
-    public bool DeepFreeze { get; set; } = false;
+    public bool DeepFreeze { get => _deepFreeze ?? false; set => _deepFreeze = value; }
     
     /// <summary>
     /// Strictness level for exhaustive matching in if/elseif chains that match on a union or enum
@@ -53,22 +59,28 @@ public sealed class RulesSection
     /// <see cref="ExhaustiveMatchLevel.Explicit"/> requires every variant to be covered by its own
     /// branch regardless of <c>else</c>.
     /// </summary>
-    public ExhaustiveMatchLevel ExhaustiveMatch { get; set; } = ExhaustiveMatchLevel.None;
-
-    internal void Merge(RulesSection section)
+    public ExhaustiveMatchLevel ExhaustiveMatch
     {
-        AllowAny = Config.MergeVal(AllowAny, section.AllowAny, false);
-        StrictNil = Config.MergeVal(StrictNil, section.StrictNil, false);
-        ImmutableDefault = Config.MergeVal(ImmutableDefault, section.ImmutableDefault, false);
-        DeepFreeze = Config.MergeVal(DeepFreeze, section.DeepFreeze, false);
-        ExhaustiveMatch = Config.MergeVal(ExhaustiveMatch, section.ExhaustiveMatch, ExhaustiveMatchLevel.None);
+        get => _exhaustiveMatch ?? ExhaustiveMatchLevel.None;
+        set => _exhaustiveMatch = value;
     }
 
+    /// <summary>Takes every rule from <paramref name="section"/> that this section does not set itself.</summary>
+    internal void Merge(RulesSection section)
+    {
+        _allowAny ??= section._allowAny;
+        _strictNil ??= section._strictNil;
+        _immutableDefault ??= section._immutableDefault;
+        _deepFreeze ??= section._deepFreeze;
+        _exhaustiveMatch ??= section._exhaustiveMatch;
+    }
+
+    /// <summary>Turns on every type-safety rule that the configuration does not set itself.</summary>
     internal void ApplyStrictPreset()
     {
-        AllowAny = Config.MergeVal(AllowAny, true, false);
-        StrictNil = Config.MergeVal(StrictNil, true, false);
-        ImmutableDefault = Config.MergeVal(ImmutableDefault, true, false);
-        ExhaustiveMatch = Config.MergeVal(ExhaustiveMatch, ExhaustiveMatchLevel.Explicit, ExhaustiveMatchLevel.None);
+        _allowAny ??= false;
+        _strictNil ??= true;
+        _immutableDefault ??= true;
+        _exhaustiveMatch ??= ExhaustiveMatchLevel.Explicit;
     }
 }
