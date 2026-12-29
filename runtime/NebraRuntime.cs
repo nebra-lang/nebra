@@ -312,6 +312,32 @@ public sealed class NebraRuntime : IDisposable
     }
 
     /// <summary>
+    /// Loads a compiled Nebra module, executes it and makes its export
+    /// <paramref name="exportName"/> available as a global of that name, so
+    /// <see cref="CallGlobalFunction"/> reaches it. Returns <c>null</c> on success or a string
+    /// describing the failure.
+    /// </summary>
+    public string? LoadExport(string luaSource, string chunkName, string exportName)
+    {
+        var top = State.GetTop();
+        if (State.LoadString(luaSource, chunkName) != LuaStatus.OK || State.PCall(0, 1, 0) != LuaStatus.OK)
+        {
+            var error = State.ToString(-1) ?? "unknown error";
+            State.SetTop(top);
+            return error;
+        }
+
+        if (State.IsTable(-1))
+        {
+            State.GetField(-1, exportName);
+            State.SetGlobal(exportName);
+        }
+
+        State.SetTop(top);
+        return null;
+    }
+
+    /// <summary>
     /// Calls a global function by name with the given arguments (serialized C# object trees —
     /// <see cref="Dictionary{TKey,TValue}"/> / <see cref="List{T}"/> / primitives). Returns the
     /// first return value converted back to the same shape, or sets <paramref name="error"/>

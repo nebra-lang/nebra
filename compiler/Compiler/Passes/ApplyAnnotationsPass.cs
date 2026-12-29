@@ -809,6 +809,6 @@ public sealed class ApplyAnnotationsPass()
     /// </summary>
     private static string? LoadDefinition(NebraRuntime runtime, AnnotationDefinition def)
     {
-        return runtime.InstallModules(def.SourcePath, def.Modules, def.Imports) ?? runtime.LoadAndRun(def.CompiledLua, def.Name);
+        return runtime.InstallModules(def.SourcePath, def.Modules, def.Imports) ?? runtime.LoadExport(def.CompiledLua, def.Name, "apply");
     }
 }

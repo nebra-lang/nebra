@@ -112,9 +112,10 @@ public sealed partial class CodegenPass() : Pass(PassName, PassScope.PerBuild, t
     }
 
     /// <summary>
-    /// Declares every top-level class and local function of the file before its first statement,
-    /// so a function body reaches one written further down. Their declarations then assign the
-    /// local instead of opening a new one.
+    /// Declares every top-level class, local function and exported function of the file before its
+    /// first statement, so a function body reaches one written further down. Their declarations
+    /// then assign the local instead of opening a new one, or a global for an exported function.
+    /// The inputs of a REPL share nothing but globals, so there an exported function stays one.
     /// </summary>
     private void EmitHoistedNames(PassContext ctx, PackageContext pkg, LuaGenerator gen, List<Stmt> body)
     {
@@ -139,6 +140,7 @@ public sealed partial class CodegenPass() : Pass(PassName, PassScope.PerBuild, t
             {
                 ClassDecl { IsDeclare: false } cd => cd.Name,
                 LocalFunctionDecl lfd => lfd.Name,
+                FunctionDecl when stmt is ExportStmt && !ctx.Config.ReplMode => FunctionDeclName(stmt),
                 _ => null,
             };
             if (name != null) _hoistedNames.Add(ResolveName(ctx, pkg, name));

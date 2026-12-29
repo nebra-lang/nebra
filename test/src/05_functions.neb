@@ -84,4 +84,7 @@ export function run(): nil
     expectEq("overload picked at runtime for any", describe(dynamic), "string")
     expectEq("a varargs overload catches everything else", describe(true, 2), "rest:2")
     expectEq("a varargs overload catches no arguments", describe(), "rest:0")
+
+    -- An exported function belongs to its module, a plain one is a global
+    expect("exported function is no global", rawget(_G, "run") == nil)
 end
