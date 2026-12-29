@@ -3,7 +3,7 @@ name: Release
 # Triggered when a tag of the form v*.*.* is pushed. Builds the nebra CLI as a
 # single self-contained binary for every supported platform/arch, packages the
 # result + LICENSE + README into a per-platform archive, and uploads everything
-# to the GitHub Release matching the tag.
+# to the GitHub Release matching the tag. The macOS archive follows on its own.
 
 on:
   push:
@@ -12,16 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to release (e.g. v0.1.0). Leave empty when triggered via tag push.'
-        required: false
+        description: 'Existing tag to release (e.g. v0.1.0).'
+        required: true
 
 permissions:
   contents: write   # needed to create / update the GitHub Release
 
 jobs:
   build:
-    name: build (${{ matrix.rid }})
-    runs-on: ${{ matrix.os }}
+    name: build
     strategy:
       fail-fast: false
       matrix:
@@ -32,115 +31,29 @@ jobs:
           - os: ubuntu-latest
             rid: linux-arm64
             archive: tar
-          - os: macos-latest
-            rid: osx-arm64
-            archive: tar
           - os: windows-latest
             rid: win-x64
             archive: zip
           - os: windows-latest
             rid: win-arm64
             archive: zip
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      os: ${{ matrix.os }}
+      rid: ${{ matrix.rid }}
+      archive: ${{ matrix.archive }}
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Resolve version from tag
-        id: ver
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ github.event.inputs.tag }}" ]]; then
-            TAG="${{ github.event.inputs.tag }}"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="v0.0.0-dev"
-          fi
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Restore solution
-        run: dotnet restore Nebra.sln
-
-      - name: Publish nebra CLI (${{ matrix.rid }})
-        shell: bash
-        run: |
-          # SingleFile + IncludeAllContentForSelfExtract: produces one apphost
-          # that self-extracts every assembly and native library to disk on
-          # first launch. Needed so `nebra compile` can locate Nebra.Runtime.dll
-          # via AppContext.BaseDirectory (Assembly.Location is empty for
-          # embedded single-file assemblies).
-          dotnet publish compiler/Nebra.csproj \
-            -c Release \
-            -r ${{ matrix.rid }} \
-            --self-contained true \
-            -p:Version=${{ steps.ver.outputs.version }} \
-            -p:PublishSingleFile=true \
-            -p:IncludeNativeLibrariesForSelfExtract=true \
-            -p:IncludeAllContentForSelfExtract=true \
-            -p:EnableCompressionInSingleFile=true \
-            -p:InvariantGlobalization=true \
-            -p:DebugType=None \
-            -p:DebugSymbols=false \
-            -o publish/${{ matrix.rid }}
-
-      - name: Stage release files
-        shell: bash
-        run: |
-          set -euo pipefail
-          STAGE="stage/${{ matrix.rid }}"
-          mkdir -p "$STAGE"
-
-          # AssemblyName is `nebra`, so publish emits `nebra` / `nebra.exe`
-          # directly. Windows has no symlinks without privileges, so the short
-          # `neb` alias ships as a second copy; the Unix installers symlink it.
-          if [[ "${{ matrix.rid }}" == win-* ]]; then
-            cp "publish/${{ matrix.rid }}/nebra.exe" "$STAGE/nebra.exe"
-            cp "publish/${{ matrix.rid }}/nebra.exe" "$STAGE/neb.exe"
-          else
-            cp "publish/${{ matrix.rid }}/nebra" "$STAGE/nebra"
-            chmod +x "$STAGE/nebra"
-          fi
-
-          cp LICENSE "$STAGE/"
-          cp README.md "$STAGE/"
-
-      - name: Package (tar.gz)
-        if: matrix.archive == 'tar'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ARCHIVE="nebra-${{ matrix.rid }}.tar.gz"
-          tar -C stage/${{ matrix.rid }} -czf "$ARCHIVE" .
-          shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
-
-      - name: Package (zip)
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        run: |
-          $archive = "nebra-${{ matrix.rid }}.zip"
-          Compress-Archive -Path "stage/${{ matrix.rid }}/*" -DestinationPath $archive -Force
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
-          "$hash  $archive" | Out-File -FilePath "$archive.sha256" -Encoding ASCII
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: nebra-${{ matrix.rid }}
-          path: |
-            nebra-${{ matrix.rid }}.tar.gz
-            nebra-${{ matrix.rid }}.zip
-            nebra-${{ matrix.rid }}.tar.gz.sha256
-            nebra-${{ matrix.rid }}.zip.sha256
-          if-no-files-found: ignore
-          retention-days: 14
+  # Apart from the matrix because macOS runners can be unavailable for a long
+  # time. The release does not wait for it; attach-macos adds the archive later.
+  build-macos:
+    name: build
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      os: macos-latest
+      rid: osx-arm64
+      archive: tar
 
   vsix:
     name: Package VS Code extension
@@ -152,6 +65,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -225,7 +140,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    # Only gated on the compiler builds: a green compiler matrix publishes the
+    # Only gated on the Linux and Windows builds: a green compiler matrix publishes the
     # GitHub Release regardless of the VS Code extension. The VSIX is attached
     # opportunistically afterwards (see attach-vsix) and never blocks the release.
     needs: [build]
@@ -235,6 +150,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
 
       - name: Resolve tag name
         id: tag
@@ -274,7 +191,7 @@ jobs:
             echo "|-----------------|----------------------------------------|"
             echo "| Linux x64       | \`nebra-linux-x64.tar.gz\`               |"
             echo "| Linux arm64     | \`nebra-linux-arm64.tar.gz\`             |"
-            echo "| macOS arm64     | \`nebra-osx-arm64.tar.gz\` (Apple Silicon) |"
+            echo "| macOS arm64     | \`nebra-osx-arm64.tar.gz\` (Apple Silicon, may follow later) |"
             echo "| Windows x64     | \`nebra-win-x64.zip\`                    |"
             echo "| Windows arm64   | \`nebra-win-arm64.zip\`                  |"
             echo ""
@@ -347,6 +264,26 @@ jobs:
             nebra-*.vsix nebra-*.vsix.sha256 \
             --clobber --repo "${{ github.repository }}"
 
+  attach-macos:
+    name: Attach macOS build to GitHub Release
+    needs: [build-macos, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: nebra-osx-arm64
+          path: .
+
+      - name: Upload macOS build to the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "$TAG" \
+            nebra-osx-arm64.tar.gz nebra-osx-arm64.tar.gz.sha256 \
+            --clobber --repo "${{ github.repository }}"
+
   publish-marketplace:
     name: Publish to VS Code Marketplace
     # Parallel to the GitHub Release chain: gated only on the VSIX package step,
@@ -374,7 +311,7 @@ jobs:
           set -euo pipefail
           VSIX="${{ needs.vsix.outputs.vsix }}"
           if [[ "${{ needs.vsix.outputs.prerelease }}" == "true" ]]; then
-            npx --yes @vscode/vsce publish --pre-release --packagePath "$VSIX"
+            npx --yes @vscode/vsce publish --skip-duplicate --pre-release --packagePath "$VSIX"
           else
-            npx --yes @vscode/vsce publish --packagePath "$VSIX"
+            npx --yes @vscode/vsce publish --skip-duplicate --packagePath "$VSIX"
           fi

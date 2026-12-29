@@ -1,0 +1,120 @@
+name: Build
+
+# Builds the nebra CLI for one platform and uploads its archive as an artifact.
+# Called by the release workflow, once per platform.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      os:
+        type: string
+        required: true
+      rid:
+        type: string
+        required: true
+      archive:
+        type: string
+        required: true
+
+jobs:
+  build:
+    name: ${{ inputs.rid }}
+    runs-on: ${{ inputs.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve version from tag
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          VERSION="${TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Restore solution
+        run: dotnet restore Nebra.sln
+
+      - name: Publish nebra CLI (${{ inputs.rid }})
+        shell: bash
+        run: |
+          # SingleFile + IncludeAllContentForSelfExtract: produces one apphost
+          # that self-extracts every assembly and native library to disk on
+          # first launch. Needed so `nebra compile` can locate Nebra.Runtime.dll
+          # via AppContext.BaseDirectory (Assembly.Location is empty for
+          # embedded single-file assemblies).
+          dotnet publish compiler/Nebra.csproj \
+            -c Release \
+            -r ${{ inputs.rid }} \
+            --self-contained true \
+            -p:Version=${{ steps.ver.outputs.version }} \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:IncludeAllContentForSelfExtract=true \
+            -p:EnableCompressionInSingleFile=true \
+            -p:InvariantGlobalization=true \
+            -p:DebugType=None \
+            -p:DebugSymbols=false \
+            -o publish/${{ inputs.rid }}
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="stage/${{ inputs.rid }}"
+          mkdir -p "$STAGE"
+
+          # AssemblyName is `nebra`, so publish emits `nebra` / `nebra.exe`
+          # directly. Windows has no symlinks without privileges, so the short
+          # `neb` alias ships as a second copy; the Unix installers symlink it.
+          if [[ "${{ inputs.rid }}" == win-* ]]; then
+            cp "publish/${{ inputs.rid }}/nebra.exe" "$STAGE/nebra.exe"
+            cp "publish/${{ inputs.rid }}/nebra.exe" "$STAGE/neb.exe"
+          else
+            cp "publish/${{ inputs.rid }}/nebra" "$STAGE/nebra"
+            chmod +x "$STAGE/nebra"
+          fi
+
+          cp LICENSE "$STAGE/"
+          cp README.md "$STAGE/"
+
+      - name: Package (tar.gz)
+        if: inputs.archive == 'tar'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="nebra-${{ inputs.rid }}.tar.gz"
+          tar -C stage/${{ inputs.rid }} -czf "$ARCHIVE" .
+          shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+
+      - name: Package (zip)
+        if: inputs.archive == 'zip'
+        shell: pwsh
+        run: |
+          $archive = "nebra-${{ inputs.rid }}.zip"
+          Compress-Archive -Path "stage/${{ inputs.rid }}/*" -DestinationPath $archive -Force
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          "$hash  $archive" | Out-File -FilePath "$archive.sha256" -Encoding ASCII
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebra-${{ inputs.rid }}
+          path: |
+            nebra-${{ inputs.rid }}.tar.gz
+            nebra-${{ inputs.rid }}.zip
+            nebra-${{ inputs.rid }}.tar.gz.sha256
+            nebra-${{ inputs.rid }}.zip.sha256
+          if-no-files-found: ignore
+          retention-days: 14
