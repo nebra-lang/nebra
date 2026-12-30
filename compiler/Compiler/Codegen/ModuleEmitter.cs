@@ -85,11 +85,14 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// <summary>The exports of the file while the statement returning them is not written.</summary>
     private List<ExportName> _exports = [];
 
+    private List<DefaultExport> _defaultExports = [];
+
     private void EmitExports()
     {
         if (_exports is not { Count: > 0 } exports) return;
 
         _exports = [];
+        EmitDefaultExports();
         var marker = _function.ReturnMarker != null ? _function.ReturnMarker + ", " : "";
         var setsGlobal = IsRuntimeGlobalRoot();
         var table = _gen.InternalName("__nebra_exports");
@@ -152,6 +155,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             }
         }
 
+        _defaultExports = DefaultExports(statements);
+        names.AddRange(_defaultExports.Select(export => new ExportName(export.Name, _gen.InternalName(export.Name))));
         return names.DistinctBy(name => name.Source).ToList();
     }
 

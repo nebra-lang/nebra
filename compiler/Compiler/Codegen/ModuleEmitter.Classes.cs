@@ -84,7 +84,7 @@ internal sealed partial class ModuleEmitter
         EmitMethods(current, isStatic: false);
         if (current.IsCreatedByHost) EmitHostOperatorHooks(current);
         foreach (var (method, node) in (current.Type?.DefaultsToEmit ?? []).OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            EmitFunction($"function {name}:{method}", node.Parameters, node.Body!, node.ReturnStmt, node.IsAsync);
+            EmitDefaultMethod(current, method, node);
 
         EmitMethods(current, isStatic: true);
         if (!current.IsCreatedByHost) EmitInheritedOperators(current);

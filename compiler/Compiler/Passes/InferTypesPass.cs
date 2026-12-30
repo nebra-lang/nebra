@@ -2168,12 +2168,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             StampMemberSide(pc, method.Annotations, ifaceType.MethodSides, method.Name.Name);
 
             // A default method carries a body: record it (so implementing classes inherit it)
-            // and type-check the body with `self` bound to the interface.
-            if (method.IsDefault)
+            // and type-check the body with `self` bound to the interface. That of a compiled
+            // library is only declared.
+            if (method.IsDefault || Annotations.BuiltinAnnotations.ExtractCompiled(method.Annotations) != null)
             {
                 ifaceType.DefaultMethods.Add(method.Name.Name);
                 ifaceType.DefaultMethodNodes[method.Name.Name] = method;
-                defaultBodies.Add((method, retType));
+                if (method.IsDefault) defaultBodies.Add((method, retType));
             }
         }
 
