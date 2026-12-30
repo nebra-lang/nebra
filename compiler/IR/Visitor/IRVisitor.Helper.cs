@@ -68,7 +68,7 @@ internal partial class IRVisitor
                     var hex = "";
                     var k = i + 2;
                     while (hex.Length < 2 && k < raw.Length && IsHexDigit(raw[k])) { hex += raw[k]; k++; }
-                    if (hex.Length > 0) { sb.Append((char)int.Parse(hex, System.Globalization.NumberStyles.HexNumber)); i = k - 1; }
+                    if (hex.Length > 0) { sb.Append(LuaString.Byte(int.Parse(hex, System.Globalization.NumberStyles.HexNumber))); i = k - 1; }
                     else { sb.Append(c); }
                     break;
                 }
@@ -80,8 +80,8 @@ internal partial class IRVisitor
                         if (end > 0)
                         {
                             var hex = raw[(i + 3)..end];
-                            if (int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var cp))
-                                sb.Append(char.ConvertFromUtf32(cp));
+                            if (uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var codePoint) && codePoint <= int.MaxValue)
+                                LuaString.AppendCodePoint(sb, codePoint);
                             i = end;
                             break;
                         }
@@ -95,7 +95,7 @@ internal partial class IRVisitor
                         var num = "";
                         var k = i + 1;
                         while (num.Length < 3 && k < raw.Length && char.IsDigit(raw[k])) { num += raw[k]; k++; }
-                        if (int.TryParse(num, out var dec) && dec < 256) { sb.Append((char)dec); i = k - 1; }
+                        if (int.TryParse(num, out var dec) && dec < 256) { sb.Append(LuaString.Byte(dec)); i = k - 1; }
                         else sb.Append(c);
                     }
                     else
@@ -117,6 +117,8 @@ internal partial class IRVisitor
         for (var i = 1; i < s.Length && s[i] == '='; i++) eqCount++;
         var start = eqCount + 2;
         var end = s.Length - eqCount - 2;
+        if (start < end && s[start] == '\r') start++;
+        if (start < end && s[start] == '\n') start++;
         return start < end ? s[start..end] : string.Empty;
     }
 

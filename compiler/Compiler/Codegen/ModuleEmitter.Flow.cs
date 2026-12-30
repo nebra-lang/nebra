@@ -1,0 +1,506 @@
+using Nebra.Diagnostics;
+using Nebra.IR;
+
+namespace Nebra.Compiler.Codegen;
+
+internal sealed partial class ModuleEmitter
+{
+    /// <summary>One arm of an <c>if</c>: its condition, or <c>null</c> for <c>else</c>, and what writes its statements.</summary>
+    private readonly record struct Branch(Func<LuaCode>? Condition, Action Body, TextSpan Span);
+
+    #region Branches
+
+    private void EmitIf(IfStmt statement)
+    {
+        var branches = new List<Branch> { new(() => Lower(statement.Condition), () => EmitStatements(statement.Body), statement.Span) };
+        branches.AddRange(statement.ElseIfs.Select(clause => new Branch(() => Lower(clause.Condition), () => EmitStatements(clause.Body), clause.Span)));
+        if (statement.ElseBody != null) branches.Add(new Branch(null, () => EmitStatements(statement.ElseBody), statement.Span));
+
+        EmitBranches(branches);
+    }
+
+    /// <summary>
+    /// Writes an <c>if</c> with its arms. A later condition that takes statements to evaluate may
+    /// only run once the ones before it failed, so it opens an <c>if</c> of its own inside
+    /// <c>else</c>.
+    /// </summary>
+    private void EmitBranches(List<Branch> branches)
+    {
+        var isLast = _isLast;
+        var isOpen = false;
+        var depth = 0;
+        for (var i = 0; i < branches.Count; i++)
+        {
+            var (condition, body, span) = branches[i];
+            if (condition == null)
+            {
+                _gen.BeginBlock(i == 0 ? "do" : "else");
+                body();
+                _gen.Dedent();
+                depth = Math.Max(depth, 1);
+                break;
+            }
+
+            var code = _gen.Isolate(condition, out var prerequisites);
+            if (i == 0)
+            {
+                isOpen = _gen.OpenScope(prerequisites, isLast);
+                depth = 1;
+            }
+            else if (prerequisites != null)
+            {
+                _gen.BeginBlock("else");
+                _gen.Place(prerequisites, 1);
+                depth++;
+            }
+
+            if (i > 0) _gen.MarkSourceLine(span.StartLn);
+            _gen.Write(i == 0 || prerequisites != null ? "if " : "elseif ");
+            _gen.Write(code);
+            _gen.BeginBlock(" then");
+            body();
+            _gen.Dedent();
+        }
+
+        _gen.WriteStatement("end");
+        for (; depth > 1; depth--) _gen.EndBlock();
+        _gen.CloseScope(isOpen);
+    }
+
+    private void EmitGuard(GuardStmt statement)
+    {
+        List<Expr> values = statement.ElseExpr != null ? [statement.ElseExpr] : [];
+        EmitBranches(
+        [
+            new Branch(() => Negated(Lower(statement.Condition)), () =>
+            {
+                _isLast = _endsBlock = true;
+                EmitReturn(values);
+            }, statement.Span),
+        ]);
+    }
+
+    private static LuaCode Negated(LuaCode condition) => LuaCode.Join(Precedence.Unary, "not ", condition.AtLeast(Precedence.Unary));
+
+    #endregion
+
+    #region Match
+
+    private void EmitMatch(MatchStmt statement)
+    {
+        var subject = _gen.Isolate(() => LowerSubject(statement.Scrutinee, statement.Arms.Select(arm => (arm.Pattern, arm.Guard))), out var prerequisites);
+        var isOpen = _gen.OpenScope(prerequisites, _isLast);
+        EmitBranches(statement.Arms
+            .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () => EmitStatements(arm.Body), arm.Span))
+            .ToList());
+        _gen.CloseScope(isOpen);
+    }
+
+    /// <summary>
+    /// Writes a match expression as a chain of conditions whose arms store their value in
+    /// <paramref name="destination"/>, or in a temporary variable, and returns that variable.
+    /// </summary>
+    private LuaCode LowerMatch(MatchExpr match, Destination? destination, bool isOpen)
+    {
+        if (destination == null || !CanDeclareFirst(destination, match))
+        {
+            if (isOpen && MayGiveSeveralValues(match)) return LowerInFunction(match);
+            destination = NewTemporary();
+        }
+
+        var isExhaustive = match.Arms.Any(arm => arm is { Pattern.Kind: MatchPatternKind.Wildcard, Guard: null });
+        var subject = LowerSubject(match.Scrutinee, match.Arms.Select(arm => (arm.Pattern, arm.Guard)));
+        Claim(destination);
+        _gen.Prerequisite(() =>
+        {
+            _isLast = true;
+            var branches = match.Arms
+                .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () => EmitStore(destination, arm.Value), arm.Span))
+                .ToList();
+            if (!isExhaustive && destination is { IsReturn: false, HoldsNil: false })
+                branches.Add(new Branch(null, () => WriteStore(destination, "nil"), match.Span));
+            EmitBranches(branches);
+        });
+        destination.IsComplete = isExhaustive;
+        return destination.Result;
+    }
+
+    /// <summary>
+    /// The variable the patterns of a match compare: the one the subject names if nothing changes
+    /// it in between, else a temporary holding its value.
+    /// </summary>
+    private LuaCode LowerSubject(Expr subject, IEnumerable<(MatchPattern Pattern, Expr? Guard)> arms)
+    {
+        var code = Lower(subject);
+        if (code.IsName)
+        {
+            if (Unwrap(subject) is not NameExpr name || _usage.IsConstant(name.Name)) return code;
+
+            var tests = arms.SelectMany(arm => new[] { arm.Pattern.ValueExpr, arm.Guard }).OfType<Expr>();
+            if (!EffectsOf(tests).ConflictsWith(EffectsOf([subject]))) return code;
+        }
+
+        return Spill(code);
+    }
+
+    private Branch ArmBranch(MatchPattern pattern, Expr? guard, LuaCode subject, Action writeBody, TextSpan span)
+    {
+        Func<LuaCode>? condition = pattern.Kind switch
+        {
+            MatchPatternKind.Wildcard when guard == null => null,
+            MatchPatternKind.Wildcard => () => Lower(guard!),
+            _ when guard == null => () => LowerPattern(pattern, subject),
+            _ => () => LowerGuardedPattern(pattern, guard, subject),
+        };
+        return new Branch(condition, () =>
+        {
+            if (pattern is { Kind: MatchPatternKind.TypeBinding, Binding: { } binding } && _usage.IsUsed(binding))
+                _gen.WriteStatement($"local {ResolveName(binding)} = {subject}");
+            writeBody();
+        }, span);
+    }
+
+    /// <summary>
+    /// A pattern together with the guard of its arm, which runs only if the pattern matched. The
+    /// guard is evaluated before the arm declares the name the pattern binds, so it reads the
+    /// subject under that name.
+    /// </summary>
+    private LuaCode LowerGuardedPattern(MatchPattern pattern, Expr guard, LuaCode subject)
+    {
+        return LowerShortCircuit(() => LowerPattern(pattern, subject), () =>
+        {
+            if (pattern.Binding is not { Sym: var symbol } || symbol == SymID.Invalid) return Lower(guard);
+
+            _renamed[symbol] = subject.ToString();
+            var code = Lower(guard);
+            _renamed.Remove(symbol);
+            return code;
+        }, isOr: false, null, []);
+    }
+
+    private LuaCode LowerPattern(MatchPattern pattern, LuaCode subject)
+    {
+        if (pattern.Kind == MatchPatternKind.TypeBinding)
+            return pattern.TypeRef == null ? new LuaCode("true", Precedence.Literal) : TestType(pattern.TypeRef, subject);
+
+        return LuaCode.Join(Precedence.Comparison, subject, " == ", Lower(pattern.ValueExpr!).AtLeast(Precedence.Comparison + 1));
+    }
+
+    #endregion
+
+    #region Loops
+
+    /// <summary>A loop being written, with what the jumps in its body need.</summary>
+    private sealed class Loop
+    {
+        /// <summary>The label a <c>continue</c> jumps to at the end of the body, <c>null</c> on targets without <c>goto</c>.</summary>
+        public string? ContinueLabel { get; init; }
+
+        /// <summary>The label a <c>break</c> out of a loop inside this one jumps to behind the loop.</summary>
+        public required string BreakLabel { get; init; }
+
+        /// <summary>
+        /// The variable telling that a <c>break</c> ended the body, on targets without <c>goto</c>,
+        /// where the body is a loop of its own that <c>continue</c> breaks out of.
+        /// </summary>
+        public string? BreakFlag { get; init; }
+
+        public bool HasContinue { get; init; }
+
+        /// <summary>The nesting depth of the statements directly in the body.</summary>
+        public int BodyDepth { get; set; }
+
+        public bool NeedsBreakLabel { get; set; }
+    }
+
+    private Loop NewLoop(List<Stmt> body)
+    {
+        var jumps = OwnJumps(body).ToList();
+        var hasContinue = jumps.Any(jump => jump is ContinueStmt && (body.Count == 0 || !ReferenceEquals(jump, body[^1])));
+        var usesGoto = _gen.Features.HasGoto;
+        return new Loop
+        {
+            HasContinue = hasContinue,
+            ContinueLabel = hasContinue && usesGoto ? _gen.FreshTemp("__continue_") : null,
+            BreakLabel = usesGoto ? _gen.FreshTemp("__break_") : "",
+            BreakFlag = hasContinue && !usesGoto && jumps.Any(jump => jump is BreakStmt) ? _gen.FreshTemp("_broke") : null,
+        };
+    }
+
+    /// <summary>The statements of a loop body jumping to that loop: every <c>continue</c> and <c>break</c> outside of loops and functions in it.</summary>
+    private static IEnumerable<Stmt> OwnJumps(List<Stmt> body)
+    {
+        foreach (var statement in body)
+        {
+            var nested = statement switch
+            {
+                ContinueStmt or BreakStmt => [statement],
+                DoBlockStmt block => OwnJumps(block.Body),
+                IfStmt branch => OwnJumps(branch.Body)
+                    .Concat(branch.ElseIfs.SelectMany(clause => OwnJumps(clause.Body)))
+                    .Concat(OwnJumps(branch.ElseBody ?? [])),
+                MatchStmt match => match.Arms.SelectMany(arm => OwnJumps(arm.Body)),
+                _ => [],
+            };
+            foreach (var jump in nested) yield return jump;
+        }
+    }
+
+    /// <summary>Writes the statements of a loop. Afterwards <see cref="EndLoop"/> closes the loop off.</summary>
+    private void EmitLoopBody(Loop loop, List<Stmt> body)
+    {
+        _function.Loops.Push(loop);
+        loop.BodyDepth = _blockDepth + 1;
+        if (!loop.HasContinue)
+        {
+            EmitStatements(body);
+        }
+        else if (loop.ContinueLabel != null)
+        {
+            EmitStatements(body, isFollowed: true);
+            _gen.WriteStatement($"::{loop.ContinueLabel}::");
+        }
+        else
+        {
+            if (loop.BreakFlag != null) _gen.WriteStatement($"local {loop.BreakFlag} = false");
+            _gen.BeginBlock("repeat");
+            EmitStatements(body);
+            _gen.EndBlock("until true");
+            if (loop.BreakFlag != null) _gen.WriteStatement($"if {loop.BreakFlag} then break end");
+        }
+        _function.Loops.Pop();
+    }
+
+    private void EndLoop(Loop loop)
+    {
+        _gen.EndBlock();
+        if (loop.NeedsBreakLabel) _gen.WriteStatement($"::{loop.BreakLabel}::");
+    }
+
+    private void EmitWhile(WhileStmt statement)
+    {
+        var loop = NewLoop(statement.Body);
+        var condition = _gen.Isolate(() => Lower(statement.Condition), out var prerequisites);
+        if (prerequisites == null)
+        {
+            _gen.Write("while ");
+            _gen.Write(condition);
+            _gen.BeginBlock(" do");
+        }
+        else
+        {
+            _gen.BeginBlock("while true do");
+            _gen.Place(prerequisites, 1);
+            _gen.Write("if ");
+            _gen.Write(Negated(condition));
+            _gen.Write(" then break end");
+            _gen.EndStatement();
+        }
+
+        EmitLoopBody(loop, statement.Body);
+        EndLoop(loop);
+    }
+
+    /// <summary>
+    /// Writes a <c>repeat</c> loop. Its condition may read the locals of the body, which a
+    /// <c>continue</c> must not jump into: they are then declared in front of the body, which gets
+    /// a block of its own.
+    /// </summary>
+    private void EmitRepeat(RepeatStmt statement)
+    {
+        var loop = NewLoop(statement.Body);
+        _gen.BeginBlock("repeat");
+        if (loop.HasContinue || statement.Body.Any(ClosesByHand))
+        {
+            var read = NodeTree.Index(statement.Condition).Values.OfType<NameExpr>().Select(name => name.Name.Sym).ToHashSet();
+            var used = statement.Body.SelectMany(nested => NodeTree.Index(nested).Values).OfType<NameExpr>().Select(name => name.Name).ToList();
+            var declared = statement.Body
+                .Select(DeclaredNames)
+                .Where(names => names.Any(name => read.Contains(name.Sym)))
+                .SelectMany(names => names)
+                .ToList();
+            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && ResolveName(other) == ResolveName(name))))
+                _renamed[name.Sym] = _gen.FreshTemp(ResolveName(name) + "_");
+            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(ResolveName).Distinct()));
+            _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
+
+            if (loop.ContinueLabel != null) _gen.BeginBlock("do");
+            EmitLoopBody(loop, statement.Body);
+            if (loop.ContinueLabel != null) _gen.EndBlock();
+        }
+        else
+        {
+            EmitLoopBody(loop, statement.Body);
+        }
+
+        var condition = _gen.Isolate(() => Lower(statement.Condition), out var prerequisites);
+        if (prerequisites != null) _gen.Place(prerequisites);
+        _gen.Dedent();
+        _gen.Write("until ");
+        _gen.Write(condition);
+        _gen.EndStatement();
+        if (loop.NeedsBreakLabel) _gen.WriteStatement($"::{loop.BreakLabel}::");
+    }
+
+    private static List<NameRef> DeclaredNames(Stmt statement) => statement switch
+    {
+        LocalDecl local => local.Variables.Select(variable => variable.Name).ToList(),
+        LocalFunctionDecl function => [function.Name],
+        _ => [],
+    };
+
+    private void EmitNumericFor(NameRef variable, Expr start, Expr limit, Expr? step, List<Stmt> body)
+    {
+        var isLast = _isLast;
+        var loop = NewLoop(body);
+        var range = _gen.Isolate(() => LowerInOrder(((Expr?[])[start, limit, step]).OfType<Expr>().Select(bound => new Operand(bound)).ToArray()), out var prerequisites);
+        var isOpen = _gen.OpenScope(prerequisites, isLast);
+        _gen.Write($"for {ResolveName(variable)} = ");
+        WriteList(range);
+        _gen.BeginBlock(" do");
+        EmitLoopBody(loop, body);
+        EndLoop(loop);
+        _gen.CloseScope(isOpen);
+    }
+
+    private void EmitGenericFor(GenericForStmt statement)
+    {
+        if (statement is { RunsOverRange: true, Iterators: [BinaryExpr range] })
+        {
+            EmitNumericFor(statement.VarNames[0], range.Left, range.Right, null, statement.Body);
+            return;
+        }
+
+        var isLast = _isLast;
+        var loop = NewLoop(statement.Body);
+        var names = statement.VarNames.Select(ResolveName).ToList();
+        var shift = "";
+        if (_gen.IndexBase != 1 && statement.Iterators is [FunctionCallExpr { IsOptional: false, Extension: null } call] && IsIpairs(call.Callee))
+        {
+            if (_usage.IsUsed(statement.VarNames[0]))
+            {
+                var position = _gen.FreshTemp("_i");
+                shift = $"local {names[0]} = {position} {(_gen.IndexBase < 1 ? "-" : "+")} {Math.Abs(1 - _gen.IndexBase)}";
+                names[0] = position;
+            }
+        }
+
+        var iterators = _gen.Isolate(() => LowerIterators(statement), out var prerequisites);
+        var isOpen = _gen.OpenScope(prerequisites, isLast);
+        _gen.Write($"for {string.Join(", ", names)} in ");
+        WriteList(iterators);
+        _gen.BeginBlock(" do");
+        if (shift.Length > 0) _gen.WriteStatement(shift);
+        EmitLoopBody(loop, statement.Body);
+        EndLoop(loop);
+        _gen.CloseScope(isOpen);
+    }
+
+    /// <summary>
+    /// What a generic <c>for</c> iterates with. A call of <c>ipairs</c> in the header of a loop is
+    /// left to Lua, as the loop adapts the position itself.
+    /// </summary>
+    private LuaCode[] LowerIterators(GenericForStmt statement)
+    {
+        if (statement.Iterators is [var only])
+        {
+            if (statement.CallsIteratorMethod)
+                return [LuaCode.Join(Precedence.Prefix, Lower(only).AtLeast(Precedence.Prefix), ":iterator()")];
+            if (statement.ChecksIteratorAtRuntime)
+                return [LuaCode.Join(Precedence.Prefix, _gen.GetIterateHelper(), "(", Lower(only), ")")];
+            if (only is FunctionCallExpr { IsOptional: false, Extension: null } call && IsIpairs(call.Callee))
+                return [Call(_gen.Global("ipairs"), LowerInOrder(OpenList(call.Arguments)))];
+        }
+
+        return LowerInOrder(OpenList(statement.Iterators));
+    }
+
+    private bool IsIpairs(Expr callee) => callee is NameExpr { Name: { Name: "ipairs" } name } && (IsExternal(name) || name.Sym == SymID.Invalid);
+
+    private void EmitBreak(BreakStmt statement)
+    {
+        var loops = _function.Loops.ToArray();
+        if (statement.Depth > loops.Length && _function.Jumps is { } jumps)
+        {
+            EmitOuterJump(jumps, new BreakStmt(statement.ID, statement.Span, statement.Depth - loops.Length));
+            return;
+        }
+
+        if (statement.Depth > 1 && _gen.Features.HasGoto && statement.Depth <= loops.Length)
+        {
+            var target = loops[statement.Depth - 1];
+            target.NeedsBreakLabel = true;
+            EmitJump("goto " + target.BreakLabel);
+            return;
+        }
+
+        EmitJump(loops is [{ BreakFlag: { } flag }, ..] ? $"{flag} = true break" : "break");
+    }
+
+    private void EmitContinue(ContinueStmt statement)
+    {
+        if (_function is { Loops.Count: 0, Jumps: { } jumps })
+        {
+            if (_function.EndsLoopBody) EmitJump("return");
+            else EmitOuterJump(jumps, statement);
+            return;
+        }
+
+        if (!_function.Loops.TryPeek(out var loop) || !loop.HasContinue) return;
+        if (_isLast && _blockDepth == loop.BodyDepth) return;
+
+        EmitJump(loop.ContinueLabel != null ? "goto " + loop.ContinueLabel : "break");
+    }
+
+    /// <summary>Writes a jump, which some versions of Lua only allow at the end of a block.</summary>
+    private void EmitJump(string jump) => _gen.WriteStatement(_endsBlock ? jump : $"do {jump} end");
+
+    #endregion
+
+    #region Return
+
+    private void EmitReturn(List<Expr> values)
+    {
+        var endsBlock = _endsBlock;
+        var marker = _function.ReturnMarker;
+        if (_function.ReturnsSelf)
+        {
+            foreach (var value in values) _gen.Statement(() => Discard(value));
+            EmitJump(marker != null ? $"return {marker}, self" : "return self");
+            return;
+        }
+
+        var start = marker != null ? $"return {marker}, " : "return ";
+        if (values.Count == 0)
+        {
+            EmitJump(marker != null ? "return " + marker : "return");
+            return;
+        }
+
+        _gen.Statement(() =>
+        {
+            LuaCode[] codes;
+            if (values is [var value])
+            {
+                var destination = Destination.Returning(start);
+                codes = [Lower(value, destination, isOpen: true)];
+                if (destination.IsUsed)
+                {
+                    if (destination.IsComplete) return;
+                    codes = [new LuaCode("nil", Precedence.Literal)];
+                }
+            }
+            else
+            {
+                codes = LowerInOrder(OpenList(values));
+            }
+
+            if (!endsBlock) _gen.Write("do ");
+            _gen.Write(start);
+            WriteList(codes);
+            if (!endsBlock) _gen.Write(" end");
+        }, keepsScope: true);
+    }
+
+    #endregion
+}

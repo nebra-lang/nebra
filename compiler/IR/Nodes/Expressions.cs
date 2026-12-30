@@ -70,6 +70,12 @@ public sealed class BinaryExpr(NodeID id, TextSpan span, BinaryOp op, Expr left,
     public bool IsRange { get; set; }
 
     /// <summary>
+    /// Whether the configured concatenation operator, such as <c>+</c>, joins text here, which the
+    /// type checker decides from the operands.
+    /// </summary>
+    public bool JoinsText { get; set; }
+
+    /// <summary>
     /// Set by type inference when the operator is an extension of the left operand's type: the
     /// extension it lowers to, called with both operands.
     /// </summary>
@@ -244,9 +250,9 @@ public sealed class AwaitExpr(NodeID id, TextSpan span, Expr expression) : Expr(
     public Expr Expression { get; } = expression;
 
     /// <summary>
-    /// How many arguments the awaited call passes before its callback, set when the callee takes
-    /// one: arguments left out before it are passed as <c>nil</c>, so the callback lands in its own
-    /// parameter. <c>-1</c> when the callee is async or untyped.
+    /// How many arguments the awaited call passes before its callback: arguments left out before
+    /// it are passed as <c>nil</c>, so the callback lands in its own parameter. <c>-1</c> when the
+    /// callee is untyped or takes any number of arguments.
     /// </summary>
     public int CallbackPosition { get; set; } = -1;
 }

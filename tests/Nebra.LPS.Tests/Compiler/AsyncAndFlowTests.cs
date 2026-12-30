@@ -15,8 +15,8 @@ public sealed class AsyncAndFlowTests
 
         Assert.Empty(build.Errors);
         var lua = build.Lua("src/main.neb");
-        Assert.Contains("_t0, nil, n = 3", lua);
-        Assert.Contains(";(function() local _t1 = manager", lua);
+        Assert.Contains("local ok = __nebra_await(manager.flush, manager, nil)", lua);
+        Assert.Contains("\n\t\t__nebra_await(manager.flush, manager, \"second\")\n", lua);
     }
 
     [Fact]

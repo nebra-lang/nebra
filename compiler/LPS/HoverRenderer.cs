@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Nebra.Compiler.Annotations;
 using Nebra.Configuration;
@@ -187,7 +188,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
         var declaration = DeclarationOf(enumType) as EnumDecl;
         var doc = declaration?.Members.FirstOrDefault(candidate => candidate.Name.Name == name)?.Doc;
-        var code = $"(enum member) {enumType.Name}.{name} = {EnumValue(enumType, member)}";
+        var code = $"(enum member) {enumType.Name}.{EnumMember(member)}";
         return Render(new HoverText(code, SideOf(enumType), doc, enumType));
     }
 
@@ -296,7 +297,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     private string EnumBody(EnumType enumType)
     {
-        return Block("enum " + enumType.Name, enumType.Members.Select(member => $"{member.Name} = {EnumValue(enumType, member)}").ToList());
+        return Block("enum " + enumType.Name, enumType.Members.Select(EnumMember).ToList());
     }
 
     private static string Block(string header, List<string> members)
@@ -315,11 +316,12 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         return block.Append("end").ToString();
     }
 
-    private static string EnumValue(EnumType enumType, EnumType.Member member)
+    private static string EnumMember(EnumType.Member member) => member.Value switch
     {
-        if (member.Value == null) return "nil";
-        return enumType.BaseType.Kind == TypeKind.PrimitiveString ? $"\"{member.Value}\"" : member.Value.ToString()!;
-    }
+        null => member.Name,
+        string text => $"{member.Name} = {LuaString.Quote(text)}",
+        var number => $"{member.Name} = {Convert.ToString(number, CultureInfo.InvariantCulture)}",
+    };
 
     /// <summary>
     /// A function as it is declared: <paramref name="keyword"/>, the name, every parameter with

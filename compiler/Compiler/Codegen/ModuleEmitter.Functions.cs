@@ -1,0 +1,540 @@
+using Nebra.IR;
+
+namespace Nebra.Compiler.Codegen;
+
+internal sealed partial class ModuleEmitter
+{
+    private void EmitFunctionDecl(FunctionDecl function)
+    {
+        var name = string.Join(".", function.NamePath.Select((part, index) => index == 0 ? ResolveName(part) : part.Name));
+        if (function.MethodName != null) name += ":" + function.MethodName.Name;
+
+        EmitFunction("function " + name, function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
+    }
+
+    private void EmitLocalFunction(LocalFunctionDecl function)
+    {
+        var name = ResolveName(function.Name);
+        var header = _declaredByLoop.Contains(function.Name.Sym) ? "function " + name : Binding(name, "function ");
+        EmitFunction(header, function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
+    }
+
+    /// <summary>Writes a function declared by a statement starting with <paramref name="header"/>, such as <c>function a.b</c>.</summary>
+    private void EmitFunction(string header, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement, bool isAsync,
+        bool hasSelf = false)
+    {
+        _gen.Write(header);
+        WriteFunction(parameters, isAsync, () => EmitFunctionBody(parameters, body, returnStatement, isAsync), hasSelf);
+        _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// Writes the parameters of a function, the body <paramref name="writeBody"/> writes and
+    /// <c>end</c>. An async function takes the callback for its result after its parameters, or
+    /// as the last of any number of arguments.
+    /// </summary>
+    private void WriteFunction(List<Parameter> parameters, bool isAsync, Action writeBody, bool hasSelf = false)
+    {
+        var names = parameters.Select(parameter => parameter.IsVararg ? "..." : ResolveName(parameter.Name)).ToList();
+        if (hasSelf) names.Insert(0, "self");
+        if (isAsync && !parameters.Any(parameter => parameter.IsVararg)) names.Add(_gen.InternalName("__done"));
+
+        WriteFunction(string.Join(", ", names), writeBody);
+    }
+
+    private void WriteFunction(string parameters, Action writeBody)
+    {
+        var enclosing = (_function, _isLast, _endsBlock, _blockDepth);
+        var body = _gen.Capture(() =>
+        {
+            _gen.NewLine();
+            _gen.Indent();
+            _blockDepth++;
+            writeBody();
+            _gen.Dedent();
+        });
+        (_function, _isLast, _endsBlock, _blockDepth) = enclosing;
+
+        _gen.Write($"({parameters})");
+        if (body.Length > 1) _gen.AppendLines(body);
+        else _gen.Write(" ");
+        _gen.Write("end");
+    }
+
+    /// <summary>
+    /// Writes the body of a function. The body of an async one runs as a coroutine, which an
+    /// await suspends.
+    /// </summary>
+    private void EmitFunctionBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement, bool isAsync)
+    {
+        if (!isAsync)
+        {
+            EmitPlainBody(parameters, body, returnStatement);
+            return;
+        }
+
+        var isVararg = parameters.Any(parameter => parameter.IsVararg);
+        _gen.Write(isVararg ? _gen.GetAsyncVarargsHelper() + "(function" : $"{_gen.GetAsyncHelper()}({_gen.InternalName("__done")}, function");
+        WriteFunction(isVararg ? "..." : "", () => EmitPlainBody(parameters, body, returnStatement));
+        _gen.Write(isVararg ? ", ...)" : ")");
+        _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// Writes the statements of a function body. A body with a <c>defer</c> keeps a list of the
+    /// calls deferred while it runs and runs it in reverse on every way out: the statements run in
+    /// a <c>pcall</c>, so the list also runs when they raise an error, which is raised again after.
+    /// </summary>
+    private void EmitPlainBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement)
+    {
+        EmitParameterPreamble(parameters);
+        if (!DeferStmt.AnyIn(body))
+        {
+            _function = new FunctionContext();
+            EmitStatements(body, returnStatement);
+            return;
+        }
+
+        var list = _gen.InternalName("__defers");
+        var varargs = parameters.Any(parameter => parameter.IsVararg) && UsesVarargs(body, returnStatement) ? "..." : "";
+        _gen.WriteStatement($"local {list} = {{}}");
+        _gen.Write($"return {_gen.GetDeferFinishHelper()}({list}, {_gen.Global("pcall")}(function");
+        WriteFunction(varargs, () =>
+        {
+            _function = new FunctionContext { DeferList = list };
+            EmitStatements(body, returnStatement);
+        });
+        _gen.Write(varargs.Length > 0 ? ", ...))" : "))");
+        _gen.EndStatement();
+    }
+
+    private static bool UsesVarargs(List<Stmt> body, ReturnStmt? returnStatement) =>
+        VariableUsage.UsesVarargs(body) || (returnStatement != null && VariableUsage.UsesVarargs(returnStatement));
+
+    /// <summary>Gives parameters left out their default and collects the arguments of a named vararg in its table.</summary>
+    private void EmitParameterPreamble(List<Parameter> parameters)
+    {
+        foreach (var parameter in parameters)
+        {
+            if (parameter.IsVararg)
+            {
+                if (parameter.Name.Name != "..." && _usage.IsUsed(parameter.Name))
+                    _gen.WriteStatement($"local {ResolveName(parameter.Name)} = {{ ... }}");
+            }
+            else if (parameter.DefaultValue != null && Unwrap(parameter.DefaultValue) is not NilLiteralExpr)
+            {
+                EmitUnlessSet(ResolveName(parameter.Name), parameter.DefaultValue);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes <c>if target == nil then target = value end</c>, which evaluates the value only
+    /// when it is needed.
+    /// </summary>
+    private void EmitUnlessSet(LuaCode target, Expr value)
+    {
+        var destination = Destination.Variable(target.ToString(), isVisible: !target.IsName);
+        destination.HoldsNil = true;
+        EmitWhen(LuaCode.Join(Precedence.Comparison, target, " == nil"), () => EmitStore(destination, value));
+    }
+
+    private LuaCode LowerFunction(FunctionDefExpr function)
+    {
+        var text = _gen.Capture(() =>
+        {
+            _gen.Write("function");
+            WriteFunction(function.Parameters, function.IsAsync,
+                () => EmitFunctionBody(function.Parameters, function.Body, function.ReturnStmt, function.IsAsync));
+        });
+        return new LuaCode(text, Precedence.Literal);
+    }
+
+    #region Defer
+
+    /// <summary>
+    /// Records a deferred call on the enclosing function's list. The function and its arguments
+    /// are evaluated here, as Go does; a deferred block is a closure and sees its variables as they
+    /// are when it runs.
+    /// </summary>
+    private void EmitDefer(DeferStmt defer)
+    {
+        if (_function.DeferList is not { } list) return;
+
+        if (defer.Block != null)
+        {
+            EmitDeferredBlock(list, defer.Block);
+            return;
+        }
+
+        if (defer.Call is FunctionCallExpr { IsOptional: true } optional)
+        {
+            var callee = _gen.Isolate(() => Repeatable(Lower(optional.Callee)), out var prerequisites);
+            var isOpen = _gen.OpenScope(prerequisites, _isLast);
+            _gen.BeginBlock($"if {callee} ~= nil then");
+            var function = optional.Extension != null ? optional.Extension.LuaName : callee.ToString();
+            var receiver = optional.Extension != null ? ", " + callee : "";
+            _gen.Statement(() => WriteDeferral(list, function + receiver, [], optional.Arguments, codes => codes));
+            _gen.EndBlock();
+            _gen.CloseScope(isOpen);
+            return;
+        }
+
+        _gen.Statement(() =>
+        {
+            switch (defer.Call)
+            {
+                case FunctionCallExpr call when call.Extension != null:
+                    WriteDeferral(list, call.Extension.LuaName, [new Operand(call.Callee)], call.Arguments, codes => codes);
+                    break;
+                case FunctionCallExpr call:
+                    WriteDeferral(list, null, [new Operand(call.Callee)], call.Arguments, codes => codes);
+                    break;
+                case MethodCallExpr { ExtensionTargetType: not null } call:
+                    WriteDeferral(list, ExtensionFunction(call), [new Operand(call.Object)], call.Arguments, codes => codes);
+                    break;
+                case MethodCallExpr { IsSuper: true } call when !CallsHostMethod(call):
+                    WriteDeferral(list, $"{_superClassName}.{CalledMethod(call)}", [new Operand(call.Object)], call.Arguments, codes => codes);
+                    break;
+                case MethodCallExpr call:
+                {
+                    var suffix = call.IsSuper ? ".Super" : "";
+                    WriteDeferral(list, null, [new Operand(call.Object, Precedence.Prefix)], call.Arguments, codes =>
+                    {
+                        var receiver = Repeatable(LuaCode.Join(Precedence.Prefix, codes[0], suffix));
+                        return [LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. codes[1..]];
+                    });
+                    break;
+                }
+                case { } expression:
+                    Discard(expression);
+                    break;
+            }
+        }, _isLast);
+    }
+
+    private void WriteDeferral(string list, string? function, Operand[] receiver, List<Expr> arguments, Func<LuaCode[], LuaCode[]> arrange)
+    {
+        var codes = arrange(LowerInOrder([.. receiver, .. OpenList(arguments)]));
+        _gen.Write($"{_gen.GetDeferHelper()}({list}");
+        if (function != null) _gen.Write(", " + function);
+        foreach (var code in codes)
+        {
+            _gen.Write(", ");
+            _gen.Write(code);
+        }
+        _gen.Write(")");
+    }
+
+    private void EmitDeferredBlock(string list, List<Stmt> block)
+    {
+        var varargs = VariableUsage.UsesVarargs(block) ? "..." : "";
+        _gen.Write(varargs.Length > 0 ? $"{_gen.GetDeferHelper()}({list}, function" : $"{list}[#{list} + 1] = function");
+        WriteFunction(varargs, () => EmitPlainBody([], block, null));
+        if (varargs.Length > 0) _gen.Write(", ...)");
+        _gen.EndStatement();
+    }
+
+    #endregion
+
+    #region Try
+
+    /// <summary>
+    /// Emits a try statement as a call of the try helper, each block as a function of its own. A
+    /// statement whose blocks return from the enclosing function returns the values the helper
+    /// hands on; one whose blocks use the enclosing function's <c>...</c> passes it on.
+    /// </summary>
+    private void EmitTry(TryStmt statement)
+    {
+        var helper = _gen.GetTryHelper();
+        var marker = _gen.GetReturnMarker();
+        var usesVarargs = VariableUsage.UsesVarargs(statement);
+        var returns = statement.Body.Concat(statement.Catch?.Body ?? []).Any(Returns);
+        var result = _gen.InternalName("__try");
+        var enclosing = _function;
+
+        if (returns) _gen.BeginBlock("do");
+        _gen.Write(returns ? $"local {result} = {helper}(" : helper + "(");
+        WriteBlock(statement.Body, null, marker);
+        _gen.Write(", ");
+        if (statement.Catch != null) WriteBlock(statement.Catch.Body, statement.Catch.Name != null ? ResolveName(statement.Catch.Name) : "_", marker);
+        else _gen.Write("nil");
+        _gen.Write(", ");
+        if (statement.Finally != null) WriteBlock(statement.Finally, null, null);
+        else _gen.Write("nil");
+        _gen.Write(statement.Catch == null && statement.Finally == null ? ", true" : usesVarargs ? ", false" : "");
+        _gen.Write(usesVarargs ? ", ...)" : ")");
+        _gen.EndStatement();
+        if (!returns) return;
+
+        EmitReturned(result);
+        _gen.EndBlock();
+
+        void WriteBlock(List<Stmt> block, string? errorName, string? returnMarker)
+        {
+            var parameters = new List<string>();
+            if (errorName != null) parameters.Add(errorName);
+            if (VariableUsage.UsesVarargs(block)) parameters.Add("...");
+            _gen.Write("function");
+            WriteFunction(string.Join(", ", parameters), () =>
+            {
+                _function = new FunctionContext { ReturnMarker = returnMarker, ReturnsSelf = enclosing.ReturnsSelf, DeferList = enclosing.DeferList };
+                EmitStatements(block);
+            });
+        }
+    }
+
+    private static bool Returns(Stmt statement) => VariableUsage.OwnNodes(statement).Any(node => node is ReturnStmt or GuardStmt);
+
+    /// <summary>Returns the values a block running in a function of its own returned, which <paramref name="result"/> holds then.</summary>
+    private void EmitReturned(string result)
+    {
+        var marker = _function.ReturnMarker != null ? _function.ReturnMarker + ", " : "";
+        var values = _function.ReturnsSelf ? "self" : $"{_gen.GetUnpackHelper()}({result}, 1, {result}.n)";
+        _gen.WriteStatement($"if {result} then return {marker}{values} end");
+    }
+
+    #endregion
+
+    #region Close
+
+    /// <summary>Whether <paramref name="statement"/> declares a <c>&lt;close&gt;</c> variable on a target that does not close it by itself.</summary>
+    private bool ClosesByHand(Stmt statement) => ClosedVariable(statement) != null && !_gen.Features.HasCloseLocal;
+
+    private static AttribVar? ClosedVariable(Stmt statement) =>
+        (statement is ExportStmt export ? export.Declaration : statement) is LocalDecl local ? local.Variables.FirstOrDefault(variable => variable.IsClosed) : null;
+
+    /// <summary>
+    /// Writes what follows a <c>&lt;close&gt;</c> variable in its block as a function called by a
+    /// helper, which closes the variable however the function ends. What leaves the block is then
+    /// done behind the call: a <c>return</c> as for a try statement, a jump by its number.
+    /// </summary>
+    private void EmitClosing(LocalDecl declaration, List<Stmt> rest, ReturnStmt? returnStatement)
+    {
+        var helper = _gen.GetCloseHelper();
+        var variable = ResolveName(ClosedVariable(declaration)!.Name);
+        var varargs = UsesVarargs(rest, returnStatement) ? "..." : "";
+        var exports = _blockDepth == 1 && _exports.Count > 0;
+        var returns = exports || returnStatement != null || rest.Any(Returns);
+        var result = _gen.InternalName("__closed");
+        var enclosing = _function;
+        var jumps = new List<Stmt>();
+        var endsLoopBody = enclosing.Loops.TryPeek(out var loop) ? loop.BodyDepth == _blockDepth : enclosing.EndsLoopBody;
+
+        var call = _gen.Capture(() =>
+        {
+            _gen.Write($"{helper}({variable}, function");
+            _blockDepth--;
+            WriteFunction(varargs, () =>
+            {
+                _function = new FunctionContext
+                {
+                    ReturnMarker = _gen.GetReturnMarker(),
+                    ReturnsSelf = enclosing.ReturnsSelf,
+                    DeferList = enclosing.DeferList,
+                    Jumps = jumps,
+                    EndsLoopBody = endsLoopBody,
+                };
+                EmitStatements(rest, returnStatement, exports);
+                if (exports) EmitExports();
+            });
+            _blockDepth++;
+            _gen.Write(varargs.Length > 0 ? ", ...)" : ")");
+        });
+
+        _gen.WriteStatement((returns || jumps.Count > 0 ? $"local {result} = " : "") + call);
+        for (var i = 0; i < jumps.Count; i++)
+        {
+            _gen.BeginBlock($"if {result} == {i + 1} then");
+            _isLast = _endsBlock = true;
+            _blockDepth++;
+            EmitStatement(jumps[i]);
+            _blockDepth--;
+            _gen.EndBlock();
+        }
+        if (returns) EmitReturned(result);
+    }
+
+    /// <summary>
+    /// Leaves a function holding the rest of a block for <paramref name="jump"/>, a <c>break</c> or
+    /// <c>continue</c> of a loop around it.
+    /// </summary>
+    private void EmitOuterJump(List<Stmt> jumps, Stmt jump)
+    {
+        var depth = (jump as BreakStmt)?.Depth;
+        var index = jumps.FindIndex(known => (known as BreakStmt)?.Depth == depth);
+        if (index < 0)
+        {
+            index = jumps.Count;
+            jumps.Add(jump);
+        }
+
+        EmitJump($"return {index + 1}");
+    }
+
+    #endregion
+
+    #region Variables
+
+    private void EmitLocal(LocalDecl declaration)
+    {
+        var names = declaration.Variables.Select(variable => ResolveName(variable.Name)).ToList();
+        var isDeclared = declaration.Variables.Any(variable => _declaredByLoop.Contains(variable.Name.Sym));
+        var targets = string.Join(", ", names);
+        if (declaration.Values.Count == 0)
+        {
+            if (!isDeclared) _gen.WriteStatement("local " + targets);
+            return;
+        }
+
+        var attributed = declaration.Variables.Zip(names, (variable, name) => name + AttributeOf(variable)).ToList();
+        var header = isDeclared ? targets : "local " + string.Join(", ", attributed);
+        var freezes = ctx.Config.Rules.DeepFreeze && !declaration.IsMutable;
+        _gen.Statement(() =>
+        {
+            LuaCode[] values;
+            if (declaration.Values is [var value] && !(freezes && IsTableConstructor(value)) && attributed.SequenceEqual(names))
+            {
+                var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.Variables(names);
+                destination.Declares = !isDeclared;
+                values = [Lower(value, destination, names.Count > 1)];
+                if (destination.IsUsed) return;
+            }
+            else
+            {
+                values = LowerInOrder(OpenList(declaration.Values, names.Count > declaration.Values.Count));
+                if (freezes)
+                {
+                    for (var i = 0; i < values.Length; i++)
+                    {
+                        if (IsTableConstructor(declaration.Values[i]))
+                            values[i] = LuaCode.Join(Precedence.Prefix, _gen.GetFreezeHelper(), "(", values[i], ")");
+                    }
+                }
+            }
+
+            _gen.Write(header + " = ");
+            WriteList(values);
+        }, keepsScope: true);
+    }
+
+    private static bool IsTableConstructor(Expr value) => value is TableConstructorExpr || (value is ParenExpr paren && IsTableConstructor(paren.Inner));
+
+    private string AttributeOf(AttribVar variable) => variable.Attribute switch
+    {
+        "const" when _gen.Features.HasConstLocal => " <const>",
+        "close" when _gen.Features.HasCloseLocal => " <close>",
+        _ => "",
+    };
+
+    private void EmitAssignment(AssignStmt assignment)
+    {
+        if (assignment.Targets.Any(target => target is IndexAccessExpr { Extension: not null }))
+        {
+            EmitAssignmentThroughExtensions(assignment);
+            return;
+        }
+
+        _gen.Statement(() =>
+        {
+            if (assignment is { Targets: [var target], Values: [var value] } && StoresDirectly(target, value)) return;
+
+            var places = assignment.Targets.Select(PlaceOf).ToList();
+            var codes = LowerInOrder([.. places.SelectMany(place => place.Operands), .. OpenList(assignment.Values, assignment.Targets.Count > assignment.Values.Count)]);
+            var next = 0;
+            var targets = new LuaCode[places.Count];
+            for (var i = 0; i < places.Count; i++)
+            {
+                targets[i] = places[i].Write(codes[next..(next + places[i].Operands.Length)]);
+                next += places[i].Operands.Length;
+            }
+
+            WriteList(targets);
+            _gen.Write(" = ");
+            WriteList(codes[next..]);
+        }, _isLast);
+    }
+
+    /// <summary>
+    /// Writes an assignment whose value takes statements so that they store it themselves, and
+    /// returns whether it did: <c>t.x = t.x ?? v</c> as <c>if t.x == nil then t.x = v end</c>, and
+    /// a match expression assigned to a variable as arms assigning it.
+    /// </summary>
+    private bool StoresDirectly(Expr target, Expr value)
+    {
+        if (Unwrap(value) is BinaryExpr { Op: BinaryOp.NilCoalesce, Extension: null } fallback
+            && IsRepeatable(target) && IsSamePlace(target, Unwrap(fallback.Left)))
+        {
+            var place = Lower(target);
+            _gen.Prerequisite(() => EmitUnlessSet(place, fallback.Right));
+            return true;
+        }
+
+        if (target is not NameExpr name) return false;
+
+        var variable = ResolveName(name.Name);
+        var destination = Destination.Variable(variable, _usage.IsShared(name.Name));
+        var code = Lower(value, destination);
+        if (!destination.IsUsed) _gen.Write(destination.Store(code));
+        return true;
+    }
+
+    /// <summary>
+    /// Emits an assignment with a target written through an extension's <c>operator []=</c>. The
+    /// values are taken first, as a Lua assignment takes them, then each target receives its own:
+    /// such a target by a call of the operator, any other by a plain assignment.
+    /// </summary>
+    private void EmitAssignmentThroughExtensions(AssignStmt assignment)
+    {
+        if (assignment is { Targets: [IndexAccessExpr { Extension: { } single } only], Values: [var value] })
+        {
+            _gen.Statement(() =>
+            {
+                var codes = LowerInOrder(new Operand(only.Object), new Operand(only.Index), new Operand(value));
+                _gen.Write(LuaCode.Join(Precedence.Prefix, single.LuaName, "(", codes[0], ", ", codes[1], ", ", codes[2], ")"));
+            }, _isLast);
+            return;
+        }
+
+        var isLast = _isLast;
+        if (!isLast) _gen.BeginBlock("do");
+        var values = assignment.Targets.Select(_ => _gen.FreshTemp()).ToList();
+        _gen.Statement(() =>
+        {
+            var codes = LowerInOrder(OpenList(assignment.Values, assignment.Targets.Count > assignment.Values.Count));
+            _gen.Write($"local {string.Join(", ", values)} = ");
+            WriteList(codes);
+        }, keepsScope: true);
+
+        for (var i = 0; i < assignment.Targets.Count; i++)
+        {
+            var (target, stored) = (assignment.Targets[i], values[i]);
+            _gen.Statement(() =>
+            {
+                if (target is IndexAccessExpr { Extension: { } extension } access)
+                {
+                    var codes = LowerInOrder(new Operand(access.Object), new Operand(access.Index));
+                    _gen.Write(LuaCode.Join(Precedence.Prefix, extension.LuaName, "(", codes[0], ", ", codes[1], ", ", stored, ")"));
+                    return;
+                }
+
+                var place = PlaceOf(target);
+                _gen.Write(place.Write(LowerInOrder(place.Operands)));
+                _gen.Write(" = " + stored);
+            });
+        }
+
+        if (!isLast) _gen.EndBlock();
+    }
+
+    #endregion
+
+    private void WriteList(ReadOnlySpan<LuaCode> codes)
+    {
+        for (var i = 0; i < codes.Length; i++)
+        {
+            if (i > 0) _gen.Write(", ");
+            _gen.Write(codes[i]);
+        }
+    }
+}

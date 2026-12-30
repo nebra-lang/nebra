@@ -1,0 +1,53 @@
+using System.Text;
+
+namespace Nebra.Compiler.Codegen;
+
+/// <summary>
+/// Generated Lua under construction, together with the source line each of its lines comes from,
+/// which it keeps when it is appended to another buffer.
+/// </summary>
+public sealed class OutputBuffer
+{
+    private readonly StringBuilder _text = new();
+    private readonly List<(int GeneratedLine, int SourceLine)> _sourceLines = [];
+
+    public int Length => _text.Length;
+
+    /// <summary>The number of line breaks written so far, which is the index of the line being written.</summary>
+    public int Line { get; private set; }
+
+    /// <summary>Whether the text holds statements that declare variables for the statement after them.</summary>
+    public bool DeclaresLocals { get; set; }
+
+    public IReadOnlyList<(int GeneratedLine, int SourceLine)> SourceLines => _sourceLines;
+
+    public char this[int index] => _text[index];
+
+    public void Append(string text)
+    {
+        _text.Append(text);
+        foreach (var character in text)
+        {
+            if (character == '\n') Line++;
+        }
+    }
+
+    public void Append(OutputBuffer other)
+    {
+        foreach (var (generatedLine, sourceLine) in other._sourceLines)
+            AddSourceLine(Line + generatedLine, sourceLine);
+        _text.Append(other._text);
+        Line += other.Line;
+    }
+
+    /// <summary>Records that the code written from here on comes from <paramref name="sourceLine"/>.</summary>
+    public void MarkSourceLine(int sourceLine) => AddSourceLine(Line, sourceLine);
+
+    public override string ToString() => _text.ToString();
+
+    private void AddSourceLine(int generatedLine, int sourceLine)
+    {
+        if (_sourceLines.Count > 0 && _sourceLines[^1].GeneratedLine == generatedLine) return;
+        _sourceLines.Add((generatedLine, sourceLine));
+    }
+}

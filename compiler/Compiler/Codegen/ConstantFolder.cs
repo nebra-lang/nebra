@@ -1,40 +1,40 @@
 using System.Globalization;
-using Nebra.Compiler.Codegen;
 using Nebra.IR;
 
-namespace Nebra.Compiler.Passes;
+namespace Nebra.Compiler.Codegen;
 
-public sealed partial class CodegenPass
+/// <summary>
+/// Evaluates expressions made of literals while compiling, the way the target would compute them
+/// at runtime.
+/// </summary>
+/// <param name="features">What the target offers, which decides how numbers behave.</param>
+/// <param name="concatOperator">The operator joining strings besides <c>..</c>, if one is configured.</param>
+public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOperator)
 {
     /// <summary>
     /// A value an expression of literals evaluates to while compiling: a number, kept as an
     /// integer or a float the way Lua 5.3 and later do, a string, a boolean or nil.
     /// </summary>
-    private sealed record Constant(object? Value)
+    public sealed record Constant(object? Value)
     {
         public bool IsTruthy => Value is not (null or false);
     }
 
     /// <summary>
-    /// Writes <paramref name="expr"/> as the literal it evaluates to when it consists of literals
-    /// and operators Lua applies itself, such as <c>(1 + 2.0) * -0x3</c>. Anything whose result
-    /// depends on the runtime, such as a division by zero, a float turned into text or an
-    /// operator an extension or class supplies, is left as written.
+    /// The Lua literal <paramref name="expression"/> evaluates to when it consists of literals and
+    /// operators Lua applies itself, such as <c>(1 + 2.0) * -0x3</c>, else <c>null</c>. Anything
+    /// whose result depends on the runtime, such as a division by zero, a float turned into text or
+    /// an operator an extension or class supplies, is left as written.
     /// </summary>
-    private static bool TryEmitFolded(LuaGenerator gen, Expr expr)
-    {
-        if (!TryFold(gen, expr, out var constant) || ConstantText(gen, constant) is not { } text) return false;
+    public LuaCode? Fold(Expr expression) => TryFold(expression, out var constant) ? Literal(constant) : null;
 
-        gen.Write(text);
-        return true;
-    }
-
-    private static bool TryFold(LuaGenerator gen, Expr expr, out Constant constant)
+    /// <summary>Evaluates <paramref name="expr"/>, or returns <c>false</c> when it is not constant.</summary>
+    public bool TryFold(Expr expr, out Constant constant)
     {
         constant = new Constant(null);
         switch (expr)
         {
-            case NumberLiteralExpr number when ParseNumber(gen, number) is { } value:
+            case NumberLiteralExpr number when ParseNumber(number) is { } value:
                 constant = new Constant(value);
                 return true;
             case StringLiteralExpr text:
@@ -46,34 +46,34 @@ public sealed partial class CodegenPass
             case NilLiteralExpr:
                 return true;
             case ParenExpr paren:
-                return TryFold(gen, paren.Inner, out constant);
-            case UnaryExpr { Extension: null } unary when TryFold(gen, unary.Operand, out var operand):
-                return FoldUnary(gen, unary.Op, operand, out constant);
+                return TryFold(paren.Inner, out constant);
+            case UnaryExpr { Extension: null } unary when TryFold(unary.Operand, out var operand):
+                return FoldUnary(unary.Op, operand, out constant);
             case BinaryExpr { Extension: null, IsRange: false } binary
-                when TryFold(gen, binary.Left, out var left) && TryFold(gen, binary.Right, out var right):
-                return FoldBinary(gen, binary, left, right, out constant);
+                when TryFold(binary.Left, out var left) && TryFold(binary.Right, out var right):
+                return FoldBinary(binary, left, right, out constant);
             default:
                 return false;
         }
     }
 
-    private static object? ParseNumber(LuaGenerator gen, NumberLiteralExpr number)
+    private object? ParseNumber(NumberLiteralExpr number)
     {
         var raw = number.Raw.Replace("_", "");
         switch (number.Kind)
         {
             case NumberKind.Int when long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var integer):
-                return gen.Features.HasIntegerType ? (object)integer : (double)integer;
+                return features.HasIntegerType ? (object)integer : (double)integer;
             case NumberKind.Hex when raw.Length is > 2 and <= 18 && ulong.TryParse(raw[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex):
-                return gen.Features.HasIntegerType ? (object)unchecked((long)hex) : (double)hex;
-            case NumberKind.Float when double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var real):
+                return features.HasIntegerType ? (object)unchecked((long)hex) : (double)hex;
+            case NumberKind.Float when double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var real) && double.IsFinite(real):
                 return real;
             default:
                 return null;
         }
     }
 
-    private static bool FoldUnary(LuaGenerator gen, UnaryOp op, Constant operand, out Constant constant)
+    private bool FoldUnary(UnaryOp op, Constant operand, out Constant constant)
     {
         constant = new Constant(null);
         switch (op)
@@ -87,22 +87,29 @@ public sealed partial class CodegenPass
             case UnaryOp.Negate when operand.Value is double real:
                 constant = new Constant(-real);
                 return true;
-            case UnaryOp.Length when operand.Value is string text && text.All(char.IsAscii):
-                constant = new Constant(gen.Features.HasIntegerType ? (object)(long)text.Length : (double)text.Length);
+            case UnaryOp.Length when operand.Value is string text && LuaString.IsAscii(text):
+                constant = new Constant(features.HasIntegerType ? (object)(long)text.Length : (double)text.Length);
                 return true;
-            case UnaryOp.BitwiseNot when operand.Value is long integer && gen.Features.BitwiseStyle == BitwiseStyle.Operator:
+            case UnaryOp.BitwiseNot when operand.Value is long integer && features.BitwiseStyle == BitwiseStyle.Operator:
                 constant = new Constant(~integer);
+                return true;
+            case UnaryOp.BitwiseNot when features.BitwiseStyle == BitwiseStyle.BitLib && Bits(operand.Value) is { } bits:
+                constant = new Constant((double)~bits);
                 return true;
             default:
                 return false;
         }
     }
 
-    private static bool FoldBinary(LuaGenerator gen, BinaryExpr binary, Constant left, Constant right, out Constant constant)
+    /// <summary>The 32 bits the <c>bit</c> library of LuaJIT works on, or <c>null</c> for a value it does not take exactly.</summary>
+    private static int? Bits(object? value) =>
+        value is double number && number == Math.Floor(number) && Math.Abs(number) < 1L << 51 ? unchecked((int)(long)number) : null;
+
+    private bool FoldBinary(BinaryExpr binary, Constant left, Constant right, out Constant constant)
     {
         constant = new Constant(null);
         var op = binary.Op;
-        if (op == BinaryOp.Add && gen.IsConfiguredConcatOp(op) && (left.Value is string || right.Value is string))
+        if (op == BinaryOp.Add && op == concatOperator && (left.Value is string || right.Value is string))
             op = BinaryOp.Concat;
 
         switch (op)
@@ -116,7 +123,7 @@ public sealed partial class CodegenPass
             case BinaryOp.NilCoalesce:
                 constant = left.Value != null ? left : right;
                 return true;
-            case BinaryOp.Eq or BinaryOp.Neq when left.Value is not double && right.Value is not double:
+            case BinaryOp.Eq or BinaryOp.Neq when IsComparable(left) && IsComparable(right):
             {
                 var equal = Equals(left.Value, right.Value) || (left.Value is long a && right.Value is long b && a == b);
                 constant = new Constant(op == BinaryOp.Eq ? equal : !equal);
@@ -125,16 +132,19 @@ public sealed partial class CodegenPass
             case BinaryOp.Concat when ConcatText(left) is { } first && ConcatText(right) is { } second:
                 constant = new Constant(first + second);
                 return true;
-            case BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte when left.Value is long or double && right.Value is long or double:
+            case BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte when left.Value is long a && right.Value is long b:
+                constant = new Constant(op switch { BinaryOp.Lt => a < b, BinaryOp.Lte => a <= b, BinaryOp.Gt => a > b, _ => a >= b });
+                return true;
+            case BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte when left.Value is double && right.Value is double:
             {
-                var (a, b) = (Convert.ToDouble(left.Value, CultureInfo.InvariantCulture), Convert.ToDouble(right.Value, CultureInfo.InvariantCulture));
+                var (a, b) = ((double)left.Value, (double)right.Value);
                 constant = new Constant(op switch { BinaryOp.Lt => a < b, BinaryOp.Lte => a <= b, BinaryOp.Gt => a > b, _ => a >= b });
                 return true;
             }
             case BinaryOp.Add or BinaryOp.Sub or BinaryOp.Mul or BinaryOp.Div or BinaryOp.FloorDiv or BinaryOp.Mod or BinaryOp.Pow:
                 return FoldArithmetic(op, left.Value, right.Value, out constant);
             case BinaryOp.BitwiseAnd or BinaryOp.BitwiseOr or BinaryOp.BitwiseXor or BinaryOp.LShift or BinaryOp.RShift
-                when left.Value is long a && right.Value is long b && gen.Features.BitwiseStyle == BitwiseStyle.Operator:
+                when left.Value is long a && right.Value is long b && features.BitwiseStyle == BitwiseStyle.Operator:
                 constant = new Constant(op switch
                 {
                     BinaryOp.BitwiseAnd => a & b,
@@ -143,6 +153,17 @@ public sealed partial class CodegenPass
                     BinaryOp.LShift => Shift(a, b),
                     _ => Shift(a, -b),
                 });
+                return true;
+            case BinaryOp.BitwiseAnd or BinaryOp.BitwiseOr or BinaryOp.BitwiseXor or BinaryOp.LShift or BinaryOp.RShift
+                when features.BitwiseStyle == BitwiseStyle.BitLib && Bits(left.Value) is { } a && Bits(right.Value) is { } b:
+                constant = new Constant((double)(op switch
+                {
+                    BinaryOp.BitwiseAnd => a & b,
+                    BinaryOp.BitwiseOr => a | b,
+                    BinaryOp.BitwiseXor => a ^ b,
+                    BinaryOp.LShift => a << b,
+                    _ => a >>> b,
+                }));
                 return true;
             default:
                 return false;
@@ -154,7 +175,7 @@ public sealed partial class CodegenPass
     /// overflow; <c>/</c> and <c>^</c> and any float operand give a float. A division by zero is
     /// left to the runtime.
     /// </summary>
-    private static bool FoldArithmetic(BinaryOp op, object? left, object? right, out Constant constant)
+    private bool FoldArithmetic(BinaryOp op, object? left, object? right, out Constant constant)
     {
         constant = new Constant(null);
         if (left is long a && right is long b && op is not (BinaryOp.Div or BinaryOp.Pow))
@@ -184,13 +205,22 @@ public sealed partial class CodegenPass
             BinaryOp.Mul => x * y,
             BinaryOp.Div => x / y,
             BinaryOp.FloorDiv => Math.Floor(x / y),
-            BinaryOp.Mod => x - Math.Floor(x / y) * y,
+            BinaryOp.Mod => FloatModulo(x, y),
             _ => Math.Pow(x, y),
         };
         if (!double.IsFinite(result)) return false;
 
         constant = new Constant(result);
         return true;
+    }
+
+    /// <summary>Lua 5.3 and later take the remainder with <c>fmod</c>, earlier versions compute it from the quotient.</summary>
+    private double FloatModulo(double a, double b)
+    {
+        if (!features.HasIntegerType) return a - Math.Floor(a / b) * b;
+
+        var remainder = a % b;
+        return remainder * b < 0 ? remainder + b : remainder;
     }
 
     private static long FloorDivide(long a, long b)
@@ -225,28 +255,40 @@ public sealed partial class CodegenPass
     };
 
     /// <summary>
+    /// Whether equality with this constant is known while compiling. A float may equal an integer
+    /// written differently, and an escaped byte the character it is part of.
+    /// </summary>
+    private static bool IsComparable(Constant constant) => constant.Value switch
+    {
+        double => false,
+        string text => LuaString.IsAscii(text),
+        _ => true,
+    };
+
+    /// <summary>
     /// Lua source for <paramref name="constant"/>, or <c>null</c> when it cannot be written as a
     /// literal. A float keeps a decimal point on targets with an integer subtype so it stays a
-    /// float; a negative number is parenthesized so it reads the same next to any operator.
+    /// float. The smallest integer has no literal, as Lua reads its digits as a float.
     /// </summary>
-    private static string? ConstantText(LuaGenerator gen, Constant constant)
+    public LuaCode? Literal(Constant constant)
     {
         switch (constant.Value)
         {
             case null:
-                return "nil";
+                return new LuaCode("nil", Precedence.Literal);
             case bool boolean:
-                return boolean ? "true" : "false";
+                return new LuaCode(boolean ? "true" : "false", Precedence.Literal);
             case string text:
-                return "\"" + EscapeLuaString(text) + "\"";
+                return new LuaCode(LuaString.Quote(text), Precedence.Literal);
+            case long.MinValue:
+                return null;
             case long integer:
-                return integer < 0 ? $"({integer.ToString(CultureInfo.InvariantCulture)})" : integer.ToString(CultureInfo.InvariantCulture);
-            case double real:
+                return new LuaCode(integer.ToString(CultureInfo.InvariantCulture), integer < 0 ? Precedence.Unary : Precedence.Literal);
+            case double real when double.IsFinite(real) && !(real == 0 && double.IsNegative(real)):
             {
-                if (real == 0 && double.IsNegative(real)) return null;
                 var text = real.ToString("R", CultureInfo.InvariantCulture);
-                if (gen.Features.HasIntegerType && !text.Contains('.') && !text.Contains('E')) text += ".0";
-                return real < 0 ? $"({text})" : text;
+                if (features.HasIntegerType && !text.Contains('.') && !text.Contains('E')) text += ".0";
+                return new LuaCode(text, real < 0 ? Precedence.Unary : Precedence.Literal);
             }
             default:
                 return null;

@@ -103,7 +103,7 @@ public sealed class SourceFormTests
         Assert.Empty(build.Errors);
         var main = build.Lua("src/main.neb");
         Assert.Contains("local __ext_PrimitiveNumber_get_hour = _mod0.__ext_PrimitiveNumber_get_hour", main);
-        Assert.Contains("print(__ext_PrimitiveNumber_get_hour((1)) + __ext_PrimitiveNumber_get_min((2)), __ext_PrimitiveString_shl_number(\"hello\", 3), __ext_PrimitiveString_unm(\"abc\"))", main);
+        Assert.Contains("print(__ext_PrimitiveNumber_get_hour(1) + __ext_PrimitiveNumber_get_min(2), __ext_PrimitiveString_shl_number(\"hello\", 3), __ext_PrimitiveString_unm(\"abc\"))", main);
         var units = build.Lua("src/units.neb");
         Assert.Contains("function __ext_PrimitiveString_shl_number(self, n)", units);
         Assert.Contains("__ext_PrimitiveString_unm = __ext_PrimitiveString_unm", units);
@@ -159,7 +159,7 @@ public sealed class SourceFormTests
 
         Assert.Empty(build.Errors);
         var lua = build.Lua("src/main.neb");
-        Assert.Contains("__ext_class_Vec__op_newindex_number_number(v, 0, __value0)", lua);
+        Assert.Contains("__ext_class_Vec__op_newindex_number_number(v, 0, 2)", lua);
         Assert.Contains("print(__ext_class_Vec__op_index_number(v, 0), __ext_class_Vec__op_call_number(v, 3))", lua);
         Assert.Equal(DiagnosticCode.ErrExtensionReplacesOperator, Assert.Single(Build("extend string\n    operator [](i: number): string\n        return \"\"\n    end\nend\n").Errors).Code);
     }
@@ -318,8 +318,9 @@ public sealed class SourceFormTests
 
         Assert.Empty(build.Errors);
         var lua = build.Lua("src/main.neb");
-        Assert.Contains("ipairs({\"__add\",\"__tostring\"})", lua);
-        Assert.DoesNotContain("rawget(Plain, __k)", lua);
+        Assert.Contains("Euro.__add = Money.__add\nEuro.__tostring = Money.__tostring\n", lua);
+        Assert.DoesNotContain("= Plain.__", lua);
+        Assert.DoesNotContain("__nebra_inherit_operators", lua);
     }
 
     [Fact]
@@ -371,8 +372,8 @@ public sealed class SourceFormTests
 
         Assert.Empty(build.Errors);
         var lua = build.Lua("src/main.neb");
-        Assert.Contains("print((-9.0), 3, 3.5, 2, \"ab1\", 5, 3 + x)", lua);
-        Assert.Contains("print(1 / 0, 17, (3), true, 1e300 * 1e10)", lua);
+        Assert.Contains("print(-9.0, 3, 3.5, 2, \"ab1\", 5, 3 + x)", lua);
+        Assert.Contains("print(1 / 0, 17, 3, true, 1e300 * 1e10)", lua);
     }
 
     [Fact]
@@ -409,6 +410,6 @@ public sealed class SourceFormTests
 
         Assert.Contains("[\"a\"] = 1", lua);
         Assert.Contains("t[\"a\"]", lua);
-        Assert.Contains("[(2 + 1)] = \"x\"", lua);
+        Assert.Contains("[3] = \"x\"", lua);
     }
 }

@@ -43,9 +43,10 @@ public sealed class ModuleShapeTests
     {
         var lua = Build("class Collection\n    function describe(): string\n        return helper(\"items\") .. Registry.name()\n    end\nend\n\nlocal function helper(text: string): string\n    return \"[\" .. text .. \"]\"\nend\n\nclass Registry\n    static function name(): string\n        return \"registry\"\n    end\nend\n\nprint(new Collection():describe())\n").Lua("src/main.neb");
 
-        Assert.Contains("local Collection, helper, Registry", lua);
-        Assert.Contains("\nCollection = {}", lua);
+        Assert.Contains("local helper, Registry\n", lua);
+        Assert.Contains("\nlocal Collection = {}", lua);
         Assert.Contains("\nfunction helper(text)", lua);
+        Assert.Contains("\nRegistry = {}", lua);
     }
 
     [Fact]
@@ -62,7 +63,7 @@ public sealed class ModuleShapeTests
     {
         var lua = Build("async function fail(): nil\n    error(\"boom\")\nend\n\nfail()\n").Lua("src/main.neb");
 
-        Assert.Contains("error(payload, 0)", lua);
+        Assert.Contains("error(call, 0)", lua);
     }
 
     [Fact]

@@ -1,0 +1,368 @@
+using Nebra.IR;
+
+namespace Nebra.Compiler.Codegen;
+
+internal sealed partial class ModuleEmitter
+{
+    private LuaCode LowerBinary(BinaryExpr binary, Destination? destination)
+    {
+        var (left, right) = (binary.Left, binary.Right);
+        if (binary.IsRange) return Call(_gen.GetRangeHelper(), LowerInOrder(new Operand(left), new Operand(right)));
+        if (binary.Extension != null) return Call(binary.Extension.LuaName, LowerInOrder(new Operand(left), new Operand(right)));
+
+        switch (binary.Op)
+        {
+            case BinaryOp.NilCoalesce:
+                return LowerFallback(binary, destination);
+            case BinaryOp.And or BinaryOp.Or:
+                return LowerShortCircuit(() => Lower(left), () => Lower(right), binary.Op == BinaryOp.Or, destination, [right]);
+        }
+
+        if (IsConcatenation(binary)) return LowerConcatenation(binary);
+        if (OperatorTheTargetIgnores(binary) is { } metamethod) return LowerClassOperator(binary, metamethod);
+
+        if (binary.Op == BinaryOp.FloorDiv && !_gen.Features.HasFloorDiv)
+        {
+            var quotient = LowerInOrder(new Operand(left, Precedence.Multiplicative), new Operand(right, Precedence.Unary));
+            return Call(_gen.Global("math") + ".floor", LuaCode.Join(Precedence.Multiplicative, quotient[0], " / ", quotient[1]));
+        }
+
+        if (_gen.IsBitwiseOp(binary.Op) && _gen.Features.BitwiseStyle != BitwiseStyle.Operator)
+        {
+            if (_gen.Features.BitwiseStyle == BitwiseStyle.None) return new LuaCode("nil", Precedence.Literal);
+            return Call(BitFunction(_gen.BinaryOpToLua(binary.Op)), LowerInOrder(new Operand(left), new Operand(right)));
+        }
+
+        var precedence = PrecedenceOf(binary.Op);
+        var isRightAssociative = binary.Op is BinaryOp.Concat or BinaryOp.Pow;
+        var codes = LowerInOrder(
+            new Operand(left, binary.Op == BinaryOp.Pow ? Precedence.Literal : isRightAssociative ? precedence + 1 : precedence),
+            new Operand(right, binary.Op == BinaryOp.Pow ? Precedence.Unary : isRightAssociative ? precedence : precedence + 1));
+        return LuaCode.Join(precedence, codes[0], $" {_gen.BinaryOpToLua(binary.Op)} ", codes[1]);
+    }
+
+    private static Precedence PrecedenceOf(BinaryOp op) => op switch
+    {
+        BinaryOp.Or => Precedence.Or,
+        BinaryOp.And => Precedence.And,
+        BinaryOp.Eq or BinaryOp.Neq or BinaryOp.Lt or BinaryOp.Gt or BinaryOp.Lte or BinaryOp.Gte => Precedence.Comparison,
+        BinaryOp.BitwiseOr => Precedence.BitwiseOr,
+        BinaryOp.BitwiseXor => Precedence.BitwiseXor,
+        BinaryOp.BitwiseAnd => Precedence.BitwiseAnd,
+        BinaryOp.LShift or BinaryOp.RShift => Precedence.Shift,
+        BinaryOp.Concat => Precedence.Concat,
+        BinaryOp.Add or BinaryOp.Sub => Precedence.Additive,
+        BinaryOp.Pow => Precedence.Power,
+        _ => Precedence.Multiplicative,
+    };
+
+    private string BitFunction(string qualifiedName) => _gen.Global("bit") + qualifiedName["bit".Length..];
+
+    private LuaCode LowerUnary(UnaryExpr unary)
+    {
+        if (unary.Extension != null) return Call(unary.Extension.LuaName, LowerInOrder(new Operand(unary.Operand)));
+
+        var metamethod = unary.Op switch
+        {
+            UnaryOp.Length when !_gen.Features.HasLengthMetamethod => "__len",
+            UnaryOp.BitwiseNot when _gen.Features.BitwiseStyle == BitwiseStyle.BitLib => "__bnot",
+            _ => null,
+        };
+        if (metamethod != null && DeclaresOperator(unary.Operand, metamethod))
+            return Call(_gen.GetUnaryOperatorHelper(metamethod), Lower(unary.Operand));
+
+        if (unary.Op == UnaryOp.BitwiseNot && _gen.Features.BitwiseStyle != BitwiseStyle.Operator)
+        {
+            return _gen.Features.BitwiseStyle == BitwiseStyle.None
+                ? new LuaCode("nil", Precedence.Literal)
+                : Call(BitFunction("bit.bnot"), Lower(unary.Operand));
+        }
+
+        var operand = Lower(unary.Operand).AtLeast(Precedence.Unary);
+        if (unary.Op == UnaryOp.Negate && operand[0] == '-') operand = operand.AtLeast(Precedence.Prefix);
+        return LuaCode.Join(Precedence.Unary, _gen.UnaryOpToLua(unary.Op), operand);
+    }
+
+    #region Short Circuits
+
+    /// <summary>
+    /// Writes <c>a and b</c> or <c>a or b</c>. Statements the right side needs may only run when it
+    /// is evaluated, so then it moves into an <c>if</c>.
+    /// </summary>
+    private LuaCode LowerShortCircuit(Func<LuaCode> left, Func<LuaCode> right, bool isOr, Destination? destination, Expr[] later)
+    {
+        var precedence = isOr ? Precedence.Or : Precedence.And;
+        var first = left();
+        var second = _gen.Isolate(right, out var prerequisites);
+        if (prerequisites == null)
+            return LuaCode.Join(precedence, first.AtLeast(precedence), isOr ? " or " : " and ", second.AtLeast(precedence));
+
+        var target = CanStoreFirst(destination, later) ? destination! : NewTemporary();
+        StoreBefore(target, first);
+        _gen.Prerequisite(() => EmitWhen(isOr ? Negated(target.Result) : target.Result, () =>
+        {
+            _gen.Place(prerequisites);
+            WriteStore(target, second);
+        }));
+        return target.Result;
+    }
+
+    /// <summary>
+    /// Writes <c>a ?? b</c>: as <c>a or b</c> if <c>a</c> cannot be <c>false</c>, else as a variable
+    /// that takes <c>b</c> when it is <c>nil</c> after taking <c>a</c>.
+    /// </summary>
+    private LuaCode LowerFallback(BinaryExpr binary, Destination? destination)
+    {
+        var (left, right) = (binary.Left, binary.Right);
+        if (_folder.TryFold(left, out var constant)) return constant.Value == null ? Lower(right, destination) : Lower(left);
+
+        var type = TypeOf(left);
+        if (_folder.TryFold(right, out var other))
+        {
+            if (other.Value is false) return LuaCode.Join(Precedence.Or, Lower(left), " or false");
+            if (other.Value is true && IsOptionalBoolean(type))
+                return LuaCode.Join(Precedence.Comparison, Lower(left).AtLeast(Precedence.Comparison), " ~= false");
+        }
+
+        if (!MayBeFalse(type)) return LowerShortCircuit(() => Lower(left), () => Lower(right), isOr: true, destination, [right]);
+
+        var target = CanStoreFirst(destination, right) ? destination! : NewTemporary();
+        var first = Lower(left, target);
+        if (!target.IsUsed) StoreBefore(target, first);
+        _gen.Prerequisite(() => EmitWhen(LuaCode.Join(Precedence.Comparison, target.Result, " == nil"), () =>
+        {
+            target.HoldsNil = true;
+            EmitStore(target, right);
+        }));
+        return target.Result;
+    }
+
+    private static bool IsOptionalBoolean(IR.Type? type) =>
+        type is UnionType union && union.Types.All(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveBool);
+
+    #endregion
+
+    #region Text
+
+    /// <summary>
+    /// Whether an operator joins text because the configuration makes it do so. The type checker
+    /// decides that; in an annotation file, which it does not see, a literal string tells.
+    /// </summary>
+    private bool IsConcatenation(BinaryExpr binary)
+    {
+        if (binary.JoinsText) return true;
+        return binary.Type == TypID.Invalid && binary.Op != BinaryOp.Concat && LuaGenerator.ConcatOperator(ctx.Config) == binary.Op
+            && (IsText(binary.Left) || IsText(binary.Right));
+
+        bool IsText(Expr expression) => Unwrap(expression) switch
+        {
+            StringLiteralExpr or InterpolatedStringExpr => true,
+            BinaryExpr nested => nested.Op == BinaryOp.Concat || IsConcatenation(nested),
+            _ => false,
+        };
+    }
+
+    private LuaCode LowerConcatenation(BinaryExpr binary)
+    {
+        var parts = new List<Expr>();
+        Collect(binary);
+        return JoinText(parts);
+
+        void Collect(Expr expression)
+        {
+            if (Unwrap(expression) is BinaryExpr nested && IsConcatenation(nested) && _folder.Fold(nested) == null)
+            {
+                Collect(nested.Left);
+                Collect(nested.Right);
+            }
+            else
+            {
+                parts.Add(expression);
+            }
+        }
+    }
+
+    private LuaCode LowerInterpolation(InterpolatedStringExpr text)
+    {
+        var parts = new List<Expr>();
+        foreach (var part in text.Parts)
+        {
+            if (part is InterpExprPart { Expression: var expression }) parts.Add(expression);
+            else if (part is InterpTextPart { Text: { Length: > 0 } literal }) parts.Add(new StringLiteralExpr(NodeID.Invalid, part.Span, literal));
+        }
+
+        return parts.Count == 0 ? new LuaCode("\"\"", Precedence.Literal) : JoinText(parts);
+    }
+
+    /// <summary>
+    /// Joins the text of several values with <c>..</c>. That operator only takes strings and
+    /// numbers, so a value that is not certain to be one goes through <c>tostring</c>.
+    /// </summary>
+    private LuaCode JoinText(List<Expr> parts)
+    {
+        var isAlone = parts.Count == 1;
+        var codes = LowerInOrder(parts.Select(part => new Operand(part)).ToArray());
+        var joined = new List<LuaCode>();
+        for (var i = 0; i < codes.Length; i++)
+        {
+            if (i > 0) joined.Add(" .. ");
+            joined.Add(IsTextInLua(parts[i], isAlone) ? codes[i].AtLeast(Precedence.Concat) : ToText(parts[i], codes[i]));
+        }
+
+        return isAlone ? joined[0] : LuaCode.Join(Precedence.Concat, [.. joined]);
+    }
+
+    private LuaCode ToText(Expr expression, LuaCode code)
+    {
+        var mayBeMissing = !code.IsName && MayGiveSeveralValues(expression);
+        return Call(_gen.Global("tostring"), mayBeMissing ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code);
+    }
+
+    private bool IsTextInLua(Expr expression, bool onlyStrings)
+    {
+        if (_folder.TryFold(expression, out var constant)) return constant.Value is string || (!onlyStrings && constant.Value is long or double);
+
+        return Unwrap(expression) switch
+        {
+            InterpolatedStringExpr => true,
+            FunctionCallExpr { IsOptional: false, Extension: null, Callee: NameExpr { Name: { Name: "tostring" } name } } => IsExternal(name),
+            BinaryExpr { Extension: null, IsRange: false } binary when binary.Op == BinaryOp.Concat || IsConcatenation(binary) => TypeOf(binary)?.Kind == TypeKind.PrimitiveString,
+            BinaryExpr { Extension: null, Op: BinaryOp.Add or BinaryOp.Sub or BinaryOp.Mul or BinaryOp.Div or BinaryOp.Mod or BinaryOp.Pow or BinaryOp.FloorDiv } binary =>
+                !onlyStrings && TypeOf(binary)?.Kind == TypeKind.PrimitiveNumber && !HasClassOperand(binary),
+            UnaryExpr { Extension: null, Op: UnaryOp.Length } length => !onlyStrings && TypeOf(length.Operand) is not (null or ClassType),
+            _ => false,
+        };
+
+        bool HasClassOperand(BinaryExpr binary) => TypeOf(binary.Left) is null or ClassType || TypeOf(binary.Right) is null or ClassType;
+    }
+
+    #endregion
+
+    #region Class Operators
+
+    /// <summary>
+    /// The metamethod of a class operator that the target would not call by itself: older versions
+    /// have no <c>//</c> or bitwise operators, and only call a comparison both operands share.
+    /// </summary>
+    private string? OperatorTheTargetIgnores(BinaryExpr binary)
+    {
+        var features = _gen.Features;
+        var metamethod = binary.Op switch
+        {
+            BinaryOp.FloorDiv when !features.HasFloorDiv => "__idiv",
+            BinaryOp.BitwiseAnd when features.BitwiseStyle == BitwiseStyle.BitLib => "__band",
+            BinaryOp.BitwiseOr when features.BitwiseStyle == BitwiseStyle.BitLib => "__bor",
+            BinaryOp.BitwiseXor when features.BitwiseStyle == BitwiseStyle.BitLib => "__bxor",
+            BinaryOp.LShift when features.BitwiseStyle == BitwiseStyle.BitLib => "__shl",
+            BinaryOp.RShift when features.BitwiseStyle == BitwiseStyle.BitLib => "__shr",
+            BinaryOp.Eq or BinaryOp.Neq when !features.EqualityCallsAnyOperand => "__eq",
+            BinaryOp.Lt or BinaryOp.Gt when !features.OrderCallsAnyOperand => "__lt",
+            BinaryOp.Lte or BinaryOp.Gte when !features.OrderCallsAnyOperand => "__le",
+            _ => null,
+        };
+        if (metamethod == null || binary is { Left: NilLiteralExpr } or { Right: NilLiteralExpr }) return null;
+
+        return DeclaresOperator(binary.Left, metamethod) || DeclaresOperator(binary.Right, metamethod) ? metamethod : null;
+    }
+
+    private bool DeclaresOperator(Expr operand, string metamethod)
+    {
+        return TypeOf(operand) is { } type && Declares(type);
+
+        bool Declares(IR.Type candidate) => candidate switch
+        {
+            UnionType union => union.Types.Any(Declares),
+            ClassType classType => HasClassOperator(classType, metamethod),
+            _ => false,
+        };
+    }
+
+    private LuaCode LowerClassOperator(BinaryExpr binary, string metamethod)
+    {
+        var helper = _gen.GetBinaryOperatorHelper(metamethod);
+        var codes = LowerInOrder(new Operand(binary.Left), new Operand(binary.Right));
+        if (binary.Op is not (BinaryOp.Gt or BinaryOp.Gte))
+        {
+            var call = Call(helper, codes);
+            return binary.Op == BinaryOp.Neq ? Negated(call) : call;
+        }
+
+        if (EffectsOf([binary.Left]).ConflictsWith(EffectsOf([binary.Right]))) codes = [Spill(codes[0]), Spill(codes[1])];
+        return Call(helper, codes[1], codes[0]);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="classType"/> or a class it extends declares the operator
+    /// <paramref name="name"/>, such as <c>__op_index</c> for <c>operator []</c>.
+    /// </summary>
+    private static bool HasClassOperator(ClassType classType, string name) =>
+        IR.Type.ClassChainOf(classType).Any(current => current.Methods.ContainsKey(name));
+
+    #endregion
+
+    #region Await
+
+    /// <summary>
+    /// Writes an <c>await</c> as a call of the await helper with the function to call and its
+    /// arguments. The callback is added at the end, so optional arguments left out are filled in.
+    /// </summary>
+    private LuaCode LowerAwait(AwaitExpr wait)
+    {
+        var helper = _gen.GetAwaitHelper();
+        switch (Unwrap(wait.Expression))
+        {
+            case FunctionCallExpr { Extension: null } call:
+            {
+                var callee = CalleeOf(call.Callee);
+                var codes = LowerInOrder([.. callee.Operands, .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                var receivers = callee.Operands.Length;
+                return Call(helper, [callee.Write(codes[..receivers]), .. codes[receivers..]]);
+            }
+            case MethodCallExpr call:
+            {
+                var codes = LowerInOrder([new Operand(call.Object, Precedence.Prefix), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                var arguments = codes[1..];
+                if (call.ExtensionTargetType != null) return Call(helper, [ExtensionFunction(call), codes[0], .. arguments]);
+                if (call.IsSuper && !CallsHostMethod(call)) return Call(helper, [$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
+
+                var receiver = Repeatable(call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0]);
+                return Call(helper, [LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. arguments]);
+            }
+            case FunctionCallExpr { Extension: { } extension } call:
+            {
+                var codes = LowerInOrder([new Operand(call.Callee), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                return Call(helper, [extension.LuaName, codes[0], .. codes[1..]]);
+            }
+            case var other:
+                return Call(helper, Lower(other));
+        }
+    }
+
+    /// <summary>
+    /// The arguments of an awaited call, as many as its callback comes after where that has a
+    /// fixed place: those left out are the further values of the last one written, or <c>nil</c>.
+    /// </summary>
+    private Operand[] ArgumentsBeforeCallback(AwaitExpr wait, List<Expr> arguments)
+    {
+        var operands = OpenList(arguments, wait.CallbackPosition < 0);
+        var missing = wait.CallbackPosition - arguments.Count;
+        if (missing <= 0) return operands;
+
+        if (arguments.Count == 0 || !MayGiveSeveralValues(arguments[^1]))
+            return [.. operands, .. Enumerable.Repeat(new Operand(new NilLiteralExpr(NodeID.Invalid, wait.Span)), missing)];
+
+        operands[^1] = operands[^1] with
+        {
+            Write = () =>
+            {
+                var values = Lower(arguments[^1], isOpen: true);
+                var names = string.Join(", ", Enumerable.Range(0, missing + 1).Select(_ => _gen.FreshTemp()));
+                _gen.DeclareBefore(names, values);
+                return names;
+            },
+        };
+        return operands;
+    }
+
+    #endregion
+}

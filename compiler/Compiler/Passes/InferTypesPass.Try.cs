@@ -15,36 +15,58 @@ public sealed partial class InferTypesPass
     private int _finallyDepth;
 
     /// <summary>
+    /// The number of <c>&lt;close&gt;</c> variables in scope, within the function the statement
+    /// belongs to, on a target that does not close them itself. What follows one in its block runs
+    /// in a function of its own there.
+    /// </summary>
+    private int _closeDepth;
+
+    /// <summary>
+    /// The labels in the innermost block around the statement that runs in a function of its own,
+    /// which are all a <c>goto</c> can reach, or <c>null</c> when there is no such block.
+    /// </summary>
+    private HashSet<string>? _enclosedLabels;
+
+    private static HashSet<string> LabelsIn(IEnumerable<Stmt> block) =>
+        block.SelectMany(Codegen.VariableUsage.OwnNodes).OfType<LabelStmt>().Select(label => label.Name.Name).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
     /// Checks a try statement. A loop around it is out of reach of its blocks, and the error a
     /// catch clause binds may be any value <c>error</c> was given.
     /// </summary>
     private void ResolveTry(PassContext pc, TryStmt tryStmt)
     {
-        var enclosingLoops = _loopDepth;
+        var (enclosingLoops, enclosingLabels) = (_loopDepth, _enclosedLabels);
         _loopDepth = 0;
         _tryDepth++;
         try
         {
-            ResolveStmts(pc, tryStmt.Body);
+            ResolveEnclosed(tryStmt.Body);
 
             if (tryStmt.Catch != null)
             {
                 if (tryStmt.Catch.Name is { } name && name.Sym != SymID.Invalid)
                     pc.Pkg!.Syms.SetType(name.Sym, pc.Types.PrimAny.ID);
-                ResolveStmts(pc, tryStmt.Catch.Body);
+                ResolveEnclosed(tryStmt.Catch.Body);
             }
 
             if (tryStmt.Finally != null)
             {
                 _finallyDepth++;
-                ResolveStmts(pc, tryStmt.Finally);
+                ResolveEnclosed(tryStmt.Finally);
                 _finallyDepth--;
             }
         }
         finally
         {
             _tryDepth--;
-            _loopDepth = enclosingLoops;
+            (_loopDepth, _enclosedLabels) = (enclosingLoops, enclosingLabels);
+        }
+
+        void ResolveEnclosed(List<Stmt> block)
+        {
+            _enclosedLabels = LabelsIn(block);
+            ResolveStmts(pc, block);
         }
     }
 }

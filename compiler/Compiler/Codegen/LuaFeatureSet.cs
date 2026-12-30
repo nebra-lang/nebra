@@ -24,6 +24,15 @@ public sealed class LuaFeatureSet
     /// <summary>Whether a coroutine may yield from inside a <c>pcall</c>, which Lua 5.1 does not allow.</summary>
     public bool CanYieldAcrossPcall { get; init; } = true;
 
+    /// <summary>Whether <c>#</c> calls the <c>__len</c> of a table, which Lua 5.1 and LuaJIT do not.</summary>
+    public bool HasLengthMetamethod { get; init; } = true;
+
+    /// <summary>Whether <c>==</c> calls the <c>__eq</c> of either operand. Before Lua 5.3 both have to share it.</summary>
+    public bool EqualityCallsAnyOperand { get; init; } = true;
+
+    /// <summary>Whether <c>&lt;</c> calls the <c>__lt</c> of either operand. In Lua 5.1 and LuaJIT both have to share it.</summary>
+    public bool OrderCallsAnyOperand { get; init; } = true;
+
     public static LuaFeatureSet For(LuaVersion version)
     {
         return version switch
@@ -40,6 +49,9 @@ public sealed class LuaFeatureSet
                 HasCloseLocal = false,
                 HasTableUnpack = false,
                 CanYieldAcrossPcall = false,
+                HasLengthMetamethod = false,
+                EqualityCallsAnyOperand = false,
+                OrderCallsAnyOperand = false,
             },
             LuaVersion.Lua52 => new LuaFeatureSet
             {
@@ -52,6 +64,7 @@ public sealed class LuaFeatureSet
                 HasConstLocal = false,
                 HasCloseLocal = false,
                 HasTableUnpack = true,
+                EqualityCallsAnyOperand = false,
             },
             LuaVersion.Lua53 => new LuaFeatureSet
             {
@@ -88,6 +101,9 @@ public sealed class LuaFeatureSet
                 HasConstLocal = false,
                 HasCloseLocal = false,
                 HasTableUnpack = false,
+                HasLengthMetamethod = false,
+                EqualityCallsAnyOperand = false,
+                OrderCallsAnyOperand = false,
             },
             _ => For(LuaVersion.Lua54)
         };

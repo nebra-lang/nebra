@@ -567,6 +567,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             tgtSym.Type = srcSym.Type;
         tgtSym.Side = srcSym.Side;
         tgtSym.ImportedFrom = srcSym.ImportedFrom != SymID.Invalid ? srcSym.ImportedFrom : source;
+        tgtSym.ImportedKind = srcSym.ImportedKind ?? srcSym.Kind;
     }
 
     private static void CopySymbolType(PackageContext pkg, SymID source, SymID target)

@@ -586,10 +586,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         var enclosingLoops = _loopDepth;
         var enclosingReturn = _declaredReturn;
-        var enclosingTry = (_tryDepth, _finallyDepth);
+        var enclosingTry = (_tryDepth, _finallyDepth, _enclosedLabels);
         _loopDepth = 0;
         _declaredReturn = declaredReturn ?? TypID.Invalid;
-        (_tryDepth, _finallyDepth) = (0, 0);
+        (_tryDepth, _finallyDepth, _enclosedLabels) = (0, 0, null);
         try
         {
             ResolveStmts(pc, stmts, tail);
@@ -598,7 +598,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             _loopDepth = enclosingLoops;
             _declaredReturn = enclosingReturn;
-            (_tryDepth, _finallyDepth) = enclosingTry;
+            (_tryDepth, _finallyDepth, _enclosedLabels) = enclosingTry;
         }
     }
 
@@ -614,11 +614,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         var flowNarrows = new List<(AccessPath path, TypID prev, bool hadPrev)>();
         var reportedUnreachable = false;
+        var enclosing = (_closeDepth, _enclosedLabels);
 
         for (var i = 0; i < stmts.Count; i++)
         {
             var stmt = stmts[i];
             var carried = ResolveStmt(pc, stmt);
+            if ((stmt is ExportStmt export ? export.Declaration : stmt) is LocalDecl local && local.Variables.Any(variable => variable.IsClosed) && !Codegen.LuaFeatureSet.For(pc.Config.Target).HasCloseLocal)
+            {
+                _closeDepth++;
+                _enclosedLabels = LabelsIn(stmts[(i + 1)..]);
+            }
+
             if (carried is { Count: > 0 })
             {
                 flowNarrows.AddRange(PushAllNarrows(carried));
@@ -631,6 +638,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (tail != null) ResolveStmt(pc, tail);
 
+        (_closeDepth, _enclosedLabels) = enclosing;
         PopAllNarrows(flowNarrows);
     }
 
@@ -695,9 +703,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case LabelStmt:
                 break;
             case GotoStmt gotoStmt:
-                if (_tryDepth > 0) pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "goto");
-                else if (!Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
+                if (!Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
                     pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoUnsupported, pc.Config.Target);
+                else if (_enclosedLabels?.Contains(gotoStmt.LabelName.Name) != false)
+                    break;
+                else if (_closeDepth > 0)
+                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoLeavesClose, pc.Config.Target);
+                else
+                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "goto");
                 break;
             case TryStmt tryStmt:
                 ResolveTry(pc, tryStmt);
@@ -3004,9 +3017,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var metaName = BinaryOpToMetamethod(bin.Op);
         if (metaName != null && TryClassBinaryOperator(pc, bin, metaName, l, r, out var classResult)) return classResult;
 
-        if (IsConfiguredConcatOp(pc, bin.Op)
-            && (l == tt.PrimString.ID || r == tt.PrimString.ID))
+        if (bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, l) || IsText(pc, r)))
         {
+            bin.JoinsText = bin.Op != BinaryOp.Concat;
             EnsureConcatable(pc, bin.Left.Span, l);
             EnsureConcatable(pc, bin.Right.Span, r);
             return tt.PrimString.ID;
@@ -3238,6 +3251,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (_tryDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitInTryOnLua51, "5.1");
+        else if (_closeDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
+            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitBeforeCloseOnLua51, "5.1");
         if (_asyncDepth <= 0)
         {
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitOutsideAsync);
@@ -3287,15 +3302,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return pc.Types.PrimAny.ID;
         }
 
+        var skipped = inner is MethodCallExpr && fnType.ParamNames is ["self", ..] ? 1 : 0;
         if (fnType.IsAsync)
+        {
+            if (!fnType.IsVararg) awaitExpr.CallbackPosition = fnType.ParamTypes.Count - skipped;
             return fnType.ReturnType.ID;
+        }
 
         var lastIdx = fnType.ParamTypes.Count - 1;
         if (lastIdx >= 0 && pc.Pkg!.Types.GetByID(StripNil(pc, fnType.ParamTypes[lastIdx].ID), out var lastParam)
             && lastParam is FunctionType cbType)
         {
-            var takesSelf = inner is MethodCallExpr && fnType.ParamNames.Count > 0 && fnType.ParamNames[0] == "self";
-            awaitExpr.CallbackPosition = takesSelf ? lastIdx - 1 : lastIdx;
+            awaitExpr.CallbackPosition = lastIdx - skipped;
             if (cbType.ParamTypes.Count == 0)
                 return pc.Types.PrimNil.ID;
             if (cbType.ParamTypes.Count == 1)
@@ -5404,24 +5422,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, "string or number", TypeName(pc, t));
     }
 
-    private bool IsConfiguredConcatOp(PassContext pc, BinaryOp op)
-    {
-        var configured = pc.Config.Code.ConcatOperator;
-        if (string.IsNullOrEmpty(configured)) return false;
-        var mapped = configured switch
-        {
-            "+" => BinaryOp.Add,
-            "-" => BinaryOp.Sub,
-            "*" => BinaryOp.Mul,
-            "/" => BinaryOp.Div,
-            "//" => BinaryOp.FloorDiv,
-            "%" => BinaryOp.Mod,
-            "^" => BinaryOp.Pow,
-            ".." => BinaryOp.Concat,
-            _ => (BinaryOp?)null
-        };
-        return mapped == op;
-    }
+    private bool IsText(PassContext pc, TypID t) => WithoutLiterals(pc, t) == pc.Types.PrimString.ID;
 
     private bool IsNumberLike(PassContext pc, TypID t) =>
         WithoutLiterals(pc, t) == pc.Types.PrimNumber.ID || t == pc.Types.PrimAny.ID;

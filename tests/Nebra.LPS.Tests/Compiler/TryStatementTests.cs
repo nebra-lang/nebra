@@ -21,7 +21,7 @@ public sealed class TryStatementTests
         var lua = build.Lua("src/main.neb");
         Assert.Contains("local function __nebra_try(", lua);
         Assert.Contains("return __nebra_try_return, tostring(err)", lua);
-        Assert.Contains("if __try then return table.unpack(__try, 1, __try.n) end", lua);
+        Assert.Contains("if __try then return __nebra_unpack(__try, 1, __try.n) end", lua);
     }
 
     [Fact]

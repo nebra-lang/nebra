@@ -136,6 +136,12 @@ public sealed class Symbol(SymID id, SymbolKind kind, string name, ScopeID owner
     /// imported name to its declaration across files.
     /// </summary>
     public SymID ImportedFrom { get; set; } = SymID.Invalid;
+
+    /// <summary>
+    /// For a name bound by an import, the kind of the symbol it stands for, which the binding
+    /// itself, a variable, does not tell. An interface, for one, does not exist at runtime.
+    /// </summary>
+    public SymbolKind? ImportedKind { get; set; }
 }
 
 /// <summary>

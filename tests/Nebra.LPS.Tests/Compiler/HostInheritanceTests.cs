@@ -151,7 +151,7 @@ public sealed class HostInheritanceTests
     {
         var lua = Lua("class Crate extends Prop\nend\n\nlocal function make(): any\n    return new Crate(1)\nend\n\nprint(make() is Crate)\n");
 
-        Assert.Contains("(function(__value) return (__value:IsA(Crate)) end)(make())", lua);
+        Assert.Contains("local _t0 = make()\nprint((_t0:IsA(Crate)))", lua);
     }
 
     [Fact]

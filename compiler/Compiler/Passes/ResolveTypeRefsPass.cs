@@ -1,4 +1,6 @@
-﻿using Nebra.IR;
+﻿using Nebra.Compiler.Codegen;
+using Nebra.Diagnostics;
+using Nebra.IR;
 using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Passes;
@@ -263,40 +265,51 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (!pkg.Syms.GetByID(decl.Name.Sym, out var sym)) return;
         if (sym.Type != TypID.Invalid) return;
 
-        var hasStringValues = decl.Members.Any(m => m.Value is StringLiteralExpr);
-        var baseType = hasStringValues ? pkg.Types.PrimString : pkg.Types.PrimNumber;
-        var members = new List<EnumType.Member>();
-        long autoIndex = 0;
-        foreach (var m in decl.Members)
-        {
-            object? value = m.Value switch
-            {
-                NumberLiteralExpr nl => nl.Raw,
-                StringLiteralExpr sl => sl.Value,
-                _ => null
-            };
-            if (value == null && !hasStringValues)
-            {
-                value = autoIndex.ToString();
-            }
-            if (value is string s && long.TryParse(s, out var parsed))
-            {
-                autoIndex = parsed + 1;
-            }
-            else
-            {
-                autoIndex++;
-            }
-            members.Add(new EnumType.Member(m.Name.Name, value));
-        }
-
+        var members = EnumMembers(decl);
+        var hasText = members.Any(member => member.Value is string);
+        var hasNumbers = members.Any(member => member.Value is not (string or null));
+        pkg.Types.GetByID(pkg.Types.UnionOf([pkg.Types.PrimNumber, pkg.Types.PrimString]), out var either);
+        var baseType = !hasText ? pkg.Types.PrimNumber : hasNumbers ? either : pkg.Types.PrimString;
         var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, decl.IsDeclare ? null : decl.Name.Span.File);
         enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
         enumType.DeclaredAt ??= decl.Name;
         enumType.IsDeclared = decl.IsDeclare;
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);
     }
-    
+
+    /// <summary>
+    /// The members of an enum with their values: the constant written for one, else the number
+    /// after the one before it. A declaration does not know the values it leaves out.
+    /// </summary>
+    private List<EnumType.Member> EnumMembers(EnumDecl declaration)
+    {
+        var folder = new ConstantFolder(LuaFeatureSet.For(_ctx.Config.Target), LuaGenerator.ConcatOperator(_ctx.Config));
+        var one = new NumberLiteralExpr(NodeID.Invalid, declaration.Span, "1", NumberKind.Int);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var members = new List<EnumType.Member>();
+        Expr next = new NumberLiteralExpr(NodeID.Invalid, declaration.Span, "0", NumberKind.Int);
+        foreach (var member in declaration.Members)
+        {
+            var name = member.Name.Name;
+            if (!names.Add(name)) _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateMember, name, declaration.Name.Name);
+
+            var written = member.Value ?? (declaration.IsDeclare ? null : next);
+            object? value = null;
+            if (written != null)
+            {
+                var isConstant = folder.TryFold(written, out var constant) && constant.Value is long or double or string;
+                if (isConstant) value = constant.Value;
+                else if (member.Value != null) _ctx.Diag.Report(member.Value.Span, DiagnosticCode.ErrEnumValueNotConstant, name);
+                else _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrEnumValueMissing, name);
+            }
+
+            members.Add(new EnumType.Member(name, value));
+            if (written != null) next = new BinaryExpr(NodeID.Invalid, declaration.Span, BinaryOp.Add, written, one);
+        }
+
+        return members;
+    }
+
     private void ResolveStmtListTypes(TypeTable tt, List<Stmt> stmts)
     {
         foreach (var stmt in stmts)

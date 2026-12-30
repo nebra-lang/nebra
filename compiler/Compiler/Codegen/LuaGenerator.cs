@@ -5,11 +5,25 @@ namespace Nebra.Compiler.Codegen;
 
 public sealed class LuaGenerator(Config config)
 {
+    /// <summary>The statements an expression needs to run before the statement it is part of.</summary>
+    private sealed class PendingStatements
+    {
+        public OutputBuffer? Statements { get; set; }
+    }
+
     private readonly StringBuilder _preamble = new();
-    private readonly StringBuilder _body = new();
-    private readonly HashSet<string> _emittedHelpers = [];
     private readonly Dictionary<string, string> _helperNames = new();
+    private readonly Dictionary<string, string> _internalNames = new();
+    private readonly HashSet<string> _temporaries = [];
+    private readonly OutputBuffer _body = new();
+    private OutputBuffer? _capture;
+    private PendingStatements? _pending;
+    private HashSet<string> _userNames = [];
+    private HashSet<string> _shadowedGlobals = [];
     private int _indent;
+    private int _statementIndent;
+    private int _blockStart;
+    private int _sourceLine;
     private bool _lineStart = true;
     private int _tempCounter;
 
@@ -17,32 +31,25 @@ public sealed class LuaGenerator(Config config)
     public LuaVersion Target => config.Target;
     public LuaFeatureSet Features { get; } = LuaFeatureSet.For(config.Target);
 
-    public Config Config => config;
-
-    private readonly List<(int GeneratedLine, int SourceLine)> _sourceLines = [];
-    private int _countedBodyLength;
-    private int _bodyLine;
+    private OutputBuffer Current => _capture ?? _body;
 
     public string Finish()
     {
-        var sb = new StringBuilder();
+        var output = new StringBuilder();
         if (_preamble.Length > 0)
         {
-            sb.Append(_preamble);
-            if (!Minify)
-                sb.AppendLine();
+            output.Append(_preamble);
+            if (!Minify) output.Append('\n');
         }
-        sb.Append(_body);
-        return sb.ToString();
+        output.Append(_body);
+        return output.ToString();
     }
 
     /// <summary>Records that the code written from here on comes from line <paramref name="sourceLine"/> of the source.</summary>
     public void MarkSourceLine(int sourceLine)
     {
-        var line = CurrentBodyLine();
-        if (_sourceLines.Count > 0 && _sourceLines[^1].GeneratedLine == line) return;
-
-        _sourceLines.Add((line, sourceLine));
+        _sourceLine = sourceLine;
+        Current.MarkSourceLine(sourceLine);
     }
 
     /// <summary>
@@ -53,37 +60,39 @@ public sealed class LuaGenerator(Config config)
     public int[] SourceLineMap()
     {
         var bodyOffset = _preamble.Length == 0 ? 0 : _preamble.ToString().Count(character => character == '\n') + (Minify ? 0 : 1);
-        var map = new int[bodyOffset + CurrentBodyLine() + 1];
+        var map = new int[bodyOffset + _body.Line + 1];
+        var sourceLines = _body.SourceLines;
 
-        for (var index = 0; index < _sourceLines.Count; index++)
+        for (var index = 0; index < sourceLines.Count; index++)
         {
-            var end = index + 1 < _sourceLines.Count ? _sourceLines[index + 1].GeneratedLine : CurrentBodyLine() + 1;
-            Array.Fill(map, _sourceLines[index].SourceLine, bodyOffset + _sourceLines[index].GeneratedLine, end - _sourceLines[index].GeneratedLine);
+            var end = index + 1 < sourceLines.Count ? sourceLines[index + 1].GeneratedLine : _body.Line + 1;
+            Array.Fill(map, sourceLines[index].SourceLine, bodyOffset + sourceLines[index].GeneratedLine, end - sourceLines[index].GeneratedLine);
         }
 
         return map;
-    }
-
-    private int CurrentBodyLine()
-    {
-        for (; _countedBodyLength < _body.Length; _countedBodyLength++)
-        {
-            if (_body[_countedBodyLength] == '\n') _bodyLine++;
-        }
-
-        return _bodyLine;
     }
 
     #region Writing
 
     public void Write(string text)
     {
-        if (_lineStart && !Minify)
-        {
-            _body.Append(new string('\t', _indent));
-            _lineStart = false;
-        }
-        _body.Append(text);
+        if (text.Length == 0) return;
+        WriteIndentation();
+        Current.Append(text);
+    }
+
+    public void Write(LuaCode code)
+    {
+        if (code.Length == 0) return;
+        WriteIndentation();
+        code.WriteTo(Current);
+    }
+
+    private void WriteIndentation()
+    {
+        if (!_lineStart) return;
+        if (!Minify) Current.Append(new string('\t', _indent));
+        _lineStart = false;
     }
 
     public void WriteLine(string text)
@@ -92,161 +101,326 @@ public sealed class LuaGenerator(Config config)
         NewLine();
     }
 
-    public void WriteLine()
-    {
-        NewLine();
-    }
-
     public void NewLine()
     {
-        if (Minify)
-        {
-            _body.Append(' ');
-        }
-        else
-        {
-            _body.AppendLine();
-        }
+        Current.Append(Minify ? " " : "\n");
         _lineStart = true;
     }
 
-    public void Space()
+    /// <summary>Ends a simple statement, with a semicolon when the configuration asks for one.</summary>
+    public void EndStatement()
     {
-        if (!Minify)
-            _body.Append(' ');
+        if (config.Code.Semicolons == Policy.Required) Write(";");
+        NewLine();
     }
 
-    public void Sep()
+    /// <summary>Writes a simple statement and ends it as <see cref="EndStatement"/> does.</summary>
+    public void WriteStatement(string text)
     {
-        if (Minify)
-            _body.Append(' ');
-        else
-            _body.Append(' ');
+        Write(text);
+        EndStatement();
     }
 
-    public void WriteSemicolon()
+    /// <summary>Opens a block of statements below what was written last, such as <c>do</c> or the header of a function.</summary>
+    public void Indent()
     {
-        if (config.Code.Semicolons == Policy.Required)
-            _body.Append(';');
+        _statementIndent = ++_indent;
+        _blockStart = Current.Length;
     }
 
-    public void Indent() => _indent++;
-    public void Dedent() => _indent = Math.Max(0, _indent - 1);
+    public void Dedent()
+    {
+        _statementIndent = --_indent;
+    }
+
+    /// <summary>Writes the lines of an expression, such as the fields of a table, one level deeper.</summary>
+    public void Deeper(Action write)
+    {
+        _indent++;
+        write();
+        _indent--;
+    }
+
+    #endregion
+
+    #region Statements and expressions
+
+    /// <summary>
+    /// Writes a simple statement with <paramref name="write"/>, which may turn out to write
+    /// nothing, and ends it. The statements its expressions need go in front of it. If those
+    /// declare variables, all of it is closed in a block unless <paramref name="keepsScope"/>.
+    /// </summary>
+    public void Statement(Action write, bool keepsScope = false)
+    {
+        var text = Isolate(() => Capture(write), out var prerequisites);
+        var closes = prerequisites is { DeclaresLocals: true } && !keepsScope;
+        if (closes) BeginBlock("do");
+        if (prerequisites != null)
+        {
+            var line = _sourceLine;
+            Place(prerequisites, closes ? 1 : 0);
+            Current.MarkSourceLine(line);
+        }
+
+        if (text.Length > 0)
+        {
+            if (text[0] == '(' && !IsAtBlockStart()) Write(";");
+            WriteIndentation();
+            Current.Append(closes ? Indented(text, 1) : text);
+            EndStatement();
+        }
+
+        if (closes) EndBlock();
+    }
+
+    /// <summary>
+    /// Writes the statements an expression needs in front of the compound statement using it,
+    /// inside a block of their own if they declare variables, and returns whether it opened one.
+    /// <see cref="CloseScope"/> ends the block after the statement.
+    /// </summary>
+    public bool OpenScope(OutputBuffer? prerequisites, bool keepsScope = false)
+    {
+        if (prerequisites == null) return false;
+        var opens = prerequisites.DeclaresLocals && !keepsScope;
+        if (opens) BeginBlock("do");
+        Place(prerequisites, opens ? 1 : 0);
+        return opens;
+    }
+
+    public void CloseScope(bool isOpen)
+    {
+        if (isOpen) EndBlock();
+    }
+
+    /// <summary>
+    /// Runs <paramref name="produce"/> and hands out the statements the expressions it writes need
+    /// to run before them, instead of adding those to the ones of the surrounding expression.
+    /// </summary>
+    public T Isolate<T>(Func<T> produce, out OutputBuffer? prerequisites)
+    {
+        var enclosing = _pending;
+        _pending = new PendingStatements();
+        var result = produce();
+        prerequisites = _pending.Statements;
+        _pending = enclosing;
+        return result;
+    }
+
+    /// <summary>
+    /// Writes whole statements with <paramref name="write"/> that have to run before the
+    /// expression being written.
+    /// </summary>
+    public void Prerequisite(Action write)
+    {
+        if (_pending == null)
+            throw new InvalidOperationException("An expression needs statements before it, but no statement is being written.");
+
+        var pending = _pending;
+        var (capture, indent, lineStart, blockStart) = (_capture, _indent, _lineStart, _blockStart);
+        _capture = pending.Statements ??= new OutputBuffer();
+        _pending = null;
+        _indent = _statementIndent;
+        _lineStart = true;
+        _blockStart = 0;
+
+        write();
+
+        (_capture, _indent, _lineStart, _blockStart) = (capture, indent, lineStart, blockStart);
+        _pending = pending;
+    }
+
+    /// <summary>Adds statements <see cref="Isolate{T}"/> handed out to those of the expression being written.</summary>
+    public void Prerequisite(OutputBuffer statements)
+    {
+        Prerequisite(() => Place(statements));
+        if (statements.DeclaresLocals) _pending!.Statements!.DeclaresLocals = true;
+    }
+
+    /// <summary>
+    /// Declares a variable before the expression being written, holding <paramref name="value"/>
+    /// if one is given.
+    /// </summary>
+    public void DeclareBefore(string name, LuaCode? value = null)
+    {
+        Prerequisite(() =>
+        {
+            Write("local " + name);
+            if (value != null)
+            {
+                Write(" = ");
+                Write(value.Value);
+            }
+            EndStatement();
+        });
+        _pending!.Statements!.DeclaresLocals = true;
+    }
+
+    /// <summary>Returns what <paramref name="write"/> writes in the middle of a line instead of adding it to the output.</summary>
+    public OutputBuffer Capture(Action write)
+    {
+        var (capture, indent, statementIndent, lineStart, blockStart) = (_capture, _indent, _statementIndent, _lineStart, _blockStart);
+        var buffer = new OutputBuffer();
+        _capture = buffer;
+        _lineStart = false;
+        _blockStart = 0;
+
+        write();
+
+        (_capture, _indent, _statementIndent, _lineStart, _blockStart) = (capture, indent, statementIndent, lineStart, blockStart);
+        return buffer;
+    }
+
+    /// <summary>Adds whole statements written before, <paramref name="deeper"/> levels deeper than they were written.</summary>
+    public void Place(OutputBuffer statements, int deeper = 0)
+    {
+        if (deeper > 0 && !Minify) Current.Append(new string('\t', deeper));
+        Current.Append(Indented(statements, deeper));
+        _lineStart = true;
+    }
+
+    /// <summary>
+    /// Adds text captured from the middle of a line on that ends in whole lines, such as the body
+    /// of a function after its header.
+    /// </summary>
+    public void AppendLines(OutputBuffer text)
+    {
+        Current.Append(text);
+        _lineStart = true;
+    }
+
+    /// <summary>
+    /// Whether nothing or only a <c>;</c> stands before the statement about to be written. Lua reads
+    /// a statement opening with a parenthesis as a call of whatever the one before it ended with, so
+    /// it is separated from it, but Lua 5.1 allows no <c>;</c> on its own.
+    /// </summary>
+    private bool IsAtBlockStart()
+    {
+        for (var index = Current.Length - 1; index >= _blockStart; index--)
+        {
+            if (!char.IsWhiteSpace(Current[index])) return Current[index] == ';';
+        }
+
+        return true;
+    }
+
+    /// <summary>The same text with every line but the first moved <paramref name="deeper"/> levels in.</summary>
+    private OutputBuffer Indented(OutputBuffer text, int deeper)
+    {
+        if (deeper == 0 || Minify || text.Line == 0) return text;
+
+        var indentation = new string('\t', deeper);
+        var indented = new OutputBuffer();
+        var lines = text.ToString().Split('\n');
+        var sourceLines = text.SourceLines;
+        var next = 0;
+        for (var line = 0; line < lines.Length; line++)
+        {
+            if (line > 0) indented.Append("\n");
+            while (next < sourceLines.Count && sourceLines[next].GeneratedLine == line)
+                indented.MarkSourceLine(sourceLines[next++].SourceLine);
+            if (lines[line].Length > 0) indented.Append(line > 0 ? indentation + lines[line] : lines[line]);
+        }
+
+        return indented;
+    }
 
     #endregion
 
     #region Preamble / Helpers
 
-    public void WritePreambleLine(string text)
-    {
-        _preamble.AppendLine(text);
-    }
-
+    /// <summary>
+    /// The name of a helper function or variable, written to the top of the chunk by
+    /// <paramref name="helperFactory"/> when it is asked for the first time.
+    /// </summary>
     public string RequireHelper(string key, Func<string, string> helperFactory)
     {
         if (_helperNames.TryGetValue(key, out var existing))
             return existing;
 
-        var name = "__nebra_" + key;
+        var name = InternalName("__nebra_" + key);
         _helperNames[key] = name;
-
-        if (_emittedHelpers.Add(key))
-        {
-            var code = helperFactory(name);
-            _preamble.AppendLine(code);
-        }
-
+        _preamble.Append(helperFactory(name)).Append('\n');
         return name;
     }
 
     #endregion
 
-    #region Hoisting
+    #region Names
 
-    private readonly List<string> _hoisted = [];
-
-    public void Hoist(string luaCode)
+    /// <summary>
+    /// Tells the generator every name the file uses, which generated names must not repeat, and
+    /// those it declares itself.
+    /// </summary>
+    public void ReserveUserNames(HashSet<string> names, HashSet<string> declared)
     {
-        _hoisted.Add(luaCode);
+        _userNames = names;
+        _shadowedGlobals = declared;
     }
 
-    public void FlushHoisted()
+    /// <summary>
+    /// The name reaching Lua's global <paramref name="name"/>, such as <c>type</c>: the name itself,
+    /// or an alias bound at the top of the chunk when the file declares that name for itself.
+    /// </summary>
+    public string Global(string name)
     {
-        foreach (var code in _hoisted)
-        {
-            WriteLine(code);
-        }
-        _hoisted.Clear();
+        return _shadowedGlobals.Contains(name)
+            ? RequireHelper("global_" + name, alias => $"local {alias} = {name};")
+            : name;
     }
 
-    public bool HasHoisted => _hoisted.Count > 0;
+    /// <summary>A name for a variable generated code declares, changed when the file uses it too.</summary>
+    public string InternalName(string name)
+    {
+        if (_internalNames.TryGetValue(name, out var existing)) return existing;
 
-    #endregion
+        var candidate = name;
+        for (var suffix = 1; _userNames.Contains(candidate); suffix++) candidate = $"{name}_{suffix}";
+        _internalNames[name] = candidate;
+        return candidate;
+    }
 
-    #region Temp Vars
-
+    /// <summary>A name no other variable of the file has.</summary>
     public string FreshTemp(string prefix = "_t")
     {
-        return prefix + _tempCounter++;
+        string name;
+        do name = prefix + _tempCounter++;
+        while (_userNames.Contains(name));
+
+        _temporaries.Add(name);
+        return name;
     }
+
+    /// <summary>Whether <paramref name="text"/> is a name <see cref="FreshTemp"/> returned.</summary>
+    public bool IsTemporary(string text) => _temporaries.Contains(text);
 
     #endregion
 
-    #region Comments
-
-    public void WriteComment(string text)
-    {
-        if (Minify) return;
-        WriteLine("-- " + text);
-    }
-
-    public void WriteBlockComment(string text)
-    {
-        if (Minify) return;
-        WriteLine("--[[ " + text + " ]]");
-    }
-
-    #endregion
-
-    #region Concat Helpers
-
-    public string GetConcatHelper()
-    {
-        return RequireHelper("concat", name =>
-            $"local function {name}(a, b) return tostring(a) .. tostring(b) end");
-    }
-
-    #endregion
-    
     #region Freeze Helpers
-    
+
     public string GetFreezeHelper()
     {
+        var metatable = RequireHelper("frozen", name =>
+            $"local {name} = {{ __newindex = function() error(\"attempt to modify frozen table\", 2) end }}");
         return RequireHelper("freeze", name =>
-            $"local function {name}(t) return setmetatable(t, {{__newindex = function() error(\"attempt to modify frozen table\") end}}) end");
+            $"local function {name}(t) return setmetatable(t, {metatable}) end");
     }
-    
+
     #endregion
 
     #region Index Base Helpers
 
     public int IndexBase => config.Code.IndexBase;
 
-    public string AdjustIndex(string indexExpr)
+    /// <summary>
+    /// A helper turning a key of unknown type into the one Lua uses: a number is shifted by the
+    /// configured index base, anything else stays as it is.
+    /// </summary>
+    public string GetKeyHelper()
     {
-        var offset = config.Code.IndexBase;
-        if (offset == 1) return indexExpr;
-
-        var diff = 1 - offset;
-        if (diff > 0)
-            return "(" + indexExpr + " + " + diff + ")";
-        return "(" + indexExpr + " - " + (-diff) + ")";
+        return RequireHelper("key", name =>
+            $"local function {name}(k) if type(k) == \"number\" then return k + {1 - IndexBase} end return k end");
     }
 
-    /// <summary>
-    /// A function a loop over a value of unknown type starts through: a table with an
-    /// <c>iterator()</c> method is iterated through it, anything else is used as it is.
-    /// </summary>
     /// <summary>A helper building the array of every number from its first argument up to its second.</summary>
     public string GetRangeHelper()
     {
@@ -254,52 +428,39 @@ public sealed class LuaGenerator(Config config)
             $"local function {name}(first, last) local t = {{}} for i = first, last do t[#t + 1] = i end return t end");
     }
 
+    /// <summary>
+    /// A function a loop over a value of unknown type starts through: a table with an
+    /// <c>iterator()</c> method is iterated through it, anything else is used as it is.
+    /// </summary>
     public string GetIterateHelper()
     {
         return RequireHelper("iterate", name =>
             $"local function {name}(v) if type(v) == \"table\" and type(v.iterator) == \"function\" then return v:iterator() end return v end");
     }
 
+    /// <summary>An <c>ipairs</c> counting from the configured index base, for uses other than the header of a loop.</summary>
     public string GetIpairsHelper()
     {
-        if (config.Code.IndexBase == 1) return "ipairs";
+        if (IndexBase == 1) return Global("ipairs");
 
-        var adj = 1 - config.Code.IndexBase;
+        var next = RequireHelper("ipairs_next", name =>
+            $"local function {name}(t, i) i = i + 1 local v = t[i + {1 - IndexBase}] if v ~= nil then return i, v end end");
         return RequireHelper("ipairs", name =>
-            $"local function {name}(t) local i = {config.Code.IndexBase - 1} return function() i = i + 1 local v = t[i + {adj}] if v == nil then return nil end return i, v end end");
-    }
-
-    #endregion
-
-    #region Increment / Decrement Helpers
-
-    public string GetIncDecHelper(bool isPre, bool isIncrement)
-    {
-        var key = (isPre ? "pre" : "post") + (isIncrement ? "inc" : "dec");
-        var op = isIncrement ? "+" : "-";
-        if (isPre)
-        {
-            return RequireHelper(key, name =>
-                $"local function {name}(get, set) local v = get() {op} 1 set(v) return v end");
-        }
-        else
-        {
-            return RequireHelper(key, name =>
-                $"local function {name}(get, set) local v = get() set(v {op} 1) return v end");
-        }
+            $"local function {name}(t) return {next}, t, {IndexBase - 1} end");
     }
 
     #endregion
 
     #region Import Helpers
 
-    public string EmitImport(string modulePath)
+    /// <summary>The Lua loading a module, as the configured import statement writes it.</summary>
+    public string ImportExpression(string modulePath)
     {
         if (modulePath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
             modulePath = modulePath[..^4];
         modulePath += config.Code.ImportExtension;
         var template = config.Code.ImportStatement;
-        return template.Replace("%s", "\"" + modulePath + "\"");
+        return template.Replace("%s", IR.LuaString.Quote(modulePath));
     }
 
     #endregion
@@ -314,7 +475,7 @@ public sealed class LuaGenerator(Config config)
             IR.BinaryOp.Sub => "-",
             IR.BinaryOp.Mul => "*",
             IR.BinaryOp.Div => "/",
-            IR.BinaryOp.FloorDiv => Features.HasFloorDiv ? "//" : "math.floor(a/b)",
+            IR.BinaryOp.FloorDiv => "//",
             IR.BinaryOp.Mod => "%",
             IR.BinaryOp.Pow => "^",
             IR.BinaryOp.Concat => "..",
@@ -377,35 +538,23 @@ public sealed class LuaGenerator(Config config)
         };
     }
 
-    public bool IsBinaryInfix(IR.BinaryOp op)
-    {
-        if (!Features.HasBitwise && IsBitwiseOp(op)) return false;
-        if (op == IR.BinaryOp.FloorDiv && !Features.HasFloorDiv) return false;
-        return Features.BitwiseStyle != BitwiseStyle.BitLib || !IsBitwiseOp(op);
-    }
-
     public bool IsBitwiseOp(IR.BinaryOp op) =>
         op is IR.BinaryOp.BitwiseAnd or IR.BinaryOp.BitwiseOr or IR.BinaryOp.BitwiseXor
             or IR.BinaryOp.LShift or IR.BinaryOp.RShift;
 
-    public bool IsConfiguredConcatOp(IR.BinaryOp op)
+    /// <summary>The operator the configuration makes join strings, besides <c>..</c>, if it names one.</summary>
+    public static IR.BinaryOp? ConcatOperator(Config config) => config.Code.ConcatOperator switch
     {
-        var configured = config.Code.ConcatOperator;
-        if (string.IsNullOrEmpty(configured)) return false;
-        var mapped = configured switch
-        {
-            "+" => IR.BinaryOp.Add,
-            "-" => IR.BinaryOp.Sub,
-            "*" => IR.BinaryOp.Mul,
-            "/" => IR.BinaryOp.Div,
-            "//" => IR.BinaryOp.FloorDiv,
-            "%" => IR.BinaryOp.Mod,
-            "^" => IR.BinaryOp.Pow,
-            ".." => IR.BinaryOp.Concat,
-            _ => (IR.BinaryOp?)null
-        };
-        return mapped.HasValue && mapped.Value == op;
-    }
+        "+" => IR.BinaryOp.Add,
+        "-" => IR.BinaryOp.Sub,
+        "*" => IR.BinaryOp.Mul,
+        "/" => IR.BinaryOp.Div,
+        "//" => IR.BinaryOp.FloorDiv,
+        "%" => IR.BinaryOp.Mod,
+        "^" => IR.BinaryOp.Pow,
+        ".." => IR.BinaryOp.Concat,
+        _ => null,
+    };
 
     #endregion
 
@@ -416,21 +565,21 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string GetDeferHelper()
     {
-        var unpackFn = Features.HasTableUnpack ? "table.unpack" : "unpack";
         return RequireHelper("defer", name =>
             $"local function {name}(list, fn, ...) local n = select(\"#\", ...) local args = {{ ... }} " +
-            $"list[#list + 1] = function() return fn({unpackFn}(args, 1, n)) end end");
+            $"list[#list + 1] = function() return fn({UnpackFunction}(args, 1, n)) end end");
     }
 
     /// <summary>
     /// Runs a function's defer list in reverse once its body ended, then returns what the body
-    /// returned or raises the error it raised.
+    /// returned or raises the last error raised by it or by a deferred call.
     /// </summary>
     public string GetDeferFinishHelper()
     {
         return RequireHelper("finish_defers", name =>
-            $"local function {name}(list, ok, ...) for i = #list, 1, -1 do list[i]() end " +
-            $"if not ok then error((...), 0) end return ... end");
+            $"local function {name}(list, ok, ...) local problem = (...) " +
+            $"for i = #list, 1, -1 do local done, raised = pcall(list[i]) if not done then ok, problem = false, raised end end " +
+            $"if not ok then error(problem, 0) end return ... end");
     }
 
     /// <summary>
@@ -441,126 +590,322 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string GetTryHelper()
     {
-        var unpackFn = Features.HasTableUnpack ? "table.unpack" : "unpack";
-        return RequireHelper("try", name =>
-            $"local {name}_return = {{}} " +
-            $"local function {name}_pack(...) return {{ n = select(\"#\", ...), ... }} end " +
-            $"local function {name}(body, handler, finalizer, swallow, ...) " +
-            $"local result = {name}_pack(pcall(body, ...)) " +
-            $"if not result[1] and handler then result = {name}_pack(pcall(handler, result[2], ...)) " +
-            $"elseif not result[1] and swallow then result = {{ n = 1, true }} end " +
-            $"if finalizer then finalizer(...) end " +
-            $"if not result[1] then error(result[2], 0) end " +
-            $"if result[2] == {name}_return then return {{ n = result.n - 2, {unpackFn}(result, 3, result.n) }} end " +
-            $"end");
+        var (pack, marker) = (GetPackHelper(), GetReturnMarker());
+        return RequireHelper("try", name => string.Join("\n",
+            $"local function {name}(body, handler, finalizer, swallow, ...)",
+            $"  local result = {pack}(pcall(body, ...))",
+            $"  if not result[1] and handler then result = {pack}(pcall(handler, result[2], ...))",
+            "  elseif not result[1] and swallow then result = { n = 1, true } end",
+            "  if finalizer then finalizer(...) end",
+            "  if not result[1] then error(result[2], 0) end",
+            $"  if result[2] == {marker} then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
+            "end"));
     }
 
-    #endregion
+    /// <summary>
+    /// The value a block running in a function of its own returns before the values of a
+    /// <c>return</c> in it, which tells them from the end of the block.
+    /// </summary>
+    public string GetReturnMarker() => RequireHelper("try_return", name => $"local {name} = {{}}");
 
-    #region Async Driver Helper
+    private string GetPackHelper() =>
+        RequireHelper("pack", name => $"local function {name}(...) return {{ n = select(\"#\", ...), ... }} end");
 
-    public string GetAsyncDriverHelper()
+    /// <summary>
+    /// A helper running the rest of a block and closing a <c>&lt;close&gt;</c> variable after it,
+    /// for targets where Lua does not: through <c>__close</c>, or by closing a file, which has no
+    /// such metamethod there. It returns what the block returned, or the number of a jump out of it.
+    /// </summary>
+    public string GetCloseHelper()
     {
-        var unpackFn = Features.HasTableUnpack ? "table.unpack" : "unpack";
-        return RequireHelper("async_drive", name =>
-            $"local function {name}(co, done) " +
-            $"local function step(...) " +
-            $"local ok, payload = coroutine.resume(co, ...) " +
-            $"if not ok then error(payload, 0) end " +
-            $"if coroutine.status(co) == \"dead\" then if done then done(payload) end return end " +
-            $"local fn = payload[1] local n = payload.n " +
-            $"local args = {{{unpackFn}(payload, 2, n)}} " +
-            $"args[n] = step " +
-            $"fn({unpackFn}(args, 1, n)) " +
-            $"end step() end");
+        var (pack, marker, metamethod) = (GetPackHelper(), GetReturnMarker(), GetMetamethodHelper());
+        return RequireHelper("close", name => string.Join("\n",
+            $"local function {name}(value, body, ...)",
+            $"  local close = value and {metamethod}(value, \"__close\")",
+            "  if value and not close then",
+            "    if not (io and io.type(value)) then error(\"variable got a non-closable value\", 2) end",
+            "    close = function() if io.type(value) == \"file\" then value:close() end end",
+            "  end",
+            $"  local result = {pack}(pcall(body, ...))",
+            "  if close then close(value, not result[1] and result[2] or nil) end",
+            "  if not result[1] then error(result[2], 0) end",
+            $"  if result[2] == {marker} then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
+            "  return result[2]",
+            "end"));
+    }
+
+    private string UnpackFunction => Features.HasTableUnpack ? "table.unpack" : "unpack";
+
+    #endregion
+
+    #region Async Helpers
+
+    /// <summary>
+    /// A weak table shared by every module holding the callbacks <see cref="GetAsyncHelper"/> hands
+    /// to the functions it awaits. An async function called with one of them reports an error by
+    /// calling it with the table itself first, so the error is raised where it was awaited.
+    /// </summary>
+    private string GetAsyncStepsHelper()
+    {
+        return RequireHelper("async_steps", name =>
+            $"local {name} = _G.__nebra_async_steps or setmetatable({{}}, {{ __mode = \"k\" }}) " +
+            $"_G.__nebra_async_steps = {name};");
+    }
+
+    /// <summary>
+    /// A helper running the body of an async function as a coroutine. Every await yields the call
+    /// to make, which is called with a callback resuming the coroutine. A callback called before
+    /// that call returned only leaves its values, and the coroutine is resumed after it, so
+    /// awaiting in a loop does not nest one call in the other.
+    /// </summary>
+    public string GetAsyncHelper()
+    {
+        var steps = GetAsyncStepsHelper();
+        var invoke = Features.CanYieldAcrossPcall
+            ? $"local called, problem = pcall(call[1], {UnpackFunction}(call, 2, last))"
+            : $"local called, problem = true, nil call[1]({UnpackFunction}(call, 2, last))";
+        return RequireHelper("async", name => string.Join("\n",
+            $"local function {name}(done, body, ...)",
+            "  local thread = coroutine.create(body)",
+            "  local calling, result = false, nil",
+            "  local advance",
+            "  local function step(...)",
+            "    if calling then result = { n = select(\"#\", ...), ... }",
+            $"    elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
+            "    else return advance(coroutine.resume(thread, true, ...)) end",
+            "  end",
+            $"  {steps}[step] = true",
+            "  function advance(ok, call, ...)",
+            "    if not ok then",
+            $"      if done ~= nil and {steps}[done] then return done({steps}, call) end",
+            "      error(call, 0)",
+            "    end",
+            "    if coroutine.status(thread) == \"dead\" then",
+            "      if done ~= nil then done(call, ...) end",
+            "      return",
+            "    end",
+            "    local last = call.n + 1",
+            "    call[last] = step",
+            "    calling, result = true, nil",
+            $"    {invoke}",
+            "    calling = false",
+            "    if not called then return advance(coroutine.resume(thread, false, problem)) end",
+            "    if result == nil then return end",
+            $"    if result[1] == {steps} then return advance(coroutine.resume(thread, false, result[2])) end",
+            $"    return advance(coroutine.resume(thread, true, {UnpackFunction}(result, 1, result.n)))",
+            "  end",
+            "  return advance(coroutine.resume(thread, ...))",
+            "end"));
+    }
+
+    /// <summary>
+    /// The variant of <see cref="GetAsyncHelper"/> for a function taking any number of arguments,
+    /// where only an awaiting caller's callback can be told from the arguments before it.
+    /// </summary>
+    public string GetAsyncVarargsHelper()
+    {
+        var steps = GetAsyncStepsHelper();
+        var async = GetAsyncHelper();
+        return RequireHelper("async_varargs", name => string.Join("\n",
+            $"local function {name}(body, ...)",
+            "  local n = select(\"#\", ...)",
+            "  local done",
+            "  if n > 0 then done = select(n, ...) end",
+            $"  if done == nil or not {steps}[done] then return {async}(nil, body, ...) end",
+            "  local arguments = { ... }",
+            $"  return {async}(done, body, {UnpackFunction}(arguments, 1, n - 1))",
+            "end"));
+    }
+
+    /// <summary>
+    /// A helper awaiting the call of its first argument with the others: it hands them to
+    /// <see cref="GetAsyncHelper"/> and returns the values the callback received, or raises the
+    /// error the call ended with.
+    /// </summary>
+    public string GetAwaitHelper()
+    {
+        var awaited = RequireHelper("awaited", name =>
+            $"local function {name}(ok, ...) if ok then return ... end error((...), 0) end");
+        return RequireHelper("await", name =>
+            $"local function {name}(...) return {awaited}(coroutine.yield({{ n = select(\"#\", ...), ... }})) end");
     }
 
     #endregion
 
-    #region Class Proxy Helper
+    #region Class Helpers
 
+    /// <summary>
+    /// A helper building the metatable the instances of a class with getters or setters share:
+    /// accessors and operators of the class and the classes it extends, the nearest one first.
+    /// </summary>
     public string GetClassProxyHelper()
     {
-        return RequireHelper("class_proxy", name =>
-            $"local function {name}(cls, parent) " +
-            $"local mt = {{ " +
-            $"__class = cls, " +
-            $"__index = function(t, k) " +
-            $"local g = cls[\"__get_\" .. k] " +
-            $"if g then return g(t) end " +
-            $"local v = cls[k] " +
-            $"if v ~= nil then return v end " +
-            $"if parent then " +
-            $"g = parent[\"__get_\" .. k] " +
-            $"if g then return g(t) end " +
-            $"v = parent[k] " +
-            $"if v ~= nil then return v end " +
-            $"end " +
-            $"local op = cls.__op_index " +
-            $"if op ~= nil and not (cls.__nebra_fields and cls.__nebra_fields[k]) then return op(t, k) end " +
-            $"end, " +
-            $"__newindex = function(t, k, v) " +
-            $"local s = cls[\"__set_\" .. k] " +
-            $"if s then s(t, v) return end " +
-            $"if cls[\"__get_\" .. k] then error(\"Cannot set readonly property '\" .. k .. \"'\") end " +
-            $"if parent then " +
-            $"s = parent[\"__set_\" .. k] " +
-            $"if s then s(t, v) return end " +
-            $"if parent[\"__get_\" .. k] then error(\"Cannot set readonly property '\" .. k .. \"'\") end " +
-            $"end " +
-            $"local op = cls.__op_newindex " +
-            $"if op ~= nil and not (cls.__nebra_fields and cls.__nebra_fields[k]) then op(t, k, v) return end " +
-            $"rawset(t, k, v) " +
-            $"end " +
-            $"}} " +
-            $"local __ops = {{\"__add\",\"__sub\",\"__mul\",\"__div\",\"__mod\",\"__pow\",\"__unm\",\"__concat\",\"__len\",\"__eq\",\"__lt\",\"__le\",\"__idiv\",\"__band\",\"__bor\",\"__bxor\",\"__bnot\",\"__shl\",\"__shr\",\"__call\",\"__tostring\",\"__close\",\"__pairs\"}} " +
-            $"for i = 1, #__ops do " +
-            $"local k = __ops[i] " +
-            $"if rawget(cls, k) then mt[k] = cls[k] " +
-            $"elseif parent and rawget(parent, k) then mt[k] = parent[k] end " +
-            $"end " +
-            $"return mt end");
+        var operators = RequireHelper("operators", name =>
+            $"local {name} = {{ {string.Join(", ", MetamethodNames.Select(metamethod => metamethod + " = true"))} }}");
+        return RequireHelper("class_proxy", name => string.Join("\n",
+            $"local function {name}(cls)",
+            "  local getters, setters, meta, current = {}, {}, { __class = cls }, cls",
+            "  while type(current) == \"table\" do",
+            "    for key, value in pairs(current) do",
+            "      if type(key) == \"string\" then",
+            "        local kind, property = string.sub(key, 1, 6), string.sub(key, 7)",
+            "        if kind == \"__get_\" then getters[property] = getters[property] or value",
+            "        elseif kind == \"__set_\" then setters[property] = setters[property] or value",
+            $"        elseif {operators}[key] then meta[key] = meta[key] or value end",
+            "      end",
+            "    end",
+            "    local parent = getmetatable(current)",
+            "    current = type(parent) == \"table\" and parent.__index",
+            "  end",
+            "  local index, newindex, fields = cls.__op_index, cls.__op_newindex, cls.__nebra_fields or {}",
+            "  function meta.__index(object, key)",
+            "    local getter = getters[key]",
+            "    if getter ~= nil then return getter(object) end",
+            "    local value = cls[key]",
+            "    if value == nil and index ~= nil and not fields[key] then return index(object, key) end",
+            "    return value",
+            "  end",
+            "  function meta.__newindex(object, key, value)",
+            "    if setters[key] ~= nil then setters[key](object, value)",
+            "    elseif getters[key] ~= nil then error(\"Cannot set readonly property '\" .. key .. \"'\", 2)",
+            "    elseif newindex ~= nil and not fields[key] then newindex(object, key, value)",
+            "    else rawset(object, key, value) end",
+            "  end",
+            "  return meta",
+            "end"));
+    }
+
+    /// <summary>
+    /// The metamethods a class may carry on its table. Lua looks them up on the metatable alone,
+    /// so a subclass copies them from its base class.
+    /// </summary>
+    public static readonly string[] MetamethodNames =
+    [
+        "__add", "__sub", "__mul", "__div", "__mod", "__pow", "__unm", "__concat", "__len", "__eq", "__lt", "__le",
+        "__idiv", "__band", "__bor", "__bxor", "__bnot", "__shl", "__shr", "__call", "__tostring", "__close", "__gc",
+        "__pairs", "__ipairs",
+    ];
+
+    /// <summary>
+    /// A helper copying the metamethods of a base class whose source is not compiled along, and
+    /// which may therefore carry any of them, to a class that does not declare them itself.
+    /// </summary>
+    public string GetInheritOperatorsHelper()
+    {
+        var names = string.Join(", ", MetamethodNames.Select(metamethod => $"\"{metamethod}\""));
+        return RequireHelper("inherit_operators", name =>
+            $"local function {name}(cls, base) for _, key in ipairs({{ {names} }}) do " +
+            $"if rawget(cls, key) == nil then cls[key] = rawget(base, key) end end end");
+    }
+
+    /// <summary>
+    /// A helper applying a class operator the target does not call by itself: it looks the
+    /// metamethod up on the first operand, then on the second, as newer versions of Lua do.
+    /// </summary>
+    public string GetBinaryOperatorHelper(string metamethod)
+    {
+        var lookup = GetMetamethodHelper();
+        var (before, otherwise) = metamethod switch
+        {
+            "__eq" => ("if rawequal(a, b) then return true end ", "a == b"),
+            "__lt" => ("", "a < b"),
+            "__le" => ("", "a <= b"),
+            "__idiv" => ("", "math.floor(a / b)"),
+            "__band" => ("", "bit.band(a, b)"),
+            "__bor" => ("", "bit.bor(a, b)"),
+            "__bxor" => ("", "bit.bxor(a, b)"),
+            "__shl" => ("", "bit.lshift(a, b)"),
+            "__shr" => ("", "bit.rshift(a, b)"),
+            _ => throw new ArgumentOutOfRangeException(nameof(metamethod), metamethod, null),
+        };
+        var result = metamethod is "__eq" or "__lt" or "__le" ? "not not operator(a, b)" : "operator(a, b)";
+        return RequireHelper(metamethod[2..], name =>
+            $"local function {name}(a, b) {before}local operator = {lookup}(a, \"{metamethod}\") or {lookup}(b, \"{metamethod}\") " +
+            $"if operator then return {result} end return {otherwise} end");
+    }
+
+    /// <summary>The counterpart of <see cref="GetBinaryOperatorHelper"/> for an operator with one operand.</summary>
+    public string GetUnaryOperatorHelper(string metamethod)
+    {
+        var lookup = GetMetamethodHelper();
+        var otherwise = metamethod == "__len" ? "#v" : "bit.bnot(v)";
+        return RequireHelper(metamethod[2..], name =>
+            $"local function {name}(v) local operator = {lookup}(v, \"{metamethod}\") if operator then return operator(v) end return {otherwise} end");
+    }
+
+    private string GetMetamethodHelper()
+    {
+        return RequireHelper("metamethod", name =>
+            $"local function {name}(v, key) local mt = getmetatable(v) return type(mt) == \"table\" and rawget(mt, key) or nil end");
     }
 
     #endregion
 
-    #region TypeOf / InstanceOf Helpers
+    #region Type Test Helpers
 
-    /// <summary>
-    /// Lua that walks the class chain of a value whose metatable <c>mt</c> is the proxy from
-    /// <see cref="GetClassProxyHelper"/>, running <paramref name="check"/> for each class <c>c</c>.
-    /// The proxy's <c>__index</c> is a function, so the class is only reachable through <c>__class</c>.
-    /// </summary>
-    private static string WalkProxiedClasses(string check) =>
-        $"local c = type(mt) == \"table\" and rawget(mt, \"__class\") " +
-        $"while type(c) == \"table\" do " +
-        $"{check} " +
-        $"local parent = getmetatable(c) " +
-        $"c = type(parent) == \"table\" and parent.__index " +
-        $"end ";
-
-    public string GetTypeOfHelper()
+    /// <summary>A helper returning the class of an object, or <c>nil</c> for a value without one.</summary>
+    private string GetClassOfHelper()
     {
-        return RequireHelper("typeof", name =>
-            $"local function {name}(v) " +
-            $"local t = type(v) " +
-            $"if t == \"table\" then " +
+        return RequireHelper("class_of", name =>
+            $"local function {name}(v) if type(v) ~= \"table\" then return nil end " +
             $"local mt = getmetatable(v) " +
-            WalkProxiedClasses("if c.__name then return c.__name end") +
-            $"while mt ~= nil do " +
-            $"if type(mt) == \"table\" and type(mt.__index) == \"table\" and mt.__index.__name then return mt.__index.__name end " +
-            $"if type(mt) == \"table\" and mt.__name then return mt.__name end " +
-            $"mt = getmetatable(mt) " +
-            $"end " +
-            $"end " +
-            $"return t " +
-            $"end");
+            $"if type(mt) == \"table\" then return rawget(mt, \"__class\") or mt end end");
     }
 
     /// <summary>
-    /// Emits the helper backing an `is` test against an interface. Interfaces have no runtime
-    /// value, so the check looks up the name in the `__interfaces` set the class carries.
+    /// A helper returning the class a class extends, or <c>nil</c>. A metatable that only points
+    /// at a class through <c>__index</c>, as classes written in Lua may use, leads to that class.
     /// </summary>
+    private string GetBaseOfHelper()
+    {
+        return RequireHelper("base_of", name =>
+            $"local function {name}(c) local index = rawget(c, \"__index\") " +
+            $"if type(index) == \"table\" and index ~= c then return index end " +
+            $"local mt = getmetatable(c) index = type(mt) == \"table\" and rawget(mt, \"__index\") " +
+            $"if type(index) == \"table\" and index ~= c then return index end end");
+    }
+
+    private string RequireClassWalk(string key, string parameters, string check, string otherwise)
+    {
+        var classOf = GetClassOfHelper();
+        var baseOf = GetBaseOfHelper();
+        return RequireHelper(key, name =>
+            $"local function {name}(v{parameters}) local c = {classOf}(v) " +
+            $"while c ~= nil do {check} c = {baseOf}(c) end return {otherwise} end");
+    }
+
+    /// <summary>A helper naming the type of a value: its class if it has one, else what <c>type</c> returns.</summary>
+    public string GetTypeOfHelper() =>
+        RequireClassWalk("typeof", "", "local className = rawget(c, \"__name\") if className ~= nil then return className end", "type(v)");
+
+    /// <summary>
+    /// A helper telling whether a value's class or a class it extends implements an interface.
+    /// Interfaces have no runtime value, so it looks the name up in the <c>__interfaces</c> set a
+    /// class carries.
+    /// </summary>
+    public string GetImplementsHelper() =>
+        RequireClassWalk("implements", ", interface",
+            "local interfaces = rawget(c, \"__interfaces\") if interfaces ~= nil and interfaces[interface] then return true end", "false");
+
+    /// <summary>
+    /// A helper telling whether a value is an instance of the class named by its second argument
+    /// or of a class extending it, comparing the <c>__name</c> each class table carries so the
+    /// class itself need not be in scope.
+    /// </summary>
+    public string GetClassCheckHelper() =>
+        RequireClassWalk("is_class", ", className", "if rawget(c, \"__name\") == className then return true end", "false");
+
+    /// <summary>A helper telling whether a value is an instance of a class or of a class extending it.</summary>
+    public string GetInstanceOfHelper() =>
+        RequireClassWalk("instanceof", ", cls", "if c == cls then return true end", "false");
+
+    /// <summary>A helper telling whether a value is one of the values of an enum's table.</summary>
+    public string GetEnumCheckHelper()
+    {
+        return RequireHelper("is_member", name =>
+            $"local function {name}(v, enum) if v ~= nil then for _, member in pairs(enum) do if member == v then return true end end end return false end");
+    }
+
     /// <summary>
     /// A helper recording the type arguments of a generic object in a table shared by every module
     /// and keyed weakly by the object, so the object itself carries nothing extra.
@@ -609,26 +954,6 @@ public sealed class LuaGenerator(Config config)
             $"local function {name}(v, key, args) return {implements}(v, key) and {arguments}(v, key, args) end");
     }
 
-    public string GetImplementsHelper()
-    {
-        return RequireHelper("implements", name =>
-            $"local function {name}(v, iface) " +
-            $"if type(v) ~= \"table\" then return false end " +
-            $"local mt = getmetatable(v) " +
-            WalkProxiedClasses("if type(c.__interfaces) == \"table\" and c.__interfaces[iface] then return true end") +
-            $"while type(mt) == \"table\" do " +
-            $"if type(mt.__interfaces) == \"table\" and mt.__interfaces[iface] then return true end " +
-            $"if type(mt.__index) == \"table\" then " +
-            $"if type(mt.__index.__interfaces) == \"table\" and mt.__index.__interfaces[iface] then return true end " +
-            $"mt = getmetatable(mt.__index) " +
-            $"else " +
-            $"mt = getmetatable(mt) " +
-            $"end " +
-            $"end " +
-            $"return false " +
-            $"end");
-    }
-
     /// <summary>
     /// Emits the alias both spellings of unpack are rewritten to. Lua 5.1 and LuaJIT provide only
     /// the global <c>unpack</c>, Lua 5.2 and later only <c>table.unpack</c>. The alias is bound at
@@ -636,59 +961,7 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string GetUnpackHelper()
     {
-        return RequireHelper("unpack", name => $"local {name} = table.unpack or unpack");
-    }
-
-    /// <summary>
-    /// A helper telling whether a value is an instance of the class named by its second argument
-    /// or of a class extending it, comparing the <c>__name</c> each class table carries so the
-    /// class itself need not be in scope.
-    /// </summary>
-    public string GetClassCheckHelper()
-    {
-        return RequireHelper("is_class", name =>
-            $"local function {name}(v, className) " +
-            $"if type(v) ~= \"table\" then return false end " +
-            $"local c = getmetatable(v) " +
-            $"if type(c) == \"table\" and rawget(c, \"__class\") ~= nil then c = rawget(c, \"__class\") end " +
-            $"while type(c) == \"table\" do " +
-            $"if rawget(c, \"__name\") == className then return true end " +
-            $"local mt = getmetatable(c) " +
-            $"c = mt and mt.__index " +
-            $"end " +
-            $"return false " +
-            $"end");
-    }
-
-    public string GetInstanceOfHelper()
-    {
-        return RequireHelper("instanceof", name =>
-            $"local function {name}(v, cls) " +
-            $"if type(v) ~= \"table\" or cls == nil then return false end " +
-            $"local mt = getmetatable(v) " +
-            WalkProxiedClasses("if c == cls then return true end") +
-            $"while mt ~= nil do " +
-            $"if mt == cls then return true end " +
-            $"if type(mt) == \"table\" and mt.__index == cls then return true end " +
-            $"if type(mt) == \"table\" and type(mt.__index) == \"table\" then " +
-            $"if mt.__index == cls then return true end " +
-            $"mt = getmetatable(mt.__index) " +
-            $"else " +
-            $"mt = getmetatable(mt) " +
-            $"end " +
-            $"end " +
-            $"return false " +
-            $"end");
-    }
-
-    #endregion
-
-    #region Floor Div Helper
-
-    public string GetFloorDivHelper()
-    {
-        return RequireHelper("floordiv", name =>
-            $"local function {name}(a, b) return math.floor(a / b) end");
+        return RequireHelper("unpack", name => $"local {name} = table.unpack or unpack;");
     }
 
     #endregion

@@ -33,8 +33,8 @@ public sealed class ConstructorOverloadTests
 
         Assert.Empty(build.Errors);
         var lua = build.Lua("src/main.neb");
-        Assert.Contains("local self = C.new__string(s)", lua);
-        Assert.Contains("local self = C.new__number(n)", lua);
+        Assert.Contains("local self = setmetatable(C.new__string(s), D)", lua);
+        Assert.Contains("local self = setmetatable(C.new__number(n), D)", lua);
         Assert.Contains("setmetatable(C.new(...), E)", lua);
     }
 

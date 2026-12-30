@@ -40,6 +40,10 @@ public sealed class AttribVar(NameRef name, string? attribute, TypeRef? typeAnno
 {
     public NameRef Name { get; } = name;
     public string? Attribute { get; } = attribute;
+
+    /// <summary>Whether the variable is closed when its scope ends, as <c>&lt;close&gt;</c> asks for.</summary>
+    public bool IsClosed => Attribute == "close";
+
     public TypeRef? TypeAnnotation { get; } = typeAnnotation;
     public TextSpan Span { get; } = span;
 }

@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using Nebra.Compiler.Codegen;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
 
@@ -257,14 +258,20 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
 
     private void EmitEnumDeclaration(StringBuilder sb, PassContext ctx, PackageContext pkg, EnumDecl ed)
     {
+        var folder = new ConstantFolder(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
+        var type = pkg.Syms.GetByID(ed.Name.Sym, out var symbol) && pkg.Types.GetByID(symbol.Type, out var declared) ? declared as EnumType : null;
+        var values = (type?.Members ?? []).DistinctBy(member => member.Name)
+            .ToDictionary(member => member.Name, member => folder.Literal(new ConstantFolder.Constant(member.Value))?.ToString());
+
         sb.Append("    enum ");
         sb.Append(ed.Name.Name);
         sb.AppendLine();
         foreach (var member in ed.Members)
         {
             EmitDoc(sb, "        ", member.Doc);
-            sb.Append("        ");
-            sb.AppendLine(member.Name.Name);
+            sb.Append("        ").Append(member.Name.Name);
+            if (values.GetValueOrDefault(member.Name.Name) is { } value) sb.Append(" = ").Append(value);
+            sb.AppendLine();
         }
         sb.AppendLine("    end");
     }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 
 namespace Nebra.IR;
 
@@ -17,7 +18,7 @@ public enum LiteralKind
 /// </summary>
 public sealed record LiteralValue(LiteralKind Kind, string Text, string? StringValue)
 {
-    public static LiteralValue Of(string value) => new(LiteralKind.String, Quote(value), value);
+    public static LiteralValue Of(string value) => new(LiteralKind.String, LuaString.Quote(value), value);
 
     public static LiteralValue Of(bool value) => new(LiteralKind.Boolean, value ? "true" : "false", null);
 
@@ -43,13 +44,7 @@ public sealed record LiteralValue(LiteralKind Kind, string Text, string? StringV
     private static double Parse(NumberLiteralExpr literal)
     {
         var raw = literal.Raw.Replace("_", "");
-        if (literal.Kind == NumberKind.Hex) return long.Parse(raw[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        if (literal.Kind == NumberKind.Hex) return BigInteger.TryParse("0" + raw[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex) ? (double)hex : 0;
         return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
-    }
-
-    private static string Quote(string value)
-    {
-        var escaped = value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
-        return "\"" + escaped + "\"";
     }
 }

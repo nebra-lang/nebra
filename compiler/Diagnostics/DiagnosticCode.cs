@@ -537,6 +537,33 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
+    [Format("the value of the enum member '{0}' must be a constant number or string")]
+    ErrEnumValueNotConstant = 0x4050,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the enum member '{0}' needs a value, since the member before it has no number to count on from")]
+    ErrEnumValueMissing = 0x4051,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is already a member of '{1}'")]
+    ErrDuplicateMember = 0x4052,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'await' after a '<close>' variable needs Lua 5.2 or newer")]
+    [Help("Lua {0} cannot yield across the pcall that closes the variable; await before it, or close it yourself")]
+    ErrAwaitBeforeCloseOnLua51 = 0x4053,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'goto' cannot leave the scope of a '<close>' variable on the '{0}' target")]
+    [Help("leave it with 'break', 'continue' or 'return', or set the target to Lua 5.4")]
+    ErrGotoLeavesClose = 0x4054,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]
     [Help("move the use below the definition, or into a function that runs later")]
     ErrUsedBeforeDefinition = 0x403A,

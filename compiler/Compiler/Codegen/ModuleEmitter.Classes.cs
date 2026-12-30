@@ -1,0 +1,576 @@
+using Nebra.Diagnostics;
+using Nebra.IR;
+
+namespace Nebra.Compiler.Codegen;
+
+internal sealed partial class ModuleEmitter
+{
+    /// <summary>
+    /// A class being written: its declaration, its type if the type checker saw the file, and the
+    /// variables holding it and the class it extends.
+    /// </summary>
+    private sealed record EmittedClass(ClassDecl Declaration, ClassType? Type, string Name, string? BaseName)
+    {
+        /// <summary>Whether the host creates the class through <c>@overrideInherit</c> instead of Nebra laying it out.</summary>
+        public bool IsCreatedByHost => BaseName != null && Type?.EffectiveInheritTemplate != null;
+
+        /// <summary>Whether instances need a metatable of their own, since the class or one it extends has getters or setters.</summary>
+        public bool HasAccessors => Declaration.Accessors.Count > 0
+            || (Type?.BaseClass != null && IR.Type.ClassChainOf(Type.BaseClass).Any(parent => parent.Getters.Count > 0 || parent.Setters.Count > 0));
+
+        /// <summary>What the instances of the class have as their metatable.</summary>
+        public string Metatable => HasAccessors ? $"{Name}.{ProxyField}" : Name;
+
+        public bool Declares(string metamethod) => Type != null && HasClassOperator(Type, metamethod);
+
+        /// <summary>
+        /// Whether a constructor the class does not declare has arguments to hand on to the base
+        /// class: the nearest constructor up the chain takes any, or the chain reaches a class
+        /// declared for code compiled elsewhere, whose constructor is unknown.
+        /// </summary>
+        public bool InheritsConstructorArguments
+        {
+            get
+            {
+                if (Type?.BaseClass == null) return BaseName != null;
+                foreach (var parent in IR.Type.ClassChainOf(Type.BaseClass))
+                {
+                    if (!parent.IsCompiledFromSource) return true;
+                    if (parent.ConstructorOverloads.Count > 0) return parent.ConstructorOverloads.Any(TakesArguments);
+                    if (parent.ConstructorType != null) return TakesArguments(parent.ConstructorType);
+                }
+
+                return false;
+            }
+        }
+
+        private static bool TakesArguments(FunctionType constructor) => constructor.ParamTypes.Count > 0 || constructor.IsVararg;
+    }
+
+    private const string ProxyField = "__nebra_proxy";
+    private const string FieldSet = "__nebra_fields";
+
+    private EmittedClass? _class;
+    private string? _superClassName;
+
+    /// <summary>
+    /// The variables the field defaults of a class read, by their emitted names, while its
+    /// constructor is written. The defaults end up inside the constructor, where a parameter or
+    /// local of the same name would hide them, so that one is renamed.
+    /// </summary>
+    private Dictionary<string, SymID>? _fieldDefaultNames;
+
+    private void EmitClass(ClassDecl declaration)
+    {
+        var enclosing = (_class, _superClassName);
+        var name = ResolveName(declaration.Name);
+        var current = new EmittedClass(declaration, TryResolveType<ClassType>(declaration.Name, out var type) ? type : null, name,
+            declaration.BaseClass != null ? ResolveName(declaration.BaseClass) : null);
+        _class = current;
+        _superClassName = current.BaseName;
+        if (pkg.Scopes.EnclosingScope(declaration.ID, out var scope)) _staticMemberTables[scope] = name;
+
+        _gen.WriteStatement($"{Binding(name)} = {ClassTable(current)}");
+        if (!current.IsCreatedByHost) EmitClassMetatable(current);
+        EmitImplementedInterfaces(current);
+        foreach (var accessor in declaration.Accessors)
+        {
+            _gen.MarkSourceLine(accessor.Span.StartLn);
+            var prefix = accessor.Kind == AccessorKind.Getter ? "__get_" : "__set_";
+            EmitFunction($"function {name}.{prefix}{accessor.Name.Name}", accessor.Parameters, accessor.Body, accessor.ReturnStmt, isAsync: false, hasSelf: true);
+        }
+
+        EmitConstructors(current);
+        EmitMethods(current, isStatic: false);
+        if (current.IsCreatedByHost) EmitHostOperatorHooks(current);
+        foreach (var (method, node) in (current.Type?.DefaultsToEmit ?? []).OrderBy(entry => entry.Key, StringComparer.Ordinal))
+            EmitFunction($"function {name}:{method}", node.Parameters, node.Body!, node.ReturnStmt, node.IsAsync);
+
+        EmitMethods(current, isStatic: true);
+        if (!current.IsCreatedByHost) EmitInheritedOperators(current);
+        if (current is { HasAccessors: true, IsCreatedByHost: false })
+            _gen.WriteStatement($"{name}.{ProxyField} = {_gen.GetClassProxyHelper()}({name})");
+
+        foreach (var field in declaration.Fields.Where(field => field is { IsStatic: true, DefaultValue: not null }))
+        {
+            _gen.MarkSourceLine(field.Span.StartLn);
+            EmitFieldDefault($"{name}.{field.Name.Name}", field.DefaultValue!);
+        }
+
+        (_class, _superClassName) = enclosing;
+    }
+
+    private static string ClassTable(EmittedClass current)
+    {
+        if (current.IsCreatedByHost)
+        {
+            return current.Type!.EffectiveInheritTemplate!
+                .Replace("$base", current.BaseName)
+                .Replace("$name", LuaString.Quote(current.Declaration.Name.Name));
+        }
+
+        return current.BaseName == null ? "{}" : $"setmetatable({{}}, {{ __index = {current.BaseName} }})";
+    }
+
+    /// <summary>
+    /// Makes the table of a class the metatable of its instances and gives it its name. With index
+    /// operators, the declared fields are recorded as well: those are never handed to the
+    /// operator, so one that is not set yet still reads <c>nil</c>.
+    /// </summary>
+    private void EmitClassMetatable(EmittedClass current)
+    {
+        var name = current.Name;
+        var (hasIndex, hasNewIndex) = (current.Declares("__op_index"), current.Declares("__op_newindex"));
+        if (hasIndex || hasNewIndex)
+        {
+            var fields = IR.Type.ClassChainOf(current.Type!).SelectMany(parent => parent.InstanceFields.Keys)
+                .Distinct().Order(StringComparer.Ordinal)
+                .Select(field => $"[{LuaString.Quote(field)}] = true");
+            _gen.WriteStatement($"{name}.{FieldSet} = {{ {string.Join(", ", fields)} }}");
+        }
+
+        if (hasIndex && !current.HasAccessors)
+        {
+            EmitHelperMethod($"{name}.__index = function", "t, k",
+                $"local v = {name}[k]",
+                $"if v ~= nil or {name}.{FieldSet}[k] then return v end",
+                $"return {name}.__op_index(t, k)");
+        }
+        else
+        {
+            _gen.WriteStatement($"{name}.__index = {name}");
+        }
+
+        if (hasNewIndex && !current.HasAccessors)
+        {
+            EmitHelperMethod($"{name}.__newindex = function", "t, k, v",
+                $"if {name}.{FieldSet}[k] then rawset(t, k, v) else {name}.__op_newindex(t, k, v) end");
+        }
+
+        if (current.Declares("__op_call")) _gen.WriteStatement($"{name}.__call = function(self, ...) return self:__op_call(...) end");
+        _gen.WriteStatement($"{name}.__name = {LuaString.Quote(current.Declaration.Name.Name)}");
+    }
+
+    private void EmitHelperMethod(string header, string parameters, params string[] lines)
+    {
+        _gen.Write(header);
+        WriteFunction(parameters, () =>
+        {
+            foreach (var line in lines) _gen.WriteStatement(line);
+        });
+        _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// Records the interfaces a class implements on its table, so an <c>is</c> test against an
+    /// interface has something to look up at runtime.
+    /// </summary>
+    private void EmitImplementedInterfaces(EmittedClass current)
+    {
+        if (current.Type == null) return;
+
+        var names = IR.Type.ImplementedInterfaces(current.Type).Select(implemented => implemented.Name)
+            .Distinct().Order(StringComparer.Ordinal)
+            .Select(name => $"[{LuaString.Quote(name)}] = true")
+            .ToList();
+        if (names.Count > 0) _gen.WriteStatement($"{current.Name}.__interfaces = {{ {string.Join(", ", names)} }}");
+    }
+
+    private void EmitMethods(EmittedClass current, bool isStatic)
+    {
+        var split = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var method in current.Declaration.Methods.Where(method => method.IsStatic == isStatic))
+        {
+            var name = method.Name.Name;
+            if (current.Type != null && OverloadSignature.IsSplit(current.Type, name, isStatic))
+            {
+                if (split.Add(name)) EmitSplitMethods(current.Declaration, current.Type, current.Name, current.BaseName, name, isStatic);
+                continue;
+            }
+
+            EmitMethod($"function {current.Name}{(isStatic ? "." : ":")}{name}", method);
+        }
+    }
+
+    private void EmitMethod(string header, ClassMethodNode method)
+    {
+        _gen.MarkSourceLine(method.Span.StartLn);
+        if (!method.IsAbstract)
+        {
+            EmitFunction(header, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync);
+            return;
+        }
+
+        _gen.Write(header);
+        WriteFunction(method.Parameters, method.IsAsync,
+            () => _gen.WriteStatement($"{_gen.Global("error")}({LuaString.Quote($"Abstract method '{method.Name.Name}' must be implemented")}, 2)"));
+        _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// Gives a class the operators it inherits, which Lua looks up on the metatable alone. When
+    /// all classes it extends are compiled from source these are known, often none; one declared
+    /// for code compiled elsewhere may carry any.
+    /// </summary>
+    private void EmitInheritedOperators(EmittedClass current)
+    {
+        if (current.BaseName == null) return;
+
+        var parents = current.Type?.BaseClass != null ? IR.Type.ClassChainOf(current.Type.BaseClass).ToList() : [];
+        if (parents.Count == 0 || parents.Any(parent => !parent.IsCompiledFromSource))
+        {
+            _gen.WriteStatement($"{_gen.GetInheritOperatorsHelper()}({current.Name}, {current.BaseName})");
+            return;
+        }
+
+        var own = current.Declaration.Methods.Select(method => method.Name.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var metamethod in LuaGenerator.MetamethodNames.Where(name => !own.Contains(name) && parents.Any(parent => parent.Methods.ContainsKey(name))))
+            _gen.WriteStatement($"{current.Name}.{metamethod} = {current.BaseName}.{metamethod}");
+    }
+
+    #region Constructors
+
+    /// <summary>
+    /// Writes the constructors of a class: one <c>new</c>, or for overloaded constructors each one
+    /// under its variant name, such as <c>new__string</c>, and a <c>new</c> that dispatches to the
+    /// one whose parameters fit the arguments. The host calls those of a class it creates as
+    /// methods named <c>Constructor</c> on the instance it spawned.
+    /// </summary>
+    private void EmitConstructors(EmittedClass current)
+    {
+        var constructors = current.Declaration.Constructors;
+        var overloads = current.Type?.ConstructorOverloads ?? [];
+        var (name, separator) = current.IsCreatedByHost ? ("Constructor", ":") : ("new", ".");
+        _fieldDefaultNames = NamesReadByFieldDefaults(current.Declaration);
+
+        if (constructors.Count < 2 || overloads.Count != constructors.Count || !OverloadSignature.AreDistinct(overloads, false))
+        {
+            EmitConstructor(current, current.Declaration.Constructor, name);
+        }
+        else
+        {
+            var branches = new List<OverloadBranch>();
+            for (var i = 0; i < constructors.Count; i++)
+            {
+                var variant = OverloadSignature.VariantName(name, overloads[i], false);
+                EmitConstructor(current, constructors[i], variant);
+                branches.Add(new OverloadBranch(overloads[i], false, $"{current.Name}.{variant}({(current.IsCreatedByHost ? "self, " : "")}...)"));
+            }
+
+            EmitOverloadDispatcher($"function {current.Name}{separator}{name}", name, branches);
+        }
+
+        _fieldDefaultNames = null;
+    }
+
+    private Dictionary<string, SymID>? NamesReadByFieldDefaults(ClassDecl declaration)
+    {
+        var defaults = declaration.Fields.Where(field => field is { IsStatic: false, DefaultValue: not null }).Select(field => field.DefaultValue!).ToList();
+        if (defaults.Count == 0 || declaration.Constructors.Count == 0) return null;
+
+        var nodes = defaults.SelectMany(value => NodeTree.Index(value).Values).ToList();
+        var own = nodes.SelectMany(VariableUsage.NamesBoundBy).Select(name => name.Sym).ToHashSet();
+        var names = new Dictionary<string, SymID>(StringComparer.Ordinal);
+        foreach (var name in nodes.OfType<NameExpr>().Select(expression => expression.Name))
+        {
+            if (name.Sym != SymID.Invalid && name.Name != "self" && !own.Contains(name.Sym)) names.TryAdd(ResolveName(name), name.Sym);
+        }
+
+        return names;
+    }
+
+    /// <summary>Writes one constructor, or the one of a class declaring none.</summary>
+    private void EmitConstructor(EmittedClass current, ClassConstructorNode? constructor, string name)
+    {
+        _gen.MarkSourceLine((constructor?.Span ?? current.Declaration.Span).StartLn);
+        _gen.Write($"function {current.Name}{(current.IsCreatedByHost ? ":" : ".")}{name}");
+        if (constructor == null)
+        {
+            var forwards = current.IsCreatedByHost || (current.BaseName != null && current.InheritsConstructorArguments);
+            WriteFunction(forwards ? "..." : "", () => EmitConstructorBody(current, null, forwards));
+        }
+        else
+        {
+            WriteFunction(constructor.Parameters, isAsync: false, () =>
+            {
+                EmitParameterPreamble(constructor.Parameters);
+                EmitConstructorBody(current, constructor, false);
+            });
+        }
+
+        _gen.EndStatement();
+    }
+
+    private void EmitConstructorBody(EmittedClass current, ClassConstructorNode? constructor, bool forwards)
+    {
+        var body = constructor?.Body ?? [];
+        var callsSuper = current.BaseName != null && body.Any(IsSuperCall);
+        if (current.IsCreatedByHost)
+        {
+            _function = new FunctionContext();
+            if (!callsSuper) EmitHostSuperCall(current, [], forwards);
+            EmitStatements(body, constructor?.ReturnStmt);
+            return;
+        }
+
+        _function = new FunctionContext { ReturnsSelf = true };
+        if (TryCollectFields(current, constructor, out var fields))
+        {
+            EmitInstance("return ", current, fields);
+            return;
+        }
+
+        if (!callsSuper)
+        {
+            if (current.BaseName == null)
+            {
+                var initial = InitialFields(current);
+                EmitInstance("local self = ", current, initial);
+                EmitFieldDefaults(current.Declaration, skip: initial.Count);
+            }
+            else
+            {
+                var instance = $"setmetatable({current.BaseName}.new({(forwards ? "..." : "")}), {current.Metatable})";
+                var hasNothingToAdd = body.Count == 0 && constructor?.ReturnStmt == null && InstanceDefaults(current.Declaration).Count == 0;
+                _gen.WriteStatement((hasNothingToAdd ? "return " : "local self = ") + instance);
+                if (hasNothingToAdd) return;
+                EmitFieldDefaults(current.Declaration);
+            }
+        }
+
+        var returns = constructor?.ReturnStmt != null;
+        EmitStatements(body, constructor?.ReturnStmt, isFollowed: !returns);
+        if (!returns) _gen.WriteStatement("return self");
+    }
+
+    private static bool IsSuperCall(Stmt statement) => statement is ExprStmt { Expression: SuperCallExpr };
+
+    /// <summary>
+    /// Writes a <c>super(...)</c> statement. It creates the instance through the base class, which
+    /// is why nothing may use <c>self</c> before it, and sets the defaults of the class's own fields.
+    /// </summary>
+    private void EmitSuperCall(SuperCallExpr call)
+    {
+        if (_class is not { BaseName: not null } current) return;
+        if (current.IsCreatedByHost)
+        {
+            EmitHostSuperCall(current, call.Arguments, false);
+            return;
+        }
+
+        _gen.Statement(() =>
+        {
+            var arguments = LowerInOrder(OpenList(call.Arguments));
+            var instance = Call($"{current.BaseName}.{call.OverloadName ?? "new"}", arguments);
+            _gen.Write(LuaCode.Join(Precedence.Or, "local self = ", Call(_gen.Global("setmetatable"), instance, current.Metatable)));
+        }, keepsScope: true);
+        EmitFieldDefaults(current.Declaration);
+    }
+
+    /// <summary>
+    /// Writes the call finishing the instance of a class created by its host: the constructor of a
+    /// base class compiled from source, or the one of the host through <c>self.Super</c>.
+    /// </summary>
+    private void EmitHostSuperCall(EmittedClass current, List<Expr> arguments, bool forwards)
+    {
+        _gen.Statement(() =>
+        {
+            LuaCode[] codes = forwards ? ["..."] : LowerInOrder(OpenList(arguments));
+            _gen.Write(current.Type!.BaseClass is { IsCompiledFromSource: true }
+                ? Call(current.BaseName + ".Constructor", ["self", .. codes])
+                : Call("self.Super:Constructor", codes));
+        }, keepsScope: true);
+        EmitFieldDefaults(current.Declaration);
+    }
+
+    private static List<ClassFieldNode> InstanceDefaults(ClassDecl declaration) =>
+        declaration.Fields.Where(field => field is { IsStatic: false, DefaultValue: not null }).ToList();
+
+    private void EmitFieldDefaults(ClassDecl declaration, int skip = 0)
+    {
+        foreach (var field in InstanceDefaults(declaration).Skip(skip))
+        {
+            _gen.MarkSourceLine(field.Span.StartLn);
+            EmitFieldDefault("self." + field.Name.Name, field.DefaultValue!);
+        }
+    }
+
+    private void EmitFieldDefault(string field, Expr value)
+    {
+        _gen.Statement(() =>
+        {
+            var destination = Destination.Variable(field, isVisible: true);
+            var code = Lower(value, destination);
+            if (!destination.IsUsed) _gen.Write(destination.Store(code));
+        });
+    }
+
+    /// <summary>Writes the creation of an instance that starts with <paramref name="fields"/>.</summary>
+    private void EmitInstance(string start, EmittedClass current, List<(string Name, Expr Value)> fields)
+    {
+        _gen.Statement(() =>
+        {
+            var entries = fields
+                .Where(field => Unwrap(field.Value) is not NilLiteralExpr)
+                .Select(field => new TableField(TableFieldKind.Named, null, new NameRef(field.Name, field.Value.Span), field.Value, field.Value.Span))
+                .ToList();
+            var table = LowerTable(new TableConstructorExpr(NodeID.Invalid, current.Declaration.Span, entries));
+            _gen.Write(LuaCode.Join(Precedence.Or, start, Call(_gen.Global("setmetatable"), table, current.Metatable)));
+        }, keepsScope: true);
+    }
+
+    /// <summary>The field defaults that can be written into the table of a new instance: all up to the first one using <c>self</c>.</summary>
+    private static List<(string Name, Expr Value)> InitialFields(EmittedClass current)
+    {
+        return InstanceDefaults(current.Declaration)
+            .TakeWhile(field => !UsesSelf(field.DefaultValue!))
+            .Select(field => (field.Name.Name, field.DefaultValue!))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Whether a constructor does nothing but set fields, each once and without using the instance
+    /// for their values, so that the instance can be created with all of them and returned at once.
+    /// </summary>
+    private static bool TryCollectFields(EmittedClass current, ClassConstructorNode? constructor, out List<(string Name, Expr Value)> fields)
+    {
+        fields = InitialFields(current);
+        if (current.BaseName != null || current.HasAccessors || current.Declares("__op_newindex") || constructor?.ReturnStmt != null) return false;
+        if (fields.Count != InstanceDefaults(current.Declaration).Count) return false;
+
+        foreach (var statement in constructor?.Body ?? [])
+        {
+            if (statement is not AssignStmt { Targets: [DotAccessExpr { IsOptional: false, Object: NameExpr { Name.Name: "self" } } target], Values: [var value] }) return false;
+            if (UsesSelf(value)) return false;
+            fields.Add((target.FieldName.Name, value));
+        }
+
+        return fields.Select(field => field.Name).Distinct(StringComparer.Ordinal).Count() == fields.Count;
+    }
+
+    private static bool UsesSelf(Expr expression) =>
+        NodeTree.Index(expression).Values.Any(node => node is NameExpr { Name.Name: "self" } or MethodCallExpr { IsSuper: true });
+
+    #endregion
+
+    #region Creation
+
+    private LuaCode LowerNew(NewExpr creation)
+    {
+        var instance = LowerCreation(creation);
+        var record = ctx.Cache.ContainsKey(Passes.InferTypesPass.GenericTypeChecksKey) ? TypeArgumentRecord(creation.Type) : null;
+        return record == null ? instance : Call(_gen.GetGenericRecordHelper(), instance, record);
+    }
+
+    private LuaCode LowerCreation(NewExpr creation)
+    {
+        var className = ResolveName(creation.ClassName);
+        var arguments = LowerInOrder(OpenList(creation.Arguments));
+        if (CreationTemplate(creation.ClassName) is not { } template)
+            return Call($"{className}.{creation.OverloadName ?? "new"}", arguments);
+
+        template = template.Replace("$class", className);
+        var position = template.IndexOf("$args", StringComparison.Ordinal);
+        if (position < 0) return Call(template, arguments);
+
+        var call = Call("", arguments).ToString();
+        var text = template[..position] + call[1..^1] + template[(position + "$args".Length)..];
+        return new LuaCode(text, IsCall(text) ? Precedence.Prefix : Precedence.Or);
+    }
+
+    /// <summary>The Lua a class declares with <c>@overrideNew</c> for creating its instances, if any.</summary>
+    private string? CreationTemplate(NameRef className)
+    {
+        if (!TryResolveType<ClassType>(className, out var type)) return null;
+        return type.EffectiveInheritTemplate != null ? type.NearestCtorTemplate : type.CtorTemplate;
+    }
+
+    #endregion
+
+    #region Hosts
+
+    /// <summary>Names the index operators a class declares after the methods its host calls for them.</summary>
+    private void EmitHostOperatorHooks(EmittedClass current)
+    {
+        EmitHook("__op_index", current.Type!.NearestIndexHook);
+        EmitHook("__op_newindex", current.Type!.NearestNewIndexHook);
+
+        void EmitHook(string operatorName, string? hook)
+        {
+            if (hook != null && current.Declaration.Methods.Any(method => method.Name.Name == operatorName))
+                _gen.WriteStatement($"{current.Name}.{hook} = {current.Name}.{operatorName}");
+        }
+    }
+
+    /// <summary>
+    /// Whether a <c>super:method()</c> call of a class created by its host reaches a method of
+    /// the host rather than one of a base class compiled from source.
+    /// </summary>
+    private bool CallsHostMethod(MethodCallExpr call)
+    {
+        if (_class is not { IsCreatedByHost: true, Type.BaseClass: { } parent }) return false;
+
+        foreach (var current in IR.Type.ClassChainOf(parent))
+        {
+            if (!current.IsCompiledFromSource) return true;
+            if (current.Methods.ContainsKey(call.MethodName.Name)) return false;
+        }
+
+        return true;
+    }
+
+    #endregion
+
+    #region Extensions
+
+    /// <summary>
+    /// Writes the members of an <c>extend</c> block as functions under their generated names. An
+    /// exported block also hands them to its importers through the module's export table.
+    /// </summary>
+    private void EmitExtend(ExtendDecl extend)
+    {
+        if (extend.TargetType == null || extend.TargetType.ResolvedType == TypID.Invalid || extend.TargetType.ResolvedType == ctx.Types.PrimAny.ID) return;
+
+        foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
+        {
+            _gen.MarkSourceLine(member.Span.StartLn);
+            EmitFunction(Binding(member.LuaName, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
+        }
+    }
+
+    /// <summary>The function holding the extension method a call reaches.</summary>
+    private string ExtensionFunction(MethodCallExpr call)
+    {
+        if (call.Extension != null) return call.Extension.LuaName;
+
+        var target = call.ExtensionTargetType!.Value;
+        var key = ctx.Types.GetByID(target, out var type) ? type.PortableKey : target.ToString();
+        return $"__ext_{new string(key.Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray())}_{call.MethodName.Name}";
+    }
+
+    /// <summary>
+    /// The extensions this file uses that <paramref name="import"/> brings in, each named once per
+    /// file, which the import binds to locals of the same name.
+    /// </summary>
+    private List<ExtensionMethodNode> ImportedExtensions(ImportStmt import)
+    {
+        if (file.Filename == null) return [];
+        if (!ctx.Cache.TryGetValue(Passes.InferTypesPass.UsedExtensionsKey(file.Filename), out var cached) || cached is not HashSet<ExtensionMethodNode> used) return [];
+
+        var resolved = ResolvedImport(import);
+        return used
+            .Where(member => !member.IsGlobal && member.DeclaringFile != null
+                && !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal)
+                && Passes.InferTypesPass.ExtensionComesFrom(member, import, resolved)
+                && _boundExtensions.Add(member.LuaName))
+            .OrderBy(member => member.LuaName, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private void EmitExtensionBindings(string module, List<ExtensionMethodNode> extensions)
+    {
+        foreach (var extension in extensions) _gen.WriteStatement($"local {extension.LuaName} = {module}.{extension.LuaName}");
+    }
+
+    #endregion
+}
