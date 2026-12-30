@@ -1,0 +1,16 @@
+class A end
+class B end
+local function name(x: A | B): string return "AB" end
+local function name(x: number | nil): string return "N" end
+print(name(new A()), name(1), name(nil))    --> AB	N	N
+
+local function kind(x: any): string return "any" end
+local function kind(x: number): string return "number" end
+print(kind(1), kind("x"), kind(nil))    --> number	any	any
+
+local function find(): number? return nil end
+print(kind(find()), kind(find() ?? 2))    --> any	number
+
+local function size(x: string): number return #x end
+local function size(x: any, y: number = 0): number return y end
+print(size("abc"), size(nil), size(nil, nil), size({}, 4))    --> 3	0	0	4

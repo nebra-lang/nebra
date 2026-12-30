@@ -626,7 +626,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private ImmutableDictionary<AccessPath, TypID> EnterArm(PassContext pc, Expr scrutinee, ref TypID remaining, MatchPattern pattern, Expr? guard)
     {
-        var test = PatternTest(pc, FirstValue(pc, scrutinee.Type), pattern);
+        var test = PatternTest(pc, FirstValue(pc, scrutinee.Type), DeclaredTypeOf(pc, scrutinee), pattern);
         var (passing, failing) = test == null ? (remaining, remaining) : Split(pc, remaining, test);
         var outcome = test == null ? new Outcome(_narrowed, _narrowed) : Ask(pc, scrutinee, test);
         if (pattern.Binding is { } binding && binding.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(binding.Sym, passing ?? remaining);
@@ -648,14 +648,14 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// The test <paramref name="pattern"/> makes of a value of type <paramref name="scrutinee"/>,
-    /// reporting a pattern no such value matches. <c>null</c> for a pattern every value matches or
-    /// one that tells nothing.
+    /// reporting a pattern no value of the type it is <paramref name="declared"/> with matches.
+    /// <c>null</c> for a pattern every value matches or one that tells nothing.
     /// </summary>
-    private ValueTest? PatternTest(PassContext pc, TypID scrutinee, MatchPattern pattern)
+    private ValueTest? PatternTest(PassContext pc, TypID scrutinee, TypID declared, MatchPattern pattern)
     {
         if (pattern.Kind == MatchPatternKind.TypeBinding && pattern.TypeRef is { } type)
         {
-            CheckMatchPatternType(pc, scrutinee, type.ResolvedType, pattern.Span);
+            CheckMatchPatternType(pc, declared, type.ResolvedType, pattern.Span);
             NoteGenericTypeCheck(pc, type, type.Span);
             return type.ResolvedType == TypID.Invalid ? null : TypeTest(pc, type.ResolvedType);
         }
@@ -663,7 +663,7 @@ public sealed partial class InferTypesPass
         if (pattern.ValueExpr is not { } value) return null;
 
         var valueType = SynthesizeFor(pc, value, scrutinee);
-        if (Unparen(value) is not NilLiteralExpr) CheckMatchPatternType(pc, scrutinee, valueType, value.Span);
+        if (Unparen(value) is not NilLiteralExpr) CheckMatchPatternType(pc, declared, valueType, value.Span);
         return EqualityTest(pc, Unparen(value));
     }
 

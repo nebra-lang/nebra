@@ -54,8 +54,8 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// The type of an arithmetic operation, a <c>number</c>. Next to a value of unknown type the
-    /// other operand may be anything, since the operator may be one that value defines.
+    /// The type of an arithmetic operation: a <c>number</c>, and unknown next to a value of unknown
+    /// type, since the operator may be one that value defines. The other operand may be anything then.
     /// </summary>
     private TypID InferArithmetic(PassContext pc, BinaryExpr bin, TypID left, TypID right)
     {
@@ -117,13 +117,16 @@ public sealed partial class InferTypesPass
         operand = Unparen(operand);
         if (LiteralValue.Of(operand) is { } literal) return [pc.Types.LiteralOf(literal)];
 
-        var type = GetAccessPath(operand) is { } path ? Knowing(_narrowed.Clear(), () => ResolveAccessPathType(pc, path)) : FirstValue(pc, operand.Type);
-        var members = MembersOf(pc, Evaluate(pc, type)).Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
+        var members = MembersOf(pc, Evaluate(pc, DeclaredTypeOf(pc, operand))).Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
         return members.Count > 0 && members.All(IsPlain) ? members : null;
 
         static bool IsPlain(Type member) => member is LiteralType or EnumType
             || member.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool;
     }
+
+    /// <summary>The type a typed <paramref name="value"/> is declared with, regardless of what conditions told about it since.</summary>
+    private TypID DeclaredTypeOf(PassContext pc, Expr value) =>
+        GetAccessPath(Unparen(value)) is { } path ? Knowing(_narrowed.Clear(), () => ResolveAccessPathType(pc, path)) : FirstValue(pc, value.Type);
 
     /// <summary>
     /// What <paramref name="value"/> may be when it is neither <c>nil</c> nor <c>false</c>, as the

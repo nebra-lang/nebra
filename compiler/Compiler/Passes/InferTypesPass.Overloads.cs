@@ -27,11 +27,37 @@ public sealed partial class InferTypesPass
             .ToList();
         var takingAll = fitting.Where(index => overloads[index].IsVararg || arguments.Types.Count <= overloads[index].ParamTypes.Count).ToList();
         if (takingAll.Count > 0) fitting = takingAll;
+        var takingNil = fitting.Where(index => TakesNil(pc, overloads[index], arguments, type => type.Kind == TypeKind.PrimitiveNil)).ToList();
+        if (takingNil.Count > 0) fitting = takingNil;
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => overloads[index], _ => arguments.Receivers > 0)[0];
-        return new PickedOverload(overloads[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments));
+        return new PickedOverload(overloads[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil());
+
+        bool DependsOnNil() => !TakesNil(pc, overloads[picked], arguments, MayBeNil) && fitting.Any(index => TakesNil(pc, overloads[index], arguments, MayBeNil));
+
+        bool MayBeNil(Type type) => MembersOf(pc, type.ID).Any(member => member.Kind == TypeKind.PrimitiveNil);
     }
+
+    /// <summary>
+    /// Whether <paramref name="function"/> is made for <c>nil</c> wherever an argument is as
+    /// <paramref name="isNil"/> asks for. Without <c>strict_nil</c> every parameter lets <c>nil</c>
+    /// through, but of several overloads the one that names it is meant.
+    /// </summary>
+    private bool TakesNil(PassContext pc, FunctionType function, CallArguments arguments, Func<Type, bool> isNil)
+    {
+        for (var position = arguments.Receivers; position < arguments.Types.Count; position++)
+        {
+            if (!pc.Pkg!.Types.GetByID(TypeAlone(pc, arguments, position), out var argument) || !isNil(argument)) continue;
+            if (ParameterAt(function, position) is not { } parameter || function.DefaultParams.Contains(position)) continue;
+            if (!TakesNil(pc, parameter)) return false;
+        }
+
+        return true;
+    }
+
+    private bool TakesNil(PassContext pc, Type parameter) =>
+        MembersOf(pc, parameter.ID).Any(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny or TypeKind.TypeParameter);
 
     private bool HoldsUntypedValue(PassContext pc, CallArguments arguments)
     {

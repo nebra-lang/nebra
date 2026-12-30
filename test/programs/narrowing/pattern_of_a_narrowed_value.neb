@@ -1,0 +1,12 @@
+local function describe(value: any): string
+    if type(value) == "string" then
+        return match value case 1 then "one" case "a" then "letter" case _ then "text" end
+    end
+    match value
+    case known: number when known > 5 then
+        return match value case "a" then "letter" case 6 then "six" case _ then "many" end
+    case 2 then return "two"
+    case _ then return "other"
+    end
+end
+print(describe("a"), describe("b"), describe(6), describe(7), describe(2), describe(nil))    --> letter	text	six	many	two	other

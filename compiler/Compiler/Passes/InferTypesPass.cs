@@ -3534,7 +3534,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID CompleteCall(PassContext pc, FunctionType function, CallArguments arguments, bool isAwaited = false)
     {
         AdoptArguments(pc, function, arguments);
-        CheckArguments(pc, function, isAwaited ? WithContinuation(function, arguments) : arguments);
+        CheckArguments(pc, function, isAwaited ? WithContinuation(pc, function, arguments) : arguments);
         return SpecializedReturn(pc, function, arguments);
     }
 
@@ -3546,6 +3546,22 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         pc.Pkg!.Syms.GetByID(symbol, out var bound) && bound.ImportedFrom != SymID.Invalid;
 
     /// <summary>
+    /// For a call made through <c>await</c>, the arguments together with the continuation the
+    /// async driver passes for the callback a function takes last. The parameters left out before
+    /// it get <c>nil</c>, as long as they take it.
+    /// </summary>
+    private CallArguments WithContinuation(PassContext pc, FunctionType function, CallArguments arguments)
+    {
+        var given = arguments.Types.Count;
+        var last = function.ParamTypes.Count - 1;
+        if (function.IsAsync || given > last || arguments.Rest != null) return arguments;
+        if (!pc.Types.GetByID(StripNil(pc, function.ParamTypes[last].ID), out var continuation) || continuation is not FunctionType) return arguments;
+        if (Enumerable.Range(given, last - given).Any(position => !function.DefaultParams.Contains(position) && !TakesNil(pc, function.ParamTypes[position]))) return arguments;
+
+        return arguments.FollowedBy([.. Enumerable.Repeat(pc.Types.PrimNil.ID, last - given), continuation.ID]);
+    }
+
+    /// <summary>
     /// Infers the type of a <c>receiver:method(...)</c> call. The <c>:</c> form passes the receiver
     /// as an implicit <c>self</c>, so the receiver is prepended to the argument list when it is a
     /// class (where <c>self</c> is synthetic) or when the signature declares a leading <c>self</c>
@@ -3553,17 +3569,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// table whose field takes neither is the footgun this warns about: Lua still passes the
     /// receiver, so every declared parameter is shifted by one.
     /// </summary>
-    /// <summary>
-    /// For a call made through <c>await</c>, the arguments together with the continuation the
-    /// async driver appends: a callback-last function is awaited without its callback, so when
-    /// exactly that trailing function parameter is missing it counts as supplied.
-    /// </summary>
-    private static CallArguments WithContinuation(FunctionType function, CallArguments arguments)
-    {
-        if (function.IsAsync || function.ParamTypes.Count != arguments.Types.Count + 1) return arguments;
-        return function.ParamTypes[^1] is FunctionType continuation ? arguments.FollowedBy(continuation.ID) : arguments;
-    }
-
     private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool isAwaited, out FunctionType? called)
     {
         var result = InferCalledMethod(pc, mc, isAwaited, out called);

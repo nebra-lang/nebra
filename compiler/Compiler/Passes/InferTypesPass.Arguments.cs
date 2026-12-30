@@ -35,8 +35,8 @@ public sealed partial class InferTypesPass
         /// <summary>The same arguments passed after <paramref name="receiver"/>.</summary>
         public CallArguments WithReceiver(TypID receiver) => new(Span, Written, [receiver, .. Types], Rest, 1);
 
-        /// <summary>The same arguments followed by a value that is not written, such as the callback an <c>await</c> passes.</summary>
-        public CallArguments FollowedBy(TypID value) => new(Span, Written, [.. Types, value], Rest, Receivers);
+        /// <summary>The same arguments followed by values that are not written, such as the callback an <c>await</c> passes.</summary>
+        public CallArguments FollowedBy(IEnumerable<TypID> values) => new(Span, Written, [.. Types, .. values], Rest, Receivers);
     }
 
     /// <summary>
