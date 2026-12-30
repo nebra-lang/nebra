@@ -1120,7 +1120,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 return resolved;
             }
 
-            _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, nrt.Name.Name);
+            if (!nrt.Name.IsMissing) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, nrt.Name.Name);
             tr.ResolvedType = tt.PrimAny.ID;
             return tt.PrimAny;
         }
@@ -1139,7 +1139,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 || gsym.Type == TypID.Invalid
                 || !tt.GetByID(gsym.Type, out var gDefType))
             {
-                _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, gtr.Name.Name);
+                if (!gtr.Name.IsMissing) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, gtr.Name.Name);
                 tr.ResolvedType = tt.PrimAny.ID;
                 return tt.PrimAny;
             }

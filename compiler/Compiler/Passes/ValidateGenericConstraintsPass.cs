@@ -94,7 +94,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
         foreach (var (name, arguments) in heritage)
         {
             foreach (var wildcard in arguments.OfType<WildcardTypeArgRef>())
-                _context.Diag.Report(wildcard.Span, DiagnosticCode.ErrWildcardNotAllowedHere, name.Name);
+                if (!name.IsMissing) _context.Diag.Report(wildcard.Span, DiagnosticCode.ErrWildcardNotAllowedHere, name.Name);
             if (_context.Pkg!.Syms.GetByID(name.Sym, out var symbol) && _context.Types.GetByID(symbol.Type, out var definition))
                 ValidateArguments(definition, arguments);
         }

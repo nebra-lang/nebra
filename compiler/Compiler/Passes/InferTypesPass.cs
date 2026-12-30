@@ -649,6 +649,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 {
                     var function = ResolveFunctionLike(pc, fd.TypeParams, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
                         fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync, ExpectedSignatureOfField(pc, fd));
+                    fd.Signature = function;
                     if (!isReplacement) AssignFunction(pc, fd, target, function);
                 }
 
@@ -921,7 +922,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 method.Name.Name);
             classType.MemberDeclarations.TryAdd(method.Name.Name, method.Name);
 
-            if (method.IsAbstract)
+            if (method is { IsAbstract: true, Name.IsMissing: false })
             {
                 classType.AbstractMethods.Add(method.Name.Name);
                 if (!classType.AbstractOverloads.TryGetValue(method.Name.Name, out var abstractOverloads))
@@ -1141,6 +1142,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (owner.LocalConstructors.Contains(ctorType) && !baseClass.Definition.HasLocalConstructor)
             pc.Diag.ReportWithHelp(superCall.Span, DiagnosticCode.ErrLocalConstructor, $"call another constructor of '{owner.Name}' with 'super(...)'", null, owner.Name);
 
+        superCall.Called = ctorType;
         if (owner.Definition == baseClass.Definition) superCall.OverloadName = overloadName;
         CheckConstructorArguments(pc, baseClass.Name, ctorType, arguments);
     }
@@ -2392,6 +2394,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var ctorType = PickConstructor(pc, newExpr.ClassName.Name, owner, overloads, arguments, out var overloadName);
         if (ctorType == null) return InferredInstantiation(pc, classType, null, arguments).ID;
 
+        newExpr.Called = ctorType;
         if (owner.Definition == classType.Definition) newExpr.OverloadName = overloadName;
         if (owner.LocalConstructors.Contains(declared[overloads.IndexOf(ctorType)]) && _currentClass?.Definition != owner.Definition)
             pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrLocalConstructor, owner.Name);
@@ -2470,6 +2473,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID InferDotAccess(PassContext pc, DotAccessExpr dot, TypID baseTyp)
     {
+        if (dot.FieldName.IsMissing) return pc.Types.PrimAny.ID;
+
         if (!dot.IsOptional && !ReferenceEquals(dot, _assignmentTarget))
         {
             var path = GetAccessPath(dot);
@@ -2862,6 +2867,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         called = null;
         var objTyp = SynthesizeOne(pc, mc.Object);
+        if (mc.MethodName.IsMissing)
+        {
+            SynthesizeArguments(pc, mc.Span, mc.Arguments);
+            return pc.Types.PrimAny.ID;
+        }
+
         if (!mc.IsSuper && FindNullableExtension(pc, objTyp, ExtensionMemberKind.Method, mc.MethodName.Name) is { } nullable)
             return InferExtensionCall(pc, mc, nullable, objTyp, SynthesizeArguments(pc, mc.Span, mc.Arguments), isAwaited, out called);
 
@@ -2938,7 +2949,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 : MemberOf(pc, objType, mc.MethodName.Name);
             if (held is not FunctionType heldFunction)
             {
-                if (objType.Kind == TypeKind.PrimitiveAny || held?.Kind == TypeKind.PrimitiveAny) return pc.Types.PrimAny.ID;
+                if (objType.Kind == TypeKind.PrimitiveAny || objType is ClassType { Name: "" } || held?.Kind == TypeKind.PrimitiveAny) return pc.Types.PrimAny.ID;
                 if (held != null && TryCallHeld(pc, held, arguments.WithReceiver(objTyp), out var result)) return result;
 
                 pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, ConstructorHelp(pc, mc.Object, mc.MethodName.Name), null,

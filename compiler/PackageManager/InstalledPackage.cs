@@ -1,4 +1,5 @@
-﻿using Nebra.Compiler.Passes;
+﻿using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Configuration;
 using Nebra.IR;
 
@@ -46,6 +47,12 @@ public sealed record InstalledPackage(string Name, string RootPath, Config? Mani
             ? path == Path.Combine(root, DeclGenPass.FileNameOf(Manifest!))
             : !Path.GetRelativePath(output, path).StartsWith("..", StringComparison.Ordinal);
         return isGenerated && HasSources();
+    }
+
+    /// <summary>Whether the file at <paramref name="path"/> is part of the package.</summary>
+    public bool Holds(string path)
+    {
+        return Path.GetFullPath(path).StartsWith(Path.GetFullPath(RootPath) + Path.DirectorySeparatorChar, SourcePaths.Comparison);
     }
 
     private bool HasSources()

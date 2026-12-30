@@ -30,17 +30,74 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         var names = result.Snapshot.Names;
         var targets = names.TargetsOf(result, written);
 
-        var bound = targets.OfType<SymbolTarget>().FirstOrDefault()?.Symbol ?? (targets.Count == 0 ? written.Name.Sym : SymID.Invalid);
+        var single = CallSignatures.At(result, written);
+        if (written.Owner is not NewExpr && FunctionsAt(written, single) is { Count: > 0 } functions) return ForFunctions(written.Name.Name, functions);
 
+        if (single is { Declaration.Name: "constructor" } && CreatedBy(written) is { } created) return ForConstructor(created, single);
+
+        var bound = targets.OfType<SymbolTarget>().FirstOrDefault()?.Symbol ?? (targets.Count == 0 ? written.Name.Sym : SymID.Invalid);
         if (result.Snapshot.TryGetSymbol(bound, out var symbol))
         {
             var isTyped = written.Owner is NameExpr used && used.Type != TypID.Invalid;
             return ForSymbol(symbol, isTyped ? ((NameExpr)written.Owner).Type : symbol.Type);
         }
 
+        if (single is { Owner: null, Symbol: null }) return Render(new HoverText(Signature("function", single.Name, single.Function, single.DeclaredParameters, skipSelf: false), Doc: single.Doc, Mentions: single.Function.ReturnType));
+
         var receiver = names.ReceiverOf(result, written) ?? targets.OfType<MemberTarget>().FirstOrDefault()?.Owner;
-        return receiver == null ? null : ForMember(receiver, written.Name.Name);
+        return receiver == null ? null : ForMember(receiver, written.Name.Name, single);
     }
+
+    /// <summary>The class an object is created of by <c>new Name()</c> or <c>module.Name.new()</c>, or null for any other name.</summary>
+    private ClassType? CreatedBy(WrittenName written)
+    {
+        var names = result.Snapshot.Names;
+        return written.Owner is NewExpr creation
+            ? names.TypeOf(result.Snapshot.Origin(creation.ClassName.Sym)) as ClassType
+            : names.ReceiverOf(result, written) as ClassType;
+    }
+
+    /// <summary>
+    /// The functions <paramref name="written"/> names: the one it declares or the call of it runs,
+    /// <paramref name="single"/>, or every overload; none when it does not name a function.
+    /// </summary>
+    private List<CallSignature> FunctionsAt(WrittenName written, CallSignature? single)
+    {
+        if (result.Snapshot.Names.FunctionBehind(result, written) is not { } function) return [];
+        if (single != null) return [single];
+
+        var overloads = CallSignatures.Functions(result, function).ToList();
+        var declared = overloads.Find(overload => ReferenceEquals(overload.Declaration, written.Name));
+        return declared == null ? overloads : [declared];
+    }
+
+    /// <summary>
+    /// The hover for functions called <paramref name="name"/>, with the signature of each and the first
+    /// documentation there is. An overload without one shows that of the others.
+    /// </summary>
+    private string ForFunctions(string name, List<CallSignature> functions)
+    {
+        var code = functions.Select(function =>
+        {
+            var node = function.Symbol == null ? null : DeclarationOf(function.Symbol);
+            return Signature(FunctionKeyword(node), name, function.Function, function.DeclaredParameters, skipSelf: false);
+        });
+        var side = functions.Aggregate(Side.None, (sides, function) => sides | (function.Symbol?.Side ?? Side.All));
+        var doc = FirstDoc(functions) ?? (functions[0].Symbol is { } symbol ? FirstDoc(CallSignatures.Functions(result, symbol.ID)) : null);
+        return Render(new HoverText(string.Join('\n', code), side, doc, functions[0].Function.ReturnType));
+    }
+
+    /// <summary>The hover for the class of a <c>new</c>: the constructor that runs, followed by the class.</summary>
+    private string ForConstructor(ClassType created, CallSignature constructor)
+    {
+        var declaration = DeclarationOf(created) as ClassDecl;
+        var parameters = string.Join(", ", constructor.DeclaredParameters is { } declared
+            ? DeclaredParameters(constructor.Function, declared)
+            : TypedParameters(constructor.Function, skipSelf: false));
+        return Render(new HoverText($"constructor {created.Name}({parameters})\n\n{Body(created)}", SideOf(created), constructor.Doc ?? declaration?.Doc, created));
+    }
+
+    private static DocComment? FirstDoc(IEnumerable<CallSignature> functions) => functions.Select(function => function.Doc).FirstOrDefault(doc => doc != null);
 
     /// <summary>The hover for a name bound to <paramref name="symbol"/>, typed <paramref name="effectiveType"/> where it is used.</summary>
     public string ForSymbol(Symbol symbol, TypID effectiveType)
@@ -60,12 +117,6 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         }
 
         result.Types.GetByID(effectiveType, out var shownType);
-        if (origin.Kind == SymbolKind.Function && ownType is FunctionType function)
-        {
-            var code = Signature(FunctionKeyword(node), symbol.Name, function, ParametersOf(node), skipSelf: false);
-            return Render(new HoverText(code, origin.Side, doc, function.ReturnType));
-        }
-
         var variable = $"{VariableKeyword(node)} {symbol.Name}: {Format(shownType)}";
         if (effectiveType != origin.Type && ownType != null)
         {
@@ -77,9 +128,10 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     /// <summary>
     /// The hover for the member <paramref name="name"/> of <paramref name="receiverType"/>, where
-    /// it is used or where it is declared. Null when the type has no such member.
+    /// it is used or where it is declared, with the signature of <paramref name="single"/> alone
+    /// where only one of its overloads is meant. Null when the type has no such member.
     /// </summary>
-    public string? ForMember(Type receiverType, string name)
+    private string? ForMember(Type receiverType, string name, CallSignature? single)
     {
         var receiver = WithoutNil(receiverType);
 
@@ -94,20 +146,23 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             return Render(new HoverText($"(field) {name}: {Format(entry.Type)}", Mentions: entry.Type));
         }
 
-        var owner = MemberResolver.FindOwner(receiver, name);
+        var owner = single?.Owner is ClassType or InterfaceType ? single.Owner : MemberResolver.FindOwner(receiver, name);
         if (owner == null || owner == Type.MethodLibraryOf(receiver) && TypeExtensions.Find(receiver, name, result.Types) != null)
         {
             return ForExtension(receiver, name);
         }
 
         var side = SideMarkers.MemberSide(result, owner, name);
-        var doc = MemberDoc(owner, name);
         var ownerName = NameOf(owner);
+        List<CallSignature> methods = single != null ? [single] : CallSignatures.OfMember(result, owner, name).ToList();
+        if (methods.Count > 0 && !IsField(owner, name)) return ForMethods(owner, name, side, methods);
 
+        var doc = MemberDoc(owner, name);
         return owner switch
         {
             ClassType classType => ForClassMember(classType, ownerName, name, side, doc),
-            InterfaceType interfaceType => ForInterfaceMember(interfaceType, ownerName, name, side, doc),
+            InterfaceType interfaceType when interfaceType.Fields.TryGetValue(name, out var field) =>
+                Render(new HoverText($"(field) {ownerName}.{name}: {Format(field.Type)}", side, doc, field.Type)),
             _ => null
         };
     }
@@ -166,19 +221,6 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             return Render(new HoverText($"get {ownerName}.{name}: {Format(getter.ReturnType)}", side, doc, getter.ReturnType));
         }
 
-        if (classType.Methods.TryGetValue(name, out var method))
-        {
-            var keyword = classType.PrivateMembers.Contains(name) ? "local function"
-                : classType.ProtectedMembers.Contains(name) ? "protected function"
-                : "function";
-            return Render(new HoverText(Signatures(classType.MethodOverloads, keyword, $"{ownerName}:{name}", method, null, skipSelf: true), side, doc, method.ReturnType));
-        }
-
-        if (classType.StaticMethods.TryGetValue(name, out var staticMethod))
-        {
-            return Render(new HoverText(Signatures(classType.StaticMethodOverloads, "static function", $"{ownerName}.{name}", staticMethod, null, skipSelf: false), side, doc, staticMethod.ReturnType));
-        }
-
         if (classType.Setters.TryGetValue(name, out var setter))
         {
             return Render(new HoverText(Signature("set", $"{ownerName}.{name}", setter, null, skipSelf: true), side, doc));
@@ -187,30 +229,34 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         return null;
     }
 
-    private string? ForInterfaceMember(InterfaceType interfaceType, string ownerName, string name, Side side, DocComment? doc)
+    /// <summary>The hover for the methods <paramref name="name"/> of <paramref name="owner"/>, each with its signature in a line of its own.</summary>
+    private string ForMethods(Type owner, string name, Side side, List<CallSignature> methods)
     {
-        if (interfaceType.Fields.TryGetValue(name, out var field))
+        var code = methods.Select(method => SignatureOf(method, method.Owner ?? owner, name));
+        return Render(new HoverText(string.Join('\n', code), side, FirstDoc(methods) ?? FirstDoc(CallSignatures.OfMember(result, owner, name)), methods[0].Function.ReturnType));
+    }
+
+    private string SignatureOf(CallSignature method, Type owner, string name)
+    {
+        var ownerName = NameOf(owner);
+        return owner switch
         {
-            return Render(new HoverText($"(field) {ownerName}.{name}: {Format(field.Type)}", side, doc, field.Type));
-        }
-
-        if (!interfaceType.Methods.TryGetValue(name, out var method)) return null;
-
-        var isMethod = interfaceType.MethodNodes.TryGetValue(name, out var node) && node.IsMethod;
-        var code = isMethod
-            ? Signatures(interfaceType.MethodOverloads, "method", $"{ownerName}:{name}", method, node?.Parameters, skipSelf: false)
-            : Signatures(interfaceType.MethodOverloads, "function", $"{ownerName}.{name}", method, node?.Parameters, skipSelf: false);
-        return Render(new HoverText(code, side, doc, method.ReturnType));
+            ClassType classType when classType.StaticMethodOverloads.GetValueOrDefault(name)?.Contains(method.Function) == true =>
+                Signature("static function", $"{ownerName}.{name}", method.Function, method.DeclaredParameters, skipSelf: false),
+            ClassType classType => Signature(
+                classType.PrivateMembers.Contains(name) ? "local function" : classType.ProtectedMembers.Contains(name) ? "protected function" : "function",
+                $"{ownerName}:{name}", method.Function, method.DeclaredParameters, skipSelf: true),
+            InterfaceType interfaceType when !interfaceType.IsFunctionMember(name) => Signature("method", $"{ownerName}:{name}", method.Function, method.DeclaredParameters, skipSelf: false),
+            _ => Signature("function", $"{ownerName}.{name}", method.Function, method.DeclaredParameters, skipSelf: false),
+        };
     }
 
-    /// <summary>The signature of a member, or of each of its <paramref name="overloads"/> in a line of its own.</summary>
-    private string Signatures(Dictionary<string, List<FunctionType>> overloads, string keyword, string name, FunctionType function,
-        List<Parameter>? parameters, bool skipSelf)
+    private static bool IsField(Type owner, string name) => owner switch
     {
-        return overloads.TryGetValue(name[(name.LastIndexOfAny(['.', ':']) + 1)..], out var all) && all.Count > 1
-            ? string.Join('\n', all.Select(overload => Signature(keyword, name, overload, null, skipSelf)))
-            : Signature(keyword, name, function, parameters, skipSelf);
-    }
+        ClassType classType => classType.InstanceFields.ContainsKey(name) || classType.Getters.ContainsKey(name),
+        InterfaceType interfaceType => interfaceType.Fields.ContainsKey(name),
+        _ => false,
+    };
 
     private string? ForEnumMember(EnumType enumType, string name)
     {
@@ -225,10 +271,10 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     private string? ForExtension(Type receiver, string name)
     {
-        if (TypeExtensions.Find(receiver, name, result.Types) is not { Target: { } target, Signature: { } extension }) return null;
+        if (TypeExtensions.Find(receiver, name, result.Types) is not { Target: { } target, Signature: { } extension } member) return null;
 
-        var code = Signature("function", $"{NameOf(target)}:{name}", extension, null, skipSelf: true);
-        return Render(new HoverText($"{code}\n-- extension", Doc: MemberDoc(target, name), Mentions: extension.ReturnType));
+        var code = Signature("function", $"{NameOf(target)}:{name}", extension, member.Parameters, skipSelf: true);
+        return Render(new HoverText($"{code}\n-- extension", Doc: member.Doc, Mentions: extension.ReturnType));
     }
 
     private string Render(HoverText text)
@@ -290,10 +336,14 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         if (classType.ConstructorOverloads.Count > 0) members.AddRange(classType.ConstructorOverloads.Select(Constructor));
         else if (classType.ConstructorType != null) members.Add(Constructor(classType.ConstructorType));
         members.AddRange(classType.Getters.Where(entry => IsPublic(classType, entry.Key)).Select(entry => $"get {entry.Key}(): {Format(entry.Value.ReturnType)}"));
-        members.AddRange(classType.Methods.Where(entry => IsPublic(classType, entry.Key)).Select(entry => Signature("function", entry.Key, entry.Value, null, skipSelf: true)));
-        members.AddRange(classType.StaticMethods.Where(entry => IsPublic(classType, entry.Key)).Select(entry => Signature("static function", entry.Key, entry.Value, null, skipSelf: false)));
+        members.AddRange(Overloads(classType.MethodOverloads, "function", skipSelf: true));
+        members.AddRange(Overloads(classType.StaticMethodOverloads, "static function", skipSelf: false));
 
         return Block(header.ToString(), members);
+
+        IEnumerable<string> Overloads(Dictionary<string, List<FunctionType>> methods, string keyword, bool skipSelf) => methods
+            .Where(entry => IsPublic(classType, entry.Key))
+            .SelectMany(entry => entry.Value.Select(overload => Signature(keyword, entry.Key, overload, null, skipSelf)));
     }
 
     private string Constructor(FunctionType constructor)
@@ -316,10 +366,11 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
         var members = new List<string>();
         members.AddRange(interfaceType.Fields.Select(entry => $"{entry.Key}: {Format(entry.Value.Type)}"));
-        foreach (var (name, method) in interfaceType.Methods)
+        foreach (var name in interfaceType.Methods.Keys)
         {
-            var isMethod = interfaceType.MethodNodes.TryGetValue(name, out var node) && node.IsMethod;
-            members.Add(Signature(isMethod ? "method" : "function", name, method, node?.Parameters, skipSelf: false));
+            var keyword = interfaceType.IsFunctionMember(name) ? "function" : "method";
+            members.AddRange(CallSignatures.DeclaredIn(result.Snapshot.Names, interfaceType, name)
+                .Select(method => Signature(keyword, name, method.Function, method.DeclaredParameters, skipSelf: false)));
         }
 
         return Block(header, members);
@@ -368,7 +419,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     private IEnumerable<string> DeclaredParameters(FunctionType function, List<Parameter> declared)
     {
-        var typeIndex = 0;
+        var hasImplicitSelf = function.ParamNames is ["self", ..] && declared is not [{ Name.Name: "self" }, ..];
+        var typeIndex = hasImplicitSelf ? 1 : 0;
         foreach (var parameter in declared)
         {
             if (parameter.IsVararg)
@@ -436,17 +488,6 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             LocalFunctionDecl => "local function",
             DeclareFunctionDecl => "declare function",
             _ => "function"
-        };
-    }
-
-    private static List<Parameter>? ParametersOf(Node? declaration)
-    {
-        return declaration switch
-        {
-            FunctionDecl function => function.Parameters,
-            LocalFunctionDecl function => function.Parameters,
-            DeclareFunctionDecl function => function.Parameters,
-            _ => null
         };
     }
 

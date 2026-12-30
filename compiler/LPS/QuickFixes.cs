@@ -7,6 +7,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using Diagnostic = OmniSharp.Extensions.LanguageServer.Protocol.Models.Diagnostic;
 using DiagnosticCode = Nebra.Diagnostics.DiagnosticCode;
 using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
+using Type = Nebra.IR.Type;
 
 namespace Nebra.LPS;
 
@@ -17,6 +18,13 @@ namespace Nebra.LPS;
 /// </summary>
 public static class QuickFixes
 {
+    /// <summary>The tokens a <c>(</c> behind them does not call, as no value ends with them.</summary>
+    private static readonly HashSet<int> EndsStatement =
+    [
+        NebraLexer.SEMI, NebraLexer.DO, NebraLexer.THEN, NebraLexer.ELSE, NebraLexer.REPEAT, NebraLexer.END, NebraLexer.BREAK, NebraLexer.NIL, NebraLexer.TRUE, NebraLexer.FALSE,
+        NebraLexer.INT, NebraLexer.HEX, NebraLexer.FLOAT, NebraLexer.HEX_FLOAT
+    ];
+
     public static IEnumerable<CodeAction> For(AnalysisResult result, WorkspaceSnapshot? workspace, Diagnostic diagnostic)
     {
         return diagnostic.Code?.String switch
@@ -79,6 +87,7 @@ public static class QuickFixes
         yield return Fix($"Make '{member!.Value.Owner.Name.Name}' abstract", result, diagnostic, SourceText.Insert(keyword, "abstract "));
     }
 
+    /// <summary>A receiver written as the first argument, as <c>value.method(value)</c> has it, is passed by the <c>:</c> then.</summary>
     private static IEnumerable<CodeAction> UseColon(AnalysisResult result, Diagnostic diagnostic)
     {
         var access = Nodes(result).OfType<DotAccessExpr>().FirstOrDefault(dot => StartsAt(dot.Span, diagnostic.Range.Start));
@@ -88,16 +97,21 @@ public static class QuickFixes
         var dot = SourceTokens.Of(result).LastOrDefault(token => token.End <= name && !token.IsComment);
         if (dot?.Type != NebraLexer.DOT) yield break;
 
-        yield return Fix("Call the method with ':'", result, diagnostic, new TextEdit
+        var edit = new SourceEdit(result).Replace(dot.Start, dot.End, ":");
+        var call = Nodes(result).OfType<FunctionCallExpr>().FirstOrDefault(candidate => ReferenceEquals(candidate.Callee, access));
+        if (call?.Arguments is [var receiver, ..] && SourceText.Slice(result.SourceText, receiver.Span) == SourceText.Slice(result.SourceText, access.Object.Span))
         {
-            Range = new Range(SourceText.PositionAt(result.SourceText, dot.Start), SourceText.PositionAt(result.SourceText, dot.End)),
-            NewText = ":"
-        });
+            var (start, end) = SourceText.Range(result.SourceText, receiver.Span);
+            edit.Remove(start, call.Arguments.Count > 1 ? SourceText.Range(result.SourceText, call.Arguments[1].Span).Start : end);
+        }
+
+        yield return Fix("Call the method with ':'", diagnostic, edit);
     }
 
     /// <summary>
-    /// Offers optional access before a <c>.</c>, and a non-nil assertion. The assertion is an
-    /// expression rather than a prefix, so it has to be parenthesised before a member access.
+    /// Offers optional access before a <c>.</c> where the value is read, and a non-nil assertion.
+    /// The assertion is an expression rather than a prefix, so it has to be parenthesised before a
+    /// member access, and a statement starting with it must not call what stands in front of it.
     /// </summary>
     private static IEnumerable<CodeAction> GuardNil(AnalysisResult result, Diagnostic diagnostic)
     {
@@ -105,29 +119,30 @@ public static class QuickFixes
         var offset = SourceText.Offset(result.SourceText, end.Line + 1, end.Character + 1);
         var next = offset < result.SourceText.Length ? result.SourceText[offset] : '\0';
 
-        if (next == '.')
+        var optional = new SourceEdit(result).Insert(offset, "?");
+        if (next == '.' && EditCheck.NewErrors(result, optional)?.Any(error => error.Category == DiagnosticCategory.Syntax) == false)
         {
-            yield return Fix("Access it with '?.'", result, diagnostic, SourceText.Insert(end, "?"));
+            yield return Fix("Access it with '?.'", diagnostic, optional);
         }
 
+        var asserted = new SourceEdit(result);
         if (next is '.' or ':' or '[')
         {
-            yield return Fix("Assert that it is not nil with '!'", result, diagnostic, new TextEdit
-            {
-                Range = diagnostic.Range,
-                NewText = "(" + Text(result.SourceText, diagnostic.Range) + "!)"
-            });
-            yield break;
+            var start = SourceText.Offset(result.SourceText, diagnostic.Range.Start.Line + 1, diagnostic.Range.Start.Character + 1);
+            asserted.Insert(start, WouldContinueStatement(result, start) ? ";(" : "(").Insert(offset, "!)");
         }
+        else asserted.Insert(offset, "!");
 
-        yield return Fix("Assert that it is not nil with '!'", result, diagnostic, SourceText.Insert(end, "!"));
+        yield return Fix("Assert that it is not nil with '!'", diagnostic, asserted);
     }
 
-    private static string Text(string source, Range range)
+    /// <summary>Whether a <c>(</c> written at <paramref name="offset"/>, where a statement starts, would call the end of the statement in front of it.</summary>
+    private static bool WouldContinueStatement(AnalysisResult result, int offset)
     {
-        var start = SourceText.Offset(source, range.Start.Line + 1, range.Start.Character + 1);
-        var end = SourceText.Offset(source, range.End.Line + 1, range.End.Character + 1);
-        return source[start..end];
+        if (!Nodes(result).OfType<Stmt>().Any(statement => SourceText.Range(result.SourceText, statement.Span).Start == offset)) return false;
+
+        var previous = SourceTokens.Of(result).LastOrDefault(token => token.End <= offset && !token.IsComment);
+        return previous != null && !EndsStatement.Contains(previous.Type);
     }
 
     private static IEnumerable<CodeAction> ExportDeclaration(AnalysisResult result, WorkspaceSnapshot? workspace, Diagnostic diagnostic)
@@ -157,18 +172,39 @@ public static class QuickFixes
         };
     }
 
+    /// <summary>
+    /// Offers the type of the value, imported when another file declares it, or the annotated type
+    /// with a <c>?</c> when the value is nil.
+    /// </summary>
     private static IEnumerable<CodeAction> ChangeAnnotation(AnalysisResult result, Diagnostic diagnostic)
     {
-        var actual = QuotedValues(diagnostic.Message).ElementAtOrDefault(1);
-        if (actual == null) yield break;
+        var (local, variable) = Nodes(result).OfType<LocalDecl>()
+            .SelectMany(local => local.Variables, (local, variable) => (local, variable))
+            .FirstOrDefault(candidate => candidate.variable.TypeAnnotation != null && StartsAt(candidate.variable.Span, diagnostic.Range.Start));
+        if (variable == null || AssignedType(result, local, local.Variables.IndexOf(variable)) is not { } type) yield break;
 
-        var variable = Nodes(result).OfType<LocalDecl>()
-            .SelectMany(local => local.Variables)
-            .FirstOrDefault(candidate => candidate.TypeAnnotation != null && StartsAt(candidate.Span, diagnostic.Range.Start));
-        if (variable == null) yield break;
+        var annotation = SourceText.Range(result.SourceText, variable.TypeAnnotation!.Span);
+        var declared = result.Syms.GetByID(variable.Name.Sym, out var symbol) && result.Types.GetByID(symbol.Type, out var annotated) ? annotated : null;
+        var written = type.Kind != TypeKind.PrimitiveNil ? TypeSyntax.Of(type)
+            : declared != null ? Type.Grouped(declared, result.SourceText[annotation.Start..annotation.End]) + "?" : null;
+        if (written == null) yield break;
 
-        yield return Fix($"Change the annotation to '{actual}'", result, diagnostic,
-            SourceText.Replace(variable.TypeAnnotation!.Span, actual));
+        var edit = new SourceEdit(result).Replace(annotation.Start, annotation.End, written);
+        ImportEdits.AddTypes(edit, result, [type]);
+        if (EditCheck.NewErrors(result, edit)?.Any(error => error.Code is DiagnosticCode.ErrUndeclaredSymbol or DiagnosticCode.ErrSymbolNotExported) != false) yield break;
+
+        yield return Fix($"Change the annotation to '{written}'", diagnostic, edit);
+    }
+
+    /// <summary>The type of the value the local at <paramref name="index"/> gets, which may be one of several a call returns.</summary>
+    private static Type? AssignedType(AnalysisResult result, LocalDecl local, int index)
+    {
+        if (local.Values.Count == 0) return null;
+
+        var last = local.Values.Count - 1;
+        if (!result.Types.GetByID(local.Values[Math.Min(index, last)].Type, out var type)) return null;
+        if (type is not TupleType tuple) return index <= last ? type : null;
+        return tuple.Fields.ElementAtOrDefault(Math.Max(index - last, 0))?.Type;
     }
 
     private static bool Declares(Stmt statement, string name)
@@ -207,13 +243,15 @@ public static class QuickFixes
         return span.StartLn - 1 == position.Line && span.StartCol - 1 == position.Character;
     }
 
-    private static IEnumerable<string> QuotedValues(string message)
+    private static CodeAction Fix(string title, Diagnostic diagnostic, SourceEdit edit)
     {
-        var parts = message.Split('\'');
-        for (var index = 1; index < parts.Length; index += 2)
+        return new CodeAction
         {
-            yield return parts[index];
-        }
+            Title = title,
+            Kind = CodeActionKind.QuickFix,
+            Diagnostics = new Container<Diagnostic>(diagnostic),
+            Edit = edit.ToWorkspaceEdit()
+        };
     }
 
     private static CodeAction Fix(string title, AnalysisResult result, Diagnostic diagnostic, TextEdit edit)

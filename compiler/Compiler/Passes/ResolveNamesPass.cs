@@ -156,11 +156,13 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
     }
 
     /// <summary>
-    /// Reports a name that means nothing in <paramref name="place"/>. If a local of that name is
-    /// declared further down, the message says so.
+    /// Reports a name that means nothing in <paramref name="place"/>, unless it is not written yet.
+    /// If a local of that name is declared further down, the message says so.
     /// </summary>
     public static void ReportUndeclared(PassContext context, NameRef name, NodeID place)
     {
+        if (name.IsMissing) return;
+
         if (context.Pkg!.Scopes.LocalBelow(place, name.Name, context.Pkg.Syms) is { } local)
         {
             context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol,

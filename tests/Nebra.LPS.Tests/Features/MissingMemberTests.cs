@@ -42,6 +42,20 @@ public sealed class MissingMemberTests
         if (expected != null) Assert.Equal(expected, changed);
     }
 
+    /// <summary>What such a field starts with is for the author to say, and the compiler asks for it.</summary>
+    [Fact]
+    public async Task AFieldThatMustNotBeNilIsWrittenWithoutAValue()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("nebra.toml", "name = \"lps-test\"\nversion = \"0.1.0\"\ntarget = \"5.4\"\nsource = \"src\"\n\n[rules]\nstrict_nil = true\n"),
+            ("src/main.neb", "interface Labelled\n    label: string\nend\nclass {|cursor|}Shop implements Labelled\nend\n"));
+        await session.OpenAsync("src/main.neb");
+
+        var action = Assert.Single(await session.CodeActionsAtAsync("cursor"), action => action.Title == "Implement missing members on 'Shop'");
+
+        Assert.Equal("interface Labelled\n    label: string\nend\nclass Shop implements Labelled\n    label: string\nend\n", session.Apply(action.Edit)["src/main.neb"]);
+    }
+
     [Theory]
     [InlineData(Named + "class Person implements Named\n    function name(): string return \"ada\" end\nend\nclass {|cursor|}Child extends Person implements Named\nend\n")]
     [InlineData("interface Aged\n    age: number\nend\nclass Person\n    age: number = 1\nend\nclass {|cursor|}Child extends Person implements Aged\nend\n")]

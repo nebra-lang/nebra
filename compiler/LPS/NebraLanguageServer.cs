@@ -13,8 +13,11 @@ namespace Nebra.LPS;
 
 public static class NebraLanguageServer
 {
-    /// <summary>How long messages sent right before the input ended may take, an <c>exit</c> among them.</summary>
-    private static readonly TimeSpan TimeForLastMessages = TimeSpan.FromSeconds(2);
+    /// <summary>How long the server may take to finish what it does when the editor ends the conversation.</summary>
+    private static readonly TimeSpan TimeToFinish = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the refusals of requests before <c>initialize</c> may take to be written.</summary>
+    private static readonly TimeSpan TimeToRefuse = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
     /// Serves an editor over the standard streams until it sends <c>exit</c>, closes the input or its
@@ -23,21 +26,24 @@ public static class NebraLanguageServer
     public static async Task<int> RunAsync()
     {
         var input = new Pipe();
+        var lifecycle = new ServerLifecycle();
         var editor = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var exit = ServeAsync(input.Reader, editor);
+        var exit = ServeAsync(input.Reader, lifecycle, editor);
         var gone = Task.WhenAny(Task.Run(() => ForwardAsync(Console.OpenStandardInput(), input.Writer)), EndOfAsync(editor.Task));
-        if (await Task.WhenAny(exit, gone).ConfigureAwait(false) != exit)
+        if (await Task.WhenAny(exit, lifecycle.ExitRequested, gone).ConfigureAwait(false) != exit)
         {
-            await Task.WhenAny(exit, Task.Delay(TimeForLastMessages)).ConfigureAwait(false);
+            var isExitBeforeInitialize = lifecycle.ExitRequested.IsCompleted && !editor.Task.IsCompleted;
+            await Task.WhenAny(exit, Task.Delay(isExitBeforeInitialize ? TimeToRefuse : TimeToFinish)).ConfigureAwait(false);
         }
 
-        return exit.IsCompleted ? await exit.ConfigureAwait(false) : 1;
+        if (exit.IsCompleted) return await exit.ConfigureAwait(false);
+        return lifecycle is { IsShutDown: true, ExitRequested.IsCompleted: true } ? 0 : 1;
     }
 
-    private static async Task<int> ServeAsync(PipeReader input, TaskCompletionSource<long?> editor)
+    private static async Task<int> ServeAsync(PipeReader input, ServerLifecycle lifecycle, TaskCompletionSource<long?> editor)
     {
-        var server = await LanguageServer.From(options => Configure(options, new NebraWorkspace())
+        var server = await LanguageServer.From(options => Configure(options, new NebraWorkspace(), lifecycle)
             .OnInitialize((_, request, _) =>
             {
                 editor.TrySetResult(request.ProcessId);
@@ -88,15 +94,16 @@ public static class NebraLanguageServer
     /// Registers every handler and the workspace on <paramref name="options"/>, leaving the
     /// transport to the caller so the same server can run over stdio or over in-memory pipes.
     /// </summary>
-    public static LanguageServerOptions Configure(LanguageServerOptions options, NebraWorkspace workspace)
+    public static LanguageServerOptions Configure(LanguageServerOptions options, NebraWorkspace workspace, ServerLifecycle? lifecycle = null)
     {
         return options
             .WithServices(services =>
             {
                 services.AddSingleton(workspace);
-                services.AddSingleton<ShutdownReceiver>();
-                services.AddSingleton<IReceiver>(provider => provider.GetRequiredService<ShutdownReceiver>());
-                services.AddSingleton<IOutputFilter>(provider => provider.GetRequiredService<ShutdownReceiver>());
+                services.AddSingleton(lifecycle ?? new ServerLifecycle());
+                services.AddSingleton<LifecycleReceiver>();
+                services.AddSingleton<IReceiver>(provider => provider.GetRequiredService<LifecycleReceiver>());
+                services.AddSingleton<IOutputFilter>(provider => provider.GetRequiredService<LifecycleReceiver>());
             })
             .WithHandler<TextDocumentSyncHandler>()
             .WithHandler<HoverHandler>()

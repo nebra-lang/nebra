@@ -58,8 +58,11 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
     public override Task<CodeAction> Handle(CodeAction request, CancellationToken ct)
         => Task.FromResult(request);
 
+    /// <summary>Refactorings have to keep what the program does, which a file with syntax errors does not tell.</summary>
     private static void CollectRefactorings(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
     {
+        if (result.HasSyntaxErrors) return;
+
         var context = RefactoringContext.Of(result);
 
         CodeAction?[] refactorings =
@@ -106,48 +109,26 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
             var symbolName = ExtractQuotedName(diag.Message);
             if (symbolName == null) continue;
 
-            var fixes = ProjectImports(result, snapshot, symbolName).Concat(DependencyImports(result, symbolName)).ToList();
-            foreach (var (module, importEdit) in fixes)
+            var fixes = AutoImport.For(result, snapshot, name => name == symbolName).ToList();
+            foreach (var import in fixes)
             {
                 var edit = new WorkspaceEdit
                 {
                     Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
                     {
-                        [DocumentUri.Parse(result.Uri)] = [importEdit]
+                        [DocumentUri.Parse(result.Uri)] = [import.Edit]
                     }
                 };
 
                 actions.Add(new CommandOrCodeAction(new CodeAction
                 {
-                    Title = $"Import '{symbolName}' from '{module}'",
+                    Title = $"Import '{symbolName}' from '{import.Module}'",
                     Kind = CodeActionKind.QuickFix,
                     Diagnostics = new Container<Diagnostic>(diag),
                     Edit = edit,
                     IsPreferred = fixes.Count == 1
                 }));
             }
-        }
-    }
-
-    private static IEnumerable<(string Module, TextEdit Edit)> ProjectImports(AnalysisResult result, WorkspaceSnapshot snapshot, string name)
-    {
-        var sourceRoot = ImportEdits.SourceRoot(result);
-        foreach (var exporter in snapshot.SourceResults())
-        {
-            if (string.Equals(exporter.FilePath, result.FilePath, SourcePaths.Comparison)) continue;
-            if (!NebraWorkspace.CollectExports(exporter).ContainsKey(name)) continue;
-
-            var edit = ImportEdits.AddImport(result, name, exporter.FilePath);
-            if (edit != null) yield return (ImportEdits.ModuleSpecifier(result.FilePath, exporter.FilePath, sourceRoot), edit);
-        }
-    }
-
-    private static IEnumerable<(string Module, TextEdit Edit)> DependencyImports(AnalysisResult result, string name)
-    {
-        foreach (var export in DependencyExports.Of(result.Snapshot.Config).Where(export => export.Name == name))
-        {
-            var edit = ImportEdits.AddImport(result, export);
-            if (edit != null) yield return (export.Module, edit);
         }
     }
 

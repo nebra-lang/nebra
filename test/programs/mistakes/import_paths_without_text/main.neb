@@ -1,0 +1,4 @@
+import { a } from ""    --!! E3001
+import * as whole from ""    --!! E3001
+import ""    --!! E3001
+print(a, whole)

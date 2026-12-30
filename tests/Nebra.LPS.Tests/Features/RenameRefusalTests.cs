@@ -59,6 +59,20 @@ public sealed class RenameRefusalTests
             ("src/main.neb", "import { greet } from \"deplib\"\nprint({|at|}greet())\n"));
 
     [Fact]
+    public async Task WhatAPackageExportsWhileItsFileIsOpen()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("nebra_modules/deplib/nebra.toml", "name = \"deplib\"\nversion = \"0.1.0\"\ntype = \"library\"\nsource = \".\"\n"),
+            ("nebra_modules/deplib/init.neb", "export function {|declaration|}greet(): string return \"hi\" end\n"),
+            ("src/main.neb", "import { greet } from \"deplib\"\nprint({|use|}greet())\n"));
+        await session.OpenAsync("src/main.neb");
+        await session.OpenAsync("nebra_modules/deplib/init.neb");
+
+        Assert.Contains("'greet' is declared outside the project", await session.RenameRefusalAsync("use", "welcome"));
+        Assert.Equal(3, (await session.ReferencesAsync("use", includeDeclaration: true)).Count);
+    }
+
+    [Fact]
     public Task WhatIsDeclaredForOtherCode() =>
         RefusesAsync("spawnActor", "'spawn' is declared with 'declare'", ("src/main.neb", "declare function spawn(name: string): nil\n{|at|}spawn(\"a\")\n"));
 

@@ -62,8 +62,9 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         if (token == _lastMistaken) return;
 
         _lastMistaken = token;
-        var length = token.Type == TokenConstants.EOF ? 1 : Math.Max(token.Text.Length, 1);
-        var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
+        var span = token.Type == TokenConstants.EOF
+            ? new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 2)
+            : TextSpan.Of(token, filename);
         string[]? notes = OpeningLine < token.Line ? [$"the `{{` in line {OpeningLine} opens this code; a brace that belongs to the text is written `\\{{`"] : null;
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, notes, mistake.Message);
         if (mistake.Correction != null) Correctable ??= (mistake.Correction, token);

@@ -26,17 +26,7 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
             });
         }
 
-        var importTarget = TryResolveImportPath(result, request.Position);
-        if (importTarget != null)
-        {
-            var location = new Location
-            {
-                Uri = DocumentUri.FromFileSystemPath(importTarget),
-                Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(
-                    new Position(0, 0), new Position(0, 0))
-            };
-            return new LocationOrLocationLinks(location);
-        }
+        if (ModuleAt(result, request.Position) is { } module) return module;
 
         if (NodeFinder.FindName(result.Hir, line, col) is not { } written) return null;
 
@@ -75,38 +65,25 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
         return found == null ? null : AnnotationCatalog.Find(result, found.Value.Name)?.SourcePath;
     }
 
-    private string? TryResolveImportPath(AnalysisResult result, Position pos)
+    /// <summary>
+    /// The module the path under the cursor names in an import: the start of its file, or the block
+    /// that declares it.
+    /// </summary>
+    private static LocationOrLocationLinks? ModuleAt(AnalysisResult result, Position position)
     {
-        var lines = result.SourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return null;
-        var lineText = lines[pos.Line].TrimEnd('\r');
+        var import = result.Hir.Imports.FirstOrDefault(import => SourceText.Contains(import.Module.Span, position));
+        if (import == null || result.Snapshot.Resolved(import) is not { } resolved) return null;
+        if (resolved.DeclaredModule is { } module) return NameLocations.Of(result.Snapshot, module.ModuleName) is { } declared ? new LocationOrLocationLinks(declared) : null;
 
-        foreach (var import in result.Hir.Imports)
+        var path = resolved.Module.FilePath;
+        if (!File.Exists(path)) return null;
+
+        var start = new Position(0, 0);
+        return new LocationOrLocationLinks(new Location
         {
-            if (import.Module.Span.StartLn - 1 != pos.Line) continue;
-
-            var modStart = import.Module.Span.StartCol - 1;
-            var modEnd = import.Module.Span.EndCol - 1;
-            if (pos.Character < modStart || pos.Character > modEnd) continue;
-
-            if (result.Snapshot.Resolved(import)?.Module.FilePath is { } resolved) return resolved;
-
-            var moduleName = import.Module.Name;
-            if (moduleName.EndsWith(".neb")) moduleName = moduleName[..^4];
-
-            var dir = Path.GetDirectoryName(result.FilePath);
-            if (dir == null) return null;
-
-            var candidate = Path.GetFullPath(Path.Combine(dir, moduleName + ".neb"));
-            if (File.Exists(candidate)) return candidate;
-
-            var dCandidate = Path.GetFullPath(Path.Combine(dir, moduleName + ".d.neb"));
-            if (File.Exists(dCandidate)) return dCandidate;
-
-            return null;
-        }
-
-        return null;
+            Uri = DocumentUri.FromFileSystemPath(path),
+            Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(start, start)
+        });
     }
 
     protected override DefinitionRegistrationOptions CreateRegistrationOptions(

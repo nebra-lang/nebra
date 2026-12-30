@@ -44,12 +44,48 @@ public sealed class SemanticTokensHandler(NebraWorkspace workspace) : SemanticTo
         };
     }
 
+    /// <summary>One token as the editor colours it, which never spans several lines; the position is zero-based.</summary>
+    private readonly record struct ColoredToken(int Line, int Character, int Length, int Type)
+    {
+        public bool Overlaps(OmniSharp.Extensions.LanguageServer.Protocol.Models.Range range)
+        {
+            return new Position(Line, Character) < range.End && new Position(Line, Character + Length) > range.Start;
+        }
+    }
+
     protected override async Task Tokenize(SemanticTokensBuilder builder, ITextDocumentIdentifierParams request,
         CancellationToken ct)
     {
         var result = await workspace.GetResultAsync(request.TextDocument.Uri.ToString(), ct);
         if (result == null) return;
 
+        foreach (var token in TokensOf(result)) builder.Push(token.Line, token.Character, token.Length, token.Type, 0);
+    }
+
+    /// <summary>
+    /// The tokens in a part of the document. Each position is relative to the token before it, and
+    /// that of the first one to the start of the document.
+    /// </summary>
+    public override async Task<SemanticTokens?> Handle(SemanticTokensRangeParams request, CancellationToken ct)
+    {
+        var result = await workspace.GetResultAsync(request.TextDocument.Uri.ToString(), ct);
+        if (result == null) return null;
+
+        var data = new List<int>();
+        var previous = new ColoredToken(0, 0, 0, 0);
+        foreach (var token in TokensOf(result).Where(token => token.Overlaps(request.Range)))
+        {
+            var isSameLine = token.Line == previous.Line;
+            data.AddRange([token.Line - previous.Line, isSameLine ? token.Character - previous.Character : token.Character, token.Length, token.Type, 0]);
+            previous = token;
+        }
+
+        return new SemanticTokens { Data = [.. data] };
+    }
+
+    private static List<ColoredToken> TokensOf(AnalysisResult result)
+    {
+        var colored = new List<ColoredToken>();
         var names = NameOccurrences.Of(result).All.ToDictionary(name => name.Token.Start);
         var tokens = SourceTokens.WithInterpolations(result);
         var code = tokens.Where(token => !token.IsComment).ToList();
@@ -63,18 +99,20 @@ public sealed class SemanticTokensHandler(NebraWorkspace workspace) : SemanticTo
             var type = contextualKeywords.Contains(token.Start) ? TK_KEYWORD
                 : names.TryGetValue(token.Start, out var name) ? ClassifyName(result, name)
                 : ClassifyToken(token.Type);
-            if (type >= 0) Push(builder, token, type);
+            if (type >= 0) colored.AddRange(LinesOf(token, type));
         }
+
+        return colored;
     }
 
-    /// <summary>Pushes a token line by line, since editors do not accept one that spans several.</summary>
-    private static void Push(SemanticTokensBuilder builder, SourceToken token, int type)
+    /// <summary>A token line by line, since editors do not accept one that spans several.</summary>
+    private static IEnumerable<ColoredToken> LinesOf(SourceToken token, int type)
     {
         var lines = token.Text.Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
             var length = lines[index].TrimEnd('\r').Length;
-            if (length > 0) builder.Push(token.Line - 1 + index, index == 0 ? token.Column : 0, length, type, 0);
+            if (length > 0) yield return new ColoredToken(token.Line - 1 + index, index == 0 ? token.Column : 0, length, type);
         }
     }
 

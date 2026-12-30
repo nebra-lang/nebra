@@ -124,7 +124,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
-        var found = $"`{token.Text}`";
+        var firstLine = token.Text.Split('\n')[0].TrimEnd('\r');
+        var found = firstLine.Length < token.Text.Length ? $"`{firstLine}...`" : $"`{token.Text}`";
         if (parser.Context is NebraParser.FromKeywordContext) return Unexpected("missing `from`", $"insert `from` before {found}");
         var expected = error is NoViableAltException ? new IntervalSet() : parser.GetExpectedTokens();
         var startsLine = previous == null || previous.Line < token.Line;
@@ -415,7 +416,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         return null;
     }
 
-    /// <summary>The last bracket directly in <paramref name="context"/> that has no counterpart, if any.</summary>
+    /// <summary>The last bracket written directly in <paramref name="context"/> that has no counterpart, if any.</summary>
     private static IToken? OpenBracket(ParserRuleContext context) => OpenBracket(TokensOf(context));
 
     private static IToken? OpenBracket(IEnumerable<IToken> tokens)
@@ -423,7 +424,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         var open = new Stack<IToken>();
         foreach (var token in tokens)
         {
-            if (ClosingBrackets.ContainsKey(token.Type)) open.Push(token);
+            if (token.TokenIndex >= 0 && ClosingBrackets.ContainsKey(token.Type)) open.Push(token);
             else if (open.Count > 0 && ClosingBrackets[open.Peek().Type] == token.Type) open.Pop();
         }
 

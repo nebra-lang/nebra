@@ -2,6 +2,8 @@ using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
+using Type = Nebra.IR.Type;
+
 namespace Nebra.LPS;
 
 /// <summary>
@@ -88,17 +90,17 @@ public static class ImportEdits
     }
 
     /// <summary>
-    /// Adds imports of the types in <paramref name="types"/>, each given with the file declaring it,
-    /// unless the file can name them already. Only the names are needed, so a module the file does
-    /// not import yet is not loaded for them.
+    /// Adds imports of the types of other files the source of <paramref name="types"/> names, unless
+    /// the file can name them already. Only the names are needed, so a module the file does not
+    /// import yet is not loaded for them.
     /// </summary>
-    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<(string Name, string Origin)> types)
+    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<Type> types)
     {
         var sourceRoot = SourceRoot(result);
         var imports = WrittenIn(result).Where(import => import is { Kind: ImportKind.Named, IsReExport: false }).ToList();
         var known = imports.SelectMany(import => import.Specifiers).Select(specifier => (specifier.Alias ?? specifier.Name).Name).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var module in types.Where(type => !known.Contains(type.Name)).GroupBy(type => ModuleOf(result, type.Name, type.Origin, sourceRoot)))
+        foreach (var module in ForeignTypes(result, types).Where(type => !known.Contains(type.Name)).GroupBy(type => ModuleOf(result, type.Name, type.Origin, sourceRoot)))
         {
             var target = Resolve(result.FilePath, module.Key, sourceRoot);
             var existing = imports.FirstOrDefault(import => import.Module.Name == module.Key
@@ -109,10 +111,29 @@ public static class ImportEdits
         }
     }
 
+    /// <summary>The types of other files the source of <paramref name="types"/> names, with the file declaring each.</summary>
+    private static IEnumerable<(string Name, string Origin)> ForeignTypes(AnalysisResult result, IEnumerable<Type> types)
+    {
+        return types.SelectMany(TypeSyntax.NamedIn)
+            .Select(type => (Name: TypeSyntax.NameOf(type)!, Origin: OriginOf(type)!))
+            .Where(type => type.Origin != null && !string.Equals(Path.GetFullPath(type.Origin), Path.GetFullPath(result.FilePath), SourcePaths.Comparison))
+            .Distinct()
+            .OrderBy(type => type.Name, StringComparer.Ordinal);
+    }
+
+    private static string? OriginOf(Type type) => type switch
+    {
+        ClassType classType => classType.Origin,
+        InterfaceType interfaceType => interfaceType.Origin,
+        EnumType enumType => enumType.Origin,
+        _ => null
+    };
+
     /// <summary>The module to import <paramref name="name"/> from, which <paramref name="origin"/> declares.</summary>
     private static string ModuleOf(AnalysisResult result, string name, string origin, string sourceRoot)
     {
-        return DependencyExports.Find(result.Snapshot.Config, name, origin)?.Module ?? ModuleSpecifier(result.FilePath, Path.GetFullPath(origin), sourceRoot);
+        var export = DeclaredModules.Find(result.Snapshot, name, origin) ?? DependencyExports.Find(result.Snapshot.Config, name, origin);
+        return export?.Module ?? ModuleSpecifier(result.FilePath, Path.GetFullPath(origin), sourceRoot);
     }
 
     private static bool IsMergeable(ImportStmt import, bool typeOnly)

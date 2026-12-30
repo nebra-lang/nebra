@@ -22,6 +22,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     private readonly Lazy<ILookup<(ScopeID, string), Symbol>> _functions = new(() =>
         snapshot.Symbols.Where(symbol => symbol.Kind == SymbolKind.Function).ToLookup(symbol => (symbol.Owner, symbol.Name)));
 
+    private Dictionary<NameTarget, List<NameRef>>? _tableFields;
+    private Dictionary<NameRef, FunctionDecl>? _tableFunctions;
+
     /// <summary>
     /// What <paramref name="written"/> in <paramref name="file"/> stands for. More than one target
     /// means the name stands for all of them at once, as the name of an import does for the import
@@ -56,20 +59,98 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             MemberTarget { Owner: EnumType owner } member => EnumMemberDeclarations(owner, member.Name),
             ExtensionTarget extension => [extension.Member.Name],
             UnboundTarget unbound => [unbound.Name],
+            PathTarget path => LazyInitializer.EnsureInitialized(ref _tableFields, CollectTableFields)!.GetValueOrDefault(path) ?? [],
             _ => [],
         };
     }
 
     /// <summary>
+    /// The methods and accessors of base classes and interfaces the one declared as
+    /// <paramref name="name"/> takes the place of, so that a call of them on an object of the class
+    /// runs it. None for anything but a member of a class or an interface.
+    /// </summary>
+    public IReadOnlyList<NameRef> ReplacedBy(NameRef name)
+    {
+        var owner = snapshot.Nodes.FirstOrDefault(node => node switch
+        {
+            ClassDecl declaration => declaration.Methods.Any(method => ReferenceEquals(method.Name, name)) || declaration.Accessors.Any(accessor => ReferenceEquals(accessor.Name, name)),
+            InterfaceDecl declaration => declaration.Methods.Any(method => ReferenceEquals(method.Name, name)),
+            _ => false,
+        });
+        var type = owner switch
+        {
+            ClassDecl declaration => TypeOf(declaration.Name.Sym),
+            InterfaceDecl declaration => TypeOf(declaration.Name.Sym),
+            _ => null,
+        };
+        if (type == null) return [];
+
+        return owner is ClassDecl { Accessors: var accessors } && accessors.Find(accessor => ReferenceEquals(accessor.Name, name)) is { } own
+            ? Ancestors(type).Select(DeclarationOf).OfType<ClassDecl>().SelectMany(ancestor => ancestor.Accessors).Where(accessor => accessor.Kind == own.Kind && accessor.Name.Name == name.Name).Select(accessor => accessor.Name).ToList()
+            : CallSignatures.Replaced(this, type, Ancestors(type), name).Select(method => method.Declaration).OfType<NameRef>().ToList();
+    }
+
+    /// <summary>The base classes and interfaces of <paramref name="type"/> with the type arguments it gives them.</summary>
+    private static IEnumerable<Type> Ancestors(Type type)
+    {
+        switch (type)
+        {
+            case ClassType classType:
+                for (var current = classType.BaseClass; current != null; current = current.BaseClass) yield return current;
+                foreach (var implemented in Type.ImplementedInterfaces(classType)) yield return implemented;
+                break;
+            case InterfaceType interfaceType:
+                foreach (var extended in Type.BaseInterfacesOf(interfaceType)) yield return extended;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The function <paramref name="name"/> is written in the head of, as <c>start</c> is in
+    /// <c>function game.start()</c>, or null when it names anything else.
+    /// </summary>
+    public FunctionDecl? TableFunction(NameRef name)
+    {
+        return LazyInitializer.EnsureInitialized(ref _tableFunctions, () => CollectTableFunctions(snapshot))!.GetValueOrDefault(name);
+    }
+
+    /// <summary>
     /// The names <paramref name="written"/> goes to: the one its symbol is declared under, which for
     /// an import is in the module it comes from, or for a member its declaration in every type the
-    /// value may have.
+    /// value may have. Of several overloads it is the one a call runs, and all of them where the name
+    /// is not called.
     /// </summary>
     public IReadOnlyList<NameRef> DeclarationsOf(AnalysisResult file, WrittenName written)
     {
+        var single = CallSignatures.At(file, written);
+        if (single?.Declaration != null && !IsInherited(written, single)) return [single.Declaration];
+
+        var isDeclaration = written is { Role: WrittenRole.Declaration, Owner: not ImportStmt };
+        if (!isDeclaration && FunctionBehind(file, written) is { } function)
+        {
+            var overloads = CallSignatures.Functions(file, function).Select(overload => overload.Declaration).OfType<NameRef>().ToList();
+            if (overloads.Count > 1) return overloads;
+        }
+
         return written.Name.Sym != SymID.Invalid
             ? DeclarationsOf(TargetOf(snapshot.Origin(written.Name.Sym)))
             : TargetsOf(file, written).SelectMany(DeclarationsOf).Distinct<NameRef>(ReferenceEqualityComparer.Instance).ToList();
+    }
+
+    /// <summary>Whether <paramref name="written"/> creates an object of a class that takes <paramref name="constructor"/> over from its base class.</summary>
+    private bool IsInherited(WrittenName written, CallSignature constructor)
+    {
+        return written.Owner is NewExpr creation && (constructor.Owner == null || TypeOf(creation.ClassName.Sym) is not { } created || Definition(created) != Definition(constructor.Owner));
+    }
+
+    /// <summary>
+    /// The function <paramref name="written"/> names, in the module it comes from, or null when it
+    /// names anything else. A function with overloads stands for all of them.
+    /// </summary>
+    public SymID? FunctionBehind(AnalysisResult file, WrittenName written)
+    {
+        var named = TargetsOf(file, written).OfType<SymbolTarget>().Select(target => snapshot.Origin(target.Symbol)).FirstOrDefault(SymID.Invalid);
+        return snapshot.TryGetSymbol(named, out var symbol) && symbol.Kind == SymbolKind.Function ? named : null;
     }
 
     /// <summary>
@@ -309,7 +390,8 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     {
         if (ModuleBehind(file, receiver) is { } module)
         {
-            return ExportsOf(module).TryGetValue(name, out var exported) ? [TargetOf(exported)] : [new UnknownMemberTarget(name)];
+            if (ExportsOf(module).TryGetValue(name, out var exported)) return [TargetOf(exported)];
+            if (module.Module.File?.Hir.Return == null) return [new UnknownMemberTarget(name)];
         }
 
         var type = TypeOf(file, receiver);
@@ -456,8 +538,18 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     private IReadOnlyList<NameRef> DeclarationsOf(SymID id)
     {
         if (!snapshot.TryGetSymbol(id, out var symbol) || !snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node)) return [];
-        if (symbol.Name == "self" && node is not Parameter) return ReceiverDeclarations(node);
+        if (IsReceiver(symbol, node)) return ReceiverDeclarations(node);
         return NodeFinder.DeclaredName(node, symbol.Name) is { } name ? [name] : [];
+    }
+
+    /// <summary>
+    /// Whether <paramref name="symbol"/> is the <c>self</c> a method declared by <paramref name="declaration"/>
+    /// receives without writing it, and not a variable, function or parameter somebody named <c>self</c>.
+    /// </summary>
+    private static bool IsReceiver(Symbol symbol, Node declaration)
+    {
+        return symbol.Name == "self" && declaration is not Parameter
+            && symbol.Flags.HasFlag(SymbolFlags.Parameter) && !symbol.Flags.HasFlag(SymbolFlags.Local);
     }
 
     /// <summary>What the implicit <c>self</c> of a method in <paramref name="node"/> is: the type it is declared in, or the table the function belongs to.</summary>
@@ -517,6 +609,45 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
         }
 
         return null;
+    }
+
+    private static Dictionary<NameRef, FunctionDecl> CollectTableFunctions(WorkspaceSnapshot snapshot)
+    {
+        var functions = new Dictionary<NameRef, FunctionDecl>(ReferenceEqualityComparer.Instance);
+        foreach (var function in snapshot.Nodes.OfType<FunctionDecl>())
+        {
+            if ((function.MethodName ?? function.NamePath.Skip(1).LastOrDefault()) is { } name) functions.TryAdd(name, function);
+        }
+
+        return functions;
+    }
+
+    /// <summary>
+    /// The fields of tables without a declared type, by the names that introduce them: those the table
+    /// is written with and the functions added to it, or the first assignment to any other field.
+    /// </summary>
+    private Dictionary<NameTarget, List<NameRef>> CollectTableFields()
+    {
+        var fields = new Dictionary<NameTarget, List<NameRef>>();
+        var assigned = new Dictionary<NameTarget, NameRef>();
+        foreach (var file in snapshot.CompiledResults())
+        {
+            foreach (var written in NameWalker.In(file.Hir))
+            {
+                var isAssigned = written is { Role: WrittenRole.MemberAccess, Owner: DotAccessExpr access } && file.AssignedExpressions.Contains(access);
+                if (!isAssigned && written is not ({ Role: WrittenRole.FunctionPath } or { Role: WrittenRole.TableKey, Owner: TableConstructorExpr })) continue;
+
+                foreach (var field in TargetsOf(file, written).OfType<PathTarget>())
+                {
+                    if (isAssigned) assigned.TryAdd(field, written.Name);
+                    else if (fields.TryGetValue(field, out var names)) names.Add(written.Name);
+                    else fields[field] = [written.Name];
+                }
+            }
+        }
+
+        foreach (var (field, name) in assigned) fields.TryAdd(field, [name]);
+        return fields;
     }
 
     /// <summary>The variables of <paramref name="file"/> that start out as a table written in place, by that table.</summary>

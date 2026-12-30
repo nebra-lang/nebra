@@ -61,6 +61,8 @@ public sealed class CheckLabelsPass() : Pass(PassName, PassScope.PerFile)
     /// </summary>
     private void CheckDeclaration(LabelStmt label, Block block)
     {
+        if (label.Name.IsMissing) return;
+
         var name = label.Name.Name;
         for (var enclosing = block; enclosing != null; enclosing = _context.Config.Target == LuaVersion.Lua54 ? enclosing.Parent : null)
         {
@@ -75,6 +77,8 @@ public sealed class CheckLabelsPass() : Pass(PassName, PassScope.PerFile)
 
     private void CheckJump(GotoStmt jump, Block block)
     {
+        if (jump.LabelName.IsMissing) return;
+
         var name = jump.LabelName.Name;
         for (var enclosing = block; enclosing != null; enclosing = enclosing.Parent)
         {

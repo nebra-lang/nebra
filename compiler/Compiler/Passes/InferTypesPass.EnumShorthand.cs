@@ -73,8 +73,14 @@ public sealed partial class InferTypesPass
     {
         if (bin.Op is not (BinaryOp.Eq or BinaryOp.Neq)) return;
 
-        EnumMemberFor(pc, bin.Right, left);
-        EnumMemberFor(pc, bin.Left, right);
+        AdoptComparedType(bin.Right, left);
+        AdoptComparedType(bin.Left, right);
+
+        void AdoptComparedType(Expr operand, TypID other)
+        {
+            if (operand is NameExpr { IsUnresolved: true } name) name.ExpectedType = other;
+            EnumMemberFor(pc, operand, other);
+        }
     }
 
     /// <summary>

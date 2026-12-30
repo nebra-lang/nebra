@@ -229,9 +229,9 @@ public sealed class HoverTests
         await session.OpenAsync("src/main.neb");
         var hover = await session.HoverAsync("method");
 
-        Assert.Contains("method IoFile:read(...: any): any", hover);
+        Assert.DoesNotContain("method IoFile:read(...: any): any", hover);
         Assert.Contains("method IoFile:read(format: \"a\" | \"*a\"): string", hover);
-        Assert.Contains("Reads from the file following formats", hover);
+        Assert.Contains("Reads everything that is left from the file.", hover);
     }
 
     [Fact]
@@ -268,5 +268,32 @@ public sealed class HoverTests
         Assert.NotNull(hover);
         Assert.Contains("count", hover);
         Assert.Contains("number", hover);
+    }
+
+    [Fact]
+    public async Task HoverOverAClassOrInterfaceListsEveryOverload()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb",
+            """
+            class {|class|}Box
+                function put(a: number): nil print(a) end
+                function put(a: string, b: string): nil print(a, b) end
+                static function make(a: number): nil print(a) end
+                static function make(a: string): nil print(a) end
+            end
+            interface {|interface|}Runner
+                method go(a: number): nil
+                method go(a: string): nil
+            end
+            """));
+        await session.OpenAsync("src/main.neb");
+
+        var box = await session.HoverAsync("class");
+        foreach (var line in new[] { "    function put(a: number): nil", "    function put(a: string, b: string): nil", "    static function make(a: number): nil", "    static function make(a: string): nil" })
+            Assert.Contains(line, box);
+
+        var runner = await session.HoverAsync("interface");
+        Assert.Contains("    method go(a: number): nil", runner);
+        Assert.Contains("    method go(a: string): nil", runner);
     }
 }

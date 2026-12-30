@@ -43,7 +43,10 @@ public partial class NebraLexer
     private void ReadString(char quote)
     {
         MoveTo(TextScanner.EndOfString(Source, Position, quote, out var isClosed));
-        if (!isClosed) ReportUnclosed("string", Position - TokenStartCharIndex);
+        if (isClosed) return;
+
+        var text = Source.AsSpan(TokenStartCharIndex, Position - TokenStartCharIndex);
+        ReportUnclosed("string", text.IndexOfAny('\r', '\n') is >= 0 and var firstLine ? firstLine : text.Length);
     }
 
     private void ReadLongString() => ReadLongBracket("long string", 0);

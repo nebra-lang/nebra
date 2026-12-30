@@ -106,7 +106,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void ReportFunctionAlike(PassContext pc, NameRef name)
     {
-        if (name.Overloads is not { Count: > 1 } symbols) return;
+        if (name.IsMissing || name.Overloads is not { Count: > 1 } symbols) return;
 
         var overloads = OverloadsOf(pc, symbols.TakeWhile(symbol => symbol != name.Sym).Append(name.Sym).ToList());
         if (overloads.Count < 2 || overloads[^1].Symbol != name.Sym) return;

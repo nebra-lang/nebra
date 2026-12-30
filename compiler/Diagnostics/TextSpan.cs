@@ -38,6 +38,9 @@ public sealed class TextSpan(string? file, int startLn, int startCol, int endLn,
     /// The ending column of the text span. This is a 1-based index, meaning that the first column of the line is column 1.
     /// </summary>
     public int EndCol { get; } = endCol;
+
+    /// <summary>Whether the span covers no text, as that of a token that is missing.</summary>
+    public bool IsEmpty => StartLn == EndLn && StartCol == EndCol;
     
     /// <summary>
     /// Creates a new text span with the given start and end line and column. The file is set to null.
@@ -68,7 +71,26 @@ public sealed class TextSpan(string? file, int startLn, int startCol, int endLn,
     /// <returns>The text span created from the given ANTLR token.</returns>
     public static TextSpan Of(IToken token, string? file = null)
     {
-        return new TextSpan(file, token.Line, token.Column + 1, token.Line, token.Column + (token.Text?.Length ?? 0) + 1);
+        return Between(token, token, file);
+    }
+
+    /// <summary>
+    /// Creates the text span from the start of <paramref name="first"/> to the end of <paramref name="last"/>.
+    /// It is empty when <paramref name="last"/> stands in front of <paramref name="first"/>, as in a rule the
+    /// parser entered without finding any of it.
+    /// </summary>
+    public static TextSpan Between(IToken first, IToken last, string? file = null)
+    {
+        var (endLn, endCol) = last.StopIndex < first.StartIndex ? (first.Line, first.Column + 1) : EndOf(last);
+        return new TextSpan(file, first.Line, first.Column + 1, endLn, endCol);
+    }
+
+    /// <summary>Where <paramref name="token"/> ends, which is on a later line for a string with line breaks. The end of the file and a token that is missing have no length.</summary>
+    private static (int Line, int Column) EndOf(IToken token)
+    {
+        var text = token.TokenIndex < 0 || token.Type == TokenConstants.EOF ? "" : token.Text ?? "";
+        var lastBreak = text.LastIndexOf('\n');
+        return lastBreak < 0 ? (token.Line, token.Column + 1 + text.Length) : (token.Line + text.Count(character => character == '\n'), text.Length - lastBreak);
     }
     
     /// <summary>

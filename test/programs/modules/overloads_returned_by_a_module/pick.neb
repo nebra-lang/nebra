@@ -1,0 +1,9 @@
+local function pick(value: number): number
+    return value + 1
+end
+
+local function pick(value: string, other: string): string
+    return value .. other
+end
+
+return pick

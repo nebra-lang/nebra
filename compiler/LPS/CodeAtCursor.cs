@@ -63,6 +63,28 @@ public sealed class CodeAtCursor
 
     public int WordEnd { get; }
 
+    /// <summary>
+    /// <paramref name="description"/> with the name at the cursor where the analysed text has the
+    /// <see cref="Placeholder"/>, which is a parameter or a class while its name is being typed.
+    /// </summary>
+    public string AsWritten(string description) => description.Replace(Placeholder, WordEnd > WordStart ? _text[WordStart..WordEnd] : "_");
+
+    /// <summary>Whether the cursor stands in the string that names the module of an import.</summary>
+    public bool IsModulePath
+    {
+        get
+        {
+            if (Place != CursorPlace.String || _before.Count == 0) return false;
+
+            var last = _before[^1];
+            if (last.Type == NebraLexer.IMPORT) return true;
+            if (last.Type != NebraLexer.NAME || _text[last.Start..last.End] != "from") return false;
+
+            var first = _before.FindLastIndex(token => token.Type is not (NebraLexer.NAME or NebraLexer.COMMA or NebraLexer.LBRACE or NebraLexer.RBRACE or NebraLexer.STAR or NebraLexer.AS));
+            return first >= 0 && _before[first].Type is (NebraLexer.IMPORT or NebraLexer.EXPORT);
+        }
+    }
+
     /// <summary>Whether the cursor stands where a member is named after a <c>.</c> or <c>?.</c>.</summary>
     public bool IsAfterDot => _lastType is NebraLexer.DOT or NebraLexer.QDOT;
 
@@ -129,13 +151,85 @@ public sealed class CodeAtCursor
 
     /// <summary>
     /// The texts with a value written at the cursor in place of the name there: in the statement as
-    /// it is, and as the only thing on the line for a statement too unfinished to have one.
+    /// it is, in the statement finished behind the cursor, and as the only thing on the line for a
+    /// statement too unfinished to have one. Where only a value can stand it is a name of its own,
+    /// which the compiler tells the expected type of.
     /// </summary>
     public IEnumerable<CompletedSource> WithValue()
     {
+        if (IsWhereValueStands)
+        {
+            yield return Completed(WordStart, WordStart, WordEnd, Placeholder);
+            foreach (var ending in Endings()) yield return Completed(WordStart, WordStart, WordEnd, Placeholder + ending);
+        }
+
         var isComplete = Next(WordEnd) is '(' or '=' or '.' or ':' or '[' or ',' or '?' or '"' or '\'' or '`' or '{';
         yield return Completed(WordStart, WordStart, WordEnd, isComplete && !IsComparison(WordEnd) ? Placeholder : Placeholder + "()");
         yield return OnItsOwnLine(WordStart, WordStart, "()");
+    }
+
+    /// <summary>Whether what is before the cursor has to go on with a value, so that no statement can start there.</summary>
+    private bool IsWhereValueStands
+    {
+        get
+        {
+            if (_before.Count == 0) return false;
+
+            var last = _before.Count - 1;
+            if (IsMemberName(last)) return false;
+            if (_before[last].Type == NebraLexer.THEN) return IsInMatch(last);
+            if (_before[last].Type == NebraLexer.ELSE) return _before.Exists(token => token.Type == NebraLexer.GUARD && token.Line == _before[last].Line);
+            return _before[last].Type is NebraLexer.COMMA or NebraLexer.LPAREN or NebraLexer.LBRACE or NebraLexer.CASE
+                || BeforeValue.Contains(_before[last].Type)
+                    && _before[last].Type is not (NebraLexer.DO or NebraLexer.REPEAT or NebraLexer.TRY or NebraLexer.FINALLY or NebraLexer.DEFER or NebraLexer.SEMI);
+        }
+    }
+
+    /// <summary>
+    /// What a statement that ends at the cursor can lack: the brackets that are still open in it and
+    /// the rest of the head of an <c>if</c>, a loop or an arm of a <c>match</c>, with and without the
+    /// end of its block.
+    /// </summary>
+    private IEnumerable<string> Endings()
+    {
+        var brackets = "";
+        for (var i = _before.Count - 1; i >= 0; i--)
+        {
+            if (IsMemberName(i)) continue;
+
+            switch (_before[i].Type)
+            {
+                case NebraLexer.RPAREN or NebraLexer.RBRACK or NebraLexer.RBRACE:
+                    i = Opening(i);
+                    break;
+                case NebraLexer.LPAREN:
+                    brackets += ")";
+                    break;
+                case NebraLexer.LBRACK:
+                    brackets += "]";
+                    break;
+                case NebraLexer.LBRACE:
+                    brackets += "}";
+                    break;
+                case NebraLexer.IF:
+                    return [brackets + " then end", brackets + " then"];
+                case NebraLexer.ELSEIF:
+                    return [brackets + " then", brackets + " then end"];
+                case NebraLexer.CASE:
+                    return [brackets + " then", brackets + " then end", brackets + " then nil end"];
+                case NebraLexer.WHILE or NebraLexer.IN:
+                    return [brackets + " do end", brackets + " do"];
+                case NebraLexer.FUNCTION or NebraLexer.CONSTRUCTOR:
+                    return [brackets, brackets + " end"];
+                case NebraLexer.THEN when !IsInMatch(i):
+                case NebraLexer.LOCAL or NebraLexer.RETURN or NebraLexer.DO or NebraLexer.ELSE or NebraLexer.REPEAT or NebraLexer.UNTIL or NebraLexer.END or NebraLexer.SEMI or NebraLexer.MATCH or NebraLexer.GUARD:
+                    return [brackets, brackets + " end"];
+            }
+
+            if (i < 0) break;
+        }
+
+        return [brackets];
     }
 
     /// <summary>

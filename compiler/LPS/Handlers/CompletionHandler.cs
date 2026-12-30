@@ -36,34 +36,38 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         var result = await workspace.GetResultAsync(uri, ct);
         if (result == null) return new CompletionList(Keywords.Select(KeywordItem));
 
-        var code = CodeAtCursor.Read(result.SourceText, SourceText.Offset(result.SourceText, request.Position.Line + 1, request.Position.Character + 1));
-        if (code.Place == CursorPlace.Comment) return new CompletionList();
+        var offset = SourceText.Offset(result.SourceText, request.Position.Line + 1, request.Position.Character + 1);
+        var code = CodeAtCursor.Read(result.SourceText, offset);
+        var items = await ItemsAsync(uri, result, code, offset, request.Position, ct);
+        return new CompletionList(items
+            .Where(item => item.Label.Length > 0 && !item.Label.Contains(CodeAtCursor.Placeholder))
+            .Select(item => item with { Detail = item.Detail == null ? null : code.AsWritten(item.Detail) }));
+    }
 
-        if (ItemsOfSpecialPlace(result, request.Position) is { } special) return new CompletionList(special);
+    private async Task<IEnumerable<CompletionItem>> ItemsAsync(string uri, AnalysisResult result, CodeAtCursor code, int offset, Position position, CancellationToken cancellationToken)
+    {
+        if (code.Place == CursorPlace.Comment) return [];
+        if (ItemsOfSpecialPlace(result, position) is { } special) return special;
+        if (code.IsModulePath) return ModulePathCompletion.Items(result, code, offset);
 
         if (code.Place == CursorPlace.Code && (code.IsAfterDot || code.IsAfterColon && !code.IsAnnotation))
-        {
-            return new CompletionList(WithCallParentheses(await MemberItemsAsync(uri, code, ct), result.SourceText, code));
-        }
+            return WithCallParentheses(await MemberItemsAsync(uri, code, cancellationToken), result.SourceText, code);
 
-        var lineText = LineText(result, request.Position.Line);
-        var typePosition = TypePositionAtCursor.Find(lineText, request.Position.Character);
-        if (typePosition != null) return new CompletionList(await TypeItemsAsync(uri, result, code, typePosition, lineText, request.Position, ct));
-
-        return new CompletionList(await ValueItemsAsync(uri, result, code, lineText, request.Position, ct));
+        var lineText = LineText(result, position.Line);
+        return TypePositionAtCursor.Find(lineText, position.Character) is { } typePosition
+            ? await TypeItemsAsync(uri, result, code, typePosition, lineText, position, cancellationToken)
+            : await ValueItemsAsync(uri, result, code, lineText, position, cancellationToken);
     }
 
     /// <summary>
     /// The items of the places that have their own: the ids of declarations, the table of an
-    /// annotation file, annotations and imports. Null everywhere else.
+    /// annotation file and annotations. Null everywhere else.
     /// </summary>
     private List<CompletionItem>? ItemsOfSpecialPlace(AnalysisResult result, Position position)
     {
         return TryReflectionIdCompletion(result, position)
             ?? (workspace.ProjectFor(result.FilePath).IsAnnotationFile(result.FilePath) ? TryAnnotationMetaCompletion(result, position) : null)
-            ?? TryAnnotationCompletion(result, position)
-            ?? TryImportPathCompletion(result, position)
-            ?? TryImportSpecifierCompletion(result, position);
+            ?? TryAnnotationCompletion(result, position);
     }
 
     /// <summary>The members of the value before the cursor; a value the compiler knows nothing about has none to offer.</summary>
@@ -100,11 +104,12 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         if (isInString && (StringAtCursor.OpenStringStart(lineText, position.Character) is not { } quote || lineText[quote] == '`')) return [];
 
         var analysis = await workspace.AnalyzeAsync(uri, code.WithValue(), cancellationToken);
+        if (analysis?.Placeholder is { Role: WrittenRole.ImportedName, Owner: ImportStmt import }) return ImportedNameItems(analysis, import);
+
         var (result, symbols) = VisibleSymbols(written, analysis, position);
 
-        var column = code.WordStart - SourceText.Offset(written.SourceText, position.Line + 1, 1) + 1;
         var isInterpolation = StringAtCursor.Find(lineText, position.Character).InInterpolation;
-        var expected = isInterpolation ? null : ExpectedTypeAtCursor.Find(result, written.SourceText, position.Line + 1, column, symbols);
+        var expected = isInterpolation ? null : ExpectedTypeAtCursor.Find(result);
 
         var items = new List<CompletionItem>();
         if (expected != null && LiteralCompletion.ValuesOf(expected, result.Types) is { Count: > 0 } literals)
@@ -346,140 +351,22 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         };
     }
 
-    private List<CompletionItem>? TryImportPathCompletion(AnalysisResult result,
-        Position pos)
+    /// <summary>What the module of <paramref name="import"/> exports and the import does not name yet.</summary>
+    private List<CompletionItem> ImportedNameItems(AnalysisResult result, ImportStmt import)
     {
-        var lines = result.SourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return null;
-        var lineText = lines[pos.Line].TrimEnd('\r');
+        if (result.Snapshot.Resolved(import) is not { } module) return [];
 
-        var trimmed = lineText.TrimStart();
-        if (!trimmed.StartsWith("import ") && !trimmed.StartsWith("from ")) return null;
-
-        var cursor = Math.Min(pos.Character, lineText.Length);
-        var quoteChar = '\0';
-        var quoteStart = -1;
-        for (var i = 0; i < cursor; i++)
-        {
-            if (lineText[i] == '"' || lineText[i] == '\'')
-            {
-                if (quoteChar == '\0')
-                {
-                    quoteChar = lineText[i];
-                    quoteStart = i + 1;
-                }
-                else if (lineText[i] == quoteChar)
-                {
-                    quoteChar = '\0';
-                    quoteStart = -1;
-                }
-            }
-        }
-
-        if (quoteChar == '\0' || quoteStart < 0) return null;
-
-        var partial = lineText.Substring(quoteStart, cursor - quoteStart);
-        var fileDir = Path.GetDirectoryName(result.FilePath);
-        if (fileDir == null) return null;
-
-        string searchDir;
-        string prefix;
-        var lastSlash = partial.LastIndexOfAny(['/', '\\']);
-        if (lastSlash >= 0)
-        {
-            var relDir = partial[..(lastSlash + 1)];
-            searchDir = Path.GetFullPath(Path.Combine(fileDir, relDir));
-            prefix = relDir;
-        }
-        else
-        {
-            searchDir = fileDir;
-            prefix = partial.StartsWith("./") ? "./" : "";
-        }
-
-        if (!Directory.Exists(searchDir)) return null;
-
+        var named = import.Specifiers.Select(specifier => specifier.Name.Name).ToHashSet(StringComparer.Ordinal);
         var items = new List<CompletionItem>();
-        foreach (var dir in Directory.GetDirectories(searchDir))
+        foreach (var (name, id) in result.Snapshot.Names.ExportsOf(module))
         {
-            var name = Path.GetFileName(dir);
+            if (named.Contains(name) || !result.Snapshot.TryGetSymbol(result.Snapshot.Origin(id), out var symbol)) continue;
+
             items.Add(new CompletionItem
             {
                 Label = name,
-                Kind = CompletionItemKind.Folder,
-                InsertText = prefix + name + "/"
-            });
-        }
-
-        foreach (var file in Directory.GetFiles(searchDir, "*.neb"))
-        {
-            var name = Path.GetFileNameWithoutExtension(file);
-            if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(result.FilePath),
-                    SourcePaths.Comparison))
-                continue;
-            items.Add(new CompletionItem
-            {
-                Label = name,
-                Kind = CompletionItemKind.File,
-                InsertText = prefix + name
-            });
-        }
-
-        foreach (var file in Directory.GetFiles(searchDir, "*.d.neb"))
-        {
-            var name = Path.GetFileName(file);
-            var baseName = name[..^6];
-            items.Add(new CompletionItem
-            {
-                Label = baseName,
-                Kind = CompletionItemKind.File,
-                InsertText = prefix + baseName
-            });
-        }
-
-        return items;
-    }
-
-    private List<CompletionItem>? TryImportSpecifierCompletion(AnalysisResult result,
-        OmniSharp.Extensions.LanguageServer.Protocol.Models.Position pos)
-    {
-        var lines = result.SourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return null;
-        var lineText = lines[pos.Line].TrimEnd('\r');
-
-        var trimmed = lineText.TrimStart();
-        if (!trimmed.StartsWith("import ")) return null;
-
-        var cursor = Math.Min(pos.Character, lineText.Length);
-        var braceIdx = lineText.IndexOf('{');
-        var closeBraceIdx = lineText.IndexOf('}');
-        if (braceIdx < 0 || cursor <= braceIdx || (closeBraceIdx >= 0 && cursor > closeBraceIdx))
-            return null;
-
-        string? moduleName = null;
-        foreach (var import in result.Hir.Imports)
-        {
-            if (import.Span.StartLn != pos.Line + 1) continue;
-            moduleName = import.Module.Name;
-            break;
-        }
-
-        if (moduleName == null) return null;
-
-        var exports = workspace.CollectExportsFromModule(result, moduleName);
-        if (exports == null) return null;
-
-        var items = new List<CompletionItem>();
-        foreach (var (name, info) in exports)
-        {
-            var typeStr = workspace.FormatType(result.Types, info.Type.ID);
-            items.Add(new CompletionItem
-            {
-                Label = name,
-                Kind = info.SymKind == IR.SymbolKind.Function
-                    ? CompletionItemKind.Function
-                    : CompletionItemKind.Variable,
-                Detail = typeStr
+                Kind = AutoImportCompletion.KindOf(symbol.Kind),
+                Detail = workspace.FormatType(result.Types, symbol.Type)
             });
         }
 

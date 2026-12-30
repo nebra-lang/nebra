@@ -237,9 +237,10 @@ public sealed class WorkspaceSnapshot
 
     /// <summary>
     /// Whether <paramref name="declaration"/> is written outside the project, in an installed
-    /// package or a library of the compiler.
+    /// package or a library of the compiler. A file of a package stays outside when it is open.
     /// </summary>
-    public bool IsOutside(NameRef declaration) => !IsProjectFile(declaration.Span.File);
+    public bool IsOutside(NameRef declaration) =>
+        !IsProjectFile(declaration.Span.File) || Compiler.SourcePaths.IsInstalled(Path.GetRelativePath(Config.ProjectRoot, declaration.Span.File!));
 
     /// <summary>The place of <paramref name="span"/> for a message, such as <c>src/main.neb:12</c>.</summary>
     public string Describe(TextSpan span)
@@ -257,6 +258,9 @@ public sealed class WorkspaceSnapshot
     {
         return _files.Keys.Where(IsProjectFile).Select(GetResult).OfType<AnalysisResult>();
     }
+
+    /// <summary>The views of every file compiled from a path of its own: those of the project and those of its packages.</summary>
+    public IEnumerable<AnalysisResult> CompiledResults() => _files.Keys.Select(GetResult).OfType<AnalysisResult>();
 
     /// <summary>The programs compiled along with the project: its packages and the built-in libraries.</summary>
     public IEnumerable<IRScript> LibraryPrograms()

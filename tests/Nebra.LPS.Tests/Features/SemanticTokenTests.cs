@@ -1,4 +1,5 @@
 using Nebra.LPS.Tests.Harness;
+using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 namespace Nebra.LPS.Tests.Features;
 
@@ -133,5 +134,40 @@ public sealed class SemanticTokenTests
         Assert.Equal("--[[ x ]]", Assert.Single(tokens, token => token.Type == Comment).Text);
         Assert.Contains(tokens, token => token is { Text: "local", Type: Keyword });
         Assert.Equal(2, tokens.Count(token => token is { Text: "a", Type: Variable }));
+    }
+
+    /// <summary>The positions in the answer for a part of a document count from the start of the document, whatever part is asked for.</summary>
+    [Fact]
+    public async Task APartOfADocumentHasTheTokensOfTheWholeThere()
+    {
+        const string source = "local first = 1 --[[ a\nb ]] print(first)\n\nlocal second = \"x\"\nprint(second)\n";
+        await using var session = await LspSession.StartAsync(("src/main.neb", source));
+        await session.OpenAsync("src/main.neb");
+        var whole = Positions((await session.SemanticTokensAsync("src/main.neb"))!);
+
+        Position[] ends = [new(0, 0), new(0, 8), new(0, 40), new(1, 2), new(1, 7), new(2, 0), new(3, 9), new(4, 3), new(5, 0)];
+        foreach (var start in ends)
+        {
+            foreach (var end in ends.Where(end => end > start))
+            {
+                var part = Positions((await session.SemanticTokensAsync("src/main.neb", new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(start, end)))!);
+
+                Assert.Equal(whole.Where(token => token.Start < end && new Position(token.Start.Line, token.Start.Character + token.Length) > start), part);
+            }
+        }
+    }
+
+    private static List<(Position Start, int Length, int Type)> Positions(SemanticTokens tokens)
+    {
+        var positions = new List<(Position, int, int)>();
+        var (line, character) = (0, 0);
+        for (var index = 0; index < tokens.Data.Length; index += 5)
+        {
+            character = tokens.Data[index] == 0 ? character + tokens.Data[index + 1] : tokens.Data[index + 1];
+            line += tokens.Data[index];
+            positions.Add((new Position(line, character), tokens.Data[index + 2], tokens.Data[index + 3]));
+        }
+
+        return positions;
     }
 }

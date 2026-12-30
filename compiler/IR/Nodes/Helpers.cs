@@ -162,8 +162,10 @@ public sealed class ClassMethodNode(
 }
 
 public sealed class ClassConstructorNode(
-    List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, TextSpan span) : IAnnotated
+    NameRef name, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, TextSpan span) : IAnnotated
 {
+    /// <summary>The word <c>constructor</c>, which tooling shows as the place of the constructor.</summary>
+    public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;
     public List<Stmt> Body { get; } = body;
     public ReturnStmt? ReturnStmt { get; } = returnStmt;

@@ -97,17 +97,15 @@ internal sealed partial class LuaProgram
         }
     }
 
-    private NebraCompiler Compile(string target, string variant, string root)
+    /// <summary>
+    /// Writes the program and its <c>nebra.toml</c> below <paramref name="root"/> and returns the
+    /// configuration with the files the compiler is given; it finds the others itself.
+    /// </summary>
+    internal (Config Config, List<(string Path, string Source)> Sources) Place(string root)
     {
         var file = Path.Combine(root, "nebra.toml");
         File.WriteAllText(file, _configuration);
         var config = Config.LoadFromFile(file)!;
-        config.Target = ParseTarget(target);
-        if (variant == "mangled" && !config.Mangle.Enabled)
-            config.Mangle = new MangleSection { Enabled = true, MangleTopLevel = true, KeepFunctionNames = false };
-        config.Minify |= variant == "minified";
-
-        var compiler = new NebraCompiler { Config = config };
         var sources = Path.Combine(root, config.Source);
         Directory.CreateDirectory(sources);
         foreach (var (name, source) in _files)
@@ -117,13 +115,25 @@ internal sealed partial class LuaProgram
             File.WriteAllText(path, source);
         }
 
-        foreach (var (name, source) in _files.Where(entry => !entry.Name.EndsWith(".d.neb", StringComparison.Ordinal) && !IsAnnotation(entry.Name)))
-            compiler.AddSource(Path.Combine(sources, name), source);
+        return (config, _files.Where(entry => !entry.Name.EndsWith(".d.neb", StringComparison.Ordinal) && !IsAnnotation(entry.Name))
+            .Select(entry => (Path.Combine(sources, entry.Name), entry.Source)).ToList());
+    }
+
+    private NebraCompiler Compile(string target, string variant, string root)
+    {
+        var (config, files) = Place(root);
+        config.Target = ParseTarget(target);
+        if (variant == "mangled" && !config.Mangle.Enabled)
+            config.Mangle = new MangleSection { Enabled = true, MangleTopLevel = true, KeepFunctionNames = false };
+        config.Minify |= variant == "minified";
+
+        var compiler = new NebraCompiler { Config = config };
+        foreach (var (path, source) in files) compiler.AddSource(path, source);
         if (!compiler.Compile()) return compiler;
 
         foreach (var module in compiler.Packages.Values.SelectMany(package => package.Files).Where(module => module.GeneratedLua != null))
         {
-            var path = Path.Combine(root, Path.ChangeExtension(Path.GetRelativePath(sources, module.Filename!), ".lua"));
+            var path = Path.Combine(root, Path.ChangeExtension(Path.GetRelativePath(Path.Combine(root, config.Source), module.Filename!), ".lua"));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, module.GeneratedLua);
         }

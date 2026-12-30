@@ -277,7 +277,7 @@ internal partial class IRVisitor
     /// </summary>
     private void CheckFromKeyword(NebraParser.FromKeywordContext? keyword, NebraParser.StrContext? module)
     {
-        if (keyword?.NAME() == null || module?.exception != null || keyword.NAME().GetText() == "from") return;
+        if (keyword?.NAME() == null || module?.exception != null || TextOf(keyword.NAME()) is "from" or "") return;
 
         diag.Report(SpanFromTerm(keyword.NAME()), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
             $"unexpected `{keyword.NAME().GetText()}`; the module is named after `from`");

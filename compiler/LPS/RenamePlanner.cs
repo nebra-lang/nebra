@@ -20,7 +20,7 @@ public sealed record RenamePlan(IReadOnlyList<RenameEdit> Edits, string? Refusal
 /// <see cref="OccurrenceIndex"/> knows, and the renamed program is compiled in memory and compared
 /// with the original before they are handed out: every name in it has to stand for what it stood
 /// for before. What cannot be renamed without a chance of changing what the program does is refused
-/// with a reason.
+/// with a reason. The tags of documentation comments that describe the renamed name follow it.
 /// </summary>
 public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
 {
@@ -72,9 +72,9 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         }
 
         if (snapshot.Failure != null) return "the project cannot be analyzed at the moment";
-        if (name == "self") return "'self' is the receiver of the method and has no other name";
+        if (name == "self" && !IsDeclaredAs(occurrence, name)) return "'self' is the receiver of the method and has no other name";
         if (occurrence.Targets.Count == 0) return $"'{name}' is not declared anywhere";
-        if (name is "_" or "_G") return $"'{name}' has a meaning of its own";
+        if (name is "_" or "_G" or "self") return $"'{name}' has a meaning of its own";
 
         var targets = _index.TargetsAlike(occurrence);
         if (targets.SelectMany(snapshot.Names.DeclarationsOf).FirstOrDefault(snapshot.IsOutside) is { } outside) return WhyOutside(name, outside);
@@ -87,6 +87,10 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         if (snapshot.Config.AnnotationFile && alike.Any(IsExported)) return $"the compiler looks for '{name}' in an annotation file";
         return null;
     }
+
+    /// <summary>Whether <paramref name="occurrence"/> stands for something declared under <paramref name="name"/>, as the implicit receiver of a method is not.</summary>
+    private bool IsDeclaredAs(Occurrence occurrence, string name) =>
+        occurrence.Targets.SelectMany(snapshot.Names.DeclarationsOf).Any(declared => declared.Name == name);
 
     private string WhyOutside(string name, NameRef declaration)
     {
@@ -168,6 +172,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
 
         foreach (var occurrence in _index.WrittenAlike(renamed).DistinctBy(occurrence => (occurrence.File.FilePath, occurrence.Span.StartLn, occurrence.Span.StartCol)))
         {
+            collected.AddRange(DocumentedNames.Of(occurrence).Select(place => new RenameEdit(occurrence.File, place, newName)));
             if (occurrence.File.TextAt(occurrence.Span) == occurrence.Name)
             {
                 collected.Add(new RenameEdit(occurrence.File, occurrence.Span, newName));
@@ -188,8 +193,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
     {
         var mention = new Regex($@"\b{Regex.Escape(name)}\b");
         return snapshot.Documents
-            .Where(document => snapshot.IsStale(document.Path) || snapshot.GetResult(document.Path) == null
-                || snapshot.DiagnosticsFor(document.Path).Any(diagnostic => diagnostic is { Category: DiagnosticCategory.Syntax, Level: DiagnosticLevel.Error }))
+            .Where(document => snapshot.IsStale(document.Path) || snapshot.GetResult(document.Path) is not { HasSyntaxErrors: false })
             .Where(document => mention.IsMatch(document.Text))
             .Select(document => Path.GetRelativePath(snapshot.Config.ProjectRoot, document.Path).Replace(Path.DirectorySeparatorChar, '/'))
             .FirstOrDefault();

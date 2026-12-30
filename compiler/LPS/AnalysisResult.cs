@@ -38,6 +38,12 @@ public sealed class AnalysisResult
     public ScopeGraph Scopes => Package.Scopes;
     public TypeTable Types => Package.Types;
 
+    /// <summary>
+    /// Whether the text does not parse. The tree misses parts of the program then, or takes one thing
+    /// for another, so it does not tell what can be left out or changed.
+    /// </summary>
+    public bool HasSyntaxErrors => Diagnostics.Any(diagnostic => diagnostic is { Category: DiagnosticCategory.Syntax, Level: DiagnosticLevel.Error });
+
     /// <summary>The name <see cref="CodeAtCursor"/> wrote at the cursor, or null when it is not in the program.</summary>
     public WrittenName? Placeholder => _placeholder ??= NameWalker.In(Hir)
         .Where(written => written.Name.Name == CodeAtCursor.Placeholder)

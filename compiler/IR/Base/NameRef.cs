@@ -16,6 +16,12 @@ public sealed class NameRef(string name, TextSpan span, SymID? sym = null)
     public string Name { get; } = name;
 
     /// <summary>
+    /// Whether the code is incomplete and has no name in this place, such as behind the dot of
+    /// <c>player.</c>. The parser reports that, so nothing else has to be said about the name.
+    /// </summary>
+    public bool IsMissing => Name.Length == 0;
+
+    /// <summary>
     /// The text span of the name reference. This indicates where in the source code the name reference corresponds to, and can be used for error reporting and other diagnostics.
     /// </summary>
     public TextSpan Span { get; } = span;

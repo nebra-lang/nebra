@@ -495,13 +495,7 @@ public sealed class LspSession : IAsyncDisposable
     /// </summary>
     public async Task<IReadOnlyList<SourceLocation>> RenameAsync(string marker, string newName)
     {
-        var at = At(marker);
-        var edit = await Client.TextDocument.RequestRename(new RenameParams
-        {
-            TextDocument = at.TextDocument,
-            Position = at.Position,
-            NewName = newName
-        });
+        var edit = await RenameEditAsync(marker, newName);
 
         if (edit?.Changes == null)
         {
@@ -514,6 +508,18 @@ public sealed class LspSession : IAsyncDisposable
             .ThenBy(location => location.Line)
             .ThenBy(location => location.Character)
             .ToList();
+    }
+
+    /// <summary>Requests a rename and returns the whole edit, or null when the server has none.</summary>
+    public async Task<WorkspaceEdit?> RenameEditAsync(string marker, string newName)
+    {
+        var at = At(marker);
+        return await Client.TextDocument.RequestRename(new RenameParams
+        {
+            TextDocument = at.TextDocument,
+            Position = at.Position,
+            NewName = newName
+        });
     }
 
     /// <summary>Requests a rename the server has to refuse and returns the message it gives.</summary>
@@ -585,6 +591,15 @@ public sealed class LspSession : IAsyncDisposable
         return await Client.TextDocument.RequestSemanticTokensFull(new SemanticTokensParams
         {
             TextDocument = new TextDocumentIdentifier(Uri(path))
+        });
+    }
+
+    public async Task<SemanticTokens?> SemanticTokensAsync(string path, OmniSharp.Extensions.LanguageServer.Protocol.Models.Range part)
+    {
+        return await SemanticTokensRangeExtensions.RequestSemanticTokensRange(Client.TextDocument, new SemanticTokensRangeParams
+        {
+            TextDocument = new TextDocumentIdentifier(Uri(path)),
+            Range = part
         });
     }
 

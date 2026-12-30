@@ -17,7 +17,21 @@ public static class SymbolCollector
     {
         var symbols = new List<DocumentSymbol>();
         CollectStatements(result.Hir.Body, result.SourceText, symbols);
-        return symbols;
+        return Named(symbols);
+    }
+
+    /// <summary>
+    /// <paramref name="symbols"/> without the ones whose name is not written yet, whose members take
+    /// their place: an editor refuses an outline in which a name is empty.
+    /// </summary>
+    private static List<DocumentSymbol> Named(IEnumerable<DocumentSymbol> symbols)
+    {
+        return symbols.SelectMany(symbol =>
+        {
+            var children = Named(symbol.Children ?? []);
+            if (string.IsNullOrWhiteSpace(symbol.Name)) return children;
+            return [symbol with { Children = children.Count > 0 ? new Container<DocumentSymbol>(children) : null }];
+        }).ToList();
     }
 
     private static void CollectStatements(IEnumerable<Stmt> statements, string source, List<DocumentSymbol> symbols)
@@ -134,6 +148,8 @@ public static class SymbolCollector
 
     private static string FunctionName(FunctionDecl function)
     {
+        if (function.NamePath.TrueForAll(part => part.IsMissing) && function.MethodName is null or { IsMissing: true }) return "";
+
         var name = string.Join(".", function.NamePath.Select(part => part.Name));
         return function.MethodName == null ? name : name + ":" + function.MethodName.Name;
     }
@@ -155,6 +171,9 @@ public static class SymbolCollector
     private static DocumentSymbol Symbol(string name, LspSymbolKind kind, TextSpan range, TextSpan selection,
         List<DocumentSymbol>? children = null)
     {
+        if (!SourceRegions.Contains(range, selection.StartLn, selection.StartCol) || !SourceRegions.Contains(range, selection.EndLn, selection.EndCol))
+            selection = new TextSpan(range.File, range.StartLn, range.StartCol, range.StartLn, range.StartCol);
+
         return new DocumentSymbol
         {
             Name = name,

@@ -12,9 +12,14 @@ namespace Nebra.LPS;
 /// </summary>
 public static class OrganizeImports
 {
-    /// <summary>The changes that organize the imports of <paramref name="result"/>, empty when they already are.</summary>
+    /// <summary>
+    /// The changes that organize the imports of <paramref name="result"/>, empty when they already are
+    /// and while the file has syntax errors, as names it uses may seem unused then.
+    /// </summary>
     public static SourceEdit Compute(AnalysisResult result)
     {
+        if (result.HasSyntaxErrors) return new SourceEdit(result);
+
         var context = RefactoringContext.Of(result);
         var edit = new SourceEdit(result);
         var imports = WrittenImports(context);

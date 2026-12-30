@@ -119,12 +119,18 @@ public sealed class NameExpr(NodeID id, TextSpan span, NameRef name) : Expr(id, 
     /// </summary>
     public bool CallsResolvedOverload { get; set; }
 
+    /// <summary>The signature of the function a call of this name runs, the overload picked where there are several, set by type inference.</summary>
+    public FunctionType? Called { get; set; }
+
     /// <summary>
     /// Set by name resolution when no declaration of the name is in scope. Type inference may
     /// still read it as a member of the enum expected where it stands, as <c>RED</c> in
     /// <c>local color: Color = RED</c>, and reports it otherwise.
     /// </summary>
     public bool IsUnresolved { get; set; }
+
+    /// <summary>The type a name without a declaration is written for, set by type inference, or an invalid one where none is expected.</summary>
+    public TypID ExpectedType { get; set; } = TypID.Invalid;
 
     /// <summary>The enum member an unresolved name stands for, set by type inference.</summary>
     public EnumType.Member? EnumMember { get; set; }
@@ -155,6 +161,9 @@ public sealed class DotAccessExpr(NodeID id, TextSpan span, Expr @object, NameRe
     /// extension it lowers to, called with the object.
     /// </summary>
     public ExtensionMethodNode? Extension { get; set; }
+
+    /// <summary>The signature of the function a call through this access runs, the overload picked where there are several, set by type inference.</summary>
+    public FunctionType? Called { get; set; }
 }
 
 public sealed class IndexAccessExpr(NodeID id, TextSpan span, Expr @object, Expr index) : Expr(id, span)
@@ -224,6 +233,9 @@ public sealed class MethodCallExpr(NodeID id, TextSpan span, Expr @object, NameR
     /// for every other call.
     /// </summary>
     public int CallbackPosition { get; set; } = -1;
+
+    /// <summary>The signature of the method the call runs, the overload picked where there are several, set by type inference.</summary>
+    public FunctionType? Called { get; set; }
 }
 
 public sealed class NonNilAssertExpr(NodeID id, TextSpan span, Expr inner) : Expr(id, span)
@@ -306,6 +318,9 @@ public sealed class NewExpr(NodeID id, TextSpan span, NameRef className, List<Ex
     /// when it is known at compile time; <c>null</c> calls <c>new</c>, which dispatches at runtime.
     /// </summary>
     public string? OverloadName { get; set; }
+
+    /// <summary>The signature of the constructor that runs, the overload picked where there are several, set by type inference.</summary>
+    public FunctionType? Called { get; set; }
 }
 
 public sealed class SuperCallExpr(NodeID id, TextSpan span, List<Expr> arguments) : Expr(id, span)
@@ -314,4 +329,7 @@ public sealed class SuperCallExpr(NodeID id, TextSpan span, List<Expr> arguments
 
     /// <summary>The name of the base constructor overload the arguments pick, as for <see cref="NewExpr.OverloadName"/>.</summary>
     public string? OverloadName { get; set; }
+
+    /// <summary>The signature of the base constructor that runs, the overload picked where there are several, set by type inference.</summary>
+    public FunctionType? Called { get; set; }
 }

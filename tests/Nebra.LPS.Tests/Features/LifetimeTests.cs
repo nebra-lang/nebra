@@ -29,6 +29,55 @@ public sealed class LifetimeTests
     }
 
     [Fact]
+    public async Task AnExitBeforeInitializeEndsTheServer()
+    {
+        using var server = new ServerProcess();
+
+        server.Notify("exit");
+
+        Assert.Equal(1, await server.ExitCodeAsync());
+    }
+
+    [Fact]
+    public async Task ARequestBeforeInitializeIsRefusedByItsId()
+    {
+        using var server = new ServerProcess();
+
+        var response = await server.RequestAsync("textDocument/hover");
+
+        Assert.Equal(-32002, response["error"]?["code"]?.ToObject<int>());
+        Assert.Equal(-32002, (await server.RequestAsync("shutdown"))["error"]?["code"]?.ToObject<int>());
+
+        await server.InitializeAsync();
+        Assert.Null((await server.RequestAsync("shutdown"))["error"]);
+        server.Notify("exit");
+        Assert.Equal(0, await server.ExitCodeAsync());
+    }
+
+    [Fact]
+    public async Task ANotificationBeforeInitializeIsIgnored()
+    {
+        using var server = new ServerProcess();
+        server.Notify("textDocument/didOpen");
+        server.Notify("nebra/unknown");
+
+        var response = await server.RequestAsync("initialize", new() { ["processId"] = null, ["rootUri"] = null, ["capabilities"] = new Newtonsoft.Json.Linq.JObject() });
+
+        Assert.NotNull(response["result"]);
+    }
+
+    [Fact]
+    public async Task ASecondInitializeIsRefused()
+    {
+        using var server = new ServerProcess();
+        await server.InitializeAsync();
+
+        var response = await server.RequestAsync("initialize", new() { ["processId"] = null, ["rootUri"] = null, ["capabilities"] = new Newtonsoft.Json.Linq.JObject() });
+
+        Assert.Equal(-32600, response["error"]?["code"]?.ToObject<int>());
+    }
+
+    [Fact]
     public async Task RequestsAfterAShutdownAreRefused()
     {
         using var server = new ServerProcess();

@@ -1,0 +1,8 @@
+import pick from "pick"
+import * as whole from "pick"
+
+print(pick(1) + 1, pick("a", "b"):upper())    --> 3	AB
+
+local kept = pick
+print(kept(2), kept("c", "d"))    --> 3	cd
+print(whole(3) + 1)    --> 5

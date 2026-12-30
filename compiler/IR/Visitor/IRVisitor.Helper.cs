@@ -11,11 +11,7 @@ internal partial class IRVisitor
 
     private TextSpan SpanFromCtx(ParserRuleContext ctx)
     {
-        var start = ctx.Start;
-        var stop = ctx.Stop ?? start;
-        var startCol = start.Column + 1;
-        var endCol = stop.Column + 1 + (stop.StopIndex - stop.StartIndex) + 1;
-        return new TextSpan(filename, start.Line, startCol, stop.Line, endCol);
+        return TextSpan.Between(ctx.Start, ctx.Stop ?? ctx.Start, filename);
     }
 
     /// <summary>
@@ -237,14 +233,19 @@ internal partial class IRVisitor
         return SplitFuncName([NameRefFromTerm(ctx.NAME()), ..ctx.memberName().Select(NameRefFromMember)], ctx.COLON() != null);
     }
 
+    /// <summary>
+    /// The path of the function and the name behind the <c>:</c>. While the name is being typed any
+    /// of them may be missing; the path has an empty name then, so it is never without one.
+    /// </summary>
     private static (List<NameRef> namePath, NameRef? methodName) SplitFuncName(List<NameRef> names, bool isMethod)
     {
-        return isMethod ? (names[..^1], names[^1]) : (names, null);
+        if (names.Count == 0) return ([new NameRef("", TextSpan.Empty)], null);
+        return isMethod && names.Count > 1 ? (names[..^1], names[^1]) : (names, null);
     }
 
     private List<AttribVar> VisitAttribNameListContent(NebraParser.AttribNameListContext ctx)
     {
-        foreach (var attribute in ctx.attribName().Select(name => name.attrib()?.NAME()).OfType<ITerminalNode>().Where(name => name.GetText() is not ("const" or "close")))
+        foreach (var attribute in ctx.attribName().Select(name => name.attrib()?.NAME()).OfType<ITerminalNode>().Where(name => TextOf(name) is not ("const" or "close" or "")))
             diag.Report(SpanFromTerm(attribute), DiagnosticCode.ErrUnknownAttribute, attribute.GetText());
         if (ctx.attribName().Where(name => name.attrib()?.NAME()?.GetText() == "close").Skip(1).FirstOrDefault() is { } second)
             diag.Report(SpanFromCtx(second), DiagnosticCode.ErrSeveralClosed, second.NAME().GetText());
@@ -379,12 +380,15 @@ internal partial class IRVisitor
     /// </summary>
     private NameRef NameRefFromTerm(ITerminalNode? node)
     {
-        return node == null ? new NameRef("", TextSpan.Empty) : new NameRef(node.GetText(), SpanFromTerm(node));
+        return node == null ? new NameRef("", TextSpan.Empty) : new NameRef(TextOf(node), SpanFromTerm(node));
     }
+
+    /// <summary>The text of <paramref name="node"/>, which is empty for a token the parser made up to go on behind a missing one.</summary>
+    private static string TextOf(ITerminalNode node) => node.Symbol.TokenIndex < 0 ? "" : node.GetText();
     
     private NameRef NameRefFromMember(ParserRuleContext? member)
     {
-        return member == null ? new NameRef("", TextSpan.Empty) : new NameRef(member.GetText(), SpanFromCtx(member));
+        return member == null ? new NameRef("", TextSpan.Empty) : new NameRef(member.GetChild(0) is ITerminalNode written ? TextOf(written) : member.GetText(), SpanFromCtx(member));
     }
 
     /// <summary>

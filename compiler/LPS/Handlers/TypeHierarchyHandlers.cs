@@ -21,7 +21,7 @@ internal static class TypeHierarchyItems
     public static TypeHierarchyItem? From(Type type)
     {
         var declaration = type.DeclaredAt;
-        if (declaration?.Span.File is not { } file || !File.Exists(file)) return null;
+        if (declaration is not { IsMissing: false, Span.File: { } file } || !File.Exists(file)) return null;
 
         var range = NebraWorkspace.SpanToRange(declaration.Span);
         return new TypeHierarchyItem

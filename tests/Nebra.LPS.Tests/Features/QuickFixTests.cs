@@ -160,4 +160,75 @@ public sealed class QuickFixTests
 
         Assert.Equal("local count: string = \"three\"\nprint(count)\n", changed["src/main.neb"]);
     }
+
+    /// <summary>A statement starting with a parenthesis would call the end of the statement in front of it.</summary>
+    [Theory]
+    [InlineData("local show = print\nbox.size = 2\n", "local show = print\n;(box!).size = 2\n")]
+    [InlineData("print(1)\nbox:grow()\n", "print(1)\n;(box!):grow()\n")]
+    [InlineData("do end\nbox:grow()\n", "do end\n(box!):grow()\n")]
+    public async Task AnAssertionAtTheStartOfAStatementDoesNotCallTheLineAbove(string code, string expected)
+    {
+        const string declaration = "class Box\n    size: number = 1\n    function grow(): nil end\nend\nlocal box: Box? = nil\n";
+        await using var session = await LspSession.StartAsync(("nebra.toml", StrictConfig), ("src/main.neb", declaration + code));
+
+        var changed = await ApplyFix(session, "src/main.neb", "ErrPossiblyNil", "Assert that it is not nil with '!'");
+
+        Assert.Equal(declaration + expected, changed["src/main.neb"]);
+    }
+
+    [Fact]
+    public async Task OptionalAccessIsNotOfferedForWhatIsAssigned()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("nebra.toml", StrictConfig),
+            ("src/main.neb", "class Box\n    size: number = 1\nend\nlocal box: Box? = nil\nbox.size = 2\n"));
+
+        var actions = await session.CodeActionsAsync("src/main.neb", await session.OpenAsync("src/main.neb"));
+
+        Assert.Contains(actions, action => action.Title == "Assert that it is not nil with '!'");
+        Assert.DoesNotContain(actions, action => action.Title == "Access it with '?.'");
+    }
+
+    [Theory]
+    [InlineData("counter.add(counter, 1)\n", "counter:add(1)\n")]
+    [InlineData("counter.reset(counter)\n", "counter:reset()\n")]
+    [InlineData("counter.add(1)\n", "counter:add(1)\n")]
+    public async Task AReceiverPassedAsAnArgumentGoesWithTheColon(string code, string expected)
+    {
+        const string declaration = "class Counter\n    function add(amount: number): nil end\n    function reset(): nil end\nend\nlocal counter = new Counter()\n";
+        await using var session = await LspSession.StartAsync(("src/main.neb", declaration + code));
+
+        var changed = await ApplyFix(session, "src/main.neb", "ErrInstanceMethodNeedsColon", "Call the method with ':'");
+
+        Assert.Equal(declaration + expected, changed["src/main.neb"]);
+    }
+
+    [Theory]
+    [InlineData("local made: string = make()\n", "Shape", "import { Shape, make } from \"shapes\"\nlocal made: Shape = make()\n")]
+    [InlineData("local made: string = nil\nprint(make)\n", "string?", "import { make } from \"shapes\"\nlocal made: string? = nil\nprint(make)\n")]
+    [InlineData("local made: () -> string = nil\nprint(make)\n", "(() -> string)?", "import { make } from \"shapes\"\nlocal made: (() -> string)? = nil\nprint(make)\n")]
+    [InlineData("local made: string, count: string = \"\", pair()\n", "number", "import { make, pair } from \"shapes\"\nlocal made: string, count: number = \"\", pair()\n")]
+    public async Task TheNewAnnotationCanBeReadByTheFile(string code, string type, string expected)
+    {
+        await using var session = await LspSession.StartAsync(
+            ("nebra.toml", StrictConfig),
+            ("src/shapes.neb", "export class Shape\nend\nexport function make(): Shape return new Shape() end\nexport function pair(): (number, string) return 1, \"\" end\n"),
+            ("src/main.neb", $"import {{ {(code.Contains("pair") ? "make, pair" : "make")} }} from \"shapes\"\n{code}"));
+
+        var changed = await ApplyFix(session, "src/main.neb", "ErrTypeMismatch", $"Change the annotation to '{type}'");
+
+        Assert.Equal(expected, changed["src/main.neb"]);
+    }
+
+    [Fact]
+    public async Task ATypeAnotherFileKeepsToItselfIsNoAnnotation()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("src/shapes.neb", "class Shape\nend\nexport function make(): Shape return new Shape() end\n"),
+            ("src/main.neb", "import { make } from \"shapes\"\nlocal made: string = make()\nprint(made)\n"));
+
+        var actions = await session.CodeActionsAsync("src/main.neb", await session.OpenAsync("src/main.neb"));
+
+        Assert.DoesNotContain(actions, action => action.Title.StartsWith("Change the annotation", StringComparison.Ordinal));
+    }
 }

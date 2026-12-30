@@ -74,7 +74,7 @@ internal partial class IRVisitor
 
     public override Node VisitNamedType(NebraParser.NamedTypeContext context)
     {
-        var nameText = context.NAME().GetText();
+        var nameText = TextOf(context.NAME());
         var typeArgList = context.typeArgList();
 
         if (typeArgList != null)

@@ -68,15 +68,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     /// </summary>
     public IReadOnlyList<string> NestedRoots { get; set; } = [];
 
-    /// <summary>
-    /// Cache for <see cref="ResolveImportPath"/>. Module resolution itself
-    /// can do a recursive directory walk (looking for matching
-    /// <c>declare module</c> headers), which is too expensive to repeat on
-    /// every keystroke. Keyed by <c>importerDir|moduleName</c>; cleared
-    /// whenever a document changes.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, string?> _resolveCache = new();
-
     public void Initialize(string? rootPath)
     {
         _rootPath = rootPath;
@@ -375,7 +366,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         }
 
         Advance();
-        _resolveCache.Clear();
         ScheduleDiagnostics();
     }
 
@@ -422,7 +412,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private void Invalidate(string path)
     {
         Advance();
-        _resolveCache.Clear();
         _touched[path] = 0;
         ScheduleDiagnostics();
     }
@@ -663,114 +652,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         {
             _publishGate.Release();
         }
-    }
-
-    public record struct ExportInfo(IR.Type Type, IR.SymbolKind SymKind, SymID Sym, Node? DeclNode);
-
-    public static Dictionary<string, ExportInfo> CollectExports(AnalysisResult result, string? targetModuleName = null)
-    {
-        var exports = new Dictionary<string, ExportInfo>();
-        foreach (var stmt in result.Hir.Body)
-        {
-            switch (stmt)
-            {
-                case ExportStmt export:
-                    CollectExportStmtMembers(result, export, exports);
-                    break;
-                case DeclareModuleDecl dmd when targetModuleName != null
-                                                && dmd.ModuleName.Name == targetModuleName:
-                    CollectDeclareModuleMembers(result, dmd, exports);
-                    break;
-            }
-        }
-        return exports;
-    }
-
-    private static void CollectExportStmtMembers(AnalysisResult result, ExportStmt export, Dictionary<string, ExportInfo> exports)
-    {
-        foreach (var (name, symId) in GetDeclaredNames(export.Declaration))
-        {
-            if (result.Scopes.Lookup(result.Package.Root, name, out var scopeSym))
-            {
-                if (result.Syms.GetByID(scopeSym, out var sym) && result.Types.GetByID(sym.Type, out var typ))
-                {
-                    Node? declNode = sym.DeclaringNode != NodeID.Invalid
-                        ? result.NodeRegistry.GetValueOrDefault(sym.DeclaringNode)
-                        : null;
-                    exports[name] = new ExportInfo(typ, sym.Kind, scopeSym, declNode);
-                }
-            }
-            else if (symId != SymID.Invalid && result.Syms.GetByID(symId, out var directSym) &&
-                     result.Types.GetByID(directSym.Type, out var directTyp))
-            {
-                Node? declNode = directSym.DeclaringNode != NodeID.Invalid
-                    ? result.NodeRegistry.GetValueOrDefault(directSym.DeclaringNode)
-                    : null;
-                exports[name] = new ExportInfo(directTyp, directSym.Kind, symId, declNode);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Walks the members of a <c>declare module "X" ... end</c> block and exposes
-    /// them as named exports. Used so <c>import { lerp } from "lua-math"</c>
-    /// resolves against an ambient declaration file (e.g. <c>lua-math/init.d.neb</c>)
-    /// that uses the <c>declare module</c> style rather than per-symbol <c>export</c>s.
-    /// </summary>
-    private static void CollectDeclareModuleMembers(AnalysisResult result, DeclareModuleDecl declModule, Dictionary<string, ExportInfo> exports)
-    {
-        if (!result.Scopes.EnclosingScope(declModule.ID, out var moduleScope)) return;
-
-        var statements = declModule.Members.Where(member => !declModule.Hidden.Contains(member))
-            .Concat<Stmt>(declModule.Imports.Where(import => import.IsReExport));
-        foreach (var member in statements)
-        {
-            foreach (var (name, memberSymId) in GetDeclareMemberNames(member))
-            {
-                SymID symId = SymID.Invalid;
-                if (result.Scopes.LookupOnlyCurrent(moduleScope, name, out var scopeSym))
-                    symId = scopeSym;
-                else if (memberSymId != SymID.Invalid)
-                    symId = memberSymId;
-
-                if (symId == SymID.Invalid) continue;
-                if (!result.Syms.GetByID(symId, out var sym)) continue;
-                if (!result.Types.GetByID(sym.Type, out var typ)) continue;
-
-                Node? declNode = sym.DeclaringNode != NodeID.Invalid
-                    ? result.NodeRegistry.GetValueOrDefault(sym.DeclaringNode)
-                    : member;
-                exports[name] = new ExportInfo(typ, sym.Kind, symId, declNode);
-            }
-        }
-    }
-
-    private static List<(string Name, SymID Sym)> GetDeclaredNames(Stmt stmt)
-    {
-        return stmt switch
-        {
-            FunctionDecl { NamePath.Count: > 0 } fd => [(fd.NamePath[0].Name, fd.NamePath[0].Sym)],
-            LocalFunctionDecl lfd => [(lfd.Name.Name, lfd.Name.Sym)],
-            LocalDecl ld => ld.Variables.Select(v => (v.Name.Name, v.Name.Sym)).ToList(),
-            EnumDecl ed => [(ed.Name.Name, ed.Name.Sym)],
-            ClassDecl cd => [(cd.Name.Name, cd.Name.Sym)],
-            InterfaceDecl id => [(id.Name.Name, id.Name.Sym)],
-            _ => []
-        };
-    }
-
-    private static List<(string Name, SymID Sym)> GetDeclareMemberNames(Stmt statement)
-    {
-        return statement switch
-        {
-            ImportStmt import => import.Specifiers.Select(specifier => specifier.Alias ?? specifier.Name).Select(name => (name.Name, name.Sym)).ToList(),
-            DeclareFunctionDecl { NamePath.Count: > 0 } df => [(df.NamePath[0].Name, df.NamePath[0].Sym)],
-            DeclareVariableDecl dv => [(dv.Name.Name, dv.Name.Sym)],
-            EnumDecl ed => [(ed.Name.Name, ed.Name.Sym)],
-            ClassDecl cd => [(cd.Name.Name, cd.Name.Sym)],
-            InterfaceDecl idecl => [(idecl.Name.Name, idecl.Name.Sym)],
-            _ => []
-        };
     }
 
     /// <summary>A problem of a configuration file, marked from its place to the end of the line.</summary>
@@ -1250,108 +1131,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         col += nameOffset;
         var span = new TextSpan(filePath, line, col, line, col + typeName.Length);
         return new TypeDeclLocation(filePath, span);
-    }
-
-    public Dictionary<string, ExportInfo>? CollectExportsFromModule(AnalysisResult result, string moduleName)
-    {
-        if (moduleName.EndsWith(".neb")) moduleName = moduleName[..^4];
-
-        var resolvedPath = ResolveImportPath(moduleName, result.FilePath);
-        if (resolvedPath == null) return null;
-
-        var imported = result.Snapshot.GetResult(resolvedPath);
-        if (imported == null) return null;
-
-        return CollectExports(imported, moduleName);
-    }
-
-    /// <summary>
-    /// Mirrors <see cref="Nebra.Compiler.ModuleResolver"/>'s search-path logic so the LSP
-    /// resolves the same module specifiers as a CLI build. Looks in the importer's
-    /// directory, the project source root, and <c>nebra_modules/</c>, trying both
-    /// <c>&lt;name&gt;.(d.)nebra</c> and <c>&lt;name&gt;/init.(d.)nebra</c>.
-    /// </summary>
-    private string? ResolveImportPath(string moduleName, string importerPath)
-    {
-        var importerDir = Path.GetDirectoryName(Path.GetFullPath(importerPath));
-        var cacheKey = $"{importerDir}|{moduleName}";
-        if (_resolveCache.TryGetValue(cacheKey, out var cachedPath))
-            return cachedPath;
-
-        var resolved = ResolveImportPathUncached(moduleName, importerDir);
-        _resolveCache[cacheKey] = resolved;
-        return resolved;
-    }
-
-    private string? ResolveImportPathUncached(string moduleName, string? importerDir)
-    {
-        var searchDirs = new List<string>();
-        if (importerDir != null) searchDirs.Add(importerDir);
-
-        if (_rootPath != null)
-        {
-            var sourceRoot = Path.IsPathRooted(_config.Source)
-                ? _config.Source
-                : Path.Combine(_rootPath, _config.Source);
-            if (Directory.Exists(sourceRoot))
-                searchDirs.Add(Path.GetFullPath(sourceRoot));
-
-            var modulesDir = Path.Combine(_rootPath, "nebra_modules");
-            if (Directory.Exists(modulesDir))
-                searchDirs.Add(Path.GetFullPath(modulesDir));
-        }
-
-        foreach (var dir in searchDirs)
-        {
-            var dnebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".d.neb"));
-            if (File.Exists(dnebra)) return dnebra;
-
-            var nebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".neb"));
-            if (File.Exists(nebra)) return nebra;
-
-            var dnebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.d.neb"));
-            if (File.Exists(dnebraIdx)) return dnebraIdx;
-
-            var nebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.neb"));
-            if (File.Exists(nebraIdx)) return nebraIdx;
-        }
-
-        foreach (var dir in searchDirs)
-        {
-            if (!Directory.Exists(dir)) continue;
-            var candidates = Path.GetFileName(dir) == ProjectFiles.ModulesDirectory
-                ? ProjectFiles.PackageFiles(dir, "*.d.neb").ToArray()
-                : ProjectFiles.Files(dir, "*.d.neb").ToArray();
-
-            foreach (var file in candidates)
-            {
-                if (FileDeclaresModule(file, moduleName))
-                    return Path.GetFullPath(file);
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Cheap textual check: does <paramref name="filePath"/> contain a
-    /// <c>declare module "&lt;name&gt;"</c> header? Used by the recursive
-    /// <c>nebra_modules/</c> sweep so consumers can import a module whose
-    /// declaration lives in a file whose path doesn't match the module name
-    /// (e.g. several modules declared in a single <c>types.d.neb</c>).
-    /// </summary>
-    private static bool FileDeclaresModule(string filePath, string moduleName)
-    {
-        try
-        {
-            var content = SourceEncoding.Read(filePath);
-            return content.Contains($"declare module \"{moduleName}\"", StringComparison.Ordinal)
-                   || content.Contains($"declare module '{moduleName}'", StringComparison.Ordinal);
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     /// <summary>

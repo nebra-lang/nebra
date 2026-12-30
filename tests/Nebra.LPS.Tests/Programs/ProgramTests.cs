@@ -10,13 +10,16 @@ namespace Nebra.LPS.Tests.Programs;
 /// </summary>
 public abstract class ProgramTests(string target)
 {
-    private static string Root([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../../test/programs"));
+    internal static string Root([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../../test/programs"));
 
-    public static TheoryData<string> Programs()
+    public static TheoryData<string> Programs() => new(Names());
+
+    /// <summary>The files and directories that hold a program, relative to <c>test/programs</c>.</summary>
+    internal static IEnumerable<string> Names()
     {
         var programs = Directory.EnumerateDirectories(Root(), "*", SearchOption.AllDirectories).Where(directory => File.Exists(Path.Combine(directory, "main.neb")))
             .Concat(Directory.EnumerateFiles(Root(), "*.neb", SearchOption.AllDirectories).Where(file => !IsPartOfDirectory(file)));
-        return new TheoryData<string>(programs.Select(program => Path.GetRelativePath(Root(), program).Replace('\\', '/')).Order(StringComparer.Ordinal));
+        return programs.Select(program => Path.GetRelativePath(Root(), program).Replace('\\', '/')).Order(StringComparer.Ordinal);
     }
 
     private static bool IsPartOfDirectory(string file)

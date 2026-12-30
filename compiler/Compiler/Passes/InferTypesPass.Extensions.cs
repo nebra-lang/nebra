@@ -59,7 +59,7 @@ public sealed partial class InferTypesPass
                 ReportAccessorParameters(pc, AccessorKind.Getter, member.Name, member.Parameters);
             if (member.Kind == ExtensionMemberKind.Operator && !IsAllowedOperator(pc, target, member)) continue;
 
-            if (target.Extensions.Any(other => IsSameExtension(other, member) && SharesScope(other, member)))
+            if (!member.Name.IsMissing && target.Extensions.Any(other => IsSameExtension(other, member) && SharesScope(other, member)))
                 pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateExtension, ExtensionLabel(member), TypeName(pc, target.ID));
             else
                 target.Extensions.Add(member);

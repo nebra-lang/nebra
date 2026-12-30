@@ -39,7 +39,7 @@ public sealed class ReferencesHandler(NebraWorkspace workspace) : ReferencesHand
             .Distinct()
             .SelectMany(snapshot.Names.DeclarationsOf)
             .Distinct<NameRef>(ReferenceEqualityComparer.Instance)
-            .Where(snapshot.IsOutside)
+            .Where(declaration => !snapshot.IsProjectFile(declaration.Span.File))
             .Select(declaration => NameLocations.Of(snapshot, declaration))
             .OfType<Location>();
     }

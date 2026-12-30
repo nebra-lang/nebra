@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -29,7 +30,7 @@ public static class DependencyExports
 
     private sealed record ReExport(string Name, string SourceName, string Module);
 
-    private sealed record FileExports(Dictionary<string, NebraSymbolKind> Declared, List<ReExport> ReExports);
+    private sealed record FileExports(Dictionary<string, NebraSymbolKind> Declared, List<ReExport> ReExports, bool IsModule);
 
     public static IReadOnlyList<ImportableExport> Of(Config config)
     {
@@ -40,7 +41,7 @@ public static class DependencyExports
     public static ImportableExport? Find(Config config, string name, string path)
     {
         return InstalledPackages.Discover(config.ProjectRoot)
-            .Where(package => Path.GetFullPath(path).StartsWith(Path.GetFullPath(package.RootPath) + Path.DirectorySeparatorChar, SourcePaths.Comparison))
+            .Where(package => package.Holds(path))
             .SelectMany(package => OfPackage(package, config))
             .FirstOrDefault(export => export.Name == name);
     }
@@ -48,10 +49,8 @@ public static class DependencyExports
     private static IEnumerable<ImportableExport> OfPackage(InstalledPackage package, Config config)
     {
         var sourceRoot = Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
-        if (!Directory.Exists(sourceRoot)) return [];
-
         var settings = config.WithLanguageOf(package.Manifest ?? new Config());
-        var files = SourceFiles(sourceRoot).ToDictionary(path => path, path => Read(path, settings), StringComparer.Ordinal);
+        var files = FilesOf(package, sourceRoot).ToDictionary(path => path, path => Read(path, settings), StringComparer.Ordinal);
         var packageName = package.InstalledName;
         var hasRuntimeGlobal = !string.IsNullOrWhiteSpace(package.Manifest?.RuntimeGlobal);
 
@@ -59,6 +58,22 @@ public static class DependencyExports
             .SelectMany(file => Exports(file.Key, file.Value, files, sourceRoot, packageName, hasRuntimeGlobal))
             .GroupBy(export => export.Name, StringComparer.Ordinal)
             .Select(group => group.OrderBy(export => export.Module.Length).ThenBy(export => export.Module, StringComparer.Ordinal).First());
+    }
+
+    /// <summary>The modules the installed packages keep in files of their own, by the path to import them from.</summary>
+    public static IEnumerable<string> ModuleNames(Config config)
+    {
+        return InstalledPackages.Discover(config.ProjectRoot).SelectMany(package =>
+        {
+            var sourceRoot = Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
+            var settings = config.WithLanguageOf(package.Manifest ?? new Config());
+            return FilesOf(package, sourceRoot).Where(path => Read(path, settings).IsModule).Select(path => ModuleName(path, sourceRoot, package.InstalledName));
+        });
+    }
+
+    private static IEnumerable<string> FilesOf(InstalledPackage package, string sourceRoot)
+    {
+        return Directory.Exists(sourceRoot) ? SourceFiles(sourceRoot).Where(file => !package.RepeatsItsSources(file)) : [];
     }
 
     private static IEnumerable<string> SourceFiles(string directory)
@@ -109,7 +124,8 @@ public static class DependencyExports
         return packageName + "/" + (relative.EndsWith("/init", StringComparison.Ordinal) ? relative[..^"/init".Length] : relative);
     }
 
-    private static bool IsType(NebraSymbolKind kind)
+    /// <summary>Whether a name of this kind can be written as a type.</summary>
+    public static bool IsType(NebraSymbolKind kind)
     {
         return kind is NebraSymbolKind.Class or NebraSymbolKind.Interface or NebraSymbolKind.Enum or NebraSymbolKind.TypeParam;
     }
@@ -170,38 +186,22 @@ public static class DependencyExports
             }
             else if (statement is ExportStmt export)
             {
-                AddDeclared(export.Declaration, declared);
+                foreach (var name in ResolveImportsPass.DeclaredNames(export.Declaration)) declared[name.Name] = KindOf(export.Declaration);
             }
         }
 
-        return new FileExports(declared, reExports);
+        return new FileExports(declared, reExports, file?.Hir.Body.Any(statement => statement is DeclareModuleDecl) == false);
     }
 
-    private static void AddDeclared(Stmt declaration, Dictionary<string, NebraSymbolKind> declared)
+    private static NebraSymbolKind KindOf(Decl declaration)
     {
-        switch (declaration)
+        return declaration switch
         {
-            case FunctionDecl { NamePath.Count: > 0 } function:
-                declared[function.NamePath[0].Name] = NebraSymbolKind.Function;
-                break;
-            case LocalFunctionDecl function:
-                declared[function.Name.Name] = NebraSymbolKind.Function;
-                break;
-            case LocalDecl local:
-                foreach (var variable in local.Variables)
-                {
-                    declared[variable.Name.Name] = NebraSymbolKind.Variable;
-                }
-                break;
-            case EnumDecl enumeration:
-                declared[enumeration.Name.Name] = NebraSymbolKind.Enum;
-                break;
-            case ClassDecl type:
-                declared[type.Name.Name] = NebraSymbolKind.Class;
-                break;
-            case InterfaceDecl type:
-                declared[type.Name.Name] = NebraSymbolKind.Interface;
-                break;
-        }
+            FunctionDecl or LocalFunctionDecl or DeclareFunctionDecl => NebraSymbolKind.Function,
+            EnumDecl => NebraSymbolKind.Enum,
+            ClassDecl => NebraSymbolKind.Class,
+            InterfaceDecl => NebraSymbolKind.Interface,
+            _ => NebraSymbolKind.Variable
+        };
     }
 }

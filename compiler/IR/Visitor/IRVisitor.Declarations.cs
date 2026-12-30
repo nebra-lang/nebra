@@ -388,7 +388,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, _) = VisitFuncSignatureContent(ctor.funcSignature());
                     var rejected = RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
+                    var constructor = new ClassConstructorNode(new NameRef("constructor", SpanFromTerm(ctor.CONSTRUCTOR())), parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;
@@ -553,7 +553,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, _) = VisitFuncSignatureContent(ctor.funcSignature());
                     var rejected = RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
+                    var constructor = new ClassConstructorNode(new NameRef("constructor", SpanFromTerm(ctor.CONSTRUCTOR())), parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;
@@ -764,7 +764,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, _, body, ret) = VisitFuncBodyContent(ctor.funcBody());
                     var rejected = RejectTypeParams(ctor.funcBody().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, body, ret, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
+                    var constructor = new ClassConstructorNode(new NameRef("constructor", SpanFromTerm(ctor.CONSTRUCTOR())), parameters, body, ret, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;

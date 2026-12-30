@@ -10,6 +10,9 @@ public sealed class FunctionDecl(
     bool isAsync = false
 ) : Decl(id, span), IAnnotated
 {
+    /// <summary>The type of the function without the implicit <c>self</c> of a method, set by type inference.</summary>
+    public FunctionType? Signature { get; set; }
+
     public List<NameRef> NamePath { get; } = namePath;
     public NameRef? MethodName { get; } = methodName;
     public List<Parameter> Parameters { get; } = parameters;

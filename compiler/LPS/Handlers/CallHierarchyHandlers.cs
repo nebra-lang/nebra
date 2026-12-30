@@ -61,11 +61,7 @@ public sealed class CallHierarchyPrepareHandler(NebraWorkspace workspace) : Call
         var result = await workspace.GetWorkspaceResultAsync(request.TextDocument.Uri.ToString(), ct);
         if (result == null) return null;
 
-        if (NodeFinder.FindName(result.Hir, request.Position.Line + 1, request.Position.Character + 1) is not { } written) return null;
-
-        var graph = CallGraph.Build(result.Snapshot);
-        var callable = result.Snapshot.Names.DeclarationsOf(result, written).Select(graph.Find).FirstOrDefault(found => found != null);
-
+        var callable = CallGraph.Build(result.Snapshot).At(result, request.Position.Line + 1, request.Position.Character + 1);
         return callable == null ? null : new Container<CallHierarchyItem>(CallHierarchyItems.From(callable));
     }
 
@@ -83,8 +79,7 @@ public sealed class CallHierarchyIncomingHandler(NebraWorkspace workspace) : Cal
         var callee = CallHierarchyItems.Find(graph, request.Item);
         if (callee == null) return null;
 
-        var incoming = graph.Calls
-            .Where(call => ReferenceEquals(call.Callee, callee.Name))
+        var incoming = graph.CallsOf(callee)
             .GroupBy(call => (object?)call.Caller ?? call.File)
             .Select(group => new CallHierarchyIncomingCall
             {
@@ -110,7 +105,7 @@ public sealed class CallHierarchyOutgoingHandler(NebraWorkspace workspace) : Cal
 
         var outgoing = graph.Calls
             .Where(call => ReferenceEquals(call.Caller, caller))
-            .Select(call => (Call: call, Callee: graph.Find(call.Callee)))
+            .SelectMany(call => call.Callees.Select(callee => (Call: call, Callee: graph.Find(callee))))
             .Where(entry => entry.Callee != null)
             .GroupBy(entry => entry.Callee!)
             .Select(group => new CallHierarchyOutgoingCall

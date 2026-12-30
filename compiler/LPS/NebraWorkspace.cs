@@ -175,9 +175,6 @@ public sealed class NebraWorkspace
     public NebraProject.TypeDeclLocation? FindTypeDeclLocation(AnalysisResult result, string typeName)
         => ProjectFor(result.FilePath).FindTypeDeclLocation(result, typeName);
 
-    public Dictionary<string, NebraProject.ExportInfo>? CollectExportsFromModule(AnalysisResult result, string moduleName)
-        => ProjectFor(result.FilePath).CollectExportsFromModule(result, moduleName);
-
     public Task<(bool Succeeded, string Message)> CompileFileAsync(string path) => ProjectFor(path).CompileFileAsync(path);
 
     public void ShowMessage(MessageType type, string message)
@@ -186,9 +183,6 @@ public sealed class NebraWorkspace
     }
 
     public static Range SpanToRange(Diagnostics.TextSpan span) => NebraProject.SpanToRange(span);
-
-    public static Dictionary<string, NebraProject.ExportInfo> CollectExports(AnalysisResult result, string? targetModuleName = null)
-        => NebraProject.CollectExports(result, targetModuleName);
 
     /// <summary>
     /// Finds the project roots - every folder, and every directory beneath one holding a

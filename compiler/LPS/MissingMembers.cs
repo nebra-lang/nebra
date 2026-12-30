@@ -3,14 +3,16 @@ using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
+using DiagnosticCode = Nebra.Diagnostics.DiagnosticCode;
 using Type = Nebra.IR.Type;
 
 namespace Nebra.LPS;
 
 /// <summary>
 /// Declares what a class still owes the interfaces it implements and the abstract classes it
-/// extends. Types of other modules are imported along with it, and a method that has to return
-/// something raises an error until it is written.
+/// extends. Types of other modules are imported along with it. What a field starts with and what a
+/// method returns is left to write: the compiler asks for the value of a field that must not be
+/// nil, and the method raises an error until it is written.
 /// </summary>
 public static class MissingMembers
 {
@@ -23,7 +25,7 @@ public static class MissingMembers
         if (missing.Count == 0) return null;
 
         var edit = Edit(context, declaration, missing);
-        if (!EditCheck.Compiles(context.Result, edit)) return null;
+        if (EditCheck.NewErrors(context.Result, edit)?.All(error => error.Code == DiagnosticCode.ErrUninitializedField) != true) return null;
 
         return new CodeAction
         {
@@ -171,24 +173,13 @@ public static class MissingMembers
         if (MemberSpans(declaration).Any()) members = lineBreak + members;
 
         var edit = new SourceEdit(context.Result);
-        ImportEdits.AddTypes(edit, context.Result, ForeignTypes(context, missing));
+        ImportEdits.AddTypes(edit, context.Result, missing.SelectMany(member => member.Types));
 
         if (context.StartsLine(end)) return edit.Insert(SourceText.LineStart(text, end), members);
 
         var before = end;
         while (before > 0 && text[before - 1] is ' ' or '\t') before--;
         return edit.Replace(before, end, lineBreak + members + indent);
-    }
-
-    /// <summary>The types of other files the members name, with the file declaring each.</summary>
-    private static IEnumerable<(string Name, string Origin)> ForeignTypes(RefactoringContext context, List<Member> missing)
-    {
-        return missing.SelectMany(member => member.Types)
-            .SelectMany(TypeSyntax.NamedIn)
-            .Select(type => (Name: TypeSyntax.NameOf(type)!, Origin: OriginOf(type)!))
-            .Where(type => type.Origin != null && !IsSameFile(type.Origin, context.Result.FilePath))
-            .Distinct()
-            .OrderBy(type => type.Name, StringComparer.Ordinal);
     }
 
     /// <summary>The indentation of the first member that starts a line of its own.</summary>
@@ -209,14 +200,4 @@ public static class MissingMembers
             .Concat(declaration.Accessors.Select(accessor => accessor.Span))
             .Concat(declaration.Constructors.Select(constructor => constructor.Span));
     }
-
-    private static string? OriginOf(Type type) => type switch
-    {
-        ClassType classType => classType.Origin,
-        InterfaceType interfaceType => interfaceType.Origin,
-        EnumType enumType => enumType.Origin,
-        _ => null
-    };
-
-    private static bool IsSameFile(string first, string second) => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), SourcePaths.Comparison);
 }

@@ -131,11 +131,22 @@ public sealed class OccurrenceIndex
             .Select(written => new Occurrence(file, written, _names.TargetsOf(file, written)));
     }
 
+    /// <summary>
+    /// Links what one name stands for at once, and the fields of a table that gets more of them, which
+    /// has another type after each addition but keeps the names its fields were introduced with.
+    /// </summary>
     private void LinkOccurrences()
     {
-        foreach (var occurrence in All)
+        var fields = new Dictionary<NameRef, NameTarget>(ReferenceEqualityComparer.Instance);
+        foreach (var target in All.SelectMany(occurrence => occurrence.Targets.Select(target => (First: occurrence.Targets[0], Other: target))))
         {
-            foreach (var target in occurrence.Targets) _spelling.Link(occurrence.Targets[0], target);
+            _spelling.Link(target.First, target.Other);
+            if (target.Other is not MemberTarget { Owner: StructType } member) continue;
+
+            foreach (var name in _names.DeclarationsOf(member))
+            {
+                if (!fields.TryAdd(name, member)) _spelling.Link(fields[name], member);
+            }
         }
     }
 

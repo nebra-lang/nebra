@@ -23,7 +23,7 @@ public sealed partial class InferTypesPass
 
         var kinds = new Dictionary<string, string>(StringComparer.Ordinal);
         var members = new HashSet<(string Name, string Kind, string Variant)>();
-        foreach (var (name, kind, variant) in declared)
+        foreach (var (name, kind, variant) in declared.Where(member => !member.Name.IsMissing))
         {
             var isOtherKind = !kinds.TryAdd(name.Name, kind) && kinds[name.Name] != kind && !cd.IsDeclare;
             if (members.Add((name.Name, kind, variant)) && !isOtherKind) continue;
@@ -56,13 +56,13 @@ public sealed partial class InferTypesPass
     private void CheckInheritedMembers(PassContext pc, ClassDecl cd, ClassType classType)
     {
         ReportOverloadNamesTaken(pc, cd, classType);
-        foreach (var field in cd.Fields)
+        foreach (var field in cd.Fields.Where(field => !field.Name.IsMissing))
         {
             if (ReplacedMember(pc, cd, classType, field.Name, MemberKind.Field, field.IsStatic) is { } replaced)
                 CheckFieldRedeclaration(pc, cd, classType, field, replaced);
         }
 
-        foreach (var accessor in cd.Accessors)
+        foreach (var accessor in cd.Accessors.Where(accessor => !accessor.Name.IsMissing))
         {
             var kind = accessor.Kind == AccessorKind.Getter ? MemberKind.Getter : MemberKind.Setter;
             var replaced = ReplacedMember(pc, cd, classType, accessor.Name, kind, isStatic: false);
@@ -73,7 +73,7 @@ public sealed partial class InferTypesPass
         }
 
         var overloadIndexes = new Dictionary<(string Name, bool IsStatic), int>();
-        foreach (var method in cd.Methods)
+        foreach (var method in cd.Methods.Where(method => !method.Name.IsMissing))
         {
             var (name, isStatic) = (method.Name.Name, method.IsStatic);
             var index = overloadIndexes.GetValueOrDefault((name, isStatic));

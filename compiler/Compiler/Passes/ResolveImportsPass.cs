@@ -219,14 +219,14 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var import in file.Hir.Imports.ToList())
         {
             var importer = import.IsAutomatic ? _resolver!.ProjectImporter : file.Filename;
-            var resolved = _resolver!.Resolve(import.Module.Name, importer, ctx.Pkgs, ctx.Diag, ctx.NodeAlloc);
+            var resolved = import.Module.IsMissing ? null : _resolver!.Resolve(import.Module.Name, importer, ctx.Pkgs, ctx.Diag, ctx.NodeAlloc);
 
             if (resolved == null)
             {
                 if (import.IsAutomatic)
                     ctx.Diag.ReportWithHelp(ConfigPlaces.Of(ctx.Config, "code", "auto_imports"), Diagnostics.DiagnosticCode.ErrModuleNotFound,
                         $"the paths in auto_imports start at the source directory '{ctx.Config.Source}'", null, import.Module.Name);
-                else if (import.Module.Name.Length > 0)
+                else if (import.Module is not { IsMissing: true, Span.IsEmpty: true })
                     ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleNotFound, import.Module.Name);
                 continue;
             }
@@ -323,7 +323,11 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         var isDeclared = import.DeclaredModule != null || file.IsDeclarationFile;
         if (!isDeclared && file.Hir.Return is { } returned)
         {
-            if (returned.Values is [NameExpr value]) CopySymbolType(exports.Package, value.Name.Sym, import.Package, alias.Sym);
+            if (returned.Values is [NameExpr value])
+            {
+                CopySymbolType(exports.Package, value.Name.Sym, import.Package, alias.Sym);
+                if (value.Name.Overloads is { Count: > 1 }) symbol.Type = value.Type;
+            }
             else if (returned.Values is [var first, ..]) symbol.Type = first.Type;
             return;
         }
@@ -368,15 +372,22 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// <summary>What the module of <paramref name="import"/> gives to the file it is written in, or null for a module that was not bound.</summary>
     internal static ModuleExports? ExportsOf(ResolvedImport import)
     {
-        var package = import.SourcePackage;
-        var file = import.Module.File!;
-        if (import.DeclaredModule is not { } module)
+        return ExportsOf(import.SourcePackage, import.Module.File!, import.DeclaredModule, import.File);
+    }
+
+    /// <summary>
+    /// What <paramref name="file"/> gives to <paramref name="importer"/>, or what its block
+    /// <paramref name="module"/> does. Null for a module that was not bound.
+    /// </summary>
+    internal static ModuleExports? ExportsOf(PackageContext package, PreparsedFile file, DeclareModuleDecl? module, PreparsedFile? importer)
+    {
+        if (module == null)
         {
             var fileScope = file.BindingScopeOverride ?? package.Root;
             return new ModuleExports(package, fileScope, ExportedSymbols(package, fileScope, file.Hir.Body, file.IsDeclarationFile));
         }
 
-        var isSameLibrary = import.File == file;
+        var isSameLibrary = importer == file;
         return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
             ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope]
                 .SelectMany(block => block.Members.Where(member => isSameLibrary || !block.Hidden.Contains(member) && !ReturnedValue.IsIn(block, member)).Concat<Stmt>(block.Imports)), true, ReturnedValue.NameIn(module)))
@@ -466,8 +477,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// <summary>
     /// Gives the name an import binds one more symbol for every overload the module has under the
     /// exported name, its own or passed on from another module, so a call through the import picks
-    /// among all of them. Each takes its type from the overload it stands for; the call itself goes
-    /// through the exported dispatcher.
+    /// among all of them. Each takes its type from the overload it stands for, and the name itself
+    /// from the first, as in the module; the call goes through the exported dispatcher.
     /// </summary>
     private static void LinkImportedOverloads(PassContext ctx, ResolvedImport import, ModuleExports exports, SymID exported, NameRef importName)
     {
@@ -494,6 +505,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
+        if (links.Count > 0) CopySymbolType(exports.Package, links[0].Source, target, importName.Sym);
         foreach (var (source, link) in links)
             CopySymbolType(exports.Package, source, target, link);
     }

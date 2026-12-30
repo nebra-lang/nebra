@@ -153,7 +153,7 @@ internal partial class IRVisitor
                 className = gt.Name;
                 break;
             default:
-                diag.Report(SpanFromCtx(context.typeAtom()), DiagnosticCode.ErrInstanceOfNonClass, context.typeAtom()?.GetText() ?? "");
+                if (context.typeAtom()?.GetText() is { Length: > 0 } written) diag.Report(SpanFromCtx(context.typeAtom()), DiagnosticCode.ErrInstanceOfNonClass, written);
                 className = NameRefFromText("<error>", SpanFromCtx(context.typeAtom()));
                 break;
         }
@@ -302,7 +302,7 @@ internal partial class IRVisitor
             : BuildSuffixChain(context.varOrExp(), SuffixesIn(context.suffix()));
 
     public override Node VisitNameVarOrExp(NebraParser.NameVarOrExpContext context)
-        => new NameExpr(NewNodeID, SpanFromCtx(context), new NameRef(context.NAME().GetText(), SpanFromTerm(context.NAME())));
+        => new NameExpr(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()));
 
     public override Node VisitParenVarOrExp(NebraParser.ParenVarOrExpContext context)
         => new ParenExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()));
@@ -312,7 +312,7 @@ internal partial class IRVisitor
     #region Variable references (assignment targets)
 
     public override Node VisitNameVar(NebraParser.NameVarContext context)
-        => new NameExpr(NewNodeID, SpanFromCtx(context), new NameRef(context.NAME().GetText(), SpanFromTerm(context.NAME())));
+        => new NameExpr(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()));
 
     public override Node VisitFieldVar(NebraParser.FieldVarContext context)
     {

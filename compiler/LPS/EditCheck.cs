@@ -13,12 +13,16 @@ namespace Nebra.LPS;
 /// </summary>
 public static class EditCheck
 {
-    private static readonly ConditionalWeakTable<AnalysisResult, ConcurrentDictionary<(string Edit, string? Added, bool ComparesMeaning), bool>> Verdicts = new();
+    private static readonly ConditionalWeakTable<AnalysisResult, ConcurrentDictionary<(string Edit, string? Added), bool>> Verdicts = new();
+    private static readonly ConditionalWeakTable<AnalysisResult, ConcurrentDictionary<string, List<Diagnostic>?>> Errors = new();
 
-    /// <summary>Whether <paramref name="edit"/> leaves the file without an error it does not have already.</summary>
-    public static bool Compiles(AnalysisResult result, SourceEdit edit)
+    /// <summary>
+    /// The errors the file has after <paramref name="edit"/> and does not have before, or null when
+    /// it cannot be compiled then.
+    /// </summary>
+    public static IReadOnlyList<Diagnostic>? NewErrors(AnalysisResult result, SourceEdit edit)
     {
-        return Verdicts.GetOrCreateValue(result).GetOrAdd((edit.ToString(), null, false), _ => Compile(result, edit.Apply()) != null);
+        return Errors.GetOrCreateValue(result).GetOrAdd(edit.ToString(), _ => Compile(result, edit.Apply()) is { } edited ? NewErrors(result, edited) : null);
     }
 
     /// <summary>
@@ -28,8 +32,8 @@ public static class EditCheck
     /// </summary>
     public static bool KeepsMeaning(AnalysisResult result, SourceEdit edit, string? added = null)
     {
-        return Verdicts.GetOrCreateValue(result).GetOrAdd((edit.ToString(), added, true),
-            _ => Compile(result, edit.Apply()) is { } edited && Choices.Of(result, null).Matches(Choices.Of(edited, added)));
+        return Verdicts.GetOrCreateValue(result).GetOrAdd((edit.ToString(), added),
+            _ => Compile(result, edit.Apply()) is { } edited && NewErrors(result, edited).Count == 0 && Choices.Of(result, null).Matches(Choices.Of(edited, added)));
     }
 
     private static AnalysisResult? Compile(AnalysisResult result, string text)
@@ -39,21 +43,21 @@ public static class EditCheck
         config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, SourcePaths.Comparer) { [path] = text };
 
         var snapshot = WorkspaceSnapshot.Build(0, config, [new SourceDocument(path, text, result.Uri)], new Dictionary<string, string>(), isWorkspace: false);
-        var edited = snapshot.Failure == null ? snapshot.GetResult(path) : null;
-        return edited != null && !HasNewError(result, edited) ? edited : null;
+        return snapshot.Failure == null ? snapshot.GetResult(path) : null;
     }
 
-    private static bool HasNewError(AnalysisResult before, AnalysisResult after)
+    /// <summary>The errors of <paramref name="after"/> that are more than <paramref name="before"/> has of the same message, wherever they stand.</summary>
+    private static List<Diagnostic> NewErrors(AnalysisResult before, AnalysisResult after)
     {
-        var known = Errors(before).CountBy(error => error).ToDictionary();
-        return Errors(after).CountBy(error => error).Any(error => error.Value > known.GetValueOrDefault(error.Key));
+        var known = ErrorsOf(before).ToDictionary(errors => errors.Key, errors => errors.Count());
+        return ErrorsOf(after).SelectMany(errors => errors.Skip(known.GetValueOrDefault(errors.Key))).ToList();
     }
 
-    private static IEnumerable<(DiagnosticCode Code, string Message)> Errors(AnalysisResult result)
+    private static IEnumerable<IGrouping<(DiagnosticCode Code, string Message), Diagnostic>> ErrorsOf(AnalysisResult result)
     {
         return result.Diagnostics
             .Where(diagnostic => diagnostic.Level == DiagnosticLevel.Error)
-            .Select(diagnostic => (diagnostic.Code, diagnostic.Message));
+            .GroupBy(diagnostic => (diagnostic.Code, diagnostic.Message));
     }
 
     /// <summary>

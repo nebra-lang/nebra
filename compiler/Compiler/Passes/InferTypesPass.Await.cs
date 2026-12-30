@@ -88,9 +88,31 @@ public sealed partial class InferTypesPass
         else ((FunctionCallExpr)call).CallbackPosition = position;
     }
 
-    private TypID InferCall(PassContext pc, Expr call, bool isAwaited, out CheckedCall? called) => call is MethodCallExpr method
-        ? InferMethodCall(pc, method, isAwaited, out called)
-        : InferFunctionCall(pc, (FunctionCallExpr)call, isAwaited, out called);
+    /// <summary>Notes on the name <paramref name="call"/> calls which function runs, so that tooling shows the overload that was picked.</summary>
+    private static void RecordCalled(Expr call, FunctionType? function)
+    {
+        switch (call is FunctionCallExpr named ? Unparen(named.Callee) : call)
+        {
+            case NameExpr name:
+                name.Called = function;
+                break;
+            case DotAccessExpr access:
+                access.Called = function;
+                break;
+            case MethodCallExpr method when method == call:
+                method.Called = function;
+                break;
+        }
+    }
+
+    private TypID InferCall(PassContext pc, Expr call, bool isAwaited, out CheckedCall? called)
+    {
+        var result = call is MethodCallExpr method
+            ? InferMethodCall(pc, method, isAwaited, out called)
+            : InferFunctionCall(pc, (FunctionCallExpr)call, isAwaited, out called);
+        RecordCalled(call, called?.Function);
+        return result;
+    }
 
     private TypID InferAwaitExpr(PassContext pc, AwaitExpr awaitExpr)
     {

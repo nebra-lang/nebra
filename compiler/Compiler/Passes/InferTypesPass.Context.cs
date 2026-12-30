@@ -67,6 +67,7 @@ public sealed partial class InferTypesPass
         _waiting.Remove(value);
         if (expected == TypID.Invalid || !TakesTypeFromContext(value)) return SynthesizeExpr(pc, value);
 
+        if (value is NameExpr name) name.ExpectedType = expected;
         _expectedTypes[value] = expected;
         try
         {

@@ -486,10 +486,13 @@ public sealed class ScopeGraph
     /// <summary>
     /// The symbols declared under <paramref name="name"/> in <paramref name="scope"/>, or null
     /// when there are none. For the root scope these include the library root's, after this
-    /// graph's own, in the order binding both into one scope used to produce.
+    /// graph's own, in the order binding both into one scope used to produce. Declarations whose
+    /// name is not written yet have nothing to do with each other and with the names that are missing.
     /// </summary>
     private List<SymID>? SymbolsIn(Scope scope, string name)
     {
+        if (name.Length == 0) return null;
+
         var own = scope.GetSymbols(name, out var syms) ? syms : null;
         if (scope.ID != Root || Library == null) return own;
 

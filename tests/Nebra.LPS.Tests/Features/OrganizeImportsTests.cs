@@ -53,4 +53,18 @@ public sealed class OrganizeImportsTests
 
         Assert.Equal("import { greet } from \"lib\"\nexport { greet } from \"lib\"\n\nprint(greet())\n", session.Apply(organize.Edit)["src/main.neb"]);
     }
+
+    [Theory]
+    [InlineData("function :\nprint(greet(), farewell())\n")]
+    [InlineData("print(greet(), farewell())\nlocal broken =\n")]
+    [InlineData("print(greet(\n")]
+    public async Task NothingIsOfferedWhileTheFileDoesNotParse(string code)
+    {
+        await using var session = await LspSession.StartAsync(("src/lib.neb", Library), ("src/main.neb", "{|start|}import { greet, farewell } from \"lib\"\n" + code));
+
+        await session.OpenAsync("src/main.neb");
+        var actions = await session.CodeActionsAtAsync("start");
+
+        Assert.DoesNotContain(actions, action => action.Kind == CodeActionKind.SourceOrganizeImports);
+    }
 }
