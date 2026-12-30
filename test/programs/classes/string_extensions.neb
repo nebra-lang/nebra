@@ -1,0 +1,17 @@
+extend string
+    function up(): string return string.upper(self) end
+    function rep2(sep: string = "-", ...: any): string return self .. sep .. self .. select("#", ...) end
+    async function slow(): string return self .. "!" end
+end
+print(("a"):rep2(), ("a"):rep2("+"), ("a"):rep2("+", 1, 2))    --> a-a0	a+a0	a+a2
+print(("a"):up():rep2():up())    --> A-A0
+async function main()
+    local x = await ("q"):slow()
+    print(x)
+end
+main()    --> q!
+local t = { "a", "b" }
+print(t[0]:up(), t[1]:rep2())    --> A	b-b0
+print(`{t[0]:up()}`)    --> A
+local f = function(): string return "z" end
+print(f():up())    --> Z

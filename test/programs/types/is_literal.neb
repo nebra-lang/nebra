@@ -1,0 +1,2 @@
+local a: any = "x"
+print(a is "x", a is "y")    --> true	false

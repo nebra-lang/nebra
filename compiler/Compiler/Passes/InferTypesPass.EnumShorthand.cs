@@ -78,7 +78,7 @@ public sealed partial class InferTypesPass
     {
         foreach (var (name, pc) in _unresolvedNames)
         {
-            if (name.Enum == null) pc.Diag.Report(name.Name.Span, DiagnosticCode.ErrUndeclaredSymbol, name.Name.Name);
+            if (name.Enum == null) ResolveNamesPass.ReportUndeclared(pc, name.Name, name.ID);
         }
 
         _unresolvedNames.Clear();

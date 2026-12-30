@@ -38,7 +38,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private readonly ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
     private readonly VariableUsage _usage = new(pkg, file.Hir);
     private readonly Dictionary<ScopeID, string> _staticMemberTables = [];
-    private readonly HashSet<string> _forwardDeclared = [];
+    private readonly HashSet<SymID> _mentioned = [];
+    private readonly HashSet<ExtensionMethodNode> _mentionedExtensions = [];
+    private List<string> _declaredFirst = [];
     private readonly HashSet<SymID> _declaredByLoop = [];
     private readonly Dictionary<SymID, string> _renamed = [];
     private readonly HashSet<string> _boundExtensions = [];
@@ -51,7 +53,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     public void Emit()
     {
         var identifiers = Identifiers().ToHashSet(StringComparer.Ordinal);
-        var declared = _usage.Declared.Select(ResolveName).ToHashSet(StringComparer.Ordinal);
+        var declared = _usage.Declared.Select(EmittedName).ToHashSet(StringComparer.Ordinal);
         identifiers.UnionWith(declared);
         _gen.ReserveUserNames(identifiers, declared);
 
@@ -59,7 +61,6 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         var exports = file.Hir.Return == null ? ExportedNames(body) : [];
 
         EmitReflectionPrelude();
-        EmitForwardDeclarations(body);
         _exports = exports;
         EmitStatements(body, file.Hir.Return, exports.Count > 0);
         EmitExports();
@@ -85,11 +86,14 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// <summary>The exports of the file while the statement returning them is not written.</summary>
     private List<ExportName> _exports = [];
 
+    private List<DefaultExport> _defaultExports = [];
+
     private void EmitExports()
     {
         if (_exports is not { Count: > 0 } exports) return;
 
         _exports = [];
+        EmitDefaultExports();
         var marker = _function.ReturnMarker != null ? _function.ReturnMarker + ", " : "";
         var setsGlobal = IsRuntimeGlobalRoot();
         var table = _gen.InternalName("__nebra_exports");
@@ -152,108 +156,45 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             }
         }
 
+        _defaultExports = DefaultExports(statements);
+        names.AddRange(_defaultExports.Select(export => new ExportName(export.Name, _gen.InternalName(export.Name))));
         return names.DistinctBy(name => name.Source).ToList();
     }
 
-    private ExportName Exported(NameRef name) =>
-        new(name.Name, _overloadDispatchers.TryGetValue(name.Sym, out var dispatcher) ? dispatcher : ResolveName(name));
+    private ExportName Exported(NameRef name) => new(name.Name, EmittedName(name));
 
     #endregion
 
-    #region Forward Declarations
+    #region Declarations
 
     /// <summary>
-    /// Declares every class, enum and local or exported function of the file that code above it
-    /// refers to before the first statement, so a function reaches one written further down. Its
-    /// declaration then assigns the local instead of opening a new one. The inputs of a REPL share
-    /// nothing but globals, so there an exported function stays one.
+    /// The start of a statement binding <paramref name="name"/>: <paramref name="keyword"/> with
+    /// <c>local</c> in front. Code written before may refer to the name, such as a function calling
+    /// one declared further down; its local is then declared at the start of the block, and the
+    /// statement assigns it.
     /// </summary>
-    private void EmitForwardDeclarations(List<Stmt> body)
+    private string Binding(NameRef name, string keyword = "")
     {
-        foreach (var group in OverloadGroups(body)) RegisterOverloadVariants(group);
+        return Binding(EmittedName(name), keyword, _mentioned.Contains(name.Sym), _declaredByLoop.Contains(name.Sym));
+    }
 
-        var firstUses = FirstUses();
-        var names = new List<string>();
-        for (var i = 0; i < body.Count; i++)
-        {
-            foreach (var (source, emitted, isUnnamed) in ForwardDeclarable(body[i]))
-            {
-                var isUsedAbove = isUnnamed ? i > 0 : firstUses.TryGetValue(source.Name, out var first) && IsBefore(first, source.Span);
-                if (isUsedAbove && !HidesGlobal(source) && _forwardDeclared.Add(emitted)) names.Add(emitted);
-            }
-        }
+    private string Binding(ExtensionMethodNode extension, string keyword = "")
+    {
+        return Binding(extension.LuaName, keyword, _mentionedExtensions.Contains(extension), isDeclared: false);
+    }
 
-        if (names.Count > 0) _gen.WriteStatement("local " + string.Join(", ", names));
+    private string Binding(string name, string keyword, bool isMentioned, bool isDeclared)
+    {
+        if (isMentioned && !isDeclared) _declaredFirst.Add(name);
+        return (isMentioned || isDeclared ? "" : "local ") + keyword + name;
     }
 
     /// <summary>
-    /// The names <paramref name="statement"/> binds that can be declared before it, as written
-    /// and as emitted. An operator of an extension is used without being named.
+    /// Whether a statement declares a function other files reach as a global. The inputs of a REPL
+    /// share nothing but globals, so there an exported function is one as well.
     /// </summary>
-    private IEnumerable<(NameRef Source, string Emitted, bool IsUnnamed)> ForwardDeclarable(Stmt statement)
-    {
-        switch (statement is ExportStmt export ? export.Declaration : statement)
-        {
-            case ClassDecl { IsDeclare: false } declaration:
-                yield return (declaration.Name, ResolveName(declaration.Name), false);
-                break;
-            case EnumDecl { IsDeclare: false } enumeration:
-                yield return (enumeration.Name, ResolveName(enumeration.Name), false);
-                break;
-            case ExtendDecl { IsDeclare: false } extend:
-                foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
-                    yield return (member.Name, member.LuaName, member.Kind == ExtensionMemberKind.Operator);
-                break;
-            case LocalFunctionDecl or FunctionDecl when FunctionName(statement) is { } name:
-                if (_overloadVariants.TryGetValue(name.Sym, out var variant)) yield return (name, variant, false);
-                if (!IsGlobalFunction(statement))
-                    yield return (name, _overloadDispatchers.GetValueOrDefault(name.Sym) ?? ResolveName(name), false);
-                break;
-        }
-    }
-
-    /// <summary>Where each identifier stands in the source for the first time, comments and strings included.</summary>
-    private Dictionary<string, (int Line, int Column)> FirstUses()
-    {
-        var uses = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-        var (line, lineStart, position) = (1, 0, 0);
-        foreach (Match match in Identifier().Matches(file.Content))
-        {
-            for (; position < match.Index; position++)
-            {
-                if (file.Content[position] != '\n') continue;
-                line++;
-                lineStart = position + 1;
-            }
-
-            uses.TryAdd(match.Value, (line, match.Index - lineStart + 1));
-        }
-
-        return uses;
-    }
-
-    private static bool IsBefore((int Line, int Column) use, Diagnostics.TextSpan declaration) =>
-        use.Line < declaration.StartLn || (use.Line == declaration.StartLn && use.Column < declaration.StartCol);
-
-    /// <summary>
-    /// Whether a function takes the name of a global, such as a <c>local function print</c> that
-    /// calls the original. Code above it means the global, so its local must not exist yet.
-    /// </summary>
-    private bool HidesGlobal(NameRef name) =>
-        pkg.Syms.Library?.ByID.Values.Any(symbol => symbol.Name == name.Name && symbol.Flags.HasFlag(SymbolFlags.External)) == true;
-
-    /// <summary>Whether a top-level declaration of <paramref name="name"/> assigns a local declared before.</summary>
-    private bool IsForwardDeclared(string name) => _blockDepth == 1 && _forwardDeclared.Contains(name);
-
-    /// <summary>Whether a statement declares a function other files reach as a global.</summary>
     private bool IsGlobalFunction(Stmt statement) =>
         statement is FunctionDecl || (ctx.Config.ReplMode && statement is ExportStmt { Declaration: FunctionDecl });
-
-    /// <summary>
-    /// The start of a statement binding <paramref name="name"/>: <paramref name="keyword"/> alone
-    /// if its local exists already, with <c>local</c> in front if not.
-    /// </summary>
-    private string Binding(string name, string keyword = "") => (IsForwardDeclared(name) ? keyword : "local " + keyword) + name;
 
     #endregion
 
@@ -262,18 +203,30 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// <summary>
     /// Writes the statements of a block, the last of which is <paramref name="returnStatement"/>
     /// if there is one. <paramref name="isFollowed"/> tells that generated code closes the block.
+    /// What the code of the block refers to above its declaration is declared in front of it.
     /// </summary>
     private void EmitStatements(List<Stmt> statements, ReturnStmt? returnStatement = null, bool isFollowed = false)
     {
-        _blockDepth++;
+        var start = _gen.NextStatement;
+        var enclosing = _declaredFirst;
+        _declaredFirst = [];
         var overloads = PlanOverloads(statements);
+        EmitBlockStatements(statements, returnStatement, isFollowed);
+        ForgetOverloads(overloads);
+        if (_declaredFirst.Count > 0) _gen.InsertStatement(start, "local " + string.Join(", ", _declaredFirst));
+        _declaredFirst = enclosing;
+    }
+
+    private void EmitBlockStatements(List<Stmt> statements, ReturnStmt? returnStatement, bool isFollowed)
+    {
+        _blockDepth++;
         for (var i = 0; i < statements.Count; i++)
         {
             var statement = statements[i];
             _isLast = i == statements.Count - 1 && returnStatement == null;
             _endsBlock = _isLast && !isFollowed;
 
-            if (overloads != null && overloads.TryGetValue(statement, out var overload)) EmitOverload(statement, overload);
+            if (_overloadGroups.TryGetValue(statement, out var overload)) EmitOverload(statement, overload);
             else EmitStatement(statement);
             if (_blockDepth == 1) EmitReflectionFor(statement);
 
@@ -366,7 +319,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
                 EmitImport(import);
                 break;
             case ExportStmt { Declaration: FunctionDecl { NamePath: [var name], MethodName: null } function } when !ctx.Config.ReplMode:
-                EmitFunction(Binding(ResolveName(name), "function "), function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
+                EmitFunction(Binding(name, "function "), function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
                 break;
             case ExportStmt export:
                 EmitStatement(export.Declaration);
@@ -410,9 +363,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     {
         if (!TryResolveType<EnumType>(enumeration.Name, out var type)) return;
 
-        var name = ResolveName(enumeration.Name);
         var members = type.Members.Select(member => $"{member.Name} = {ConstantText(member.Value)}");
-        _gen.WriteStatement($"{Binding(name)} = {{ {string.Join(", ", members)} }}");
+        _gen.WriteStatement($"{Binding(enumeration.Name)} = {{ {string.Join(", ", members)} }}");
     }
 
     /// <summary>Lua source for the value of an enum member.</summary>
@@ -432,16 +384,16 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
         if (import.Kind is ImportKind.Default or ImportKind.Namespace)
         {
-            var alias = import.Alias != null ? ResolveName(import.Alias) : import.Module.Name;
-            _gen.WriteStatement($"local {alias} = {module}");
-            EmitExtensionBindings(alias, extensions);
+            _gen.WriteStatement($"{(import.Alias != null ? Binding(import.Alias) : "local " + import.Module.Name)} = {module}");
+            var alias = import.Alias != null ? EmittedName(import.Alias) : import.Module.Name;
+            foreach (var extension in extensions) _gen.WriteStatement($"{Binding(extension)} = {alias}.{extension.LuaName}");
             return;
         }
 
         var bindings = import.Specifiers
             .Where(specifier => !IsCompileTimeOnly(specifier))
-            .Select(specifier => (Local: ResolveName(specifier.Alias ?? specifier.Name), Member: specifier.Name.Name))
-            .Concat(extensions.Select(extension => (Local: extension.LuaName, Member: extension.LuaName)))
+            .Select(specifier => (Target: Binding(specifier.Alias ?? specifier.Name), Member: specifier.Name.Name))
+            .Concat(extensions.Select(extension => (Target: Binding(extension), Member: extension.LuaName)))
             .ToList();
         switch (bindings.Count)
         {
@@ -449,13 +401,13 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
                 _gen.WriteStatement(runtimeGlobal != null ? $"{_gen.Global("assert")}({module})" : module);
                 break;
             case 1 when IsCall(module):
-                _gen.WriteStatement($"local {bindings[0].Local} = {module}.{bindings[0].Member}");
+                _gen.WriteStatement($"{bindings[0].Target} = {module}.{bindings[0].Member}");
                 break;
             default:
             {
                 var temporary = _gen.FreshTemp("_mod");
                 _gen.WriteStatement($"local {temporary} = {module}");
-                foreach (var (local, member) in bindings) _gen.WriteStatement($"local {local} = {temporary}.{member}");
+                foreach (var (target, member) in bindings) _gen.WriteStatement($"{target} = {temporary}.{member}");
                 break;
             }
         }
@@ -546,7 +498,25 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     #region Names
 
+    /// <summary>
+    /// The name code refers to <paramref name="name"/> by. A declaration written later finds that it
+    /// is mentioned already, see <see cref="Binding(NameRef, string)"/>.
+    /// </summary>
     private string ResolveName(NameRef name)
+    {
+        _mentioned.Add(name.Sym);
+        return EmittedName(name);
+    }
+
+    /// <summary>The name of the function holding <paramref name="extension"/> for code that calls it.</summary>
+    private string ResolveExtension(ExtensionMethodNode extension)
+    {
+        _mentionedExtensions.Add(extension);
+        return extension.LuaName;
+    }
+
+    /// <summary>The name <paramref name="name"/> carries in the generated code.</summary>
+    private string EmittedName(NameRef name)
     {
         if (name.Sym == SymID.Invalid) return name.Name;
         if (_renamed.TryGetValue(name.Sym, out var renamed)) return renamed;

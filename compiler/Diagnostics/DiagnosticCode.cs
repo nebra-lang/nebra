@@ -36,7 +36,6 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("unexpected end of file")]
-    [Help("a construct was left unfinished - check for a missing 'end', ')' or '}}'")]
     ErrUnexpectedEOF = 0x0001,
 
     [Level(DiagnosticLevel.Error)]
@@ -46,7 +45,7 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
-    [Format("Undefined token at lexing: {0}")]
+    [Format("unexpected character `{0}`")]
     ErrLexerUndefinedToken = 0x0005,
     
     [Level(DiagnosticLevel.Error)]
@@ -59,13 +58,29 @@ public enum DiagnosticCode
     [Format("Invalid literal '{0}', expected {1}")]
     ErrInvalidLiteral = 0x0004,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("this {0} is not closed")]
+    ErrUnclosedText = 0x0007,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("{0}")]
+    ErrInvalidEscape = 0x0008,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("the code is nested too deeply here")]
+    [Help("move a part of it into a variable or a function of its own")]
+    ErrNestedTooDeeply = 0x0009,
+
     #endregion
     
     #region Semantic
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Symbol '{0}' is already declared in this scope ({1})")]
+    [Format("Symbol '{0}' is already declared in this scope")]
     ErrRedeclaration = 0x1001,
     
     [Level(DiagnosticLevel.Error)]
@@ -164,6 +179,23 @@ public enum DiagnosticCode
     [Format("'goto' is not available on the '{0}' target")]
     [Help("use a loop with 'break' or 'continue', or raise the target to a Lua version with 'goto'")]
     ErrGotoUnsupported = 0x1012,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the package of '{0}' ships no Lua for it, so loading it fails at runtime: there is no '{1}'")]
+    [Help("a package is not compiled with the project that uses it; build the package so its output is there, or use 'import type' for types")]
+    WrnPackageModuleWithoutLua = 0x1013,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' in 'globals' of nebra.toml {1}, so it declares nothing")]
+    WrnGlobalsWithoutEffect = 0x1014,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' in [stdlib] disabled of nebra.toml is not part of the standard library")]
+    [Help("name a global or package such as 'io', or a member such as 'string.dump'")]
+    WrnUnknownStdlibName = 0x1015,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
@@ -561,6 +593,18 @@ public enum DiagnosticCode
     [Format("'goto' cannot leave the scope of a '<close>' variable on the '{0}' target")]
     [Help("leave it with 'break', 'continue' or 'return', or set the target to Lua 5.4")]
     ErrGotoLeavesClose = 0x4054,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("{0} can only stand at the top level of a file")]
+    [Help("move it out of the block or function around it")]
+    ErrNotAtTopLevel = 0x4055,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'goto {0}' jumps into the scope of the local '{1}'")]
+    [Help("declare the local above the 'goto', or put it and the code using it in a 'do' block")]
+    ErrGotoIntoLocal = 0x4056,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

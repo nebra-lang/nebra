@@ -1,25 +1,26 @@
-using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Nebra.Doc;
 
 /// <summary>
 /// Extracts and parses LuaCATS-style documentation comments from raw source text.
 ///
-/// Two surface forms are recognised:
+/// Two surface forms are recognised, both directly above the declaration they document:
 /// <list type="bullet">
-///   <item>Stacks of contiguous <c>---</c> lines immediately above a declaration.</item>
-///   <item>A single block comment of the form <c>--[[ ... ]]</c> sitting directly
-///   above a declaration; lines inside may optionally be prefixed with <c>*</c>
-///   or <c>--</c>.</item>
+///   <item>Stacks of contiguous <c>---</c> lines.</item>
+///   <item>A block comment of the form <c>--[[ ... ]]</c> whose lines may be prefixed with
+///   <c>*</c> or <c>--</c>.</item>
 /// </list>
 ///
-/// The parser intentionally accepts the LuaLS syntax verbatim — including tags
-/// whose role partly overlaps with Nebra's own grammar (<c>@param</c>'s type
-/// annotation, etc.) — so existing Lua docs paste in unchanged. Tag types are
-/// kept as raw text (<see cref="DocParam.TypeText"/>) rather than re-parsed.
+/// The text is Markdown and keeps its lines. The parser accepts the LuaLS syntax verbatim -
+/// including tags whose role partly overlaps with Nebra's own grammar, such as the type of a
+/// <c>@param</c> - so existing Lua docs paste in unchanged. Types are kept as text
+/// (<see cref="DocParam.TypeText"/>) rather than parsed.
 /// </summary>
-public static class DocCommentParser
+public static partial class DocCommentParser
 {
+    private static readonly IReadOnlySet<string> NoTypes = new HashSet<string>();
+
     /// <summary>
     /// Returns the doc comment that immediately precedes the given line in the
     /// source, or null if no doc comment is found. <paramref name="targetLine"/>
@@ -31,19 +32,28 @@ public static class DocCommentParser
     /// <see cref="ExtractAt(string, int)"/> over a source already split into lines, for callers
     /// that look up the comments of many declarations in the same file.
     /// </summary>
-    public static DocComment? ExtractAt(string[] lines, int targetLine)
+    /// <param name="knownTypes">The names of the types the source knows, which tell a type in a tag from its text.</param>
+    public static DocComment? ExtractAt(string[] lines, int targetLine, IReadOnlySet<string>? knownTypes = null)
     {
         if (targetLine <= 1 || targetLine > lines.Length + 1) return null;
 
         var above = SkipAnnotations(lines, targetLine - 2);
+        var collected = CollectLineDoc(lines, above) ?? CollectBlockDoc(lines, above);
+        return collected == null ? null : Parse(collected, knownTypes);
+    }
 
-        var collected = TryCollectLineDoc(lines, above);
-        if (collected != null) return Parse(collected);
+    /// <summary>
+    /// Returns the comment at the top of the source and the 1-based line behind it, or null when
+    /// the source does not begin with one.
+    /// </summary>
+    public static (DocComment Doc, int NextLine)? ExtractFirst(string[] lines, IReadOnlySet<string>? knownTypes = null)
+    {
+        var first = Array.FindIndex(lines, line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith("#!"));
+        if (first < 0) return null;
 
-        var block = TryCollectBlockDoc(lines, above);
-        if (block != null) return Parse(block);
-
-        return null;
+        var last = first;
+        while (last + 1 < lines.Length && IsDocLine(lines[last]) && IsDocLine(lines[last + 1])) last++;
+        return CollectLineDoc(lines, last) is { } collected ? (Parse(collected, knownTypes), last + 2) : null;
     }
 
     /// <summary>
@@ -61,371 +71,240 @@ public static class DocCommentParser
     }
 
     /// <summary>
-    /// Parses an already-extracted list of doc lines (with the leading
-    /// <c>---</c> / <c>*</c> markers already stripped). Useful from contexts
-    /// that have collected the comment text by other means.
+    /// Whether a line is one of a doc comment. Four dashes and more draw a line between sections
+    /// in ordinary Lua code.
     /// </summary>
-    public static DocComment Parse(IReadOnlyList<string> lines) => ParseInternal(lines);
-
-    private static List<string>? TryCollectLineDoc(string[] lines, int startIndex)
+    private static bool IsDocLine(string line)
     {
-        if (startIndex < 0) return null;
-        var collected = new List<string>();
-        for (var i = startIndex; i >= 0; i--)
-        {
-            var line = lines[i].TrimEnd('\r');
-            var trimmed = line.TrimStart();
-            if (trimmed.StartsWith("---"))
-            {
-                var content = trimmed[3..];
-                if (content.Length > 0 && content[0] == ' ') content = content[1..];
-                collected.Insert(0, content);
-                continue;
-            }
-            break;
-        }
+        var text = line.TrimStart();
+        return text.StartsWith("---") && !text.StartsWith("----");
+    }
+
+    private static List<string>? CollectLineDoc(string[] lines, int lastIndex)
+    {
+        var first = lastIndex;
+        while (first >= 0 && IsDocLine(lines[first])) first--;
+        if (first == lastIndex) return null;
+
+        return lines[(first + 1)..(lastIndex + 1)].Select(line => WithoutSpace(line.Trim()[3..])).ToList();
+    }
+
+    private static List<string>? CollectBlockDoc(string[] lines, int lastIndex)
+    {
+        if (lastIndex < 0 || !lines[lastIndex].TrimEnd().EndsWith("]]")) return null;
+
+        var first = lastIndex;
+        while (first >= 0 && !lines[first].Contains("--[[", StringComparison.Ordinal)) first--;
+        if (first < 0 || !lines[first].TrimStart().StartsWith("--[[")) return null;
+
+        var text = string.Join('\n', lines[first..(lastIndex + 1)]).Trim()[4..];
+        if (text.IndexOf("]]", StringComparison.Ordinal) != text.Length - 2) return null;
+
+        var content = text[..^2].Split('\n').Select(line => line.TrimEnd()).ToList();
+        var opening = content[0].Trim();
+        var body = content.Skip(1).ToList();
+        body = body.All(line => line.Length == 0 || BlockPrefix().IsMatch(line))
+            ? body.Select(line => BlockPrefix().Replace(line, "", 1)).ToList()
+            : Dedented(body);
+
+        var collected = Trimmed([opening, .. body]);
         return collected.Count > 0 ? collected : null;
     }
 
-    private static List<string>? TryCollectBlockDoc(string[] lines, int startIndex)
+    [GeneratedRegex(@"^\s*(\*|--)(?:\s|$)")]
+    private static partial Regex BlockPrefix();
+
+    private static string WithoutSpace(string text) => text.StartsWith(' ') ? text[1..] : text;
+
+    private static List<string> Trimmed(IEnumerable<string> lines) => lines
+        .SkipWhile(string.IsNullOrWhiteSpace).Reverse()
+        .SkipWhile(string.IsNullOrWhiteSpace).Reverse().ToList();
+
+    /// <summary>The lines without the indentation all of them share.</summary>
+    private static List<string> Dedented(IReadOnlyList<string> lines)
     {
-        if (startIndex < 0) return null;
-
-        var endIdx = startIndex;
-        while (endIdx >= 0 && string.IsNullOrWhiteSpace(lines[endIdx])) endIdx--;
-        if (endIdx < 0) return null;
-
-        var endLine = lines[endIdx].TrimEnd('\r');
-        var closeIdx = endLine.LastIndexOf("]]", StringComparison.Ordinal);
-        if (closeIdx < 0) return null;
-
-        var startBlockIdx = -1;
-        for (var i = endIdx; i >= 0; i--)
-        {
-            var l = lines[i].TrimEnd('\r');
-            var open = l.IndexOf("--[[", StringComparison.Ordinal);
-            if (open >= 0) { startBlockIdx = i; break; }
-        }
-        if (startBlockIdx < 0) return null;
-
-        var collected = new List<string>();
-        for (var i = startBlockIdx; i <= endIdx; i++)
-        {
-            var l = lines[i].TrimEnd('\r');
-            if (i == startBlockIdx)
-            {
-                var open = l.IndexOf("--[[", StringComparison.Ordinal);
-                l = l[(open + 4)..];
-            }
-            if (i == endIdx)
-            {
-                var close = l.LastIndexOf("]]", StringComparison.Ordinal);
-                if (close >= 0) l = l[..close];
-            }
-
-            var trimmed = l.TrimStart();
-            if (trimmed.StartsWith("--")) trimmed = trimmed[2..];
-            if (trimmed.StartsWith("*")) trimmed = trimmed[1..];
-            if (trimmed.StartsWith(" ")) trimmed = trimmed[1..];
-            collected.Add(trimmed);
-        }
-
-        while (collected.Count > 0 && string.IsNullOrWhiteSpace(collected[0])) collected.RemoveAt(0);
-        while (collected.Count > 0 && string.IsNullOrWhiteSpace(collected[^1])) collected.RemoveAt(collected.Count - 1);
-
-        return collected.Count > 0 ? collected : null;
+        var indentation = lines.Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => line.Length - line.TrimStart().Length)
+            .DefaultIfEmpty(0).Min();
+        return lines.Select(line => string.IsNullOrWhiteSpace(line) ? "" : line[indentation..]).ToList();
     }
 
-    private static DocComment ParseInternal(IReadOnlyList<string> lines)
+    /// <summary>A tag with everything written behind it, up to the next tag or an empty line.</summary>
+    private sealed record Tag(string Name, List<string> Lines)
     {
-        var summary = new StringBuilder();
-        var remarks = new StringBuilder();
-        var current = summary;
-        var summaryDone = false;
-
-        var parameters = new List<DocParam>();
-        var returns = new List<DocReturn>();
-        var see = new List<string>();
-        var examples = new List<string>();
-        var overloads = new List<DocOverload>();
-        var generics = new List<DocGeneric>();
-        var customTags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-
-        var deprecated = false;
-        string? deprecatedReason = null;
-        var async = false;
-        var nodiscard = false;
-        string? since = null;
-        var visibility = DocVisibility.Default;
-
-        var pendingExample = new StringBuilder();
-        var inExample = false;
-
-        void FlushExample()
+        /// <summary>The name in the spelling the tag is known by.</summary>
+        public string Key => Name.ToLowerInvariant() switch
         {
-            if (!inExample) return;
-            var text = pendingExample.ToString().TrimEnd();
-            if (text.Length > 0) examples.Add(text);
-            pendingExample.Clear();
-            inExample = false;
-        }
+            "returns" => "return",
+            "throw" => "throws",
+            var name => name,
+        };
 
-        for (var i = 0; i < lines.Count; i++)
-        {
-            var line = lines[i];
-            var trimmed = line.TrimStart();
+        public string Text => string.Join('\n', Trimmed([Lines[0], .. Dedented(Lines.Skip(1).ToList())]));
+    }
 
-            if (!trimmed.StartsWith('@'))
-            {
-                if (inExample)
-                {
-                    pendingExample.AppendLine(line);
-                    continue;
-                }
+    private static readonly HashSet<string> TagsWithoutText = ["async", "nodiscard", "private", "protected", "public", "package"];
 
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    if (!summaryDone && summary.Length > 0)
-                    {
-                        summaryDone = true;
-                        current = remarks;
-                    }
-                    else if (current.Length > 0)
-                    {
-                        current.AppendLine();
-                    }
-                    continue;
-                }
+    /// <summary>
+    /// Parses the lines of a comment whose markers are already stripped.
+    /// </summary>
+    public static DocComment Parse(IReadOnlyList<string> lines, IReadOnlySet<string>? knownTypes = null)
+    {
+        var types = knownTypes ?? NoTypes;
+        var (text, tags) = Separate(lines);
+        var paragraphs = Trimmed(Dedented(text));
+        var summaryLength = LengthOfFirstParagraph(paragraphs);
 
-                if (current.Length > 0) current.Append(' ');
-                current.Append(line.Trim());
-                continue;
-            }
-
-            FlushExample();
-
-            var spaceIdx = trimmed.IndexOf(' ');
-            var tagName = spaceIdx < 0 ? trimmed[1..] : trimmed[1..spaceIdx];
-            var rest = spaceIdx < 0 ? string.Empty : trimmed[(spaceIdx + 1)..].Trim();
-
-            switch (tagName.ToLowerInvariant())
-            {
-                case "param":
-                    parameters.Add(ParseParam(rest));
-                    break;
-                case "return":
-                case "returns":
-                    returns.Add(ParseReturn(rest));
-                    break;
-                case "deprecated":
-                    deprecated = true;
-                    if (rest.Length > 0) deprecatedReason = rest;
-                    break;
-                case "async":
-                    async = true;
-                    break;
-                case "nodiscard":
-                    nodiscard = true;
-                    break;
-                case "since":
-                    since = rest;
-                    break;
-                case "see":
-                    if (rest.Length > 0) see.Add(rest);
-                    break;
-                case "example":
-                    inExample = true;
-                    if (rest.Length > 0) pendingExample.AppendLine(rest);
-                    break;
-                case "overload":
-                    if (rest.Length > 0) overloads.Add(new DocOverload(rest));
-                    break;
-                case "generic":
-                    foreach (var g in ParseGenerics(rest)) generics.Add(g);
-                    break;
-                case "private":
-                    visibility = DocVisibility.Private;
-                    break;
-                case "protected":
-                    visibility = DocVisibility.Protected;
-                    break;
-                case "public":
-                    visibility = DocVisibility.Public;
-                    break;
-                case "package":
-                    visibility = DocVisibility.Package;
-                    break;
-                default:
-                    if (!customTags.TryGetValue(tagName, out var list))
-                    {
-                        list = [];
-                        customTags[tagName] = list;
-                    }
-                    list.Add(rest);
-                    break;
-            }
-        }
-
-        FlushExample();
+        var byName = tags.ToLookup(tag => tag.Key, tag => tag.Text);
 
         return new DocComment
         {
-            Summary = summary.ToString().Trim(),
-            Remarks = remarks.ToString().Trim(),
-            Params = parameters,
-            Returns = returns,
-            See = see,
-            Examples = examples,
-            Overloads = overloads,
-            Generics = generics,
-            Deprecated = deprecated,
-            DeprecatedReason = deprecatedReason,
-            Async = async,
-            NoDiscard = nodiscard,
-            Since = since,
-            Visibility = visibility,
-            Custom = customTags
+            Lines = lines,
+            Summary = string.Join('\n', paragraphs.Take(summaryLength)),
+            Remarks = string.Join('\n', Trimmed(paragraphs.Skip(summaryLength))),
+            Params = byName["param"].Select(tag => ParseParam(tag, types)).ToList(),
+            Fields = byName["field"].Select(tag => ParseParam(FieldVisibility().Replace(tag, ""), types)).ToList(),
+            Returns = byName["return"].Select(tag => ParseReturn(tag, types)).ToList(),
+            Throws = byName["throws"].Where(HasText).ToList(),
+            See = byName["see"].Where(HasText).ToList(),
+            Examples = byName["example"].Where(HasText).ToList(),
+            Overloads = byName["overload"].Where(HasText).Select(tag => new DocOverload(tag)).ToList(),
+            Generics = byName["generic"].SelectMany(tag => ParseGenerics(tag, types)).ToList(),
+            Deprecated = byName.Contains("deprecated"),
+            DeprecatedReason = byName["deprecated"].LastOrDefault(HasText),
+            Async = byName.Contains("async"),
+            NoDiscard = byName.Contains("nodiscard"),
+            Since = byName["since"].LastOrDefault(HasText),
+            Visibility = tags.Select(tag => VisibilityOf(tag.Key)).LastOrDefault(visibility => visibility != DocVisibility.Default),
+            Custom = tags.Where(tag => !KnownTags.Contains(tag.Key))
+                .GroupBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.Select(tag => tag.Text).ToList(), StringComparer.OrdinalIgnoreCase),
         };
     }
 
-    private static DocParam ParseParam(string rest)
-    {
-        var (name, after) = TakeWord(rest);
-        var optional = false;
-        if (name.EndsWith('?')) { name = name[..^1]; optional = true; }
+    private static readonly HashSet<string> KnownTags =
+    [
+        "param", "field", "return", "throws", "see", "example", "overload", "generic", "deprecated", "since", .. TagsWithoutText,
+    ];
 
-        string? typeText = null;
-        var description = after;
-        if (LooksLikeTypeStart(after))
+    private static bool HasText(string text) => text.Length > 0;
+
+    private static DocVisibility VisibilityOf(string tag) => tag switch
+    {
+        "public" => DocVisibility.Public,
+        "private" => DocVisibility.Private,
+        "protected" => DocVisibility.Protected,
+        "package" => DocVisibility.Package,
+        _ => DocVisibility.Default,
+    };
+
+    /// <summary>
+    /// Separates the free text of a comment from its tags. The text of a tag goes on until an
+    /// empty line, that of an example until the next tag. Nothing inside a code fence is a tag.
+    /// </summary>
+    private static (List<string> Text, List<Tag> Tags) Separate(IReadOnlyList<string> lines)
+    {
+        var text = new List<string>();
+        var tags = new List<Tag>();
+        Tag? open = null;
+        var isFenced = false;
+
+        foreach (var line in lines)
         {
-            var (t, descAfter) = TakeBalanced(after);
-            if (LooksLikeType(t))
+            if (!isFenced && TagLine().Match(line) is { Success: true } match)
             {
-                typeText = t;
-                description = descAfter;
+                var tag = new Tag(match.Groups["name"].Value, [match.Groups["text"].Value]);
+                tags.Add(tag);
+                open = TagsWithoutText.Contains(tag.Key) ? null : tag;
+                continue;
             }
+
+            if (MarkdownHtml.IsFence(line)) isFenced = !isFenced;
+            if (string.IsNullOrWhiteSpace(line) && !isFenced && open?.Key != "example") open = null;
+            (open?.Lines ?? text).Add(line);
         }
-        description = description.TrimStart('-', ' ', '#').TrimEnd();
-        return new DocParam(name, optional, typeText, description);
+
+        return (text, tags);
     }
 
-    private static DocReturn ParseReturn(string rest)
+    [GeneratedRegex(@"^\s*@(?<name>[A-Za-z][\w.-]*)(?:\s+(?<text>.*))?$")]
+    private static partial Regex TagLine();
+
+    [GeneratedRegex(@"^(?:private|protected|public|package)\s+(?=\S+\s)")]
+    private static partial Regex FieldVisibility();
+
+    private static int LengthOfFirstParagraph(IReadOnlyList<string> lines)
     {
-        string? typeText = null;
-        var after = rest;
-        if (LooksLikeTypeStart(rest))
+        var isFenced = false;
+        for (var index = 0; index < lines.Count; index++)
         {
-            var (t, descAfter) = TakeBalanced(rest);
-            if (LooksLikeType(t))
-            {
-                typeText = t;
-                after = descAfter;
-            }
-        }
-        var description = after.Trim();
-        string? name = null;
-
-        // LuaCATS allows "<type> <name> #<comment>" — only honour it when the
-        // explicit '#' separator is present, otherwise the rest is description.
-        var hashIdx = description.IndexOf(" #", StringComparison.Ordinal);
-        if (hashIdx > 0)
-        {
-            var nameCandidate = description[..hashIdx].Trim();
-            if (IsSimpleIdent(nameCandidate))
-            {
-                name = nameCandidate;
-                description = description[(hashIdx + 2)..].TrimStart();
-            }
-        }
-        else if (description.StartsWith('#'))
-        {
-            description = description[1..].TrimStart();
+            if (MarkdownHtml.IsFence(lines[index])) isFenced = !isFenced;
+            if (!isFenced && lines[index].Length == 0) return index;
         }
 
-        return new DocReturn(name, typeText, description);
+        return lines.Count;
     }
 
-    private static bool LooksLikeTypeStart(string s)
+    private static DocParam ParseParam(string text, IReadOnlySet<string> knownTypes)
     {
-        if (string.IsNullOrEmpty(s)) return false;
-        var c = s[0];
-        return c == '(' || c == '[' || c == '{' || c == '<' || char.IsLetter(c) || c == '_';
+        var (name, rest) = SplitWord(text);
+        var isOptional = name.EndsWith('?');
+        var (type, description) = DocTypeText.Split(rest, knownTypes);
+        return new DocParam(isOptional ? name[..^1] : name, isOptional, type, WithoutSeparator(description));
     }
 
     /// <summary>
-    /// Heuristic for distinguishing a real type expression from a stray
-    /// English word (the user wrote <c>@param name the actual name</c>).
-    /// Accepts anything containing type punctuation, the LuaCATS primitives,
-    /// or a leading uppercase identifier (class/interface convention).
+    /// Parses <c>@return description</c>, <c>@return type description</c> and the LuaCATS form
+    /// <c>@return type name #description</c>.
     /// </summary>
-    private static bool LooksLikeType(string s)
+    private static DocReturn ParseReturn(string text, IReadOnlySet<string> knownTypes)
     {
-        if (string.IsNullOrEmpty(s)) return false;
-        if (s.IndexOfAny(['|', '?', '[', ']', '<', '>', '(', ')', '{', '}', ':', '.', ',']) >= 0)
-            return true;
-        var primitives = new[] { "string", "number", "boolean", "integer", "any", "nil", "void", "never", "table", "thread", "userdata", "function", "self" };
-        foreach (var prim in primitives)
-            if (string.Equals(s, prim, StringComparison.Ordinal)) return true;
-        if (char.IsUpper(s[0])) return true;
-        return false;
+        var (type, rest) = DocTypeText.Split(text, knownTypes);
+        return NamedReturn().Match(rest) is { Success: true } named
+            ? new DocReturn(named.Groups["name"].Value, type, named.Groups["description"].Value)
+            : new DocReturn(null, type, WithoutSeparator(rest));
     }
 
-    private static bool IsSimpleIdent(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return false;
-        if (!(char.IsLetter(s[0]) || s[0] == '_')) return false;
-        foreach (var c in s)
-            if (!(char.IsLetterOrDigit(c) || c == '_')) return false;
-        return true;
-    }
+    [GeneratedRegex(@"^(?<name>[A-Za-z_]\w*)\s+#\s*(?<description>.*)$", RegexOptions.Singleline)]
+    private static partial Regex NamedReturn();
 
-    private static IEnumerable<DocGeneric> ParseGenerics(string rest)
+    /// <summary>The description without the <c>-</c> or <c>#</c> that sets it apart from the type.</summary>
+    private static string WithoutSeparator(string text)
     {
-        if (string.IsNullOrWhiteSpace(rest)) yield break;
-        foreach (var raw in rest.Split(','))
-        {
-            var entry = raw.Trim();
-            if (entry.Length == 0) continue;
-            var colon = entry.IndexOf(':');
-            if (colon < 0) yield return new DocGeneric(entry, null);
-            else yield return new DocGeneric(entry[..colon].Trim(), entry[(colon + 1)..].Trim());
-        }
-    }
-
-    private static (string word, string rest) TakeWord(string input)
-    {
-        var i = 0;
-        while (i < input.Length && !char.IsWhiteSpace(input[i])) i++;
-        var word = input[..i];
-        var rest = i < input.Length ? input[(i + 1)..].TrimStart() : string.Empty;
-        return (word, rest);
+        return text.StartsWith('#') || text.StartsWith("- ") ? text[1..].TrimStart() : text;
     }
 
     /// <summary>
-    /// Takes a balanced type expression off the front of <paramref name="input"/>.
-    /// Handles nesting in <c>(...)</c>, <c>[...]</c>, <c>&lt;...&gt;</c>,
-    /// <c>{...}</c> so things like <c>fun(x: number): string</c> or
-    /// <c>table&lt;string, number&gt;</c> stay together. Returns an empty
-    /// string when the input doesn't start with a recognisable type.
+    /// Parses <c>@generic T description</c> and the LuaCATS form <c>@generic K: string, V</c>.
     /// </summary>
-    private static (string typeText, string rest) TakeBalanced(string input)
+    private static IEnumerable<DocGeneric> ParseGenerics(string text, IReadOnlySet<string> knownTypes)
     {
-        if (string.IsNullOrEmpty(input)) return (string.Empty, string.Empty);
-        var depth = 0;
-        var i = 0;
-        var sawAny = false;
-        while (i < input.Length)
+        while (GenericName().Match(text) is { Success: true } match)
         {
-            var c = input[i];
-            if (depth == 0 && char.IsWhiteSpace(c)) break;
-            if (depth == 0 && (c == '#' || c == ',') && sawAny) break;
-            if (c == '(' || c == '[' || c == '<' || c == '{') depth++;
-            else if (c == ')' || c == ']' || c == '>' || c == '}') depth--;
-            sawAny = true;
-            i++;
+            var rest = text[match.Length..].TrimStart();
+            string? bound = null;
+            if (rest.StartsWith(':'))
+            {
+                (bound, var behind) = DocTypeText.Split(rest[1..].TrimStart(), knownTypes);
+                if (bound == null) (bound, behind) = SplitWord(rest[1..].TrimStart());
+                if (bound.EndsWith(',')) (bound, behind) = (bound[..^1], "," + behind);
+                rest = behind;
+            }
+
+            var hasNext = rest.StartsWith(',');
+            yield return new DocGeneric(match.Groups["name"].Value, bound, hasNext ? "" : WithoutSeparator(rest));
+            if (!hasNext) yield break;
+            text = rest[1..].TrimStart();
         }
-        var type = input[..i];
-        var rest = i < input.Length ? input[i..].TrimStart() : string.Empty;
-        return (type, rest);
+    }
+
+    [GeneratedRegex(@"^(?<name>[A-Za-z_]\w*)")]
+    private static partial Regex GenericName();
+
+    private static (string Word, string Remainder) SplitWord(string text)
+    {
+        var end = 0;
+        while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
+        return (text[..end], text[end..].TrimStart());
     }
 }

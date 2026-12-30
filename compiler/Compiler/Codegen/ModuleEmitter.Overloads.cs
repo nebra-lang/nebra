@@ -6,7 +6,7 @@ namespace Nebra.Compiler.Codegen;
 internal sealed partial class ModuleEmitter
 {
     private readonly Dictionary<SymID, string> _overloadVariants = [];
-    private readonly Dictionary<SymID, string> _overloadDispatchers = [];
+    private readonly Dictionary<Stmt, OverloadGroup> _overloadGroups = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// One overload a dispatcher can pick: its signature and the Lua call, written with <c>...</c>
@@ -28,33 +28,37 @@ internal sealed partial class ModuleEmitter
         _ => null,
     };
 
-    private static List<List<Stmt>> OverloadGroups(List<Stmt> statements) =>
-        statements
+    /// <summary>
+    /// Finds the overloads among the statements of a block and returns them, so
+    /// <see cref="ForgetOverloads"/> can end what the names of their functions mean.
+    /// </summary>
+    private List<OverloadGroup> PlanOverloads(List<Stmt> statements)
+    {
+        var groups = statements
             .Where(statement => FunctionName(statement) != null)
             .GroupBy(statement => FunctionName(statement)!.Name)
             .Where(group => group.Count() > 1)
-            .Select(group => group.ToList())
+            .Select(group => RegisterOverloadVariants(group.ToList()))
+            .OfType<OverloadGroup>()
             .ToList();
-
-    /// <summary>The overloads among the statements of a block, by the statements declaring them.</summary>
-    private Dictionary<Stmt, OverloadGroup>? PlanOverloads(List<Stmt> statements)
-    {
-        Dictionary<Stmt, OverloadGroup>? plan = null;
-        foreach (var group in OverloadGroups(statements))
+        foreach (var group in groups)
         {
-            if (RegisterOverloadVariants(group) is not { } overloads) continue;
-
-            plan ??= new Dictionary<Stmt, OverloadGroup>(ReferenceEqualityComparer.Instance);
-            foreach (var statement in group) plan[statement] = overloads;
+            foreach (var statement in group.Statements) _overloadGroups[statement] = group;
         }
 
-        return plan;
+        return groups;
+    }
+
+    /// <summary>Behind their block, overloads of a global function are only reached through the function picking among them.</summary>
+    private void ForgetOverloads(List<OverloadGroup> groups)
+    {
+        foreach (var statement in groups.SelectMany(group => group.Statements)) _overloadVariants.Remove(FunctionName(statement)!.Sym);
     }
 
     /// <summary>
     /// Names the Lua function of every overload in <paramref name="group"/> after the first one's
-    /// emitted name, which the dispatcher takes, and remembers both for the names that refer to an
-    /// overload. Those for different sides may share their parameter types, and are numbered then.
+    /// emitted name, which the dispatcher takes, and lets the names that refer to an overload mean
+    /// the dispatcher. Those for different sides may share their parameter types, and are numbered then.
     /// Returns <c>null</c> when the type checker did not see the functions.
     /// </summary>
     private OverloadGroup? RegisterOverloadVariants(List<Stmt> group)
@@ -63,14 +67,14 @@ internal sealed partial class ModuleEmitter
         var functions = names.Select(FunctionTypeOf).ToList();
         if (functions.Any(function => function == null)) return null;
 
-        var dispatcher = ResolveName(names[0]);
+        var dispatcher = EmittedName(names[0]);
         var variants = new List<string>();
         for (var i = 0; i < names.Count; i++)
         {
             var variant = OverloadSignature.VariantName(dispatcher, functions[i]!, false);
             if (variants.Contains(variant)) variant += $"_{i + 1}";
             _overloadVariants[names[i].Sym] = variant;
-            _overloadDispatchers[names[i].Sym] = dispatcher;
+            _renamed[names[i].Sym] = dispatcher;
             variants.Add(variant);
         }
 
@@ -92,8 +96,9 @@ internal sealed partial class ModuleEmitter
         if (index == 0)
         {
             var names = group.IsGlobal ? variants : [.. variants, group.Dispatcher];
-            var undeclared = names.Where(name => !IsForwardDeclared(name)).ToList();
-            if (undeclared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", undeclared));
+            var isMentioned = group.Statements.Any(overload => _mentioned.Contains(FunctionName(overload)!.Sym));
+            if (isMentioned) _declaredFirst.AddRange(names);
+            else _gen.WriteStatement("local " + string.Join(", ", names));
         }
 
         _gen.MarkSourceLine(statement.Span.StartLn);

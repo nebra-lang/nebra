@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
 using System.Text;
 using Nebra.Runtime.Bindings;
 
@@ -8,9 +11,11 @@ namespace Nebra.Runtime.Library;
 /// High-level helpers for writing project scaffolding from setup scripts: <c>.gitignore</c>,
 /// <c>nebra.toml</c>, and shell invocations. Exposed to Lua as the <c>project</c> global.
 /// </summary>
-[NebraExport("project")]
+[NebraExport("project", WritesOutput = true)]
 public sealed class Project
 {
+    private const int ProgramNotFound = 127;
+
     private static readonly string[] DefaultGitignore =
     [
         "nebra_modules/",
@@ -22,9 +27,9 @@ public sealed class Project
     ];
 
     /// <summary>
-    /// Creates or updates a <c>.gitignore</c> at <paramref name="path"/> with Nebra defaults
-    /// plus any extra lines supplied by the caller. Existing entries are preserved and
-    /// duplicates are skipped.
+    /// Creates or updates a <c>.gitignore</c> with Nebra defaults plus any extra lines supplied by
+    /// the caller. <paramref name="path"/> is the file, or the directory it belongs in. Existing
+    /// entries are preserved and duplicates are skipped.
     /// </summary>
     [NebraExport("writeGitignore")]
     public static void WriteGitignore(string path, IList<object?>? extra = null)
@@ -34,8 +39,8 @@ public sealed class Project
             foreach (var e in extra)
                 if (e is string s && !string.IsNullOrWhiteSpace(s)) lines.Add(s.Trim());
 
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        if (IsDirectoryPath(path)) path = Path.Combine(path, ".gitignore");
+        FS.CreateParent(path);
 
         if (!File.Exists(path))
         {
@@ -52,6 +57,11 @@ public sealed class Project
         File.WriteAllText(path, content);
     }
 
+    private static bool IsDirectoryPath(string path)
+    {
+        return Directory.Exists(path) || Path.EndsInDirectorySeparator(path);
+    }
+
     /// <summary>
     /// Writes a <c>nebra.toml</c> file from a plain table. Supports scalar keys, nested
     /// tables, and <c>dependencies</c> / <c>dev_dependencies</c> / <c>peer_dependencies</c>
@@ -60,8 +70,7 @@ public sealed class Project
     [NebraExport("writeConfig")]
     public static void WriteConfig(string path, IDictionary<string, object?> settings)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        FS.CreateParent(path);
         File.WriteAllText(path, EmitToml(settings));
     }
 
@@ -72,17 +81,12 @@ public sealed class Project
     /// to <c>io.open</c>.
     /// </summary>
     [NebraExport("writeFile")]
-    public static void WriteFile(string path, string contents)
-    {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, contents);
-    }
+    public static void WriteFile(string path, byte[] contents) => FS.WriteFile(path, contents);
 
     /// <summary>
     /// Returns the absolute path of the process's current working directory.
     /// Setup scripts should prefer this over <c>os.getenv("PWD")</c>, which
-    /// reads the shell's PWD variable — that does NOT follow C#'s
+    /// reads the shell's PWD variable - that does NOT follow C#'s
     /// <c>Environment.CurrentDirectory</c> change made by the create flow,
     /// so it would point at the directory `nebra create` was launched from
     /// instead of the freshly-created target dir.
@@ -100,19 +104,9 @@ public sealed class Project
     [NebraExport("runShell")]
     public static long RunShell(string command, string? cwd = null)
     {
-        var isWindows = OperatingSystem.IsWindows();
-        var psi = new ProcessStartInfo
-        {
-            FileName = isWindows ? "cmd" : "sh",
-            Arguments = isWindows ? $"/c {command}" : $"-c \"{command.Replace("\"", "\\\"")}\"",
-            WorkingDirectory = string.IsNullOrEmpty(cwd) ? Environment.CurrentDirectory : cwd,
-            UseShellExecute = false,
-        };
-
-        using var proc = Process.Start(psi);
-        if (proc == null) throw new InvalidOperationException($"failed to start shell command: {command}");
-        proc.WaitForExit();
-        return proc.ExitCode;
+        return OperatingSystem.IsWindows()
+            ? Run(new ProcessStartInfo("cmd", $"/d /s /c \"{command}\""), cwd)
+            : Run(new ProcessStartInfo("sh", ["-c", command]), cwd);
     }
 
     /// <summary>
@@ -122,11 +116,10 @@ public sealed class Project
     [NebraExport("gitInit")]
     public static bool GitInit(string directory, bool initialCommit = false, string? commitMessage = null)
     {
-        if (RunShell("git init", directory) != 0) return false;
+        if (Run(new ProcessStartInfo("git", ["init"]), directory) != 0) return false;
         if (!initialCommit) return true;
-        if (RunShell("git add .", directory) != 0) return false;
-        var msg = commitMessage ?? "Initial commit";
-        return RunShell($"git commit -m \"{msg.Replace("\"", "\\\"")}\"", directory) == 0;
+        if (Run(new ProcessStartInfo("git", ["add", "."]), directory) != 0) return false;
+        return Run(new ProcessStartInfo("git", ["commit", "-m", commitMessage ?? "Initial commit"]), directory) == 0;
     }
 
     /// <summary>
@@ -135,8 +128,44 @@ public sealed class Project
     [NebraExport("installDeps")]
     public static bool InstallDeps(string? directory = null, bool allowScripts = false)
     {
-        var cmd = allowScripts ? "nebra install --allow-scripts" : "nebra install";
-        return RunShell(cmd, directory) == 0;
+        string[] arguments = allowScripts ? ["install", "--allow-scripts"] : ["install"];
+        return Run(NebraProcess(arguments), directory) == 0;
+    }
+
+    /// <summary>
+    /// Starts the <c>nebra</c> this script runs in, which may not be the one in <c>PATH</c>, or the
+    /// latter from a program made by <c>nebra compile</c>.
+    /// </summary>
+    private static ProcessStartInfo NebraProcess(string[] arguments)
+    {
+        var entry = Assembly.GetEntryAssembly();
+        if (entry?.GetName().Name != "nebra" || Environment.ProcessPath is not { } host) return new ProcessStartInfo("nebra", arguments);
+
+        var isHosted = Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        return new ProcessStartInfo(host, isHosted ? [Path.Combine(AppContext.BaseDirectory, "nebra.dll"), .. arguments] : arguments);
+    }
+
+    /// <summary>
+    /// Runs a process with its output shown and returns its exit code, or the one a shell returns
+    /// when there is no such program.
+    /// </summary>
+    private static int Run(ProcessStartInfo start, string? directory)
+    {
+        start.WorkingDirectory = string.IsNullOrEmpty(directory) ? Environment.CurrentDirectory : directory;
+        start.UseShellExecute = false;
+        if (!Directory.Exists(start.WorkingDirectory)) throw new DirectoryNotFoundException($"the directory '{directory}' does not exist");
+
+        try
+        {
+            using var process = Process.Start(start)!;
+            process.WaitForExit();
+            return process.ExitCode;
+        }
+        catch (Win32Exception exception)
+        {
+            System.Console.Error.WriteLine(exception.Message);
+            return ProgramNotFound;
+        }
     }
 
     private static string EmitToml(IDictionary<string, object?> settings)
@@ -157,7 +186,7 @@ public sealed class Project
         foreach (var (name, values) in sections)
         {
             sb.Append('\n');
-            sb.Append('[').Append(name).Append(']').Append('\n');
+            sb.Append('[').Append(EscapeKey(name)).Append(']').Append('\n');
             foreach (var (key, value) in values)
                 EmitKeyValue(sb, key, value);
         }
@@ -176,11 +205,11 @@ public sealed class Project
         {
             case null: return "\"\"";
             case bool b: return b ? "true" : "false";
-            case long l: return l.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            case int i: return i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            case double d: return d.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            case float f: return f.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            case string s: return EscapeString(s);
+            case long l: return l.ToString(CultureInfo.InvariantCulture);
+            case int i: return i.ToString(CultureInfo.InvariantCulture);
+            case double d: return d.ToString(CultureInfo.InvariantCulture);
+            case float f: return f.ToString(CultureInfo.InvariantCulture);
+            case string or byte[]: return EscapeString(ValueText.Of(value));
             case IDictionary<string, object?> dict:
             {
                 var parts = dict.Select(kv => $"{EscapeKey(kv.Key)} = {EmitValue(kv.Value)}");
@@ -192,13 +221,13 @@ public sealed class Project
                 foreach (var item in list) items.Add(EmitValue(item));
                 return "[" + string.Join(", ", items) + "]";
             }
-            default: return EscapeString(value.ToString() ?? "");
+            default: return EscapeString(ValueText.Of(value));
         }
     }
 
     private static string EscapeKey(string key)
     {
-        var isBare = key.Length > 0 && key.All(c => char.IsLetterOrDigit(c) || c == '_' || c == '-');
+        var isBare = key.Length > 0 && key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-');
         return isBare ? key : EscapeString(key);
     }
 

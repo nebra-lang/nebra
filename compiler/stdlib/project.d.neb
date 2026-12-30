@@ -4,7 +4,7 @@
 --- Helpers for setup scripts run by `nebra create`.
 declare interface ProjectLib
     --- Creates or extends a `.gitignore` with Nebra's defaults, keeping existing entries and skipping duplicates.
-    --- @param path string the directory or file
+    --- @param path string the file, or the directory it belongs in: one that exists, or a path ending in `/`
     --- @param extra string[]? further lines to add
     function writeGitignore(path: string, extra: string[]?): nil
     --- Writes a `nebra.toml` from a table; `dependencies`, `dev_dependencies` and `peer_dependencies` become their own sections.

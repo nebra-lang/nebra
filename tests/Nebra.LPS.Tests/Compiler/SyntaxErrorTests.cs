@@ -1,0 +1,134 @@
+using Nebra.Diagnostics;
+
+namespace Nebra.LPS.Tests.Compiler;
+
+public sealed class SyntaxErrorTests
+{
+    private static Diagnostic Error(string source) => Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
+
+    /// <summary>
+    /// Code is incomplete most of the time while it is written. Every such file is reported with its
+    /// first mistake only, never with a crash or with what the mistake causes further down.
+    /// </summary>
+    [Theory]
+    [InlineData("local x = 1 +\n", "the code after `+` is missing")]
+    [InlineData("return a ==", "the code after `==` is missing")]
+    [InlineData("x = -\n", "the code after `-` is missing")]
+    [InlineData("++\n", "the code after `++` is missing")]
+    [InlineData("x = y as\n", "the code after `as` is missing")]
+    [InlineData("if x is\n", "the code after `is` is missing")]
+    [InlineData("x = items[\n", "the `[` in line 1 is not closed")]
+    [InlineData("print(1\n", "the `(` in line 1 is not closed")]
+    [InlineData("function two()\n    return 2\n", "the `function` in line 1 has no `end`")]
+    [InlineData("class A\n    function m(): nil\n        print(1)\nend\n", "the `class` in line 1 has no `end`")]
+    [InlineData("repeat\n    print(1)\n", "the `repeat` in line 1 has no `until`")]
+    [InlineData("if true then print(1) else if false then print(2) end\n", "the `if` in line 1 has no `end`; `else if` opens an `if` of its own, `elseif` does not")]
+    public void AnUnfinishedProgramNamesWhatIsOpen(string source, string help)
+    {
+        var error = Error(source);
+
+        Assert.Equal(DiagnosticCode.ErrUnexpectedEOF, error.Code);
+        Assert.Equal(help, error.Help);
+    }
+
+    [Theory]
+    [InlineData("local x = 1\nif x == 1\n    print(x)\nend\n", 3, "missing `then`", "insert `then` before `print`")]
+    [InlineData("for i = 1, 3\n    print(i)\nend\n", 2, "missing `do`", "insert `do` before `print`")]
+    [InlineData("while true\n    print(1)\nend\n", 2, "missing `do`", "insert `do` before `print`")]
+    [InlineData("local function f(): number\n    return 1\n    print(2)\nend\n", 3, "unexpected `print`", "`return` has to be the last statement of its block; write `do return end` to leave earlier")]
+    [InlineData("local match = 2\n", 1, "unexpected `match`", "`match` is a keyword and cannot be used as a name here")]
+    [InlineData("local end = 2\n", 1, "unexpected `end`", "`end` is a keyword and cannot be used as a name here")]
+    [InlineData("function() return 1 end\n", 1, "missing a name", "insert a name before `(`")]
+    [InlineData("local x: = 5\n", 1, "unexpected `=`", "expected a type here")]
+    [InlineData("local x = = 5\n", 1, "unexpected `=`", "expected an expression here")]
+    [InlineData("local t = {\n    a = 1\n    b = 2\n}\n", 3, "unexpected `b`", "the `{` in line 1 is not closed, or a `,` is missing")]
+    [InlineData("local x = 1\nx += 1\n", 2, "unexpected `+`", "there is no `+=`; write `x = x + y`")]
+    [InlineData("const x = 1\n", 1, "unexpected `const`", "a constant is declared with `local name <const> = value`")]
+    [InlineData("// text\nprint(1)\n", 1, "unexpected `//`", "a comment starts with `--`")]
+    [InlineData("function f(a?: number) end\n", 1, "unexpected `?`", "the `?` belongs to the type: `name: type?`")]
+    [InlineData("if true then end end\n", 1, "unexpected `end`", "there is no open block it could close")]
+    [InlineData("declare module Foo end\n", 1, "unexpected `Foo`", "expected a string here")]
+    public void ACommonMistakeIsExplained(string source, int line, string message, string help)
+    {
+        var error = Error(source);
+
+        Assert.Equal((DiagnosticCode.ErrUnexpectedToken, line, message, help), (error.Code, error.Span.StartLn, error.Message, error.Help));
+    }
+
+    [Theory]
+    [InlineData("print(\"abc)\nprint(1)\n", 1, 7, "this string is not closed")]
+    [InlineData("local x = [==[abc ]=]\nprint(1)\n", 1, 11, "this long string is not closed")]
+    [InlineData("print(1)\n--[[ abc\nprint(1)\n", 2, 1, "this comment is not closed")]
+    [InlineData("print(`abc)\nprint(1)\n", 1, 7, "this interpolated string is not closed")]
+    public void AnUnclosedTextIsReportedAtItsOpening(string source, int line, int column, string message)
+    {
+        var error = Error(source);
+
+        Assert.Equal((DiagnosticCode.ErrUnclosedText, line, column, message), (error.Code, error.Span.StartLn, error.Span.StartCol, error.Message));
+    }
+
+    [Theory]
+    [InlineData("print(\"a\\q\")\n", 9, "invalid escape sequence `\\q`")]
+    [InlineData("print(\"\\x4\")\n", 8, "`\\x` needs two hexadecimal digits")]
+    [InlineData("print(\"\\256\")\n", 8, "`\\256` is no byte; a decimal escape goes up to 255")]
+    [InlineData("print(`{1}\\u{}`)\n", 11, "`\\u` needs a code point in braces, such as `\\u{20AC}`")]
+    public void AnInvalidEscapeIsReportedWhereItStands(string source, int column, string message)
+    {
+        var error = Error(source);
+
+        Assert.Equal((DiagnosticCode.ErrInvalidEscape, column, message), (error.Code, error.Span.StartCol, error.Message));
+    }
+
+    [Theory]
+    [InlineData("local a = 1\nprint(`x{a +}y`)\n", 13, "unexpected `}`")]
+    [InlineData("local a = 1\nprint(`x{a a}y`)\n", 12, "unexpected `a`")]
+    [InlineData("local a = 1\nprint(`x{}y`)\n", 10, "unexpected `}`")]
+    public void CodeInAnInterpolatedStringIsReportedInsideOfIt(string source, int column, string message)
+    {
+        var error = Error(source);
+
+        Assert.Equal((2, column, message), (error.Span.StartLn, error.Span.StartCol, error.Message));
+    }
+
+    [Fact]
+    public void AnUnknownCharacterIsNamed()
+    {
+        var error = Error("local $a = 1\n");
+
+        Assert.Equal((DiagnosticCode.ErrLexerUndefinedToken, "unexpected character `$`"), (error.Code, error.Message));
+    }
+
+    [Fact]
+    public void ErrorsAreListedInTheOrderOfTheSource()
+    {
+        var errors = ProjectBuild.Run(null, ("src/main.neb", "local a: number = \"x\"\nlocal b: number = \"y\"\nlocal c: number = \"z\"\n")).Errors;
+
+        Assert.Equal([1, 2, 3], errors.Select(error => error.Span.StartLn));
+    }
+
+    /// <summary>
+    /// The compiler follows the nesting of a program by recursion. Long chains of operators and calls
+    /// are common in generated code and have to compile.
+    /// </summary>
+    [Theory]
+    [InlineData("local a = 1\nprint(a", " + a", 5_000, ")\n")]
+    [InlineData("local o: any = nil\nprint(o", ":f()", 2_000, ")\n")]
+    [InlineData("", "do ", 1_000, "")]
+    public void ALongChainCompiles(string start, string repeated, int count, string end)
+    {
+        var source = start + string.Concat(Enumerable.Repeat(repeated, count)) + end + (repeated == "do " ? string.Concat(Enumerable.Repeat("end ", count)) : "");
+
+        Assert.Empty(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
+    }
+
+    [Theory]
+    [InlineData("print(", "(", 100_000)]
+    [InlineData("local t = ", "{", 100_000)]
+    [InlineData("local a = 1\nlocal b = a", " + a", 100_000)]
+    [InlineData("", "do ", 100_000)]
+    [InlineData("local f = ", "function() return ", 100_000)]
+    public void WhatIsNestedTooDeeplyIsReported(string start, string repeated, int count)
+    {
+        Assert.Equal(DiagnosticCode.ErrNestedTooDeeply, Error(start + string.Concat(Enumerable.Repeat(repeated, count))).Code);
+    }
+}

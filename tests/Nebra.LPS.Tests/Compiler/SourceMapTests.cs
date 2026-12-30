@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Nebra.Compiler;
+using Nebra.Runtime;
 
 namespace Nebra.LPS.Tests.Compiler;
 
@@ -63,6 +64,76 @@ public sealed class SourceMapTests
         Assert.Equal(3, SourceLineOf(build, "print(value)"));
     }
 
+    private const string Marked = """
+        declare function at(name: string): any
+        declare none: any
+        class Base
+            get g(): any
+                return at("getter")
+            end
+            static function s(a: any = at("default of a parameter")): any
+                return a
+            end
+            n: any = at("field")
+            static k: any = at("static field")
+            constructor(x: any, y: any = at("default in a constructor"))
+                at("constructor")
+            end
+        end
+        class Derived extends Base
+            m: any = at("field of a derived class")
+            constructor()
+                super(at("super"))
+            end
+        end
+        class Plain
+            text: any = "a"
+            value: any = at("field of a class without a constructor")
+        end
+        if at("if") then
+            at("then")
+        elseif at("elseif") then
+            at("second branch")
+        elseif none?.x ?? at("elseif with statements before it") then
+            at("third branch")
+        end
+        repeat
+            local z = 1
+        until at("until") == z
+        while (none?.x ?? at("while")) == 2 do end
+        local broken = {
+            first = none?.x ?? at("table field with statements before it"),
+            second = "a text that makes the line long enough to be broken",
+            third = function(): any
+                return at("function in a table")
+            end,
+            fourth = at("last table field"),
+        }
+        print(Derived, Plain, broken,
+            none?.y ?? at("argument with statements before it"))
+        at("last statement")
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryPartOfAProgramMapsToItsOwnLine(bool minify)
+    {
+        var build = ProjectBuild.Run(config => config.Minify = minify, ("src/main.neb", Marked));
+
+        Assert.Empty(build.Errors);
+        var source = Marked.Split('\n');
+        var generated = build.Lua("src/main.neb").Split('\n');
+        var map = MapOf(build);
+        Assert.Equal(generated.Length, map.Length);
+
+        var names = System.Text.RegularExpressions.Regex.Matches(Marked, "at\\((\"[^\"]+\")\\)").Select(match => match.Groups[1].Value).ToList();
+        Assert.Equal(22, names.Count);
+        Assert.All(names, name => Assert.Equal(
+            Array.FindIndex(source, line => line.Contains(name)) + 1,
+            map[Array.FindIndex(generated, line => line.Contains(name))]));
+    }
+
     [Fact]
     public void TheFileNamesTheGeneratedFileAndItsSource()
     {
@@ -88,9 +159,22 @@ public sealed class SourceMapTests
     [InlineData(".../out/server/main.lua:2: boom", "src/server/main.neb:3: boom")]
     [InlineData("in function </project/out/server/main.lua:3>", "in function <src/server/main.neb:7>")]
     [InlineData("stack traceback:\n\t/project/out/server/main.lua:2: in function 'run'\n\t[C]: in ?", "stack traceback:\n\tsrc/server/main.neb:3: in function 'run'\n\t[C]: in ?")]
+    [InlineData("/project/out///server/main.lua:2: boom", "src/server/main.neb:3: boom")]
+    [InlineData("...ct/out////server//main.lua:2: boom", "src/server/main.neb:3: boom")]
+    [InlineData("server/main.lua:2: called by out/server/main.lua:3: boom", "src/server/main.neb:3: called by src/server/main.neb:7: boom")]
     public void APositionInAGeneratedFileIsTranslated(string text, string expected)
     {
         Assert.Equal(expected, Locations().Translate(text));
+    }
+
+    [Fact]
+    public void ADirectoryWithASpaceOrABracketIsPartOfThePosition()
+    {
+        var locations = new SourceLocations();
+        locations.Add("/my [old] project/out/main.lua", "src/main.neb", [0, 3]);
+
+        Assert.Equal("error in src/main.neb:3: boom", locations.Translate("error in /my [old] project/out/main.lua:2: boom"));
+        Assert.Equal("src/main.neb:3: boom", locations.Translate("...d] project/out/main.lua:2: boom"));
     }
 
     [Theory]
@@ -98,6 +182,9 @@ public sealed class SourceMapTests
     [InlineData("/project/out/server/main.lua:9: past the end")]
     [InlineData("/somewhere/other.lua:2: not ours")]
     [InlineData("nothing to see: 12")]
+    [InlineData("/other/server/main.lua:2: not ours")]
+    [InlineData("domain.lua:2: not ours")]
+    [InlineData("C:\\project\\out/server/main.lua:2: not ours")]
     public void AnythingElseIsLeftAlone(string text)
     {
         Assert.Equal(text, Locations().Translate(text));

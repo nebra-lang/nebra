@@ -24,6 +24,7 @@ public sealed class PassManager
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
+        CheckLabelsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
@@ -50,6 +51,7 @@ public sealed class PassManager
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
+        CheckLabelsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
@@ -65,6 +67,7 @@ public sealed class PassManager
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
+        CheckLabelsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
         ValidateGenericConstraintsPass.PassName,
@@ -82,6 +85,7 @@ public sealed class PassManager
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
+        CheckLabelsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
         ValidateGenericConstraintsPass.PassName,
@@ -132,6 +136,7 @@ public sealed class PassManager
         Register(new CheckSidesPass());
         Register(new CheckImmutabilityPass());
         Register(new InferTypesPass());
+        Register(new CheckLabelsPass());
         Register(new CheckDefinitionOrderPass());
         Register(new CheckReflectionPass());
         Register(new CheckMemberSidesPass());

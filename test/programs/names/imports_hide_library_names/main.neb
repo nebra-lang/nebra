@@ -1,0 +1,5 @@
+print("library")    --> library
+import { print as show, type, math } from "log"
+print(show(4), type(1), type("a"), math.pi)    --> 8	own	own text	3
+import * as string from "log"
+print(string.print(2))    --> 4

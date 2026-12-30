@@ -20,6 +20,9 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
         public bool IsTruthy => Value is not (null or false);
     }
 
+    /// <summary>The results of operators, which every operator around them asks for again.</summary>
+    private readonly Dictionary<Expr, Constant?> _operators = [];
+
     /// <summary>
     /// The Lua literal <paramref name="expression"/> evaluates to when it consists of literals and
     /// operators Lua applies itself, such as <c>(1 + 2.0) * -0x3</c>, else <c>null</c>. Anything
@@ -47,13 +50,25 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
                 return true;
             case ParenExpr paren:
                 return TryFold(paren.Inner, out constant);
-            case UnaryExpr { Extension: null } unary when TryFold(unary.Operand, out var operand):
-                return FoldUnary(unary.Op, operand, out constant);
-            case BinaryExpr { Extension: null, IsRange: false } binary
-                when TryFold(binary.Left, out var left) && TryFold(binary.Right, out var right):
-                return FoldBinary(binary, left, right, out constant);
+            case UnaryExpr or BinaryExpr:
+                if (!_operators.TryGetValue(expr, out var known)) _operators[expr] = known = FoldOperator(expr);
+                if (known != null) constant = known;
+                return known != null;
             default:
                 return false;
+        }
+    }
+
+    private Constant? FoldOperator(Expr expression)
+    {
+        switch (expression)
+        {
+            case UnaryExpr { Extension: null } unary when TryFold(unary.Operand, out var operand):
+                return FoldUnary(unary.Op, operand, out var negated) ? negated : null;
+            case BinaryExpr { Extension: null, IsRange: false } binary when TryFold(binary.Left, out var left) && TryFold(binary.Right, out var right):
+                return FoldBinary(binary, left, right, out var combined) ? combined : null;
+            default:
+                return null;
         }
     }
 

@@ -164,9 +164,9 @@ nebra migrate             # rename files and rewrite the matching tokens
 ```
 
 It renames `*.lux` to `*.neb`, `lux.toml` to `nebra.toml`, `lux.lock` to `nebra.lock`, and rewrites
-a fixed set of tokens (`lux_modules`, `lux:test`, `LUX_*`, `__lux*`, CLI invocations in build
-scripts). Replacement is token-based rather than a blanket substitution, so your own identifiers and
-prose that merely contain the word survive untouched. A copy of the project is written to
+a fixed set of names (`lux_modules`, `lux:test`, `LUX_HOME` and the other variables of the tool,
+`__lux*`, CLI invocations in build scripts). In programs, file names are only replaced in strings and
+comments, so your own identifiers survive untouched. A copy of the project is written to
 `.nebra-migrate-backup/` first.
 
 `lux_modules/` is deliberately left alone because its contents are fetched, not authored. Delete it
@@ -190,11 +190,13 @@ and run `nebra install` afterwards.
 | `nebra install`            | Install dependencies into `nebra_modules/`                 |
 | `nebra add <spec>`         | Add a runtime dependency (e.g. `github:owner/repo@v1`)   |
 | `nebra remove <name>`      | Remove a declared dependency                             |
-| `nebra registry refresh`   | Refresh the cached alias registry                        |
+| `nebra pm <command>`       | `prune` the cache, `update` dependencies, `refresh-registry` |
 | `nebra lps`                | Start the LSP language server over stdio                 |
 | `nebra migrate [dir]`      | Convert a project from the old `lux` toolchain to Nebra   |
+| `nebra use [path]`         | Forward every call to another build, until `nebra unuse` |
+| `nebra check`, `nebra upgrade` | Look for a newer release, install it                 |
 | `nebra version`            | Print the Nebra version                                  |
-| `nebra help`               | Show CLI help                                            |
+| `nebra help [command]`     | Show CLI help, also as `nebra <command> --help`          |
 
 The installer also links `neb` as a shorthand, so `neb build` and `nebra build` are the same command.
 
@@ -325,6 +327,7 @@ Three runnable projects in [`examples/`](examples/):
 - [`zoo-app/`](examples/zoo-app/) - an app that consumes both libraries via the package manager. Demonstrates cross-language imports and standalone binary bundling.
 
 ```bash
+(cd examples/nebra-strings && nebra build)   # packages ship their built Lua
 cd examples/zoo-app
 nebra install      # pulls nebra-strings + lua-math
 nebra run          # → Welcome, Whiskers! …

@@ -1,0 +1,8 @@
+local function f(x: any): string
+    return match x
+        case n: number when n > 0 then "p" .. n
+        case n: number then "z"
+        case _ then "o"
+    end
+end
+print(f(5), f(0), f("x"))    --> p5	z	o

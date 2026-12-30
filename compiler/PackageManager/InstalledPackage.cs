@@ -1,4 +1,6 @@
-﻿using Nebra.Configuration;
+﻿using Nebra.Compiler.Passes;
+using Nebra.Configuration;
+using Nebra.IR;
 
 namespace Nebra.PackageManager;
 
@@ -9,6 +11,12 @@ namespace Nebra.PackageManager;
 /// </summary>
 public sealed record InstalledPackage(string Name, string RootPath, Config? Manifest)
 {
+    /// <summary>
+    /// The name of the package below <c>nebra_modules/</c>, <c>name</c> or <c>@scope/name</c>, which
+    /// imports address it by. Differs from <see cref="Name"/> when the project declares it under another.
+    /// </summary>
+    public string InstalledName { get; init; } = Name;
+
     /// <summary>
     /// The package's own build output directory, as named by its manifest, or <c>null</c> when
     /// the package ships no manifest. Declaration files under it are generated from the package's
@@ -21,6 +29,29 @@ public sealed record InstalledPackage(string Name, string RootPath, Config? Mani
             if (Manifest is null || string.IsNullOrWhiteSpace(Manifest.Output)) return null;
             return Path.GetFullPath(Path.Combine(RootPath, Manifest.Output));
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="file"/> is a declaration file the package's own build generated,
+    /// which restates what its sources declare. A package that ships without its sources has
+    /// nothing but the generated declarations, so there none counts as a repetition.
+    /// </summary>
+    public bool RepeatsItsSources(string file)
+    {
+        if (OutputRoot is not { } output) return false;
+
+        var root = Path.GetFullPath(RootPath);
+        var path = Path.GetFullPath(file);
+        var isGenerated = Path.GetRelativePath(root, output) == "."
+            ? path == Path.Combine(root, DeclGenPass.FileNameOf(Manifest!))
+            : !Path.GetRelativePath(output, path).StartsWith("..", StringComparison.Ordinal);
+        return isGenerated && HasSources();
+    }
+
+    private bool HasSources()
+    {
+        var source = Path.GetFullPath(Path.Combine(RootPath, Manifest?.Source ?? "."));
+        return Directory.Exists(source) && InstalledPackages.EnumerateFilesSafely(source, "*.neb").Any(file => !PreparsedFile.IsDeclarationPath(file));
     }
 
     /// <summary>
@@ -58,64 +89,87 @@ public static class InstalledPackages
     /// </remarks>
     public static IEnumerable<string> EnumerateFilesSafely(string root, string pattern)
     {
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pending = new Stack<string>();
-        pending.Push(root);
+        var visited = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<(string Directory, string Target)>();
+        pending.Push((root, TargetOf(root, Path.GetFullPath(root))));
 
         while (pending.Count > 0)
         {
-            var dir = pending.Pop();
-
-            string real;
-            try { real = Path.GetFullPath(new DirectoryInfo(dir).LinkTarget ?? dir); }
-            catch { real = dir; }
-            if (!visited.Add(real)) continue;
+            var (directory, target) = pending.Pop();
+            if (!visited.Add(target)) continue;
 
             string[] files;
-            try { files = Directory.GetFiles(dir, pattern); }
+            try { files = Directory.GetFiles(directory, pattern); }
             catch { continue; }
-            foreach (var file in files) yield return file;
+            foreach (var file in files.Order(StringComparer.Ordinal)) yield return file;
 
             string[] children;
-            try { children = Directory.GetDirectories(dir); }
+            try { children = Directory.GetDirectories(directory); }
             catch { continue; }
 
-            foreach (var child in children)
+            foreach (var child in children.OrderDescending(StringComparer.Ordinal))
             {
                 var name = Path.GetFileName(child);
                 if (string.Equals(name, ModulesDirName, StringComparison.OrdinalIgnoreCase)) continue;
-                pending.Push(child);
+                pending.Push((child, TargetOf(child, Path.Combine(target, name))));
             }
         }
     }
 
+    /// <summary>Where <paramref name="directory"/> leads when it is a link, and <paramref name="own"/> otherwise.</summary>
+    private static string TargetOf(string directory, string own)
+    {
+        try { return new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? own; }
+        catch (IOException) { return own; }
+    }
+
     /// <summary>
-    /// Enumerates <c>nebra_modules/</c> under <paramref name="projectDir"/> and returns one
-    /// <see cref="InstalledPackage"/> per direct child directory. Reads each package's
-    /// <c>nebra.toml</c> when present; falls back to the directory name as the package name.
+    /// The directories of the packages in <paramref name="modulesDirectory"/> with the names they
+    /// are installed under. The packages of a scope lie one level deeper, in <c>@scope/</c>.
+    /// </summary>
+    public static IEnumerable<(string Name, string Directory)> PackageDirectories(string modulesDirectory)
+    {
+        foreach (var entry in ChildDirectories(modulesDirectory))
+        {
+            var name = Path.GetFileName(entry);
+            if (!name.StartsWith('@'))
+            {
+                yield return (name, entry);
+                continue;
+            }
+
+            foreach (var scoped in ChildDirectories(entry))
+            {
+                yield return ($"{name}/{Path.GetFileName(scoped)}", scoped);
+            }
+        }
+    }
+
+    private static IEnumerable<string> ChildDirectories(string directory)
+    {
+        try
+        {
+            return Directory.GetDirectories(directory).Where(child => !Path.GetFileName(child).StartsWith('.')).Order(StringComparer.Ordinal);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Returns one <see cref="InstalledPackage"/> per package in the <c>nebra_modules/</c> under
+    /// <paramref name="projectDir"/>. Reads each package's <c>nebra.toml</c> when present; falls
+    /// back to the name it is installed under.
     /// </summary>
     public static List<InstalledPackage> Discover(string projectDir)
     {
         var result = new List<InstalledPackage>();
-        var modulesDir = Path.Combine(projectDir, ModulesDirName);
-        if (!Directory.Exists(modulesDir)) return result;
-
-        foreach (var entry in Directory.EnumerateDirectories(modulesDir))
+        foreach (var (installedName, directory) in PackageDirectories(Path.Combine(projectDir, ModulesDirName)))
         {
-            var dirName = Path.GetFileName(entry);
-            if (string.IsNullOrEmpty(dirName) || dirName.StartsWith('.')) continue;
-
-            var manifestPath = Path.Combine(entry, "nebra.toml");
-            Config? manifest = null;
-            if (File.Exists(manifestPath))
-            {
-                manifest = Config.LoadFromFile(manifestPath);
-            }
-
-            var name = manifest?.Name;
-            if (string.IsNullOrWhiteSpace(name)) name = dirName;
-
-            result.Add(new InstalledPackage(name!, entry, manifest));
+            var manifest = PackageManifest.TryLoad(directory);
+            var name = string.IsNullOrWhiteSpace(manifest?.Name) ? installedName : manifest.Name;
+            result.Add(new InstalledPackage(name, directory, manifest) { InstalledName = installedName });
         }
 
         return result;

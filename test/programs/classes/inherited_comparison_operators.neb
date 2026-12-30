@@ -1,0 +1,15 @@
+class A
+    operator ==(o: A): boolean return true end
+    operator <(o: A): boolean return true end
+    operator <=(o: A): boolean return true end
+end
+class B extends A
+    operator ==(o: A): boolean return true end
+    operator <(o: A): boolean return true end
+    operator <=(o: A): boolean return true end
+end
+local a, b = new A(), new B()
+print(a == b)    --> true
+print(b == a)    --> true
+print(a < b)    --> true
+print(b <= a)    --> true

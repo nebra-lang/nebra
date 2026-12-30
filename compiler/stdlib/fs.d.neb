@@ -2,7 +2,7 @@
 
 --- Reading, writing and inspecting files and directories.
 declare interface FsLib
-    --- Returns the whole content of a text file.
+    --- Returns the whole content of a file. Text that starts with a byte order mark is returned as UTF-8 without it, anything else byte for byte.
     function readFile(path: string): string
     --- Writes text to a file, replacing what was there and creating missing directories.
     function writeFile(path: string, content: string): nil

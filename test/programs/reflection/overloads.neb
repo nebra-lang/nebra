@@ -1,0 +1,5 @@
+--! [reflection]
+--! mode = "all"
+function ov(a: number): string return "n" end
+function ov(a: string): string return "s" end
+print(reflect.get("main::ov").name)    --> ov

@@ -1,0 +1,6 @@
+enum Level
+    Low = -1
+    Mid
+    High
+end
+print(Level.Low, Level.Mid, Level.High)    --> -1	0	1

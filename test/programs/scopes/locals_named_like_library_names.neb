@@ -1,0 +1,9 @@
+print("before")    --> before
+local type, pairs, print = type, pairs, print
+local json = { encode = 1 }
+local fs, http, console, project = 1, 2, 3, 4
+print(type(json), json.encode, fs + http + console + project)    --> table	1	10
+local unpack = table.unpack or unpack
+print(unpack({ 1, 2 }))    --> 1	2
+local bit = 5
+print(bit)    --> 5

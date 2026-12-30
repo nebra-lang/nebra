@@ -1,0 +1,279 @@
+using Nebra.Configuration;
+using Nebra.Diagnostics;
+
+namespace Nebra.LPS.Tests.Compiler;
+
+public sealed class ConfigLoadingTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("nebra-config").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private void Write(string path, string content)
+    {
+        var full = Path.Combine(_root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content);
+    }
+
+    private Config Load(string manifest)
+    {
+        Write("nebra.toml", manifest);
+        return ConfigLoader.LoadProject(Path.Combine(_root, "nebra.toml"), out _);
+    }
+
+    private IReadOnlyList<string> WarningsOf(string manifest)
+    {
+        Write("nebra.toml", manifest);
+        ConfigLoader.LoadProject(Path.Combine(_root, "nebra.toml"), out var warnings);
+        return warnings;
+    }
+
+    private ConfigException Failure(string manifest)
+    {
+        return Assert.Throws<ConfigException>(() => Load(manifest));
+    }
+
+    [Theory]
+    [InlineData("minfy = true", "(1,1): unknown key 'minfy' is ignored. Did you mean 'minify'?")]
+    [InlineData("name = \"a\"\n\n[code]\nindexbase = 1", "(4,1): unknown key 'indexbase' in [code] is ignored. Did you mean 'index_base'?")]
+    [InlineData("[mangle]\nenable = true", "(2,1): unknown key 'enable' in [mangle] is ignored. Did you mean 'enabled'?")]
+    [InlineData("[rulez]\nstrict_nil = true\nallow_any = false", "(1,2): unknown section 'rulez' is ignored. Did you mean 'rules'?")]
+    [InlineData("[dev-dependencies]\na = \"b\"", "(1,2): unknown section 'dev-dependencies' is ignored. Did you mean 'dev_dependencies'?")]
+    [InlineData("[code]\nstrict_nil = true", "(2,1): unknown key 'strict_nil' in [code] is ignored. 'strict_nil' belongs in [rules]")]
+    [InlineData("[rules]\nminify = true", "(2,1): unknown key 'minify' in [rules] is ignored. 'minify' belongs above the first section")]
+    [InlineData("code = { nothing_like_it = 1 }", "(1,10): unknown key 'nothing_like_it' in [code] is ignored")]
+    [InlineData("[dependencies]\na = { git = \"b\", tagg = \"v1\" }", "(2,18): unknown key 'tagg' of the dependency 'a' is ignored. Did you mean 'tag'?")]
+    [InlineData("[sides]\n\"src/**\" = []", "(2,1): \"src/**\" names no side, so its files are not restricted")]
+    public void AKeyWithoutEffectIsReported(string manifest, string warning)
+    {
+        Assert.Equal("nebra.toml" + warning, Assert.Single(WarningsOf(manifest + "\n")));
+    }
+
+    [Fact]
+    public void KnownKeysAreNotReported()
+    {
+        Assert.Empty(WarningsOf("""
+            name = "a"
+            source_maps = true
+            code.index_base = 1
+            [rules]
+            allow_any = false
+            [sides]
+            "src/**" = ["client", "Shared"]
+            [assets]
+            "a.png" = "b.png"
+            [dependencies]
+            a = { git = "b", rev = "c", subdir = "d" }
+            [dependencies.b]
+            path = "../b"
+            """));
+    }
+
+    [Theory]
+    [InlineData("preset = \"striict\"", "(1,1): invalid preset 'striict'. Expected: relaxed, strict")]
+    [InlineData("[code]\nimport_path = \"absolute\"", "(2,1): invalid import_path 'absolute'. Expected: relative, root")]
+    [InlineData("[code]\nconcat_operator = \"foo\"", "(2,1): 'foo' cannot join strings. Expected one of: + - * / // % ^ ..")]
+    [InlineData("[code]\nconcat_operator = \"&\"", "(2,1): '&' cannot join strings. Expected one of: + - * / // % ^ ..")]
+    [InlineData("[sides]\n\"src/**\" = [\"client\", \"cleint\"]", "(2,1): unknown side 'cleint' for \"src/**\". Expected: client, server, shared, all")]
+    public void AValueThatMakesNoSenseIsAnError(string manifest, string error)
+    {
+        Assert.Equal(error, Failure(manifest + "\n").Message);
+    }
+
+    [Theory]
+    [InlineData("target = \"9\"\n")]
+    [InlineData("target = \n")]
+    [InlineData("minify = \"yes\"\n")]
+    public void AFileThatCannotBeReadIsAnErrorAlsoWhenItIsExtended(string manifest)
+    {
+        Assert.EndsWith("nebra.toml", Failure(manifest).File);
+
+        Write("base.toml", manifest);
+        Assert.EndsWith("base.toml", Failure("extends = [\"base.toml\"]\n").File);
+    }
+
+    [Fact]
+    public void AMissingFileToExtendIsAnError()
+    {
+        Assert.Equal("(2,1): the file 'nope.toml' to extend does not exist", Failure("name = \"a\"\nextends = [\"nope.toml\"]\n").Message);
+    }
+
+    [Fact]
+    public void ACircleIsReportedWithItsFiles()
+    {
+        Write("shared/a.toml", "extends = [\"b.toml\"]\n");
+        Write("shared/b.toml", "extends = [\"a.toml\"]\n");
+
+        var message = Failure("extends = [\"shared/a.toml\"]\n").Message;
+
+        Assert.Contains(string.Join(" -> ", Path.Combine("shared", "a.toml"), Path.Combine("shared", "b.toml"), Path.Combine("shared", "a.toml")), message);
+    }
+
+    [Fact]
+    public void AFileExtendedTwiceIsMergedOnce()
+    {
+        Write("common.toml", "globals = [\"types\"]\n[scripts]\npre_build = [\"echo common\"]\n");
+        Write("a.toml", "extends = [\"common.toml\"]\n");
+        Write("b.toml", "extends = [\"common.toml\"]\n");
+
+        var config = Load("extends = [\"a.toml\", \"b.toml\"]\n");
+
+        Assert.Equal(["types"], config.Globals);
+        Assert.Equal(["echo common"], config.Scripts.PreBuild);
+    }
+
+    [Fact]
+    public void EverySettingOfTheProjectWinsAlsoWhenItIsTheDefault()
+    {
+        Write("base.toml", """
+            version = "9.9.9"
+            target = "5.1"
+            source = "code"
+            output = "build"
+            minify = true
+            generate_declarations = false
+            [code]
+            index_base = 1
+            alt_boolean_operators = false
+            [stdlib]
+            enabled = false
+            [reflection]
+            mode = "none"
+            """);
+        var config = Load("""
+            extends = ["base.toml"]
+            target = "5.4"
+            source = "src"
+            output = "out"
+            minify = false
+            generate_declarations = true
+            [code]
+            index_base = 0
+            alt_boolean_operators = true
+            [stdlib]
+            enabled = true
+            [reflection]
+            mode = "all"
+            """);
+
+        Assert.Equal((LuaVersion.Lua54, "src", "out", false, true), (config.Target, config.Source, config.Output, config.Minify, config.GenerateDeclarations));
+        Assert.Equal((0, true, true, ReflectionMode.All), (config.Code.IndexBase, config.Code.AltBooleanOperators, config.Stdlib.Enabled, config.Reflection.Mode));
+        Assert.Equal("9.9.9", config.Version);
+    }
+
+    [Fact]
+    public void WhatTheProjectLeavesOpenComesFromTheFirstFileThatHasIt()
+    {
+        Write("a.toml", "target = \"5.1\"\n[code]\nalt_boolean_operators = false\n");
+        Write("b.toml", "target = \"5.2\"\nminify = true\n[code]\nindex_base = 1\n");
+
+        var config = Load("extends = [\"a.toml\", \"b.toml\"]\nname = \"a\"\n");
+
+        Assert.Equal((LuaVersion.Lua51, true, 1, false), (config.Target, config.Minify, config.Code.IndexBase, config.Code.AltBooleanOperators));
+        Assert.Equal(["a.toml", "b.toml"], config.Extends);
+    }
+
+    [Fact]
+    public void ListsAreJoinedAndTablesFilledEntryByEntry()
+    {
+        Write("base.toml", """
+            globals = ["shared", "types"]
+            [scripts]
+            pre_build = ["echo base"]
+            [code]
+            auto_imports = ["Shared/Index"]
+            [test]
+            dirs = ["checks"]
+            [sides]
+            "src/a/**" = ["client", "shared"]
+            "src/b/**" = ["server"]
+            [dependencies]
+            a = { git = "github:own/a", tag = "v1" }
+            b = "github:own/b"
+            """);
+        var config = Load("""
+            extends = ["base.toml"]
+            globals = ["types", "own"]
+            [scripts]
+            pre_build = ["echo base", "echo own"]
+            [code]
+            auto_imports = ["Own"]
+            [sides]
+            "src/a/**" = ["client"]
+            [dependencies]
+            a = { git = "github:own/other" }
+            """);
+
+        Assert.Equal(["shared", "types", "own"], config.Globals);
+        Assert.Equal(["echo base", "echo base", "echo own"], config.Scripts.PreBuild);
+        Assert.Equal(["Shared/Index", "Own"], config.Code.AutoImports);
+        Assert.Equal(["checks"], config.Test.Dirs);
+        Assert.Equal(["client"], config.Sides["src/a/**"]);
+        Assert.Equal(["server"], config.Sides["src/b/**"]);
+        Assert.Equal("github:own/other", PackageManager.PackageSpec.FromValue(config.Dependencies["a"]).Raw);
+        Assert.Equal("github:own/b", config.Dependencies["b"]);
+    }
+
+    [Fact]
+    public void ThePresetOfTheProjectReplacesTheOneItExtends()
+    {
+        Write("base.toml", "preset = \"strict\"\n");
+
+        Assert.True(Load("extends = [\"base.toml\"]\n").Rules.StrictNil);
+        Assert.False(Load("extends = [\"base.toml\"]\npreset = \"relaxed\"\n").Rules.StrictNil);
+    }
+
+    [Fact]
+    public void AnExtendedFileCanBringItsOwnFiles()
+    {
+        Write("shared/base.toml", """
+            globals = ["types", "local"]
+            annotations = ["annotations"]
+            [code]
+            libs = ["lib"]
+            [assets]
+            "icon.png" = "icon.png"
+            [dependencies]
+            helper = "file:../helper"
+            """);
+        Write("shared/types/engine.d.neb", "declare engineVersion: number\n");
+        Write("shared/annotations/tag.neb", "");
+        Write("shared/lib/x.neb", "");
+        Write("shared/icon.png", "");
+        Write("shared/local/x.d.neb", "");
+        Write("local/x.d.neb", "");
+        Directory.CreateDirectory(Path.Combine(_root, "helper"));
+
+        var config = Load("extends = [\"shared/base.toml\"]\n");
+
+        Assert.Equal(["shared/types", "local"], config.Globals);
+        Assert.Equal(["shared/annotations"], config.Annotations);
+        Assert.Equal(["shared/lib"], config.Code.Libs);
+        Assert.Equal("shared/icon.png", Assert.Single(config.Assets).Key);
+        Assert.Equal("file:helper", config.Dependencies["helper"]);
+    }
+
+    [Fact]
+    public void ThePackageOfSomeoneElseIsReadWithoutComplaints()
+    {
+        Write("nebra.toml", "extends = [\"../shared/base.toml\"]\nname = \"lib\"\nunknown = 1\n[code]\nimport_path = \"later\"\n");
+
+        Assert.Equal("lib", ConfigLoader.LoadPackage(Path.Combine(_root, "nebra.toml")).Name);
+    }
+
+    [Fact]
+    public void ACloneHasEverySettingAndItsOwnLists()
+    {
+        var config = Load("version = \"1.2.3\"\nglobals = [\"types\"]\n[assets]\n\"a.png\" = \"b.png\"\n");
+        config.ReplMode = true;
+
+        var clone = config.Clone();
+        clone.Globals.Add("more");
+        clone.Assets.Clear();
+
+        Assert.Equal(("1.2.3", true, config.ProjectRoot), (clone.Version, clone.ReplMode, clone.ProjectRoot));
+        Assert.Equal(["types"], config.Globals);
+        Assert.Single(config.Assets);
+    }
+}

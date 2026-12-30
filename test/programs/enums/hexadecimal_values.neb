@@ -1,0 +1,5 @@
+enum Flag
+    A = 0x10
+    B
+end
+print(Flag.A, Flag.B)    --> 16	17

@@ -1,8 +1,8 @@
-﻿using Antlr4.Runtime;
-using Nebra.Configuration;
+﻿using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler;
 
@@ -89,6 +89,25 @@ public sealed class ModuleResolver(Config config)
         return resolved;
     }
 
+    /// <summary>
+    /// The Lua file the runtime loads <paramref name="moduleName"/> from, when the module is Nebra
+    /// source of an installed package and the package ships without that file. <c>null</c> when
+    /// there is nothing to miss, and for the package's own imports, which its author has to answer for.
+    /// </summary>
+    public string? MissingLuaFile(string moduleName, ResolvedModule resolved, string importerPath)
+    {
+        if (resolved is not { Kind: ModuleKind.NebraSource, RuntimeGlobal: null, FilePath: { } file }) return null;
+
+        var modules = Path.GetFullPath(Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName));
+        if (!IsInside(Path.GetFullPath(file), modules) || IsInside(Path.GetFullPath(importerPath), modules)) return null;
+
+        var single = Path.Combine(modules, moduleName + ".lua");
+        var directory = Path.Combine(modules, moduleName, "init.lua");
+        if (File.Exists(single) || File.Exists(directory)) return null;
+
+        return Path.GetRelativePath(config.ProjectRoot, Path.GetFileName(file) == "init.neb" ? directory : single);
+    }
+
     private static bool IsInside(string path, string root)
     {
         var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
@@ -108,8 +127,7 @@ public sealed class ModuleResolver(Config config)
         if (moduleName.EndsWith(".neb"))
             moduleName = moduleName[..^4];
 
-        var found = FindDeclareModule(moduleName, pkgs);
-        if (found != null) return found;
+        if (!HasOwnSource(moduleName, importerPath) && FindDeclareModule(moduleName, pkgs) is { } declared) return declared;
 
         var inPackage = ResolveInsideInstalledPackage(moduleName, pkgs, diag, nodeAlloc);
         if (inPackage != null) return inPackage;
@@ -119,7 +137,7 @@ public sealed class ModuleResolver(Config config)
         foreach (var dir in searchDirs)
         {
             var dnebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".d.neb"));
-            if (File.Exists(dnebra))
+            if (config.SourceExists(dnebra))
             {
                 var file = LoadAndInject(dnebra, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -127,7 +145,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var nebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".neb"));
-            if (File.Exists(nebra))
+            if (config.SourceExists(nebra))
             {
                 var file = LoadAndInject(nebra, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -135,7 +153,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var dnebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.d.neb"));
-            if (File.Exists(dnebraIdx))
+            if (config.SourceExists(dnebraIdx))
             {
                 var file = LoadAndInject(dnebraIdx, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -143,7 +161,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var nebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.neb"));
-            if (File.Exists(nebraIdx))
+            if (config.SourceExists(nebraIdx))
             {
                 var file = LoadAndInject(nebraIdx, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -165,13 +183,14 @@ public sealed class ModuleResolver(Config config)
         DiagnosticsBag diag, IDAlloc<NodeID> nodeAlloc)
     {
         var slash = moduleName.IndexOf('/');
+        if (slash > 0 && moduleName[0] == '@') slash = moduleName.IndexOf('/', slash + 1);
+
         var head = slash < 0 ? moduleName : moduleName[..slash];
         var rest = slash < 0 ? "init" : moduleName[(slash + 1)..];
 
         foreach (var pkg in InstalledPackagesOnDisk())
         {
-            var dirName = Path.GetFileName(pkg.RootPath);
-            if (!string.Equals(dirName, head, StringComparison.Ordinal)
+            if (!string.Equals(pkg.InstalledName, head, StringComparison.Ordinal)
                 && !string.Equals(pkg.Name, head, StringComparison.Ordinal)) continue;
 
             var source = pkg.Manifest?.Source;
@@ -216,8 +235,9 @@ public sealed class ModuleResolver(Config config)
             if (importerDir != null) paths.Add(importerDir);
         }
 
-        if (Directory.Exists(_sourceRoot))
-            paths.Add(_sourceRoot);
+        var sourceRoot = SourceRootOf(importerPath);
+        if (Directory.Exists(sourceRoot))
+            paths.Add(sourceRoot);
 
         var modulesDir = Path.GetFullPath(Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName));
         if (Directory.Exists(modulesDir))
@@ -242,6 +262,32 @@ public sealed class ModuleResolver(Config config)
         }
 
         return paths;
+    }
+
+    /// <summary>
+    /// The source directory imports of <paramref name="importerPath"/> start from: that of the
+    /// installed package the file belongs to, and that of the project for its own files.
+    /// </summary>
+    private string SourceRootOf(string? importerPath)
+    {
+        if (string.IsNullOrEmpty(importerPath)) return _sourceRoot;
+
+        var file = Path.GetFullPath(importerPath);
+        var package = InstalledPackagesOnDisk().FirstOrDefault(package => IsInside(file, Path.GetFullPath(package.RootPath)));
+        return package == null ? _sourceRoot : Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="moduleName"/> is a source file of the importing project or package. The
+    /// runtime loads that file, so it wins over a library that declares a module of the same name.
+    /// A declaration file next to the source describes it and is found the usual way.
+    /// </summary>
+    private bool HasOwnSource(string moduleName, string? importerPath)
+    {
+        return new[] { ImporterDirectory(importerPath), SourceRootOf(importerPath) }
+            .Where(directory => directory.Length > 0)
+            .SelectMany(directory => new[] { Path.Combine(directory, moduleName), Path.Combine(directory, moduleName, "init") })
+            .Any(module => File.Exists(module + ".neb") && !File.Exists(module + ".d.neb"));
     }
 
     private static ResolvedModule? FindDeclareModule(string moduleName, List<PackageContext> pkgs)
@@ -284,12 +330,8 @@ public sealed class ModuleResolver(Config config)
         try { source = config.ReadSource(filePath); }
         catch { return null; }
 
-        var visitor = new IRVisitor(filePath, nodeAlloc, diag, config);
-        var ir = visitor.Visit(ParseTreeCache.Parse(source));
-
-        if (ir is not IRScript script) return null;
-
-        var file = new PreparsedFile(filePath, source) { Hir = script };
+        var file = SourceLoader.Load(filePath, source, nodeAlloc, diag, config)
+            ?? new PreparsedFile(filePath, source) { Hir = new IRScript(nodeAlloc.Next(), TextSpan.Empty), HasSyntaxErrors = true };
         targetPkg.Files.Add(file);
         return file;
     }

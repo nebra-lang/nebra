@@ -1,0 +1,8 @@
+--! [reflection]
+--! mode = "none"
+class A
+    x: number = 1
+end
+local info = reflect.get("main::A")    --!! W7001
+print(info == nil)    --> true
+print((new A()).x)    --> 1

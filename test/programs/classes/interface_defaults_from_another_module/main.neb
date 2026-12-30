@@ -1,0 +1,19 @@
+import { Shape } from "shapes/base"
+import { Square } from "shapes/square"
+
+class Circle implements Shape
+    name: string = "circle"
+    function area(): number
+        return 3
+    end
+    override function describe(...: string): string
+        return "a " .. self.name
+    end
+end
+
+local square = new Square()
+local circle: Shape = new Circle()
+print(square:calls(), circle:calls())    --> 1	2
+print(square:scaled(), circle:scaled(3))    --> 8	9
+print(square:calls())    --> 5
+print(square:describe("a", "b"), circle:describe("a"))    --> squarea,b	a circle

@@ -30,19 +30,42 @@ public sealed class SharedLibraryTests
     }
 
     [Fact]
-    public void ATopLevelNameCannotShadowALibraryName()
+    public void ATopLevelTypeCannotTakeTheNameOfALibraryName()
     {
-        var compiler = Check(("main.neb", "local string = 5\nprint(string)\n"));
+        var compiler = Check(("main.neb", "enum string\n    Red\nend\n"));
 
         var error = Assert.Single(compiler.Diagnostics.Diagnostics, diagnostic => diagnostic.Code == DiagnosticCode.ErrRedeclaration);
         Assert.EndsWith("main.neb", error.Span.File);
+        Assert.Contains("std.d.neb", error.Help);
     }
 
     [Fact]
-    public void ATopLevelFunctionStillOverloadsALibraryFunction()
+    public void ADeclaredVariableReplacesTheOneOfTheLibrary()
     {
-        var compiler = Check(("main.neb", "function print(value: number, label: string): nil\nend\n\nprint(1, \"one\")\nprint(\"plain\")\n"));
+        var build = ProjectBuild.Run(_ => { },
+            ("src/platform.d.neb", "declare interface PlatformText\n    function encode(value: number): string\nend\ndeclare utf8: PlatformText\n"),
+            ("src/main.neb", "print(utf8.encode(5))\nprint(utf8.char(5))\n"));
 
-        Assert.False(compiler.Diagnostics.HasErrors, string.Join("\n", compiler.Diagnostics.Diagnostics));
+        var error = Assert.Single(build.Errors);
+        Assert.Equal((2, DiagnosticCode.ErrNoSuchMember), (error.Span.StartLn, error.Code));
+    }
+
+    [Fact]
+    public void ATopLevelLocalHidesALibraryName()
+    {
+        var compiler = Check(("main.neb", "print(string.upper(\"a\"))\nlocal string = 5\nprint(string + 1)\n"));
+
+        Assert.Empty(compiler.Diagnostics.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("local ")]
+    public void AFunctionReplacesALibraryFunctionOfTheSameName(string modifier)
+    {
+        var compiler = Check(("main.neb", $"{modifier}function print(value: number, label: string): nil\nend\n\nprint(1, \"one\")\nprint(\"plain\")\n"));
+
+        var error = Assert.Single(compiler.Diagnostics.Diagnostics);
+        Assert.Equal((DiagnosticCode.ErrFuncParamMismatch, 5), (error.Code, error.Span.StartLn));
     }
 }

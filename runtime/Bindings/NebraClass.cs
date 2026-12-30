@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using KeraLua;
 
@@ -8,7 +9,7 @@ namespace Nebra.Runtime.Bindings;
 /// instance methods, static members, and an opaque metatable name. When pushed, the
 /// class materialises as a Lua table whose <c>new</c> field constructs userdata
 /// instances; the table is also callable (<c>MyClass(args)</c>) via a <c>__call</c>
-/// metamethod. Instances are GCHandle-pinned userdata with the class's metatable
+/// metamethod. Instances are userdata with the class's metatable
 /// providing method dispatch through <c>__index</c>.
 /// </summary>
 public class NebraClass : NebraValue
@@ -22,7 +23,11 @@ public class NebraClass : NebraValue
     /// <summary>The CLR type backing this class, or null for purely Lua-side classes.</summary>
     public Type? ClrType { get; }
 
+    private const DynamicallyAccessedMemberTypes ExportedMembers =
+        DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicConstructors;
+
     private CtorEntry? _constructor;
+    private bool _flushesOutput;
     private readonly Dictionary<string, MethodEntry> _instanceMembers = new();
     private readonly Dictionary<string, MethodEntry> _staticMembers = new();
     private readonly Dictionary<string, object?> _staticFields = new();
@@ -76,16 +81,16 @@ public class NebraClass : NebraValue
     /// attribute themselves are. The constructor is picked the same way (preferring
     /// an attributed ctor), and falls back to the parameterless ctor when present.
     /// </summary>
-    public static NebraClass FromReflection<T>(string? name = null) where T : class
+    public static NebraClass FromReflection<[DynamicallyAccessedMembers(ExportedMembers)] T>(string? name = null) where T : class
         => FromReflection(typeof(T), name);
 
     /// <summary>Non-generic variant of <see cref="FromReflection{T}"/>.</summary>
-    public static NebraClass FromReflection(Type type, string? name = null)
+    public static NebraClass FromReflection([DynamicallyAccessedMembers(ExportedMembers)] Type type, string? name = null)
     {
         var classAttr = type.GetCustomAttribute<NebraExportAttribute>();
         var implicitMode = classAttr != null;
         var displayName = name ?? classAttr?.Name ?? type.Name;
-        var cls = new NebraClass(displayName, type);
+        var cls = new NebraClass(displayName, type) { _flushesOutput = classAttr?.WritesOutput ?? false };
 
         var ctor = PickConstructor(type, implicitMode);
         if (ctor != null)
@@ -113,76 +118,63 @@ public class NebraClass : NebraValue
         return cls;
     }
 
-    internal override void Push(NebraRuntime rt)
+    internal override void Push(NebraRuntime rt, Lua state)
     {
         if (ClrType != null)
             rt.ClassRegistry[ClrType] = this;
 
-        EnsureMetatable(rt);
-        BuildClassTable(rt);
+        EnsureMetatable(rt, state);
+        BuildClassTable(rt, state);
     }
 
-    private void EnsureMetatable(NebraRuntime rt)
+    private void EnsureMetatable(NebraRuntime rt, Lua state)
     {
-        var state = rt.State;
         if (state.NewMetaTable(MetaName))
         {
-            state.PushString("__index");
             state.NewTable();
-            foreach (var (mname, entry) in _instanceMembers)
+            foreach (var (name, entry) in _instanceMembers)
             {
-                var fn = entry.WrapInstance(rt, this);
-                rt.PinnedDelegates.Add(fn);
-                state.PushCFunction(fn);
-                state.SetField(-2, mname);
+                LuaFunctionWrapper.Push(rt, state, entry.WrapInstance(rt, this, name), _flushesOutput);
+                state.SetField(-2, name);
             }
-            state.SetTable(-3);
+            state.SetField(-2, "__index");
 
-            state.PushString("__gc");
-            LuaFunction gc = NebraMarshal.CollectUserdata;
-            rt.PinnedDelegates.Add(gc);
-            state.PushCFunction(gc);
-            state.SetTable(-3);
+            var collect = NebraMarshal.CollectUserdata(rt);
+            rt.PinnedDelegates.Add(collect);
+            state.PushCFunction(collect);
+            state.SetField(-2, "__gc");
         }
         state.Pop(1);
     }
 
-    private void BuildClassTable(NebraRuntime rt)
+    private void BuildClassTable(NebraRuntime rt, Lua state)
     {
-        var state = rt.State;
         state.NewTable();
 
-        foreach (var (sname, entry) in _staticMembers)
+        foreach (var (name, entry) in _staticMembers)
         {
-            var fn = entry.WrapStandalone(rt);
-            rt.PinnedDelegates.Add(fn);
-            state.PushCFunction(fn);
-            state.SetField(-2, sname);
+            LuaFunctionWrapper.Push(rt, state, entry.WrapStandalone(rt, name), _flushesOutput);
+            state.SetField(-2, name);
         }
 
-        foreach (var (fname, val) in _staticFields)
+        foreach (var (name, value) in _staticFields)
         {
-            NebraMarshal.Push(rt, val);
-            state.SetField(-2, fname);
+            NebraMarshal.PushField(rt, state, name, value);
         }
 
         if (_constructor != null)
         {
-            var newFn = LuaFunctionWrapper.WrapConstructor(rt, this, _constructor, argStart: 1);
-            rt.PinnedDelegates.Add(newFn);
-            state.PushCFunction(newFn);
+            LuaFunctionWrapper.Push(rt, state, LuaFunctionWrapper.WrapConstructor(rt, this, _constructor, 1), _flushesOutput);
             state.SetField(-2, "new");
 
             state.NewTable();
-            var callFn = LuaFunctionWrapper.WrapConstructor(rt, this, _constructor, argStart: 2);
-            rt.PinnedDelegates.Add(callFn);
-            state.PushCFunction(callFn);
+            LuaFunctionWrapper.Push(rt, state, LuaFunctionWrapper.WrapConstructor(rt, this, _constructor, 2), _flushesOutput);
             state.SetField(-2, "__call");
             state.SetMetaTable(-2);
         }
     }
 
-    private static ConstructorInfo? PickConstructor(Type type, bool implicitMode)
+    private static ConstructorInfo? PickConstructor([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, bool implicitMode)
     {
         var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
         var attributed = ctors.FirstOrDefault(c => c.GetCustomAttribute<NebraExportAttribute>() != null);
@@ -242,24 +234,24 @@ internal sealed class MethodEntry
     public static MethodEntry FromStandalone(Delegate d) => new(Kind.StandaloneDelegate, null, d);
     public static MethodEntry FromInstanceDelegate(Delegate d) => new(Kind.InstanceDelegate, null, d);
 
-    public LuaFunction WrapStandalone(NebraRuntime rt)
+    public LuaFunction WrapStandalone(NebraRuntime rt, string name)
     {
         return _kind switch
         {
-            Kind.StandaloneDelegate => LuaFunctionWrapper.WrapStandalone(rt, _delegate!),
+            Kind.StandaloneDelegate => LuaFunctionWrapper.WrapStandalone(rt, name, _delegate!),
             Kind.MethodInfo when _method!.IsStatic =>
-                LuaFunctionWrapper.WrapStaticMethod(rt, _method),
+                LuaFunctionWrapper.WrapStaticMethod(rt, name, _method),
             _ => throw new InvalidOperationException("Cannot wrap an instance member as standalone."),
         };
     }
 
-    public LuaFunction WrapInstance(NebraRuntime rt, NebraClass owner)
+    public LuaFunction WrapInstance(NebraRuntime rt, NebraClass owner, string name)
     {
         return _kind switch
         {
             Kind.MethodInfo when !_method!.IsStatic =>
-                LuaFunctionWrapper.WrapInstanceMethod(rt, owner, _method),
-            Kind.InstanceDelegate => LuaFunctionWrapper.WrapInstanceDelegate(rt, owner, _delegate!),
+                LuaFunctionWrapper.WrapInstanceMethod(rt, owner, name, _method),
+            Kind.InstanceDelegate => LuaFunctionWrapper.WrapInstanceDelegate(rt, owner, name, _delegate!),
             _ => throw new InvalidOperationException("Cannot wrap a static member as instance."),
         };
     }

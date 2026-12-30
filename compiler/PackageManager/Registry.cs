@@ -37,6 +37,31 @@ public static class Registry
     }
 
     /// <summary>
+    /// The repository the index has for <paramref name="alias"/>, with the range asked for. In
+    /// <paramref name="offline"/> mode the cached index is used, however old it is.
+    /// </summary>
+    public static async Task<PackageSpec> FindAsync(PackageSpec alias, bool forceRefresh, bool offline)
+    {
+        var location = offline ? ResolveFromCache(alias.AliasName!) : await ResolveAsync(alias.AliasName!, forceRefresh);
+        if (location == null)
+        {
+            throw new PackageManagerException(offline
+                ? $"offline mode: '{alias.AliasName}' is not in the cached registry index"
+                : $"alias '{alias.AliasName}' not found in registry index ({EffectiveUrl()}). Use an explicit git spec (e.g. github:owner/repo) instead.");
+        }
+
+        var repository = PackageSpec.Parse(WithRange(location, alias.AliasRange));
+        return repository.Kind == SpecKind.Git
+            ? repository
+            : throw new PackageManagerException($"alias '{alias.AliasName}' resolved to '{location}' which is not a git URL");
+    }
+
+    private static string? ResolveFromCache(string aliasName)
+    {
+        return TryReadAnyCache(out var index) ? index.GetValueOrDefault(aliasName) : null;
+    }
+
+    /// <summary>
     /// Resolves an alias name to a git URL. Returns <c>null</c> if the alias is not in the index.
     /// A name the cached index does not have refreshes it once before giving up, so a package
     /// published since the index was cached is found right away.

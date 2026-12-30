@@ -1,11 +1,12 @@
+using Nebra.Compiler.Codegen;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Passes;
 
 /// <summary>
-/// Reports a top-level statement that, when the file runs, reaches a class, function or extension
-/// defined further down the same file. Top-level definitions are declared before the first
+/// Reports a statement that, when it runs, reaches a class, enum, function, import or extension
+/// defined further down the same block. The definitions of a block are declared before its first
 /// statement so functions can reach each other, but each one is only assigned when its
 /// definition runs, so a use above it finds <c>nil</c>. Uses inside a function body are fine
 /// unless a statement above the definition calls that function.
@@ -20,14 +21,13 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
     {
         foreach (var package in context.Pkgs.Where(package => !package.IsLibrary))
         {
-            foreach (var file in package.Files.Where(file => !file.IsDeclarationFile))
-                CheckFile(context, file.Hir.Body);
+            foreach (var block in package.Scopes.Blocks) CheckBlock(context, block);
         }
 
         return true;
     }
 
-    private static void CheckFile(PassContext context, List<Stmt> body)
+    private static void CheckBlock(PassContext context, List<Stmt> body)
     {
         var definedAt = new Dictionary<object, int>();
         var functionBodies = new Dictionary<SymID, List<Reference>>();
@@ -39,6 +39,17 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
                 case ClassDecl { IsDeclare: false } cd:
                     definedAt.TryAdd(cd.Name.Sym, index);
                     kinds[cd.Name.Sym] = "class";
+                    break;
+                case EnumDecl { IsDeclare: false } enumeration:
+                    definedAt.TryAdd(enumeration.Name.Sym, index);
+                    kinds[enumeration.Name.Sym] = "enum";
+                    break;
+                case ImportStmt import:
+                    foreach (var name in VariableUsage.NamesBoundBy(import))
+                    {
+                        definedAt.TryAdd(name.Sym, index);
+                        kinds[name.Sym] = "import";
+                    }
                     break;
                 case LocalFunctionDecl lfd:
                     definedAt.TryAdd(lfd.Name.Sym, index);
@@ -59,6 +70,8 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
                     break;
             }
         }
+
+        if (definedAt.Count == 0) return;
 
         for (var index = 0; index < body.Count; index++)
         {
@@ -106,7 +119,7 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
     }
 
     /// <summary>
-    /// The references a top-level statement makes while it runs. Function bodies run later and are
+    /// The references a statement makes while it runs. Function bodies run later and are
     /// left out; a class runs its base class lookup and its static field defaults right away.
     /// </summary>
     private static IEnumerable<Reference> ImmediateReferences(Stmt stmt)
@@ -128,7 +141,7 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
         }
     }
 
-    /// <summary>What calling a top-level function reaches: the references its own body makes while it runs.</summary>
+    /// <summary>What calling a function of the block reaches: the references its own body makes while it runs.</summary>
     private static List<Reference> ReferencesRunBy(Stmt function)
     {
         var nodes = NodeTree.Index(function);
@@ -156,6 +169,18 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
         return nodes.Values.Where(node => !deferred.Contains(node.ID));
     }
 
+    /// <summary>The classes and enums a test against <paramref name="type"/> reads.</summary>
+    private static IEnumerable<Reference> TypeNames(TypeRef? type) => type switch
+    {
+        NamedTypeRef named => [new Reference(named.Name.Sym, named.Name.Name, named.Span)],
+        GenericTypeRef generic => [new Reference(generic.Name.Sym, generic.Name.Name, generic.Span)],
+        NullableTypeRef nullable => TypeNames(nullable.InnerType),
+        UnionTypeRef union => union.Types.SelectMany(TypeNames),
+        ArrayTypeRef array => TypeNames(array.ElementType),
+        MapTypeRef map => TypeNames(map.KeyType).Concat(TypeNames(map.ValueType)),
+        _ => [],
+    };
+
     private static IEnumerable<Reference> ReferencesIn(IEnumerable<Node> nodes)
     {
         foreach (var node in nodes)
@@ -167,6 +192,18 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
                     break;
                 case NewExpr creation when creation.ClassName.Sym != SymID.Invalid:
                     yield return new Reference(creation.ClassName.Sym, creation.ClassName.Name, creation.Span);
+                    break;
+                case TypeCheckExpr check:
+                    foreach (var name in TypeNames(check.TargetType)) yield return name;
+                    break;
+                case InstanceOfExpr test:
+                    if (test.ClassName.Sym != SymID.Invalid) yield return new Reference(test.ClassName.Sym, test.ClassName.Name, test.Span);
+                    break;
+                case MatchStmt match:
+                    foreach (var name in match.Arms.SelectMany(arm => TypeNames(arm.Pattern.TypeRef))) yield return name;
+                    break;
+                case MatchExpr match:
+                    foreach (var name in match.Arms.SelectMany(arm => TypeNames(arm.Pattern.TypeRef))) yield return name;
                     break;
                 case MethodCallExpr { Extension: { } extension } call:
                     yield return new Reference(extension, call.MethodName.Name, call.MethodName.Span);

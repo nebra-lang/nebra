@@ -1,0 +1,10 @@
+do
+    export local value = 1    --!! E4055
+    extend string    --!! E4055
+        function shout(): string return string.upper(self) end
+    end
+end
+local function make()
+    export function helper(): number return 1 end    --!! E4055
+end
+make()

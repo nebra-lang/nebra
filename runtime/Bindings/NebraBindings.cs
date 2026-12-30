@@ -17,7 +17,7 @@ public static class NebraBindings
     /// </summary>
     public static void SetGlobal(this NebraRuntime rt, string name, object? value)
     {
-        NebraMarshal.Push(rt, value);
+        NebraMarshal.Push(rt, rt.State, value);
         rt.State.SetGlobal(name);
     }
 
@@ -51,17 +51,17 @@ public static class NebraBindings
     /// <summary>
     /// Registers a class's metatable with the runtime without exposing it as a
     /// Lua global. Use for types that should only appear as return values of
-    /// other functions (e.g. Spinner, ProgressBar) — their instance methods
+    /// other functions (e.g. Spinner, ProgressBar) - their instance methods
     /// remain dispatchable while the class itself stays hidden.
     /// </summary>
     public static void RegisterClassHidden(this NebraRuntime rt, NebraClass cls)
     {
-        cls.Push(rt);
+        cls.Push(rt, rt.State);
         rt.State.Pop(1);
     }
 
     /// <summary>
-    /// Builds a package — a Lua table holding the supplied classes — and assigns
+    /// Builds a package - a Lua table holding the supplied classes - and assigns
     /// it to <paramref name="name"/>. The name may be dotted (<c>"foo.bar"</c>) to
     /// nest the package inside intermediate tables, which are auto-created when
     /// missing. Each class is exposed under its own <see cref="NebraClass.Name"/>.
@@ -130,8 +130,7 @@ public static class NebraBindings
                 state.Remove(-2);
             }
 
-            NebraMarshal.Push(rt, value);
-            state.SetField(-2, parts[^1]);
+            NebraMarshal.PushField(rt, state, parts[^1], value);
         }
         finally
         {

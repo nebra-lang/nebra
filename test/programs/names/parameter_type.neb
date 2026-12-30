@@ -1,0 +1,4 @@
+local function f(type: any): boolean
+    return type is string
+end
+print(f("a"), f(1))    --> true	false

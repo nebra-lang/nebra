@@ -1,0 +1,28 @@
+local function outer(n: number): boolean
+    local function even(k: number): boolean
+        if k == 0 then return true end
+        return odd(k - 1)
+    end
+    local function odd(k: number): boolean
+        if k == 0 then return false end
+        return even(k - 1)
+    end
+    return even(n)
+end
+print(outer(4), outer(5))    --> true	false
+do
+    local function name(): string return "outer" end
+    do
+        print(name())    --> outer
+        local function name(): string return "inner" end
+        print(name())    --> inner
+    end
+end
+do
+    local function color(): number return Color.Green end
+    enum Color
+        Red
+        Green
+    end
+    print(color(), Color.Red)    --> 1	0
+end

@@ -1,0 +1,7 @@
+class A
+    n: number = 0
+    constructor(...items: number)
+        for _, i in ipairs(items) do self.n = self.n + i end
+    end
+end
+print((new A(1, 2, 3)).n)    --> 6

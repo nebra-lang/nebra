@@ -1,0 +1,9 @@
+--- The entry of the toolbox.
+export { Entity, Named as HasName, Kind, spawn } from "model/entity"
+export { Player } from "model/player"
+export { clamp, later as delayed } from "util/functions"
+export { Vector } from "shapes"
+
+--- The version of the library.
+export local version = "1.0.0"
+export local limits: { [string]: number } = { size = 3 }

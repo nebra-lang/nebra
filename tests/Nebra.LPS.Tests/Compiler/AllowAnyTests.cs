@@ -39,7 +39,7 @@ public sealed class AllowAnyTests
     public void DeclarationFilesMayUseAny()
     {
         Assert.Empty(Errors("import { decode } from \"./json\"\n\nlocal text: string = decode(\"x\")\nprint(text)\n",
-            ("src/json.d.neb", "export function decode(text: string): any\n")));
+            ("src/json.d.neb", "export declare function decode(text: string): any\n")));
     }
 
     [Fact]

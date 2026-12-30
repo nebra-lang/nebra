@@ -37,6 +37,12 @@ public sealed class PackageContext(string path, SymbolArena syms, ScopeGraph sco
     public ScopeID Root { get; } = root;
 
     /// <summary>
+    /// The blocks of every <c>declare module</c>, by the scope their members are declared in.
+    /// Blocks that describe the same module share one scope, so together they make up the module.
+    /// </summary>
+    public Dictionary<ScopeID, List<DeclareModuleDecl>> DeclaredModules { get; } = new();
+
+    /// <summary>
     /// True for the package holding the declaration libraries of a build. Every other package
     /// sees its top-level declarations as if they were its own, through <see cref="SymbolArena.Library"/>
     /// and <see cref="ScopeGraph.Library"/>.

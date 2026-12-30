@@ -1,0 +1,54 @@
+import { Entity } from "model/entity"
+
+local factorOf = function(value: number): number
+    return value * 10
+end
+
+export contract Settings
+    @range(1, 10)
+    size: number
+    @length(1, 20)
+    title: string?
+    mode: "a" | "b"
+end
+
+interface Sized
+    --- How large it is.
+    method size(): number
+        return factorOf(1)
+    end
+end
+
+export interface Shape extends Sized
+    name: string
+    method area(): number
+    --- Scales it.
+    method scale(factor: number = 2, options: { deep: boolean } = { deep = true }): number
+        return factorOf(self:area()) * factor
+    end
+    method plain()
+        return self.name .. "?"
+    end
+    async method load(ms: number): string
+        return "loaded " .. tostring(ms)
+    end
+    method entity(): string
+        return tostring(new Entity(self.name) ~= nil)
+    end
+end
+
+export interface Round extends Shape
+    radius: number
+end
+
+export class Circle implements Round
+    name: string = "circle"
+    radius: number = 1
+    function area(): number
+        return self.radius * 3
+    end
+end
+
+export function measure(shape: Shape): number
+    return shape:area() + shape:size()
+end

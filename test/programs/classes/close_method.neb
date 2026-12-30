@@ -1,0 +1,18 @@
+class R
+    n: string
+    constructor(n: string) self.n = n end
+    function __close(err: any) print("close " .. self.n) end
+end
+do
+    local a <close> = new R("a")
+    print("body")
+end
+local function f()
+    local a <close> = new R("f")
+    print("fbody")
+end
+f()
+--> body
+--> close a
+--> fbody
+--> close f

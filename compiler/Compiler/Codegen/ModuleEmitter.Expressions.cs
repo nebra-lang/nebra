@@ -42,7 +42,7 @@ internal sealed partial class ModuleEmitter
             case DotAccessExpr access:
                 return LowerAccess(access, destination);
             case IndexAccessExpr { Extension: { } extension } access:
-                return Call(extension.LuaName, LowerInOrder(new Operand(access.Object), new Operand(access.Index)));
+                return Call(ResolveExtension(extension), LowerInOrder(new Operand(access.Object), new Operand(access.Index)));
             case IndexAccessExpr access:
             {
                 var place = PlaceOf(access);
@@ -84,8 +84,12 @@ internal sealed partial class ModuleEmitter
                 : _folder.Literal(new ConstantFolder.Constant(member.Value)) ?? "nil";
         }
 
-        if (_overloadDispatchers.TryGetValue(name.Name.Sym, out var dispatcher))
-            return name.CallsResolvedOverload ? _overloadVariants[name.Name.Sym] : dispatcher;
+        if (name.CallsResolvedOverload && _overloadVariants.TryGetValue(name.Name.Sym, out var variant))
+        {
+            _mentioned.Add(name.Name.Sym);
+            return variant;
+        }
+
         if (IsUnpack(name)) return _gen.GetUnpackHelper();
         if (_gen.IndexBase != 1 && IsIpairs(name)) return _gen.GetIpairsHelper();
         return ResolveName(name.Name);
@@ -108,9 +112,14 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private LuaCode LowerParentheses(ParenExpr paren, Destination? destination)
     {
-        var inner = Lower(paren.Inner, destination);
-        var isCut = Unwrap(paren.Inner) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !inner.IsName;
-        return isCut ? LuaCode.Join(Precedence.Prefix, "(", inner, ")") : inner.AtLeast(Precedence.Literal);
+        return CutToOneValue(paren.Inner, Lower(paren.Inner, destination)).AtLeast(Precedence.Literal);
+    }
+
+    /// <summary>Puts the Lua of <paramref name="expression"/> in parentheses if it could have several values.</summary>
+    private static LuaCode CutToOneValue(Expr expression, LuaCode code)
+    {
+        var isOpen = Unwrap(expression) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !code.IsName;
+        return isOpen ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code;
     }
 
     #region Access
@@ -118,7 +127,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerAccess(DotAccessExpr access, Destination? destination)
     {
         if (access.IsOptional) return LowerOptionalAccess(access, destination);
-        if (access.Extension != null) return Call(access.Extension.LuaName, LowerInOrder(new Operand(access.Object)));
+        if (access.Extension != null) return Call(ResolveExtension(access.Extension), LowerInOrder(new Operand(access.Object)));
         if (IsUnpack(access)) return _gen.GetUnpackHelper();
 
         var place = PlaceOf(access);
@@ -144,7 +153,7 @@ internal sealed partial class ModuleEmitter
         return target.Result;
 
         LuaCode Member(LuaCode owner) => access.Extension != null
-            ? Call(access.Extension.LuaName, owner)
+            ? Call(ResolveExtension(access.Extension), owner)
             : LuaCode.Join(Precedence.Prefix, owner, ".", access.FieldName.Name);
     }
 
@@ -241,7 +250,7 @@ internal sealed partial class ModuleEmitter
         if (LowerReflectOf(call) is { } reflected) return reflected;
         if (call.IsOptional) return LowerOptionalCall(call, destination, isOpen);
         if (call.Extension != null)
-            return Call(call.Extension.LuaName, LowerInOrder([new Operand(call.Callee), .. OpenList(call.Arguments)]));
+            return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. OpenList(call.Arguments)]));
 
         var callee = CalleeOf(call.Callee);
         var codes = LowerInOrder([.. callee.Operands, .. OpenList(call.Arguments)]);
@@ -296,7 +305,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode CallPresent(FunctionCallExpr call, LuaCode callee)
     {
         var arguments = LowerInOrder(OpenList(call.Arguments));
-        return call.Extension != null ? Call(call.Extension.LuaName, [callee, .. arguments]) : Call(callee, arguments);
+        return call.Extension != null ? Call(ResolveExtension(call.Extension), [callee, .. arguments]) : Call(callee, arguments);
     }
 
     private LuaCode LowerMethodCall(MethodCallExpr call)
@@ -429,7 +438,7 @@ internal sealed partial class ModuleEmitter
         var text = _gen.Capture(() =>
         {
             _gen.Write("{");
-            if (_gen.Minify || fitsOneLine)
+            if (fitsOneLine)
             {
                 _gen.Write(" ");
                 WriteList(fields.ToArray());
@@ -442,11 +451,13 @@ internal sealed partial class ModuleEmitter
                 {
                     for (var i = 0; i < fields.Count; i++)
                     {
+                        _gen.MarkSourceLine(table.Fields[i].Span.StartLn);
                         _gen.Write(fields[i]);
                         if (i < fields.Count - 1) _gen.Write(",");
                         _gen.NewLine();
                     }
                 });
+                _gen.MarkSourceLine(table.Span.EndLn);
             }
             _gen.Write("}");
         });

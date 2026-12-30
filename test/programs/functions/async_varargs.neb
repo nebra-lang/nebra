@@ -1,0 +1,9 @@
+async function sum(...values: number): number
+    local mut total = 0
+    for _, v in ipairs(values) do total = total + v end
+    return total
+end
+async function main(): nil
+    print(await sum(1, 2, 3))
+end
+main() --> 6

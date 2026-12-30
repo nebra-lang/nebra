@@ -129,6 +129,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
     {
         var subConfig = ctx.Config.Clone();
         subConfig.AnnotationFile = true;
+        subConfig.ReplMode = false;
         subConfig.Code = new CodeSection
         {
             IndexBase = 1,

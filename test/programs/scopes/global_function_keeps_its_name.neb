@@ -1,0 +1,6 @@
+--! [mangle]
+--! enabled = true
+do
+    function greet(name: string): string return "hi " + name end
+end
+print(_G.greet("a"))    --> hi a

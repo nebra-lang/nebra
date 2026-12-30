@@ -582,6 +582,8 @@ public static class NodeFinder
                 break;
             case DeclareModuleDecl dmd:
                 CheckNameRef(dmd.ModuleName, line, col, ref best);
+                foreach (var import in dmd.Imports)
+                    SearchStmtForNameRef(import, line, col, ref best);
                 foreach (var member in dmd.Members)
                     SearchStmtForNameRef(member, line, col, ref best);
                 break;
@@ -980,6 +982,7 @@ public static class NodeFinder
                 break;
             case DeclareModuleDecl dmd:
                 AddRef(dmd.ModuleName, refs);
+                foreach (var import in dmd.Imports) CollectFromStmt(import, refs);
                 foreach (var member in dmd.Members) CollectFromStmt(member, refs);
                 break;
         }

@@ -1,0 +1,5 @@
+local t: number[] = { 10, 20, 30 }
+local n = 3
+print(t[n // 2]) --> 20
+local mut i = 0
+print(t[i++], i) --> 10	1

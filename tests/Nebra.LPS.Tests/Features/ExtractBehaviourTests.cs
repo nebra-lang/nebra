@@ -70,7 +70,6 @@ public sealed class ExtractBehaviourTests
     [InlineData("local function f(): nil\n    {|start|}error(\"here\", 2){|end|}\nend\nf()\n")]
     [InlineData("local function f(): nil\n    {|start|}local a, b = 1, 2{|end|}\n    print(a, b)\nend\nf()\n")]
     [InlineData("{|start|}print(#reflect.functions()){|end|}\n")]
-    [InlineData("{|start|}local f = function(): number return 1 end{|end|}\ndo\n    local f = function(): number return f() + 1 end\n    print(f())\nend\n")]
     [InlineData("local function f(x: number): string return \"n\" end\n{|start|}local function f(x: string): string return \"s\" end{|end|}\nlocal g: any = f\nprint(g(1), g(\"a\"))\n")]
     [InlineData("local function f(x: number): string return \"n\" end\n{|start|}local function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\")){|end|}\n")]
     public async Task AFunctionIsNotOfferedWhereItWouldChangeTheProgram(string source)
@@ -92,6 +91,7 @@ public sealed class ExtractBehaviourTests
     [InlineData("{|start|}local function f(x: number): string return \"n\" end\nlocal function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\")){|end|}\n", null)]
     [InlineData("local function f(x: number): string return \"n\" end\nlocal function f(x: string): string\n    {|start|}print(x){|end|}\n    return \"s\"\nend\nlocal g: any = f\nprint(g(1), g(\"a\"))\n", null)]
     [InlineData("local function f(x: number): string return \"n\" end\n{|start|}print(1){|end|}\nlocal function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\"))\n", null)]
+    [InlineData("{|start|}local f = function(): number return 1 end{|end|}\ndo\n    local f = function(): number return f() + 1 end\n    print(f())\nend\n", null)]
     public async Task AFunctionKeepsWhatTheProgramDoes(string source, string? expected)
     {
         var changed = await RefactoredProgram.ApplyAsync("Extract to a local function", source);

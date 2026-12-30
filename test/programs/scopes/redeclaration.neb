@@ -1,0 +1,6 @@
+local a = 1
+local a = 2    --!! E1001
+local function f(x: number, x: number): number return x end    --!! E1001
+function g() end
+local g = 1    --!! E1001
+print(a, f(1, 2), g)

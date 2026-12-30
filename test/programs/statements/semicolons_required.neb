@@ -1,0 +1,11 @@
+--! [code]
+--! semicolons = "required"
+local a = 1
+local f: any = function() print(a) end
+(f)()
+if a == 1 then
+    (f)()
+    return
+end
+--> 1
+--> 1

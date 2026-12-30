@@ -1,0 +1,24 @@
+class A
+    function f(x: number): string return "n" .. x end
+    function f(x: string): string return "s" .. x end
+    function f(x: number, y: number): string return "nn" .. x .. "," .. y end
+    function f(...: any): string return "v" .. select("#", ...) end
+end
+class B extends A
+    override function f(x: number): string return "Bn" .. super:f(x) end
+    override function f(...: any): string return "Bv" .. super:f(...) end
+end
+class C extends B
+    override function f(x: string): string return "Cs" .. super:f(x) .. super:f(1) .. super:f(1, 2) end
+    function f(x: boolean): string return "Cb" .. super:f(x) end
+end
+local c = new C()
+print(c:f(1))    --> Bnn1
+print(c:f("a"))    --> CssaBnn1nn1,2
+print(c:f(1, 2))    --> nn1,2
+print(c:f(true))    --> CbBvv1
+print(c:f(nil, nil, nil))    --> Bvv3
+local x: any = c
+print(x:f(1), x:f("a"), x:f(1, 2), x:f(true), x:f(nil, 1, 2))    --> Bnn1	CssaBnn1nn1,2	nn1,2	CbBvv1	Bvv3
+local a: A = c
+print(a:f(1), a:f("a"), a:f(1, 2), a:f(true))    --> Bnn1	CssaBnn1nn1,2	nn1,2	Bvv1

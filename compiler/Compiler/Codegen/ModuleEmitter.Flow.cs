@@ -41,6 +41,7 @@ internal sealed partial class ModuleEmitter
                 break;
             }
 
+            if (i > 0) _gen.MarkSourceLine(span.StartLn);
             var code = _gen.Isolate(condition, out var prerequisites);
             if (i == 0)
             {
@@ -54,7 +55,6 @@ internal sealed partial class ModuleEmitter
                 depth++;
             }
 
-            if (i > 0) _gen.MarkSourceLine(span.StartLn);
             _gen.Write(i == 0 || prerequisites != null ? "if " : "elseif ");
             _gen.Write(code);
             _gen.BeginBlock(" then");
@@ -319,9 +319,9 @@ internal sealed partial class ModuleEmitter
                 .Where(names => names.Any(name => read.Contains(name.Sym)))
                 .SelectMany(names => names)
                 .ToList();
-            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && ResolveName(other) == ResolveName(name))))
-                _renamed[name.Sym] = _gen.FreshTemp(ResolveName(name) + "_");
-            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(ResolveName).Distinct()));
+            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
+                _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
             _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
 
             if (loop.ContinueLabel != null) _gen.BeginBlock("do");
@@ -334,6 +334,7 @@ internal sealed partial class ModuleEmitter
         }
 
         var condition = _gen.Isolate(() => Lower(statement.Condition), out var prerequisites);
+        _gen.MarkSourceLine(statement.Condition.Span.StartLn);
         if (prerequisites != null) _gen.Place(prerequisites);
         _gen.Dedent();
         _gen.Write("until ");

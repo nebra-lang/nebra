@@ -1,0 +1,129 @@
+import { Entity, Player, HasName, Kind, clamp, delayed, version, limits, spawn, Vector, Missing } from "toolbox"
+import { registryOf, Registry } from "toolbox/model/entity"
+import { Id } from "toolbox/model/id"
+import { Actor, Final, Locked } from "toolbox/model/player"
+import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, handlers, mode, handle, onServer } from "toolbox/util/functions"
+import { Shape, Round, Circle, Settings, Sized } from "toolbox/util/contracts"
+import { Box, Numbers } from "toolbox/shapes"
+import { Item, Base, Level } from "toolbox/same"
+import { node, handleOf, keyed, shape, maps, optional, bounded, empty, rest, unions, instance, list, callbacks, nothing, total } from "toolbox/same/second"
+import { Repeat } from "toolbox/same/first"
+import { wrap } from "toolbox/wrapper"
+import { raw } from "toolbox/native"
+import { absent } from "toolbox/absent"
+import "toolbox/util/extensions"
+
+class Boss extends Actor
+end
+
+class Wrong extends Player
+    function describe(prefix: string): string
+        return prefix
+    end
+    override function missing(): nil
+    end
+    override function act(times: string): string
+        return times
+    end
+end
+
+class Sub extends Final
+end
+
+class Blob implements Shape
+end
+
+class Text implements HasName
+    name: number = 1
+end
+
+local player = new Player("bob")
+print(player.missing, player.secret, player.hidden, player:own(), player:inner())
+local a: string = player.count
+local b: string = player:inferred(1)
+local c: number = player.label
+player.label = 5
+player:move("far")
+player:act()
+player:describe(5)
+local d: string = clamp("a")
+local e: number = version
+clamp(1, 2, 3, 4)
+spawn("x")
+local f: string = Kind.Special
+local g: Kind = 5
+local h: boolean = pick(1)
+pick(true)
+local i: string = first({ 1 })
+nameOf(5)
+local j: string, k: number = several(1)
+several(1, "x")
+local l: string = noType(1)
+each({ 1 }, function(item: string) end)
+each({ 1 }, function(item) local text: string = item end)
+double("x")
+local m: "slow" = mode
+handlers.log(1)
+handlers.missing()
+onServer()
+handle(5)
+new Actor("x")
+new Locked()
+new Id(true)
+local n: Settings = { size = 50, title = "", mode = "c", more = 1 }
+local o: string = new Vector(1, 2) + new Vector(1, 2)
+local p = new Vector(1, 2) + 5
+local q: string = new Vector(1, 2)["x"]
+local r: Box<string> = new Box(1)
+local s: number = new Numbers(1):map(function(x) return x end)
+local t: string = ("a").size
+("a"):shout("x")
+player:greet(1)
+new Circle():scale("x")
+new Circle():scale(1, { deep = 1 })
+local u: string = new Circle():area()
+player:wait(5)
+delayed(1)
+local v: string = registryOf().entries
+registryOf():add(5)
+match Kind.Plain
+    case Plain then print(1)
+end
+
+class Counter implements Repeat
+    count: number = 1
+    function plain(value: number): string
+        return tostring(value)
+    end
+    function over(value: number): number
+        return value
+    end
+end
+
+local item: Item = new Item()
+local otherItem: Item = new Base()
+local otherInner: string = item.inner
+local ownText: number = item.own.text
+local wrongLevel: Level = "Low"
+local wrongInstance: string = instance
+local wrongList: string = list
+local wrongShape: string = shape()
+local wrongKeyed: string = keyed("inner", "a")
+keyed("other", "a")
+local wrongMaps: string = maps()
+optional(5, {})
+local wrongEmpty: string = empty()
+local wrongRest: string, secondRest: string = rest()
+unions("b")
+local wrongUnion: string = unions("a")
+local wrongCallbacks: string = callbacks
+local wrongNothing: string = nothing
+local wrongTotal: string = total
+local wrongNode: string = node():parent()
+local wrongMode: string = handleOf
+local wrongRaw: string = raw(1):grow(2)
+local wrongWrap: string = wrap(1).size
+new Counter().plain(1)
+new Counter():over("a")
+bounded(5, 5)
+callbacks["a"](1, 2, 3)

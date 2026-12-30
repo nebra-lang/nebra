@@ -1,5 +1,6 @@
 using Antlr4.Runtime;
 using Nebra.IR;
+using Nebra.Syntax;
 
 namespace Nebra.LPS;
 
@@ -33,12 +34,12 @@ public static class SourceTokens
 
     private static IEnumerable<SourceToken> CodeOf(SourceToken text)
     {
-        foreach (var (start, end) in InterpolatedText.CodeRanges(text.Text))
+        foreach (var part in InterpolatedText.Split(text.Text).Where(part => part.IsCode))
         {
-            var (line, column) = InterpolatedText.PositionOf(text.Text, start, text.Line, text.Column);
-            var lexer = new NebraLexer(new AntlrInputStream(text.Text[start..end])) { Line = line, Column = column };
-            lexer.RemoveErrorListeners();
-            foreach (var token in Read(lexer.GetAllTokens(), text.Start + start)) yield return token;
+            var (line, column) = TextScanner.PositionOf(text.Text, part.Start, text.Line, text.Column);
+            var stream = (CommonTokenStream)SourceParser.Create(text.Text[part.Start..part.End], new SyntaxErrorListener(null, null), line, column).TokenStream;
+            stream.Fill();
+            foreach (var token in Read(stream.GetTokens(), text.Start + part.Start)) yield return token;
         }
     }
 

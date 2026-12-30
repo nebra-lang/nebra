@@ -1,140 +1,179 @@
+using Nebra.Configuration;
 using Tomlyn.Parsing;
 using Tomlyn.Syntax;
 
 namespace Nebra.PackageManager;
 
 /// <summary>
-/// In-place editor for <c>nebra.toml</c> that preserves user formatting, comments and trivia
-/// by mutating a <see cref="DocumentSyntax"/> tree instead of re-serializing via reflection.
+/// Adds and removes dependencies in the text of a <c>nebra.toml</c>. Only the entry itself is
+/// touched, so formatting and comments stay as the user wrote them, and entries are recognized in
+/// every form TOML offers: a table, an inline table, dotted keys and a table per dependency.
 /// </summary>
 internal static class ManifestEditor
 {
+    /// <summary>
+    /// One place where a dependency is declared. <see cref="Value"/> is <c>null</c> when it is
+    /// spread over several keys, and <see cref="Start"/> to <see cref="End"/> is what removing it takes out.
+    /// </summary>
+    private sealed record Entry(string Name, int Start, int End, SourceSpan? Value);
+
     public static string GroupTableName(DependencyGroup group) => group switch
     {
-        DependencyGroup.Runtime => "dependencies",
         DependencyGroup.Dev => "dev_dependencies",
         DependencyGroup.Peer => "peer_dependencies",
         _ => "dependencies",
     };
 
-    /// <summary>
-    /// Adds or updates <paramref name="name"/> in the target dependency table. Creates the
-    /// table if it does not exist. Preserves all surrounding trivia. Writes the file back.
-    /// </summary>
-    public static bool AddOrUpdate(string tomlPath, DependencyGroup group, string name, string specString)
+    /// <summary>Returns <paramref name="manifest"/> with <paramref name="name"/> set to <paramref name="specifier"/> in the table of <paramref name="group"/>.</summary>
+    public static string AddOrUpdate(string manifest, DependencyGroup group, string name, string specifier)
     {
-        var doc = Load(tomlPath);
-        if (doc is null) return false;
+        var table = GroupTableName(group);
+        var value = TomlText.Quote(specifier);
+        var entries = EntriesOf(manifest, Parse(manifest), table).Where(entry => entry.Name == name).ToList();
+        if (entries is [{ Value: { } span }])
+            return Checked(manifest[..span.Start.Offset] + value + manifest[(span.End.Offset + 1)..]);
 
-        var tableName = GroupTableName(group);
-        var table = FindTable(doc, tableName) ?? CreateTable(doc, tableName);
-
-        var existing = FindKeyValue(table, name);
-        var newValue = new StringValueSyntax(specString);
-        if (existing is not null)
-        {
-            existing.Value = newValue;
-        }
-        else
-        {
-            var kv = new KeyValueSyntax(new KeySyntax(name), newValue)
-            {
-                EndOfLineToken = SyntaxFactory.NewLine(),
-            };
-            table.Items.Add(kv);
-        }
-
-        Save(tomlPath, doc);
-        return true;
+        var remaining = Without(manifest, entries);
+        return Checked(WithNewEntry(remaining, Parse(remaining), table, $"{TomlText.Key(name)} = {value}"));
     }
 
-    /// <summary>
-    /// Removes <paramref name="name"/> from all dependency tables. Returns true if anything
-    /// was removed. Preserves surrounding trivia.
-    /// </summary>
-    public static bool Remove(string tomlPath, string name)
+    /// <summary>Returns <paramref name="manifest"/> without the dependency <paramref name="name"/>, or <c>null</c> when no table of <paramref name="groups"/> has it.</summary>
+    public static string? Remove(string manifest, string name, params DependencyGroup[] groups)
     {
-        var doc = Load(tomlPath);
-        if (doc is null) return false;
+        var document = Parse(manifest);
+        var entries = groups
+            .SelectMany(group => EntriesOf(manifest, document, GroupTableName(group)))
+            .Where(entry => entry.Name == name)
+            .ToList();
+        return entries.Count == 0 ? null : Checked(Without(manifest, entries));
+    }
 
-        var removed = false;
-        foreach (var group in new[] { DependencyGroup.Runtime, DependencyGroup.Dev, DependencyGroup.Peer })
+    private static DocumentSyntax Parse(string manifest)
+    {
+        var document = SyntaxParser.Parse(manifest, "nebra.toml", validate: false);
+        return document.HasErrors
+            ? throw new PackageManagerException($"nebra.toml is not valid: {document.Diagnostics.First()}")
+            : document;
+    }
+
+    private static string Checked(string manifest)
+    {
+        return SyntaxParser.Parse(manifest, "nebra.toml", validate: true).HasErrors
+            ? throw new PackageManagerException("nebra.toml cannot be changed automatically the way it is written; edit the dependency by hand")
+            : manifest;
+    }
+
+    private static string Without(string manifest, IEnumerable<Entry> entries)
+    {
+        foreach (var entry in entries.OrderByDescending(entry => entry.Start))
         {
-            var table = FindTable(doc, GroupTableName(group));
-            if (table is null) continue;
-            for (var i = table.Items.ChildrenCount - 1; i >= 0; i--)
+            manifest = manifest.Remove(entry.Start, entry.End - entry.Start);
+        }
+
+        return manifest;
+    }
+
+    private static IEnumerable<Entry> EntriesOf(string manifest, DocumentSyntax document, string table)
+    {
+        foreach (var pair in document.KeyValues)
+        {
+            var key = TomlText.PartsOf(pair.Key);
+            if (key[0] != table) continue;
+
+            if (key.Count > 1)
             {
-                if (table.Items.GetChild(i) is KeyValueSyntax kv && KeyMatches(kv, name))
-                {
-                    table.Items.RemoveChildAt(i);
-                    removed = true;
-                }
+                yield return new Entry(key[1], LineStart(manifest, pair), LineEnd(manifest, pair), key.Count == 2 ? pair.Value?.Span : null);
+            }
+            else if (pair.Value is InlineTableSyntax inline)
+            {
+                foreach (var entry in EntriesOf(inline)) yield return entry;
             }
         }
 
-        if (removed) Save(tomlPath, doc);
-        return removed;
-    }
-
-    private static DocumentSyntax? Load(string tomlPath)
-    {
-        if (!File.Exists(tomlPath)) return null;
-        var text = File.ReadAllText(tomlPath);
-        var doc = SyntaxParser.Parse(text, Path.GetFileName(tomlPath), validate: false);
-        return doc.HasErrors ? null : doc;
-    }
-
-    private static void Save(string tomlPath, DocumentSyntax doc)
-    {
-        File.WriteAllText(tomlPath, doc.ToString());
-    }
-
-    private static TableSyntax? FindTable(DocumentSyntax doc, string name)
-    {
-        foreach (var t in doc.Tables)
+        foreach (var section in document.Tables.OfType<TableSyntax>())
         {
-            if (t is TableSyntax ts && NameMatches(ts, name)) return ts;
+            var name = TomlText.PartsOf(section.Name);
+            if (name[0] != table) continue;
+
+            if (name.Count > 1)
+            {
+                yield return new Entry(name[1], LineStart(manifest, section), LineEnd(manifest, section), null);
+                continue;
+            }
+
+            foreach (var pair in section.Items)
+            {
+                var key = TomlText.PartsOf(pair.Key);
+                yield return new Entry(key[0], LineStart(manifest, pair), LineEnd(manifest, pair), key.Count == 1 ? pair.Value?.Span : null);
+            }
         }
-        return null;
     }
 
-    private static TableSyntax CreateTable(DocumentSyntax doc, string name)
+    private static IEnumerable<Entry> EntriesOf(InlineTableSyntax inline)
     {
-        var table = new TableSyntax(name)
+        var pairs = inline.Items.Select(item => item.KeyValue!).ToList();
+        for (var index = 0; index < pairs.Count; index++)
         {
-            EndOfLineToken = SyntaxFactory.NewLine(),
-        };
-        table.AddLeadingTriviaNewLine();
-        doc.Tables.Add(table);
-        return table;
-    }
-
-    private static KeyValueSyntax? FindKeyValue(TableSyntax table, string name)
-    {
-        foreach (var item in table.Items)
-        {
-            if (KeyMatches(item, name)) return item;
+            var key = TomlText.PartsOf(pairs[index].Key);
+            var start = index > 0 ? EndOf(pairs[index - 1]) : pairs[index].Span.Start.Offset;
+            var end = index > 0 || pairs.Count == 1 ? EndOf(pairs[index]) : pairs[index + 1].Span.Start.Offset;
+            yield return new Entry(key[0], start, end, key.Count == 1 ? pairs[index].Value?.Span : null);
         }
-        return null;
     }
 
-    private static bool KeyMatches(KeyValueSyntax kv, string name)
+    /// <summary>
+    /// Adds <paramref name="entry"/> where the dependencies of <paramref name="table"/> are
+    /// declared already, or in a new table at the end.
+    /// </summary>
+    private static string WithNewEntry(string manifest, DocumentSyntax document, string table, string entry)
     {
-        return KeyText(kv.Key) == name;
+        var newLine = manifest.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+        var section = document.Tables.OfType<TableSyntax>().FirstOrDefault(candidate => TomlText.PartsOf(candidate.Name) is [var name] && name == table);
+        if (section != null)
+        {
+            var previous = (SyntaxNode?)section.Items.LastOrDefault() ?? section.CloseBracket!;
+            return WithLineAfter(manifest, previous, entry, newLine);
+        }
+
+        var pairs = document.KeyValues.Where(pair => TomlText.PartsOf(pair.Key)[0] == table).ToList();
+        if (pairs is [{ Value: InlineTableSyntax inline }])
+        {
+            var last = inline.Items.LastOrDefault()?.KeyValue;
+            return last != null
+                ? manifest.Insert(EndOf(last), $", {entry}")
+                : manifest.Insert(inline.OpenBrace!.Span.End.Offset + 1, $" {entry} ");
+        }
+
+        if (pairs.Count > 0) return WithLineAfter(manifest, pairs[^1], $"{table}.{entry}", newLine);
+
+        var separator = manifest.Length == 0 ? "" : manifest.EndsWith('\n') ? newLine : newLine + newLine;
+        return $"{manifest}{separator}[{table}]{newLine}{entry}{newLine}";
     }
 
-    private static bool NameMatches(TableSyntax table, string name)
+    private static string WithLineAfter(string manifest, SyntaxNode node, string line, string newLine)
     {
-        return KeyText(table.Name) == name;
+        var end = LineEnd(manifest, node);
+        var isTerminated = end > 0 && manifest[end - 1] == '\n';
+        return manifest.Insert(end, isTerminated ? line + newLine : newLine + line);
     }
 
-    private static string KeyText(KeySyntax? key)
+    /// <summary>The offset after the text of <paramref name="node"/>.</summary>
+    private static int EndOf(SyntaxNode node)
     {
-        if (key is null) return string.Empty;
-        var raw = key.ToString() ?? string.Empty;
-        raw = raw.Trim();
-        if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"') raw = raw[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
-        else if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'') raw = raw[1..^1];
-        return raw;
+        return node.Span.End.Offset + 1;
+    }
+
+    private static int LineStart(string manifest, SyntaxNode node)
+    {
+        var start = node.Span.Start.Offset;
+        return start == 0 ? 0 : manifest.LastIndexOf('\n', start - 1) + 1;
+    }
+
+    /// <summary>The offset after the line <paramref name="node"/> ends in, its line break included.</summary>
+    private static int LineEnd(string manifest, SyntaxNode node)
+    {
+        var lineBreak = manifest.IndexOf('\n', node.Span.End.Offset);
+        return lineBreak < 0 ? manifest.Length : lineBreak + 1;
     }
 }

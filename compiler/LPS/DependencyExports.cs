@@ -4,6 +4,7 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 using NebraSymbolKind = Nebra.IR.SymbolKind;
 
@@ -51,7 +52,7 @@ public static class DependencyExports
         if (!Directory.Exists(sourceRoot)) return [];
 
         var files = SourceFiles(sourceRoot).ToDictionary(path => path, path => Read(path, config), StringComparer.Ordinal);
-        var packageName = Path.GetFileName(package.RootPath);
+        var packageName = package.InstalledName;
         var hasRuntimeGlobal = !string.IsNullOrWhiteSpace(package.Manifest?.RuntimeGlobal);
 
         return files

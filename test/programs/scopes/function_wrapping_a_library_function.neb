@@ -1,0 +1,7 @@
+local lines: string[] = {}
+local original = print
+print("first")    --> first
+local function print(...: any)
+    original("log", ...)
+end
+print("second")    --> log	second

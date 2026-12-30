@@ -1,0 +1,8 @@
+class A
+    x: number = 1
+    constructor(early: boolean)
+        if early then return end
+        self.x = 2
+    end
+end
+print(new A(true).x, new A(false).x) --> 1	2
