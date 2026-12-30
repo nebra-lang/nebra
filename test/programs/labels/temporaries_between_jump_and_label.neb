@@ -1,0 +1,13 @@
+local settings: { [string]: number? } = { first = 1 }
+local function pick(name: string): number
+    if name == "" then goto fallback end    --!!5.1: E1012
+    do
+        local found = settings[name] ?? settings["first"]
+        if found ~= nil then return found end
+    end
+    settings[name] = settings[name] ?? 5
+    print(settings[name]++ ?? 0)
+    ::fallback::
+    return -1
+end
+print(pick(""), pick("first"), pick("other"))    --> -1	1	1

@@ -1,0 +1,103 @@
+class R
+    name: string
+    constructor(name: string)
+        self.name = name
+        print("open", name)
+    end
+    function __close(err: any): nil
+        print("close", self.name, err)
+    end
+end
+local function early(x: number): (number, string)
+    local r <close> = new R("a")
+    if x > 0 then return x, "early" end
+    local s <close> = new R("b")
+    return x, "late"
+end
+print(early(1))
+print(early(0))
+--> open	a
+--> close	a	nil
+--> 1	early
+--> open	a
+--> open	b
+--> close	b	nil
+--> close	a	nil
+--> 0	late
+local function loops(): nil
+    for i = 0, 5 do
+        local r <close> = new R("i" .. tostring(i))
+        if i == 0 then continue end
+        if i == 2 then break end
+        print("body", i)
+    end
+    print("after")
+end
+loops()
+--> open	i0
+--> close	i0	nil
+--> open	i1
+--> body	1
+--> close	i1	nil
+--> open	i2
+--> close	i2	nil
+--> after
+local function inner(): string
+    while true do
+        do
+            local r <close> = new R("w")
+            for k = 0, 3 do
+                if k == 1 then break end
+                print("k", k)
+            end
+            if true then continue2() end
+            break
+        end
+        print("never")
+    end
+    return "done"
+end
+function continue2(): nil print("c2") end
+print(inner())
+--> open	w
+--> k	0
+--> c2
+--> close	w	nil
+--> done
+local function fails(...): nil
+    local r <close> = new R("f")
+    print(...)
+    error("boom", 0)
+end
+print(pcall(fails, 1, nil, 3))
+--> open	f
+--> 1	nil	3
+--> close	f	boom
+--> false	boom
+local function none(): nil
+    local n <close> = nil
+    print("nil is fine")
+end
+none()
+--> nil is fine
+local function rep(): nil
+    local i = 0
+    repeat
+        local r <close> = new R("r")
+        i = i + 1
+        local stop = i == 2
+    until stop
+end
+rep()
+--> open	r
+--> close	r	nil
+--> open	r
+--> close	r	nil
+local ok = pcall(function(): nil
+    local bad <close> = 5
+end)
+print(ok)
+--> false
+async function wait(): nil
+    print("w")
+end

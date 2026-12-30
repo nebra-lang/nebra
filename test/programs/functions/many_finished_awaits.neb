@@ -1,0 +1,11 @@
+async function add(a: number, b: number): number
+    return a + b
+end
+async function main(): nil
+    local mut total = 0
+    for i = 1, 5000 do
+        total = await add(total, 1)
+    end
+    print(total)
+end
+main() --> 5000

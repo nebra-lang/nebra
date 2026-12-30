@@ -1,0 +1,9 @@
+local function f(): number
+    local mut i = 0
+    while true do
+        i = i + 1
+        if i < 3 then continue end
+        return i
+    end
+end
+print(f()) --> 3

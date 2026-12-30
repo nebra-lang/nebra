@@ -77,7 +77,7 @@ public sealed class MemberCompletion
         return item with { Label = receiver + item.Label, InsertText = null, SortText = "0_" + item.Label };
     }
 
-    private static List<CompletionItem> ModuleItems(AnalysisResult result, Nebra.Compiler.ResolvedModule module)
+    private static List<CompletionItem> ModuleItems(AnalysisResult result, Nebra.Compiler.ResolvedImport module)
     {
         var items = new List<CompletionItem>();
         foreach (var (name, id) in result.Snapshot.Names.ExportsOf(module))

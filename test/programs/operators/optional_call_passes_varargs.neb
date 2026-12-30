@@ -1,0 +1,4 @@
+local function f(g: any, ...): any
+    return g?(...)
+end
+print(f(nil, 1), f(function(a: any, b: any) return a + b end, 3, 4)) --> nil	7

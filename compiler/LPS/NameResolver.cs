@@ -15,7 +15,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
 {
     private readonly ConcurrentDictionary<PreparsedFile, ILookup<ScopeID, LabelStmt>> _labels = new();
     private readonly ConcurrentDictionary<PreparsedFile, Dictionary<Expr, SymID>> _tableVariables = new();
-    private readonly ConcurrentDictionary<ResolvedModule, IReadOnlyDictionary<string, SymID>> _exports = new();
+    private readonly ConcurrentDictionary<ResolvedImport, IReadOnlyDictionary<string, SymID>> _exports = new(ReferenceEqualityComparer.Instance);
     private readonly Lazy<ILookup<(NodeID, string), SymID>> _declared = new(() =>
         snapshot.Symbols.Where(symbol => symbol.DeclaringNode != NodeID.Invalid).ToLookup(symbol => (symbol.DeclaringNode, symbol.Name), symbol => symbol.ID));
 
@@ -70,11 +70,12 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>
-    /// The symbols a module gives to those who import it, by the name they are exported under.
+    /// The symbols the module of <paramref name="import"/> gives to those who import it, by the name
+    /// they are exported under.
     /// </summary>
-    public IReadOnlyDictionary<string, SymID> ExportsOf(ResolvedModule module)
+    public IReadOnlyDictionary<string, SymID> ExportsOf(ResolvedImport import)
     {
-        return _exports.GetOrAdd(module, CollectExports);
+        return _exports.GetOrAdd(import, module => ResolveImportsPass.ExportsOf(module)?.Symbols ?? new Dictionary<string, SymID>());
     }
 
     /// <summary>The symbol <paramref name="declaration"/> introduces as <paramref name="name"/>, or an invalid one.</summary>
@@ -331,7 +332,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     private IEnumerable<NameTarget> Imported(AnalysisResult file, ImportStmt import, NameRef name)
     {
         var targets = new List<NameTarget>();
-        if (snapshot.ModuleOf(file.File, import.Module.Name) is { } module && ExportsOf(module).TryGetValue(name.Name, out var exported))
+        if (snapshot.Resolved(import) is { } module && ExportsOf(module).TryGetValue(name.Name, out var exported))
         {
             targets.Add(TargetOf(exported));
         }
@@ -434,30 +435,11 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>The module <paramref name="expression"/> holds, when it is the name of an <c>import * as name</c> or <c>import name</c>.</summary>
-    public ResolvedModule? ModuleBehind(AnalysisResult file, Expr expression)
+    public ResolvedImport? ModuleBehind(AnalysisResult file, Expr expression)
     {
         if (expression is not NameExpr name || !snapshot.TryGetSymbol(name.Name.Sym, out var symbol)) return null;
         if (!snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node) || node is not ImportStmt { Alias: { } alias } import) return null;
-        return alias.Name == symbol.Name ? snapshot.ModuleOf(file.File, import.Module.Name) : null;
-    }
-
-    private IReadOnlyDictionary<string, SymID> CollectExports(ResolvedModule module)
-    {
-        if (module is { Kind: ModuleKind.NebraSource, File: { } source })
-        {
-            return snapshot.PackageOf(source) is { } package ? ResolveImportsPass.CollectExportedSymbols(package, source) : new Dictionary<string, SymID>();
-        }
-
-        var declarations = module.DeclareModule?.Members.Cast<Stmt>().ToList() ?? module.File?.Hir.Body ?? [];
-        var exports = new Dictionary<string, SymID>();
-        foreach (var written in declarations.SelectMany(NameWalker.In))
-        {
-            if (written.Role != NameRole.Declaration || written.Owner is not Stmt declaration || !declarations.Contains(declaration)) continue;
-            if (written.Name.Sym != SymID.Invalid) exports[written.Name.Name] = written.Name.Sym;
-            else if (DeclaredSymbol(declaration, written.Name.Name) is var symbol && symbol != SymID.Invalid) exports[written.Name.Name] = symbol;
-        }
-
-        return exports;
+        return alias.Name == symbol.Name ? snapshot.Resolved(import) : null;
     }
 
     private IReadOnlyList<NameRef> DeclarationsOf(SymID id)

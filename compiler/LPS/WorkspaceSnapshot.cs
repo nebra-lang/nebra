@@ -156,9 +156,7 @@ public sealed class WorkspaceSnapshot
             IsWorkspace = isWorkspace,
             Types = compiler.TypeUniverse,
             Config = config,
-            Modules = compiler.Cache
-                .Where(entry => entry.Value is ResolvedModule)
-                .ToDictionary(entry => entry.Key, entry => (ResolvedModule)entry.Value)
+            Imports = ImportGraph.In(compiler.Cache)?.Imports.DistinctBy(import => import.Import.ID).ToDictionary(import => import.Import.ID) ?? []
         };
     }
 
@@ -174,11 +172,8 @@ public sealed class WorkspaceSnapshot
     /// <summary>Every node of the compilation, those of built-in libraries included.</summary>
     public IEnumerable<Node> Nodes => _nodes.Values.Concat(BuiltinDeclarations.Values);
 
-    /// <summary>The module <paramref name="specifier"/> names in an import of <paramref name="importer"/>, or null when it did not resolve.</summary>
-    public ResolvedModule? ModuleOf(PreparsedFile importer, string specifier)
-    {
-        return Modules.GetValueOrDefault($"import_resolved:{importer.Filename}:{specifier}");
-    }
+    /// <summary>The module <paramref name="import"/> names, or null when it did not resolve.</summary>
+    public ResolvedImport? Resolved(ImportStmt import) => Imports.GetValueOrDefault(import.ID);
 
     /// <summary>The package <paramref name="file"/> was compiled in, or null when it has no path of its own.</summary>
     public PackageContext? PackageOf(PreparsedFile file)
@@ -322,7 +317,7 @@ public sealed class WorkspaceSnapshot
     public IReadOnlyList<AnnotationExpansion> Expansions { get; private init; } = [];
 
     /// <summary>The modules imports resolved to, by the key the compiler caches them under.</summary>
-    private IReadOnlyDictionary<string, ResolvedModule> Modules { get; init; } = new Dictionary<string, ResolvedModule>();
+    private Dictionary<NodeID, ResolvedImport> Imports { get; init; } = [];
 
     /// <summary>The declarations of built-in libraries, which have no file and so no place in the node index.</summary>
     private IReadOnlyDictionary<NodeID, Node> BuiltinDeclarations { get; init; } = new Dictionary<NodeID, Node>();

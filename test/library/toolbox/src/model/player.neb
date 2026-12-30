@@ -1,0 +1,36 @@
+import { Entity, Kind } from "model/entity"
+import { Entity as Other } from "model/entity"
+
+export abstract class Actor extends Entity
+    abstract function act(times: number): string
+    protected function twice(): number
+        return 2
+    end
+end
+
+export class Player extends Actor
+    level: number
+    constructor(name: string, level: number)
+        super(name, Kind.Special)
+        self.level = level
+    end
+    override function act(times: number): string
+        return self.name .. " acts " .. tostring(times * self:twice())
+    end
+    override function describe(prefix: string = "<", ...: string): string
+        return super:describe(prefix, ...) .. "#" .. tostring(self.level)
+    end
+end
+
+export sealed class Final
+    x: number = 1
+end
+
+export class Locked
+    local constructor()
+    end
+    static function make(): Locked
+        return new Locked()
+    end
+    value: number = 9
+end

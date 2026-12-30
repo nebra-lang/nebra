@@ -1,0 +1,172 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Nebra.Compiler.Codegen;
+using Tomlyn;
+using Tomlyn.Model;
+using Tomlyn.Serialization;
+
+namespace Nebra.Configuration;
+
+/// <summary>
+/// Reads a <c>nebra.toml</c> together with the files it extends. The files are merged as tables
+/// before they become a <see cref="Config"/>, so a setting counts as set whenever it is written
+/// down, also when it is written with its default value.
+/// </summary>
+internal sealed class ConfigLoader
+{
+    internal static readonly TomlSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        PreferredObjectCreationHandling = JsonObjectCreationHandling.Replace,
+        WriteIndented = true,
+        IndentSize = 4,
+        DefaultIgnoreCondition = TomlIgnoreCondition.WhenWritingNull
+    };
+
+    private const string ExtendsKey = "extends";
+
+    private readonly string _root;
+    private readonly bool _isPackage;
+    private readonly HashSet<string> _merged = new(StringComparer.Ordinal);
+    private readonly List<string> _warnings = [];
+
+    private ConfigLoader(string path, bool isPackage)
+    {
+        _root = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        _isPackage = isPackage;
+    }
+
+    /// <summary>
+    /// Loads the configuration of a project. Throws a <see cref="ConfigException"/> when a file
+    /// cannot be read or a value makes no sense; what has no effect ends up in <paramref name="warnings"/>.
+    /// </summary>
+    public static Config LoadProject(string path, out IReadOnlyList<string> warnings)
+    {
+        var loader = new ConfigLoader(path, isPackage: false);
+        warnings = loader._warnings;
+        return loader.Load(path);
+    }
+
+    /// <summary>
+    /// Loads the manifest of an installed package. Its author has to answer for mistakes in it, so
+    /// only a file that cannot be read is an error. What it extends may lie outside of the package
+    /// and be missing.
+    /// </summary>
+    public static Config LoadPackage(string path)
+    {
+        return new ConfigLoader(path, isPackage: true).Load(path);
+    }
+
+    private Config Load(string path)
+    {
+        var table = ReadMerged(Path.GetFullPath(path), []);
+        var config = _merged.Count == 1 ? Deserialize(path, File.ReadAllText(path)) : Deserialize(path, TomlSerializer.Serialize(table, Options));
+        config.ProjectRoot = _root;
+        config.Extends = table.TryGetValue(ExtendsKey, out var extends) ? Strings(extends) : [];
+        if (string.Equals(config.Preset, "strict", StringComparison.OrdinalIgnoreCase)) config.Rules.ApplyStrictPreset();
+        return config;
+    }
+
+    /// <summary>
+    /// The settings of <paramref name="path"/> and, where it leaves them open, of the files it
+    /// extends. <paramref name="chain"/> holds the files that led here.
+    /// </summary>
+    private TomlTable ReadMerged(string path, List<string> chain)
+    {
+        _merged.Add(path);
+        var text = Read(path);
+        var syntax = ConfigSyntax.Parse(path, text);
+        var config = Deserialize(path, text);
+        if (!_isPackage) Check(path, syntax, config);
+
+        var own = TomlSerializer.Deserialize<TomlTable>(text)!;
+        if (chain.Count > 0) ConfigPaths.Relocate(own, Path.GetDirectoryName(path)!, _root);
+
+        List<string> current = [.. chain, path];
+        var bases = new TomlTable();
+        foreach (var extended in config.Extends)
+        {
+            var file = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, extended));
+            if (current.Contains(file))
+            {
+                var circle = current.Append(file).SkipWhile(step => step != file).Select(step => Path.GetRelativePath(_root, step));
+                throw new ConfigException(path, $"{syntax.PositionOf(ExtendsKey)}: files extend each other in a circle: {string.Join(" -> ", circle)}");
+            }
+
+            if (_merged.Contains(file)) continue;
+
+            if (!File.Exists(file))
+            {
+                if (_isPackage) continue;
+                throw new ConfigException(path, $"{syntax.PositionOf(ExtendsKey)}: the file '{extended}' to extend does not exist");
+            }
+
+            ConfigMerge.AddMissing(bases, ReadMerged(file, current));
+        }
+
+        bases.Remove(ExtendsKey);
+        ConfigMerge.AddMissing(own, bases);
+        return own;
+    }
+
+    private static string Read(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new ConfigException(path, exception.Message);
+        }
+    }
+
+    private static Config Deserialize(string path, string text)
+    {
+        try
+        {
+            return TomlSerializer.Deserialize<Config>(text, Options) ?? new Config();
+        }
+        catch (TomlException exception)
+        {
+            throw new ConfigException(path, exception.Message);
+        }
+    }
+
+    private static List<string> Strings(object value)
+    {
+        return value is TomlArray array ? array.OfType<string>().ToList() : [];
+    }
+
+    private void Check(string path, ConfigSyntax syntax, Config config)
+    {
+        RequireOneOf(path, syntax, config.Preset ?? "relaxed", ["relaxed", "strict"], "preset");
+        RequireOneOf(path, syntax, config.Code.ImportPath, ["relative", "root"], "code", "import_path");
+        if (LuaGenerator.ConcatOperator(config) == null)
+        {
+            throw new ConfigException(path,
+                $"{syntax.PositionOf("code", "concat_operator")}: '{config.Code.ConcatOperator}' cannot join strings. Expected one of: + - * / // % ^ ..");
+        }
+
+        foreach (var (pattern, names) in config.Sides)
+        {
+            var position = syntax.PositionOf("sides", pattern);
+            if (names.Find(name => SideExtensions.ParseSideName(name) == Side.None) is { } unknown)
+                throw new ConfigException(path, $"{position}: unknown side '{unknown}' for \"{pattern}\". Expected: client, server, shared, all");
+            if (names.Count == 0) Warn(path, $"{position}: \"{pattern}\" names no side, so its files are not restricted");
+        }
+
+        foreach (var problem in ConfigKeys.Unknown(syntax)) Warn(path, problem);
+    }
+
+    private static void RequireOneOf(string path, ConfigSyntax syntax, string value, string[] allowed, params string[] key)
+    {
+        if (allowed.Contains(value, StringComparer.OrdinalIgnoreCase)) return;
+        throw new ConfigException(path, $"{syntax.PositionOf(key)}: invalid {key[^1]} '{value}'. Expected: {string.Join(", ", allowed)}");
+    }
+
+    private void Warn(string path, string problem)
+    {
+        _warnings.Add($"{Path.GetRelativePath(_root, path)}{problem}");
+    }
+}

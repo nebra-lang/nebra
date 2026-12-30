@@ -1,0 +1,19 @@
+class A
+    x: number
+    constructor(x: number)
+        if x < 0 then
+            self.x = 0
+            return
+        end
+        self.x = x
+    end
+end
+class B extends A
+    y: number = 1
+    constructor(x: number)
+        super(x)
+        if x == 5 then return end
+        self.y = 2
+    end
+end
+print((new A(-1)).x, (new A(3)).x, (new B(-1)).x, (new B(5)).y, (new B(6)).y)    --> 0	3	0	1	2

@@ -1,0 +1,4 @@
+local m: any = { a = 1, b = 2 }
+local sum = 0
+for k, v in pairs(m) do sum = sum + m[k] end
+print(sum)    --> 3

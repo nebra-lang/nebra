@@ -1,0 +1,5 @@
+while true do
+    break
+    print("dead") --!! W1005
+end
+print("x") --> x

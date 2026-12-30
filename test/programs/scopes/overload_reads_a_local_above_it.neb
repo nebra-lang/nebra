@@ -1,0 +1,10 @@
+do
+    local function describe(value: number): string
+        return "number"
+    end
+    local suffix = "!"
+    local function describe(value: string): string
+        return value + suffix
+    end
+    print(describe(1), describe("text"))    --> number	text!
+end

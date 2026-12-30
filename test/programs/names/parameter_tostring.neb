@@ -1,0 +1,4 @@
+local function f(tostring: any): string
+    return `v={tostring}`
+end
+print(f("a"))    --> v=a

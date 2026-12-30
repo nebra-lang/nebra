@@ -1,0 +1,3 @@
+local __v = 7
+local a: number? = nil
+print(a ?? __v)    --> 7

@@ -1,0 +1,9 @@
+while true do
+    local f = function()
+        while true do
+            break 2 --!! E1004
+        end
+    end
+    f()
+    break
+end

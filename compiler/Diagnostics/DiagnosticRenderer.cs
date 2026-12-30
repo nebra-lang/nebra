@@ -23,7 +23,11 @@ public static class DiagnosticRenderer
     private const string Cyan = "[36m";
     private const string Dim = "[2m";
 
-    public static string Render(Diagnostic d)
+    /// <summary>
+    /// Renders <paramref name="d"/>, quoting the line it points at from <paramref name="source"/>
+    /// when the code is not in a file, such as an input of the REPL.
+    /// </summary>
+    public static string Render(Diagnostic d, string? source = null)
     {
         var (severity, color) = d.Level switch
         {
@@ -41,17 +45,20 @@ public static class DiagnosticRenderer
         sb.Append('\n');
 
         var span = d.Span;
-        var line = SourceLine(span);
+        var line = source != null ? LineOf(Lines(source), span) : SourceLine(span);
         var gutterW = span.StartLn.ToString().Length;
         var pad = new string(' ', gutterW);
 
         var loc = span.File != null
             ? $"{span.File}:{span.StartLn}:{span.StartCol}"
             : $"line {span.StartLn}:{span.StartCol}";
-        sb.Append(pad);
-        sb.Append(C(Blue + Bold, "--> "));
-        sb.Append(loc);
-        sb.Append('\n');
+        if (!ReferenceEquals(span, TextSpan.Empty))
+        {
+            sb.Append(pad);
+            sb.Append(C(Blue + Bold, "--> "));
+            sb.Append(loc);
+            sb.Append('\n');
+        }
 
         if (line != null)
         {
@@ -93,7 +100,7 @@ public static class DiagnosticRenderer
             try
             {
                 lines = File.Exists(span.File)
-                    ? File.ReadAllText(span.File).Replace("\r\n", "\n").Split('\n')
+                    ? Lines(File.ReadAllText(span.File))
                     : [];
             }
             catch
@@ -103,7 +110,14 @@ public static class DiagnosticRenderer
             FileLineCache[span.File] = lines;
         }
 
-        var idx = span.StartLn - 1;
-        return idx >= 0 && idx < lines.Length ? lines[idx] : null;
+        return LineOf(lines, span);
+    }
+
+    private static string[] Lines(string source) => source.Replace("\r\n", "\n").Split('\n');
+
+    private static string? LineOf(string[] lines, TextSpan span)
+    {
+        var index = span.StartLn - 1;
+        return index >= 0 && index < lines.Length ? lines[index] : null;
     }
 }

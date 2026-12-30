@@ -10,7 +10,7 @@ declare interface HttpResponse
     status: number
     --- Whether the status code is in the 2xx range.
     ok: boolean
-    --- The response body as text.
+    --- The response body, as sent apart from text in another encoding, which is converted to UTF-8.
     body: string
     --- The response headers.
     headers: { [string]: string }
@@ -19,15 +19,15 @@ end
 --- Options for an HTTP request; every field is optional.
 declare interface HttpOptions
     --- Request headers.
-    headers: { [string]: string }
+    headers: { [string]: string }?
     --- Query parameters appended to the URL.
-    query: { [string]: any }
+    query: { [string]: any }?
     --- The request body as text.
-    body: string
+    body: string?
     --- A value sent as a JSON body, with the matching Content-Type.
-    json: any
-    --- How long to wait for the response, in seconds.
-    timeout: number
+    json: any?
+    --- How long to wait for the response, in seconds, 60 when omitted. A request that takes longer raises an error.
+    timeout: number?
 end
 
 --- A blocking HTTP client.
@@ -52,7 +52,7 @@ declare interface HttpLib
     --- Downloads a URL into a file, creating missing directories.
     --- @return number the number of bytes written
     function download(url: string, path: string): number
-    --- Downloads a URL and returns its body as text.
+    --- Downloads a URL and returns its body, like `HttpResponse.body`.
     function getString(url: string): string
 end
 

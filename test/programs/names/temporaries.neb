@@ -1,0 +1,11 @@
+local _t0 = "user"
+local x: any = 3
+match x
+    case 1 then print("one")
+    case _ then print(_t0) --> user
+end
+async function f(__done: string, __co: string): string
+    return __done .. __co
+end
+async function main(): nil print(await f("a", "b")) end
+main() --> ab

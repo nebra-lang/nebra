@@ -1,0 +1,4 @@
+local f: any = nil
+if true then
+    (f or print)("x")    --> x
+end

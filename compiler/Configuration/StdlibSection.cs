@@ -23,10 +23,4 @@ public sealed class StdlibSection
     /// remarks for the accepted formats.
     /// </summary>
     public List<string> Disabled { get; set; } = [];
-
-    internal void Merge(StdlibSection section)
-    {
-        Enabled = Config.MergeVal(Enabled, section.Enabled, true);
-        Disabled.AddRange(section.Disabled);
-    }
 }

@@ -1,0 +1,5 @@
+declare class HostHandle
+    id: number
+    function close(): nil
+end
+declare hostName: string

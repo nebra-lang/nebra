@@ -47,9 +47,9 @@ public sealed class MarkdownDocRenderer
         sb.AppendLine();
         foreach (var module in site.Modules)
         {
-            sb.Append("- [`").Append(module.Name).Append("`](modules/").Append(module.Name).Append(".md)");
-            if (module.Doc != null && !string.IsNullOrEmpty(module.Doc.Summary))
-                sb.Append(" — ").Append(SingleLine(module.Doc.Summary));
+            sb.Append("- [`").Append(module.Name).Append("`](modules/").Append(module.Address).Append(".md)");
+            if (!string.IsNullOrEmpty(module.Doc?.Headline))
+                sb.Append(" - ").Append(module.Doc.Headline);
             sb.AppendLine();
         }
         return sb.ToString();
@@ -80,7 +80,7 @@ public sealed class MarkdownDocRenderer
         var groups = module.Symbols.GroupBy(s => s.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in groups)
         {
-            sb.AppendLine().Append("## ").AppendLine(KindHeading(group.Key));
+            sb.AppendLine().Append("## ").AppendLine(DocHeadings.Of(group.Key));
             foreach (var symbol in group.OrderBy(s => s.Name, StringComparer.Ordinal))
             {
                 sb.AppendLine();
@@ -114,19 +114,11 @@ public sealed class MarkdownDocRenderer
         var byKind = symbol.Members.GroupBy(m => m.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in byKind)
         {
-            sb.AppendLine().Append("#### ").AppendLine(MemberHeading(group.Key));
+            sb.AppendLine().Append("#### ").AppendLine(DocHeadings.Of(group.Key));
             foreach (var member in group)
             {
                 sb.AppendLine();
                 sb.Append("##### `").Append(member.Name).AppendLine("`");
-                if (member.IsStatic || member.IsProtected || member.IsAbstract)
-                {
-                    var mods = new List<string>();
-                    if (member.IsAbstract) mods.Add("abstract");
-                    if (member.IsStatic) mods.Add("static");
-                    if (member.IsProtected) mods.Add("protected");
-                    sb.Append("_").Append(string.Join(" ", mods)).AppendLine("_");
-                }
                 sb.AppendLine();
                 sb.AppendLine("```nebra");
                 sb.AppendLine(member.Signature);
@@ -139,29 +131,6 @@ public sealed class MarkdownDocRenderer
             }
         }
     }
-
-    private static string KindHeading(DocSymbolKind kind) => kind switch
-    {
-        DocSymbolKind.Function => "Functions",
-        DocSymbolKind.Class => "Classes",
-        DocSymbolKind.Interface => "Interfaces",
-        DocSymbolKind.Enum => "Enums",
-        DocSymbolKind.Variable => "Variables",
-        _ => kind.ToString()
-    };
-
-    private static string MemberHeading(DocMemberKind kind) => kind switch
-    {
-        DocMemberKind.Field => "Fields",
-        DocMemberKind.Method => "Methods",
-        DocMemberKind.Constructor => "Constructor",
-        DocMemberKind.Accessor => "Accessors",
-        DocMemberKind.EnumMember => "Members",
-        _ => kind.ToString()
-    };
-
-    private static string SingleLine(string s) =>
-        s.Replace('\n', ' ').Replace('\r', ' ').Trim();
 
     private static string EscapeYaml(string s) =>
         s.Contains(':') || s.Contains('"') ? "\"" + s.Replace("\"", "\\\"") + "\"" : s;

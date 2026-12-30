@@ -1,8 +1,8 @@
 ﻿using System.Reflection;
-using System.Text.RegularExpressions;
-using Antlr4.Runtime;
+using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler.Passes;
 
@@ -17,12 +17,15 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private const string StdLogicalName = "std.d.neb";
 
+    private const string EmbeddedRoot = "<stdlib>/";
+
     /// <summary>The environment of annotation files, loaded only while one is compiled.</summary>
     private const string AnnotationLogicalName = "annotation.d.neb";
 
     public override bool Run(PassContext context)
     {
         LoadDeclarationFiles(context);
+        DropReplacedVariables(context);
         return true;
     }
 
@@ -40,12 +43,17 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
             if (Directory.Exists(fullPath))
             {
-                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories))
+                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     LoadDeclFile(context, file);
             }
-            else if (File.Exists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
+            else if (context.Config.SourceExists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
             {
                 LoadDeclFile(context, fullPath);
+            }
+            else
+            {
+                context.Diag.Report(TextSpan.Empty, DiagnosticCode.WrnGlobalsWithoutEffect, globPath,
+                    File.Exists(fullPath) ? "is no '.d.neb' file" : "does not exist");
             }
         }
 
@@ -56,10 +64,9 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         {
             if (!Directory.Exists(pkg.RootPath)) continue;
 
-            var outputRoot = pkg.OutputRoot;
             foreach (var file in InstalledPackages.EnumerateFilesSafely(pkg.RootPath, "*.d.neb"))
             {
-                if (IsUnder(file, outputRoot) || BelongsToNestedProject(file, pkg.RootPath)) continue;
+                if (pkg.RepeatsItsSources(file) || BelongsToNestedProject(file, pkg.RootPath)) continue;
                 LoadDeclFile(context, file);
             }
         }
@@ -105,7 +112,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     {
         try
         {
-            return Regex.IsMatch(context.Config.ReadSource(file), @"^\s*export\b", RegexOptions.Multiline);
+            return ParseTreeCache.Parse(context.Config.ReadSource(file)).block()?.stmt().Any(statement => statement is NebraParser.ExportStat_Context) == true;
         }
         catch (IOException)
         {
@@ -133,15 +140,12 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// compiler assembly (see Nebra.csproj). Each resource is materialised with a
     /// pseudo path like "&lt;stdlib&gt;/http.d.neb" so diagnostics remain readable.
     /// The base Lua type definitions in <c>std.d.neb</c> can be partially or
-    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>.
+    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>, and the libraries of
+    /// the embedded runtime, such as <c>json</c>, by name.
     /// </summary>
     private static void LoadEmbeddedStdlibDeclarations(PassContext context, HashSet<string> inSource)
     {
         var stdlib = context.Config.Stdlib;
-        var disabled = stdlib.Disabled.Count > 0
-            ? new HashSet<string>(stdlib.Disabled, StringComparer.Ordinal)
-            : null;
-
         var asm = typeof(ResolveLibsPass).Assembly;
         foreach (var name in asm.GetManifestResourceNames())
         {
@@ -168,9 +172,30 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
                 continue;
             }
 
-            LoadDeclSource(context, $"<stdlib>/{logicalName}", source, isStd ? disabled : null);
+            var library = logicalName[..^".d.neb".Length];
+            var disabled = stdlib.Disabled.Where(entry => isStd || entry.Split('.')[0] == library).ToHashSet(StringComparer.Ordinal);
+            LoadDeclSource(context, EmbeddedRoot + logicalName, source, disabled);
         }
     }
+
+    /// <summary>
+    /// Drops the variables of the standard library that another declaration file declares as well,
+    /// such as the <c>utf8</c> of a platform whose Lua version has none.
+    /// </summary>
+    private static void DropReplacedVariables(PassContext context)
+    {
+        var files = context.Pkgs.SelectMany(package => package.Files).Where(file => file.IsDeclarationFile).ToLookup(IsEmbedded);
+        var replaced = files[false].Where(file => !file.Hir.Body.Any(statement => statement is ExportStmt))
+            .SelectMany(file => file.Hir.Body.OfType<DeclareVariableDecl>())
+            .Select(variable => variable.Name.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        if (replaced.Count == 0) return;
+
+        foreach (var file in files[true])
+            file.Hir.Body.RemoveAll(statement => statement is DeclareVariableDecl variable && replaced.Contains(variable.Name.Name));
+    }
+
+    private static bool IsEmbedded(PreparsedFile file) => file.Filename?.StartsWith(EmbeddedRoot, StringComparison.Ordinal) == true;
 
     /// <summary>
     /// The files of the standard library the project's sources hold themselves, under a directory
@@ -204,6 +229,21 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         return InstalledPackages.Discover(context.Config.ProjectRoot);
     }
 
+    /// <summary>Warns once about each disabled name that neither the Lua library nor one of the other embedded libraries has.</summary>
+    private static void ReportUnknownStdlibNames(PassContext context, IRScript script, HashSet<string> disabled)
+    {
+        var libraries = typeof(ResolveLibsPass).Assembly.GetManifestResourceNames()
+            .Where(resource => resource.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
+            .Select(resource => ExtractLogicalName(resource)[..^".d.neb".Length])
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var name in disabled.Where(name => !libraries.Contains(name.Split('.')[0]) && !StdlibNames.IsDeclared(script, name)))
+        {
+            if (context.Cache.TryAdd($"unknown_stdlib_name:{name}", true))
+                context.Diag.Report(TextSpan.Empty, DiagnosticCode.WrnUnknownStdlibName, name);
+        }
+    }
+
     private static void LoadDeclFile(PassContext context, string filePath)
     {
         string source;
@@ -224,7 +264,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// sees its declarations through that package. A file some package compiles as its own
     /// source cannot be shared that way without that package seeing it twice, so it is lowered
     /// into each of the other packages instead, each getting its own IR because later passes
-    /// mutate it in place. The parse itself comes from <see cref="ParseTreeCache"/>.
+    /// mutate it in place.
     /// </summary>
     private static void LoadDeclSource(PassContext context, string filePath, string source, HashSet<string>? disabled)
     {
@@ -235,18 +275,17 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
             ? [library]
             : context.Pkgs.Where(p => !p.IsLibrary && p.Files.All(f => f.Filename != filePath)).ToList();
 
-        var tree = ParseTreeCache.Parse(source);
         foreach (var pkg in targets.Where(p => p.Files.All(f => f.Filename != filePath)))
         {
-            var visitor = new IRVisitor(filePath, context.NodeAlloc, context.Diag, context.Config);
-            var ir = visitor.Visit(tree);
-            if (ir is not IRScript script) continue;
+            if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, context.Config) is not { } file) continue;
 
             if (disabled is { Count: > 0 })
-                ApplyStdlibDisable(script, disabled);
+            {
+                ReportUnknownStdlibNames(context, file.Hir, disabled);
+                ApplyStdlibDisable(file.Hir, disabled);
+            }
 
-            Doc.DocBinder.Bind(script, source);
-            pkg.Files.Add(new PreparsedFile(filePath, source) { Hir = script });
+            pkg.Files.Add(file);
         }
     }
 

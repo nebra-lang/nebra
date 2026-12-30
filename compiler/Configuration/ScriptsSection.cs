@@ -17,12 +17,4 @@ public sealed class ScriptsSection
     /// Default off; opt-in via <c>nebra install --allow-scripts</c>.
     /// </summary>
     public List<string> PostInstall { get; set; } = [];
-
-    internal void Merge(ScriptsSection section)
-    {
-        if (section.PreBuild.Count > 0) PreBuild = section.PreBuild;
-        if (section.PostBuild.Count > 0) PostBuild = section.PostBuild;
-        if (section.PreInstall.Count > 0) PreInstall = section.PreInstall;
-        if (section.PostInstall.Count > 0) PostInstall = section.PostInstall;
-    }
 }

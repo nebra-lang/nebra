@@ -14,9 +14,7 @@ internal sealed partial class ModuleEmitter
 
     private void EmitLocalFunction(LocalFunctionDecl function)
     {
-        var name = ResolveName(function.Name);
-        var header = _declaredByLoop.Contains(function.Name.Sym) ? "function " + name : Binding(name, "function ");
-        EmitFunction(header, function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
+        EmitFunction(Binding(function.Name, "function "), function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
     }
 
     /// <summary>Writes a function declared by a statement starting with <paramref name="header"/>, such as <c>function a.b</c>.</summary>
@@ -172,7 +170,7 @@ internal sealed partial class ModuleEmitter
             var callee = _gen.Isolate(() => Repeatable(Lower(optional.Callee)), out var prerequisites);
             var isOpen = _gen.OpenScope(prerequisites, _isLast);
             _gen.BeginBlock($"if {callee} ~= nil then");
-            var function = optional.Extension != null ? optional.Extension.LuaName : callee.ToString();
+            var function = optional.Extension != null ? ResolveExtension(optional.Extension) : callee.ToString();
             var receiver = optional.Extension != null ? ", " + callee : "";
             _gen.Statement(() => WriteDeferral(list, function + receiver, [], optional.Arguments, codes => codes));
             _gen.EndBlock();
@@ -185,7 +183,7 @@ internal sealed partial class ModuleEmitter
             switch (defer.Call)
             {
                 case FunctionCallExpr call when call.Extension != null:
-                    WriteDeferral(list, call.Extension.LuaName, [new Operand(call.Callee)], call.Arguments, codes => codes);
+                    WriteDeferral(list, ResolveExtension(call.Extension), [new Operand(call.Callee)], call.Arguments, codes => codes);
                     break;
                 case FunctionCallExpr call:
                     WriteDeferral(list, null, [new Operand(call.Callee)], call.Arguments, codes => codes);
@@ -335,7 +333,7 @@ internal sealed partial class ModuleEmitter
                     Jumps = jumps,
                     EndsLoopBody = endsLoopBody,
                 };
-                EmitStatements(rest, returnStatement, exports);
+                EmitBlockStatements(rest, returnStatement, exports);
                 if (exports) EmitExports();
             });
             _blockDepth++;
@@ -435,6 +433,12 @@ internal sealed partial class ModuleEmitter
             return;
         }
 
+        if (assignment is { Targets: [NameExpr name], Values: [FunctionDefExpr { IsNamed: true } function] })
+        {
+            EmitFunction("function " + ResolveName(name.Name), function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
+            return;
+        }
+
         _gen.Statement(() =>
         {
             if (assignment is { Targets: [var target], Values: [var value] } && StoresDirectly(target, value)) return;
@@ -491,7 +495,7 @@ internal sealed partial class ModuleEmitter
             _gen.Statement(() =>
             {
                 var codes = LowerInOrder(new Operand(only.Object), new Operand(only.Index), new Operand(value));
-                _gen.Write(LuaCode.Join(Precedence.Prefix, single.LuaName, "(", codes[0], ", ", codes[1], ", ", codes[2], ")"));
+                _gen.Write(LuaCode.Join(Precedence.Prefix, ResolveExtension(single), "(", codes[0], ", ", codes[1], ", ", codes[2], ")"));
             }, _isLast);
             return;
         }
@@ -514,7 +518,7 @@ internal sealed partial class ModuleEmitter
                 if (target is IndexAccessExpr { Extension: { } extension } access)
                 {
                     var codes = LowerInOrder(new Operand(access.Object), new Operand(access.Index));
-                    _gen.Write(LuaCode.Join(Precedence.Prefix, extension.LuaName, "(", codes[0], ", ", codes[1], ", ", stored, ")"));
+                    _gen.Write(LuaCode.Join(Precedence.Prefix, ResolveExtension(extension), "(", codes[0], ", ", codes[1], ", ", stored, ")"));
                     return;
                 }
 

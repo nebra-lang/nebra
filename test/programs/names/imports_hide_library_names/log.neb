@@ -1,0 +1,10 @@
+export function print(value: number): number
+    return value * 2
+end
+export function type(value: number): string
+    return "own"
+end
+export function type(value: string): string
+    return "own text"
+end
+export local math = { pi = 3 }

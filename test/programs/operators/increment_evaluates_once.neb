@@ -1,0 +1,8 @@
+local calls = 0
+local t = { 1, 2, 3 }
+local function idx(): number
+    calls = calls + 1
+    return 0
+end
+t[idx()]++
+print(calls, t[0])    --> 1	2

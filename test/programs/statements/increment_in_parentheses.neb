@@ -1,0 +1,7 @@
+local o = { x = 1 }
+local function get(): { x: number }
+    return o
+end
+local y = get;
+(get()).x++
+print(o.x)    --> 2

@@ -225,7 +225,7 @@ internal sealed partial class ModuleEmitter
 
         var entry = new List<string> { $"name = {LuaString.Quote(name.Name)}", "kind = \"function\"", Signature(type, hasSelf: false) };
         AddAnnotations(entry, annotations);
-        entry.Add($"ref = {_overloadDispatchers.GetValueOrDefault(name.Sym) ?? ResolveName(name)}");
+        entry.Add($"ref = {ResolveName(name)}");
         Record(LocalId(name.Name), entry);
     }
 

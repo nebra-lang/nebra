@@ -1,0 +1,5 @@
+local function pick(flag: boolean): number
+    local t = { 10, 20, 30 }
+    return t[flag and 1 or 2]
+end
+print(pick(true), pick(false))    --> 20	30

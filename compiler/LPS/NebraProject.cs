@@ -675,7 +675,9 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     {
         if (!result.Scopes.EnclosingScope(declModule.ID, out var moduleScope)) return;
 
-        foreach (var member in declModule.Members)
+        var statements = declModule.Members.Where(member => !declModule.Hidden.Contains(member))
+            .Concat<Stmt>(declModule.Imports.Where(import => import.IsReExport));
+        foreach (var member in statements)
         {
             foreach (var (name, memberSymId) in GetDeclareMemberNames(member))
             {
@@ -711,10 +713,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         };
     }
 
-    private static List<(string Name, SymID Sym)> GetDeclareMemberNames(Decl decl)
+    private static List<(string Name, SymID Sym)> GetDeclareMemberNames(Stmt statement)
     {
-        return decl switch
+        return statement switch
         {
+            ImportStmt import => import.Specifiers.Select(specifier => specifier.Alias ?? specifier.Name).Select(name => (name.Name, name.Sym)).ToList(),
             DeclareFunctionDecl { NamePath.Count: > 0 } df => [(df.NamePath[0].Name, df.NamePath[0].Sym)],
             DeclareVariableDecl dv => [(dv.Name.Name, dv.Name.Sym)],
             EnumDecl ed => [(ed.Name.Name, ed.Name.Sym)],

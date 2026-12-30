@@ -1,0 +1,12 @@
+do
+    ::first::
+    ::first::    --!!5.2,5.3,5.4,jit: E1001
+    ::second::
+end
+do
+    ::second::
+    do
+        ::second::    --!!5.4: E1001
+    end
+end
+print("done")    --> done

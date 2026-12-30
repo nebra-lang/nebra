@@ -1,3 +1,5 @@
+using KeraLua;
+
 namespace Nebra.Runtime.Bindings;
 
 /// <summary>
@@ -35,7 +37,7 @@ public sealed class NebraTable : NebraValue
         return this;
     }
 
-    /// <summary>Adds a function field — the delegate is wrapped on push.</summary>
+    /// <summary>Adds a function field - the delegate is wrapped on push.</summary>
     public NebraTable SetFunction(string name, Delegate fn) => Set(name, fn);
 
     /// <summary>Adds a nested table.</summary>
@@ -57,20 +59,18 @@ public sealed class NebraTable : NebraValue
         return this;
     }
 
-    internal override void Push(NebraRuntime rt)
+    internal override void Push(NebraRuntime rt, Lua state)
     {
-        var state = rt.State;
         state.NewTable();
 
-        foreach (var kv in _fields)
+        foreach (var (key, value) in _fields)
         {
-            NebraMarshal.Push(rt, kv.Value);
-            state.SetField(-2, kv.Key);
+            NebraMarshal.PushField(rt, state, key, value);
         }
 
         for (var i = 0; i < _array.Count; i++)
         {
-            NebraMarshal.Push(rt, _array[i]);
+            NebraMarshal.Push(rt, state, _array[i]);
             state.RawSetInteger(-2, i + 1);
         }
     }

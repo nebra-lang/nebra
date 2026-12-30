@@ -1,0 +1,2 @@
+local s = "\0001"
+print(#s, string.byte(s, 1, -1))    --> 2	0	49

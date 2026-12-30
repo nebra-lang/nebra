@@ -1,0 +1,56 @@
+import type { Named } from "model/entity"
+
+--- Keeps a value between two others.
+export function clamp(value: number, low: number = 0, high: number = 10): number
+    return math.max(low, math.min(high, value))
+end
+
+export async function later(ms: number): number
+    return ms + 1
+end
+
+export function isText(value: any): value is string
+    return type(value) == "string"
+end
+
+export function pick(value: number): number
+    return value
+end
+export function pick(value: string): string
+    return value .. "?"
+end
+
+export function first<T>(items: T[]): T?
+    return items[1]
+end
+
+export function nameOf<T implements Named>(value: T): string
+    return value.name
+end
+
+export function several(count: number, ...: number): (number, string)
+    return count, "x"
+end
+
+export function noType(x: number)
+    return x > 1
+end
+
+export function each(items: number[], callback: (item: number, index: number) -> nil): nil
+    for i, v in ipairs(items) do callback(v, i) end
+end
+
+export local double = function(x: number = 2): number return x * 2 end
+export local isNumber = function(x: any): x is number return type(x) == "number" end
+export local wait = async function(ms: number): number return ms end
+export local handlers = { log = function(text: string, ...: any): nil print(text, ...) end, count = 1 }
+export local mode: "fast" | "slow" = "fast"
+
+@side(server)
+export function onServer(): number
+    return 1
+end
+
+export function handle(host: HostHandle?): string
+    return host and "host" or "none"
+end

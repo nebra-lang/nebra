@@ -1,0 +1,8 @@
+enum Offset
+    Back = -1
+    Forward = 1
+end
+local a: Offset = Back
+print(-a, 3 - a) --> 1	4
+local function f(o: Offset): number return -(o as number) end
+print(f(Back)) --> 1

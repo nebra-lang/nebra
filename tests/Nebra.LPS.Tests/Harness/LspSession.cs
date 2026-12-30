@@ -203,6 +203,15 @@ public sealed class LspSession : IAsyncDisposable
     }
 
     /// <summary>
+    /// The diagnostics published for <paramref name="path"/> once none of them has
+    /// <paramref name="code"/> any more.
+    /// </summary>
+    public Task<IReadOnlyList<Diagnostic>> DiagnosticsWithout(string path, string code)
+    {
+        return _diagnostics.WaitUntil(Uri(path), published => published.All(diagnostic => diagnostic.Code?.String != code)).WaitAsync(DiagnosticsTimeout);
+    }
+
+    /// <summary>
     /// The diagnostics the server has published for <paramref name="path"/>, waiting for the
     /// first publication if there has been none - including for files that were never opened.
     /// </summary>

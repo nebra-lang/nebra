@@ -25,11 +25,4 @@ public sealed class TestSection
     /// Useful in CI logs.
     /// </summary>
     public bool Quiet { get; set; } = false;
-
-    internal void Merge(TestSection section)
-    {
-        Dirs.AddRange(section.Dirs);
-        Patterns.AddRange(section.Patterns);
-        Quiet = Config.MergeVal(Quiet, section.Quiet, false);
-    }
 }

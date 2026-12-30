@@ -1,0 +1,8 @@
+async function pair(): (number, string)
+    return 1, "x"
+end
+async function main(): nil
+    local a, b = await pair()
+    print(a, b)
+end
+main() --> 1	x

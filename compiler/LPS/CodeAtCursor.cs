@@ -1,4 +1,5 @@
 using Antlr4.Runtime;
+using Nebra.Syntax;
 
 namespace Nebra.LPS;
 
@@ -446,59 +447,71 @@ public sealed class CodeAtCursor
     /// </summary>
     private static (CursorPlace Place, int Start, int End) RegionAt(string text, int start, int end, int offset)
     {
-        var previousEnd = start;
         foreach (var token in Lex(text, start, end, withComments: true))
         {
             if (token.Start >= offset) break;
+            if (offset > token.End) continue;
 
-            previousEnd = token.End;
-            var isInside = offset < token.End;
+            var isClosed = IsClosed(text, token);
+            if (offset == token.End && isClosed) continue;
+
             switch (token.Type)
             {
-                case NebraLexer.LINE_COMMENT or NebraLexer.SHEBANG when offset <= token.End:
-                case NebraLexer.LONG_COMMENT when isInside:
+                case NebraLexer.LINE_COMMENT or NebraLexer.SHEBANG or NebraLexer.LONG_COMMENT:
                     return (CursorPlace.Comment, token.Start, token.End);
-                case NebraLexer.INTERP_STRING when isInside:
-                    return InInterpolation(text, token.Start, token.End, offset);
-                case NebraLexer.NORMAL_STRING or NebraLexer.CHAR_STRING or NebraLexer.LONG_STRING when isInside:
+                case NebraLexer.INTERP_STRING:
+                    return InInterpolation(text, token.Start, isClosed ? token.End - 1 : Math.Max(TextScanner.EndOfLine(text, token.Start), offset), offset);
+                case NebraLexer.NORMAL_STRING or NebraLexer.CHAR_STRING or NebraLexer.LONG_STRING:
                     return (CursorPlace.String, token.Start, token.End);
             }
-        }
-
-        for (var i = previousEnd; i < offset; i++)
-        {
-            if (text[i] is not ('"' or '\'' or '`')) continue;
-
-            var lineEnd = text.IndexOf('\n', i, end - i) is >= 0 and var found ? found : end;
-            if (text[i] == '`') return InInterpolation(text, i, Math.Max(lineEnd, offset), offset);
-            if (offset <= lineEnd) return (CursorPlace.String, i, lineEnd);
         }
 
         return (CursorPlace.Code, start, end);
     }
 
-    /// <summary>What <paramref name="offset"/> is in between the backticks of an interpolated string: its text, or the code between two braces.</summary>
+    /// <summary>Whether the code goes on right behind <paramref name="token"/>, which is not the case for a line comment or a string without its end.</summary>
+    private static bool IsClosed(string text, Lexeme token)
+    {
+        var written = text[token.Start..token.End];
+        var isClosed = true;
+        switch (token.Type)
+        {
+            case NebraLexer.LINE_COMMENT or NebraLexer.SHEBANG:
+                return false;
+            case NebraLexer.NORMAL_STRING or NebraLexer.CHAR_STRING:
+                TextScanner.EndOfString(written, 1, written[0], out isClosed);
+                break;
+            case NebraLexer.INTERP_STRING:
+                TextScanner.EndOfInterpolatedString(written, 1, out isClosed);
+                break;
+            case NebraLexer.LONG_STRING or NebraLexer.LONG_COMMENT:
+                var bracket = token.Type == NebraLexer.LONG_COMMENT ? 2 : 0;
+                var level = TextScanner.LongBracketLevel(written, bracket);
+                TextScanner.EndOfLongBracket(written, bracket + level + 2, level, out isClosed);
+                break;
+        }
+
+        return isClosed;
+    }
+
+    /// <summary>
+    /// What <paramref name="offset"/> is in, of an interpolated string whose text ends at
+    /// <paramref name="end"/>: its text, or the code behind a brace, closed or not.
+    /// </summary>
     private static (CursorPlace Place, int Start, int End) InInterpolation(string text, int start, int end, int offset)
     {
-        for (var i = start + 1; i < offset; i++)
+        var written = text[..end];
+        for (var index = start + 1; index < offset;)
         {
-            if (text[i] == '\\')
+            if (written[index] != '{')
             {
-                i++;
+                index = written[index] == '\\' ? TextScanner.EndOfEscape(written, index) : index + 1;
                 continue;
             }
 
-            if (text[i] != '{') continue;
-
-            var open = i;
-            var depth = 1;
-            while (depth > 0 && ++i < end)
-            {
-                if (text[i] == '{') depth++;
-                else if (text[i] == '}') depth--;
-            }
-
-            if (offset <= i) return (CursorPlace.Code, open + 1, Math.Min(i, end));
+            var closing = TextScanner.EndOfCode(written, index + 1) is >= 0 and var found ? found : end;
+            if (offset <= closing) return (CursorPlace.Code, index + 1, closing);
+            index = closing + 1;
         }
 
         return (CursorPlace.String, start, end);

@@ -1,0 +1,4 @@
+local function call(cb: any, ...: any): any
+    return cb?(...)
+end
+print(call(nil, 1), call(function(a, b) return a + b end, 1, 2))    --> nil	3

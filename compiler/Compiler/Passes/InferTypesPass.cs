@@ -29,12 +29,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Tracks class/interface decl nodes we've already resolved so the
     /// pre-phase pass and the regular per-file walk don't duplicate work
-    /// (and don't double-report diagnostics on method bodies).
+    /// (and don't double-report diagnostics on method bodies). A first look at code that reports
+    /// nothing, see <see cref="WithoutDiagnostics"/>, does not count.
     /// </summary>
-    private readonly HashSet<NodeID> _resolvedClassDecls = [];
+    private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedClassDecls = [];
     private readonly Dictionary<NodeID, List<(ClassMethodNode Method, Type ReturnType)>> _pendingClassBodies = [];
     private readonly HashSet<ClassMethodNode> _methodsInferringReturn = [];
-    private readonly HashSet<NodeID> _resolvedInterfaceDecls = [];
+    private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedInterfaceDecls = [];
     private readonly HashSet<NodeID> _resolvedExtendDecls = [];
 
     /// <summary>
@@ -118,9 +119,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        foreach (var pkg in ordered)
-            foreach (var file in pkg.Files)
-                ResolveImportsPass.PropagateImportTypes(context, pkg, file);
+        ResolveImportsPass.PropagateImportTypes(context);
 
         foreach (var pkg in ordered)
             foreach (var file in pkg.Files)
@@ -191,9 +190,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ResolveStmts(fileCtx, file.Hir.Body, file.Hir.Return);
             }
 
-            foreach (var importerPkg in context.Pkgs)
-                foreach (var importerFile in importerPkg.Files)
-                    ResolveImportsPass.PropagateImportTypes(context, importerPkg, importerFile);
+            ResolveImportsPass.PropagateImportTypes(context);
         }
 
         ReportUnresolvedNames();
@@ -367,11 +364,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             foreach (var file in pkg.Files)
             {
-                foreach (var stmt in file.Hir.Body)
+                foreach (var import in file.Hir.Imports)
                 {
-                    if (stmt is not ImportStmt import) continue;
-                    var key = $"import_resolved:{file.Filename}:{import.Module.Name}";
-                    if (!context.Cache.TryGetValue(key, out var obj) || obj is not ResolvedModule resolved) continue;
+                    if (!context.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var obj) || obj is not ResolvedModule resolved) continue;
                     if (resolved.File == null) continue;
                     if (!fileToPkg.TryGetValue(resolved.File, out var depPkg)) continue;
                     if (depPkg == pkg) continue;
@@ -508,6 +503,22 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
+    /// Gives the functions, classes, interfaces and enums declared in a block or the body of a
+    /// function their types before its statements are walked, as <see cref="Run"/> does for those
+    /// of a whole build.
+    /// </summary>
+    private void ResolveBlockDeclarations(PassContext pc, List<Stmt> stmts)
+    {
+        if (!stmts.Exists(statement => statement is Decl and not LocalDecl)) return;
+
+        ResolveSignatures(pc, stmts);
+        ResolveClassSignatures(pc, stmts);
+        ResolveInterfaceUniverseDecls(pc, stmts);
+        foreach (var declaration in ClassDeclsIn(stmts)) DeclareClassMembers(pc, declaration);
+        ResolveTypeUniverseDecls(pc, stmts);
+    }
+
+    /// <summary>
     /// Pre-phase: visit every declaration that contributes type info to the
     /// symbol table (class/interface members, declare-variable types,
     /// declare-function signatures, declare-module members). Without this,
@@ -615,6 +626,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var flowNarrows = new List<(AccessPath path, TypID prev, bool hadPrev)>();
         var reportedUnreachable = false;
         var enclosing = (_closeDepth, _enclosedLabels);
+        if (stmts != pc.File!.Hir.Body) ResolveBlockDeclarations(pc, stmts);
 
         for (var i = 0; i < stmts.Count; i++)
         {
@@ -1010,7 +1022,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void ResolveClassDecl(PassContext pc, ClassDecl cd)
     {
-        if (!_resolvedClassDecls.Add(cd.ID)) return;
+        if (!_resolvedClassDecls.Add((cd.ID, pc.Diag))) return;
 
         if (cd.Name.Sym == SymID.Invalid) return;
         if (!pc.Pkg!.Syms.GetByID(cd.Name.Sym, out var classSym)) return;
@@ -1036,7 +1048,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void DeclareClassMembers(PassContext pc, ClassDecl cd)
     {
-        if (_resolvedClassDecls.Contains(cd.ID) || _pendingClassBodies.ContainsKey(cd.ID)) return;
+        if (_resolvedClassDecls.Contains((cd.ID, pc.Diag)) || _pendingClassBodies.ContainsKey(cd.ID)) return;
         if (!pc.Pkg!.Syms.GetByID(cd.Name.Sym, out var classSym)) return;
         if (!pc.Types.GetByID(classSym.Type, out var rawType) || rawType is not ClassType classType) return;
 
@@ -1234,7 +1246,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsAsync) _asyncDepth--;
         }
 
-        classType.IsCompiledFromSource = !cd.IsDeclare;
+        classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
 
         foreach (var accessor in cd.Accessors)
         {
@@ -1835,7 +1847,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// local, an import, a call) would be looked up in the wrong scope there and silently come
     /// back nil. Literals and compositions of literals carry no such reference.
     /// </summary>
-    private static bool IsSelfContainedDefault(Expr expr)
+    internal static bool IsSelfContainedDefault(Expr expr)
     {
         switch (expr)
         {
@@ -2091,7 +2103,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private void ResolveInterfaceDecl(PassContext pc, InterfaceDecl id)
     {
-        if (!_resolvedInterfaceDecls.Add(id.ID)) return;
+        if (!_resolvedInterfaceDecls.Add((id.ID, pc.Diag))) return;
         ReportReservedMemberNames(pc, id);
         if (id.Name.Sym == SymID.Invalid) return;
         if (!pc.Pkg!.Syms.GetByID(id.Name.Sym, out var ifaceSym)) return;
@@ -2175,11 +2187,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             // A default method carries a body: record it (so implementing classes inherit it)
             // and type-check the body with `self` bound to the interface.
-            if (method.IsDefault)
+            if (method.IsDefault || Annotations.BuiltinAnnotations.ExtractCompiled(method.Annotations) != null)
             {
                 ifaceType.DefaultMethods.Add(method.Name.Name);
                 ifaceType.DefaultMethodNodes[method.Name.Name] = method;
-                defaultBodies.Add((method, retType));
+                if (method.IsDefault) defaultBodies.Add((method, retType));
             }
         }
 
@@ -5322,7 +5334,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Whether a function fits where <paramref name="dst"/> is expected: it accepts every argument
     /// a caller passes, so each of its parameters takes the matching parameter type, and what it
     /// returns fits the expected return type. It may declare fewer parameters, as a Lua callback
-    /// that ignores trailing arguments does.
+    /// that ignores trailing arguments does. What it declares beyond the parameters of a vararg
+    /// type takes the type of the varargs.
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
@@ -5331,6 +5344,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
         {
             if (!IsTypeAssignable(pc, src.ParamTypes[i].ID, dst.ParamTypes[i].ID)) return false;
+        }
+
+        if (dst.VarargType is { } rest)
+        {
+            var takingRest = src.ParamTypes.Skip(dst.ParamTypes.Count).Append(src.VarargType).OfType<Type>();
+            if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
         return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
@@ -5410,7 +5429,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return true;
             case FunctionType af when tb is FunctionType bf:
-                if (af.ParamTypes.Count != bf.ParamTypes.Count) return false;
+                if (af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
                 for (var i = 0; i < af.ParamTypes.Count; i++)
                 {
                     if (af.ParamTypes[i].ID != bf.ParamTypes[i].ID) return false;
@@ -6086,7 +6105,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case VariadicType v: return "..." + Type.Grouped(v.ElementType, FormatTypeName(v.ElementType));
             case FunctionType ft:
             {
-                var ps = string.Join(", ", ft.ParamTypes.Select(FormatTypeName));
+                var rest = ft.VarargType != null ? Type.Grouped(ft.VarargType, FormatTypeName(ft.VarargType)) : "any";
+                var ps = string.Join(", ", ft.IsVararg ? ft.ParamTypes.Select(FormatTypeName).Append("..." + rest) : ft.ParamTypes.Select(FormatTypeName));
                 var ret = ft.Predicate != null
                     ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
                     : FormatTypeName(ft.ReturnType);

@@ -1,0 +1,9 @@
+class A n: number = 1 end
+local function f(x: any): string
+    match x
+        case n: A when n.n > 0 then return "p"
+        case n: A then return "z"
+        case _ then return "o"
+    end
+end
+print(f(new A()), f(0), f("x"))    --> p	o	o

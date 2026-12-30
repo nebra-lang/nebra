@@ -33,7 +33,7 @@ public sealed class SingleReportTests
     [Fact]
     public void AnUnknownMemberOfALibrary()
     {
-        var build = ProjectBuild.Run(null, ("src/main.neb", "jit.opt.start(\"x\")\n"));
+        var build = ProjectBuild.Run(null, ("src/main.neb", "jit.nope.start(\"x\")\n"));
 
         Assert.Single(build.Errors);
     }

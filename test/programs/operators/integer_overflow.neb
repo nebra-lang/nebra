@@ -1,0 +1,2 @@
+local a: any = 9223372036854775807
+print(a + 1 == 9223372036854775807 + 1, a * 2 == 9223372036854775807 * 2, tostring(a + 1) == tostring(9223372036854775807 + 1), tostring(a * 2) == tostring(9223372036854775807 * 2))    --> true	true	true	true

@@ -1,4 +1,5 @@
 using Antlr4.Runtime;
+using Nebra.Syntax;
 using Nebra.Compiler;
 using Nebra.IR;
 using Nebra.LPS;
@@ -147,7 +148,7 @@ public sealed class NameWalkerTests
         """;
 
     private const string EveryDeclaration = """
-        declare function spread.over<Item>(value: Item, ...: Shape): value is Shape
+        declare function spread<Item>(value: Item, ...: Shape): value is Shape
         declare variable: Shape
         declare enum Level
             Low: number
@@ -164,10 +165,15 @@ public sealed class NameWalkerTests
             get size(): Shape
         end
         declare module "socket"
+            import { Address as Place } from "address"
+            export { Port as Door, Pipe } from "address"
             function tcp(host: Shape): Shape
             gettime: Shape
             enum Mode
                 Read: number
+            end
+            local interface Hidden
+                secret: Place
             end
             class Socket extends Entity
                 function send(data: Shape): Shape
@@ -266,7 +272,7 @@ public sealed class NameWalkerTests
         lexer.RemoveErrorListeners();
         return lexer.GetAllTokens()
             .Where(token => token.Type == NebraLexer.INTERP_STRING)
-            .SelectMany(token => InterpolatedText.CodeRanges(token.Text).Select(range => token.Text[range.Start..range.End]))
+            .SelectMany(token => InterpolatedText.Split(token.Text).Where(part => part.IsCode).Select(part => token.Text[part.Start..part.End]))
             .SelectMany(code => Names(code).Select(token => token.Text));
     }
 

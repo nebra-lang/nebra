@@ -1,0 +1,15 @@
+local function favourite(): number
+    return Color.Green
+end
+print(Color.Red)    --!! E403A
+enum Color
+    Red
+    Green
+end
+print(favourite())
+do
+    local shape = new Circle()    --!! E403A
+    class Circle
+    end
+    print(shape is Circle)
+end

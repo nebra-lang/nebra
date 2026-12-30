@@ -1,0 +1,5 @@
+local function f(...: any): string
+    return `v={...}`
+end
+print(f(1, 2))    --> v=1
+print(f())    --> v=nil

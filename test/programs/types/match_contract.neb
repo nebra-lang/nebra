@@ -1,0 +1,14 @@
+contract A
+    n: number
+end
+local q: any = { n = 1 }
+local r = match q
+    case e: A when e.n > 5 then "rich"
+    case e: A then "emp " .. e.n
+    case _ then "none"
+end
+print(r)    --> emp 1
+match q
+    case e: A when e.n > 5 then print("rich")
+    case e: A then print("emp " .. e.n)    --> emp 1
+end

@@ -1,0 +1,11 @@
+local function setmetatable(value: any, other: any): any
+    return value
+end
+class Base
+    name: string = "base"
+end
+class Derived extends Base
+    size: number = 2
+end
+local item = new Derived()
+print(item.name, item.size, setmetatable(1, nil))    --> base	2	1

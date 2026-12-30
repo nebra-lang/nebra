@@ -1,0 +1,4 @@
+interface Foo
+    a: number
+end
+(print)("after interface")    --> after interface

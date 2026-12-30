@@ -20,21 +20,21 @@ internal partial class IRVisitor
     
     public override Node VisitUnionType(NebraParser.UnionTypeContext context)
     {
-        var types = context.typeSingle().Select(t => (TypeRef)Visit(t)).ToList();
+        var types = context.typeSingle().Select(t => TypeOf(t)).ToList();
         if (types.Count == 1) return types[0];
         return new UnionTypeRef(NewNodeID, SpanFromCtx(context), types);
     }
 
     public override Node VisitPostfixType(NebraParser.PostfixTypeContext context)
     {
-        var result = (TypeRef)Visit(context.typeAtom());
+        var result = TypeOf(context.typeAtom());
         foreach (var suffix in context.typeSuffix())
         {
             result = suffix switch
             {
                 NebraParser.ArraySuffixContext => new ArrayTypeRef(NewNodeID, SpanFromCtx(suffix), result),
                 NebraParser.NullableSuffixContext => new NullableTypeRef(NewNodeID, SpanFromCtx(suffix), result),
-                NebraParser.IndexedAccessSuffixContext indexed => new IndexedAccessTypeRef(NewNodeID, SpanFromCtx(suffix), result, (TypeRef)Visit(indexed.typeExpr())),
+                NebraParser.IndexedAccessSuffixContext indexed => new IndexedAccessTypeRef(NewNodeID, SpanFromCtx(suffix), result, TypeOf(indexed.typeExpr())),
                 _ => throw new InvalidOperationException($"Unknown type suffix: {suffix.GetType().Name}")
             };
         }
@@ -43,7 +43,7 @@ internal partial class IRVisitor
     }
 
     public override Node VisitKeyOfType(NebraParser.KeyOfTypeContext context)
-        => new KeyOfTypeRef(NewNodeID, SpanFromCtx(context), (TypeRef)Visit(context.typeSingle()));
+        => new KeyOfTypeRef(NewNodeID, SpanFromCtx(context), TypeOf(context.typeSingle()));
 
     public override Node VisitStringLiteralType(NebraParser.StringLiteralTypeContext context)
     {
@@ -111,7 +111,7 @@ internal partial class IRVisitor
     }
 
     public override Node VisitVariadicType(NebraParser.VariadicTypeContext context)
-        => new VariadicTypeRef(NewNodeID, SpanFromCtx(context), (TypeRef)Visit(context.typeSingle()));
+        => new VariadicTypeRef(NewNodeID, SpanFromCtx(context), TypeOf(context.typeSingle()));
 
     public override Node VisitFuncType(NebraParser.FuncTypeContext context)
         => Visit(context.functionType());
@@ -121,7 +121,7 @@ internal partial class IRVisitor
 
     public override Node VisitGroupedOrTupleType(NebraParser.GroupedOrTupleTypeContext context)
     {
-        var types = context.typeExpr().Select(t => (TypeRef)Visit(t)).ToList();
+        var types = context.typeExpr().Select(t => TypeOf(t)).ToList();
         if (types.Count == 1) return types[0];
         return new TupleTypeRef(NewNodeID, SpanFromCtx(context), types);
     }
@@ -129,8 +129,8 @@ internal partial class IRVisitor
     public override Node VisitFunctionType(NebraParser.FunctionTypeContext context)
     {
         var parameters = context.functionTypeParams()?.functionTypeParam() ?? [];
-        var paramTypes = parameters.Select(parameter => (TypeRef)Visit(parameter.typeExpr())).ToList();
-        var returnType = (TypeRef)Visit(context.typeExpr());
+        var paramTypes = parameters.Select(parameter => TypeOf(parameter.typeExpr())).ToList();
+        var returnType = TypeOf(context.typeExpr());
         return new FunctionTypeRef(NewNodeID, SpanFromCtx(context), paramTypes, returnType)
         {
             ParamNames = parameters.Select(parameter => parameter.memberName()?.GetText()).ToList()
@@ -142,8 +142,8 @@ internal partial class IRVisitor
 
     public override Node VisitMapType(NebraParser.MapTypeContext context)
     {
-        var keyType = (TypeRef)Visit(context.typeExpr(0));
-        var valueType = (TypeRef)Visit(context.typeExpr(1));
+        var keyType = TypeOf(context.typeExpr(0));
+        var valueType = TypeOf(context.typeExpr(1));
         return new MapTypeRef(NewNodeID, SpanFromCtx(context), keyType, valueType);
     }
 
@@ -151,7 +151,7 @@ internal partial class IRVisitor
     {
         var fields = context.structField().Select(f => new StructTypeField(
             NameRefFromField(f.fieldName()),
-            (TypeRef)Visit(f.typeExpr()),
+            TypeOf(f.typeExpr()),
             f.META() != null,
             SpanFromCtx(f)
         )).ToList();

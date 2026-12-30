@@ -1,0 +1,6 @@
+local calls = 0
+local function f(): number
+    calls = calls + 1
+    return 1
+end
+print(typeof f(), calls)    --> number	1

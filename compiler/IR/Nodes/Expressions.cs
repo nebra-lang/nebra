@@ -2,6 +2,12 @@ using Nebra.Diagnostics;
 
 namespace Nebra.IR;
 
+/// <summary>
+/// Stands where a syntax error left out an expression, such as the right side of an unfinished
+/// <c>x = 1 +</c>. Its type is <c>any</c>, so it causes no errors besides the one already reported.
+/// </summary>
+public sealed class MissingExpr(NodeID id, TextSpan span) : Expr(id, span);
+
 public sealed class NilLiteralExpr(NodeID id, TextSpan span) : Expr(id, span);
 
 public sealed class BoolLiteralExpr(NodeID id, TextSpan span, bool value) : Expr(id, span)
@@ -55,6 +61,9 @@ public sealed class FunctionDefExpr(
     public ReturnStmt? ReturnStmt { get; } = returnStmt;
     public bool IsAsync { get; } = isAsync;
     public List<TypeParamDef> TypeParams { get; set; } = [];
+
+    /// <summary>Whether the function is written as <c>function name()</c>, assigning the variable of that name.</summary>
+    public bool IsNamed { get; init; }
 }
 
 public sealed class BinaryExpr(NodeID id, TextSpan span, BinaryOp op, Expr left, Expr right) : Expr(id, span)

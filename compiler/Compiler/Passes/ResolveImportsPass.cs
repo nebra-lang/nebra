@@ -50,28 +50,19 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     }
 
     /// <summary>
-    /// Binds every overload behind each named import of a Nebra module before names are resolved,
-    /// so a call through the import sees all of them as candidates.
+    /// Binds every overload behind each named import before names are resolved, so a call through
+    /// the import sees all of them as candidates.
     /// </summary>
     private static void LinkAllImportedOverloads(PassContext context)
     {
-        foreach (var pkg in context.Pkgs)
+        foreach (var import in ImportGraph.Of(context).Imports.Where(import => import.Import.Kind == ImportKind.Named))
         {
-            foreach (var file in pkg.Files)
-            {
-                foreach (var import in file.Hir.Body.OfType<ImportStmt>().Where(import => import.Kind == ImportKind.Named))
-                {
-                    var key = $"import_resolved:{file.Filename}:{import.Module.Name}";
-                    if (!context.Cache.TryGetValue(key, out var obj) || obj is not ResolvedModule { Kind: ModuleKind.NebraSource, File: { } source }) continue;
+            if (ExportsOf(import) is not { } exports) continue;
 
-                    var sourcePkg = FindPackageOf(context, source) ?? pkg;
-                    var exports = CollectExportedSymbols(sourcePkg, source);
-                    foreach (var spec in import.Specifiers)
-                    {
-                        if (exports.TryGetValue(spec.Name.Name, out var exported))
-                            LinkImportedOverloads(context, pkg, sourcePkg, source, exported, import, spec.Alias ?? spec.Name);
-                    }
-                }
+            foreach (var specifier in import.Import.Specifiers)
+            {
+                if (exports.Symbols.TryGetValue(specifier.Name.Name, out var exported))
+                    LinkImportedOverloads(context, import, exports, exported, specifier.Alias ?? specifier.Name);
             }
         }
     }
@@ -127,12 +118,9 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
         if (file.Filename != null)
         {
-            foreach (var stmt in file.Hir.Body)
+            foreach (var import in file.Hir.Imports)
             {
-                if (stmt is not ImportStmt import) continue;
-
-                var key = $"import_resolved:{file.Filename}:{import.Module.Name}";
-                if (!context.Cache.TryGetValue(key, out var obj) || obj is not ResolvedModule resolved) continue;
+                if (!context.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var obj) || obj is not ResolvedModule resolved) continue;
                 if (resolved.FilePath == null) continue;
                 if (!byPath.TryGetValue(Path.GetFullPath(resolved.FilePath), out var target)) continue;
                 if (ReferenceEquals(target, file)) continue;
@@ -162,12 +150,10 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             {
                 if (file.Filename == null) continue;
 
-                foreach (var stmt in file.Hir.Body)
+                foreach (var import in file.Hir.Imports)
                 {
-                    if (stmt is not ImportStmt import || import.IsTypeOnly || import.IsTypeImport) continue;
-
-                    var key = $"import_resolved:{file.Filename}:{import.Module.Name}";
-                    if (!context.Cache.TryGetValue(key, out var obj) || obj is not ResolvedModule resolved) continue;
+                    if (import.IsTypeOnly || import.IsTypeImport) continue;
+                    if (!context.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var obj) || obj is not ResolvedModule resolved) continue;
                     if (resolved.Kind != ModuleKind.NebraSource || resolved.FilePath == null) continue;
 
                     var from = Path.GetFullPath(file.Filename);
@@ -225,25 +211,26 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     {
         GlobImports.Expand(file, ctx.Config, ctx.Diag, ctx.NodeAlloc);
 
-        foreach (var stmt in file.Hir.Body)
+        foreach (var import in file.Hir.Imports.ToList())
         {
-            if (stmt is not ImportStmt import) continue;
-
             var resolved = _resolver!.Resolve(
                 import.Module.Name, file.Filename, ctx.Pkgs, ctx.Diag, ctx.NodeAlloc);
 
             if (resolved == null)
             {
-                if (!import.IsTypeOnly)
+                if (!import.IsTypeOnly && import.Module.Name.Length > 0)
                     ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleNotFound, import.Module.Name);
                 continue;
             }
 
-            ctx.Cache[$"import_resolved:{file.Filename}:{import.Module.Name}"] = resolved;
+            ctx.Cache[ImportGraph.ResolutionKey(file, import)] = resolved;
 
             if (resolved is { RuntimeGlobal: not null, IsPackageRoot: false } && !import.IsTypeImport && !import.IsTypeOnly)
                 ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrRuntimeGlobalSubpath,
                     import.Module.Name, resolved.RuntimePackage ?? "", resolved.RuntimeGlobal);
+
+            if (!import.IsTypeImport && !import.IsTypeOnly && _resolver.MissingLuaFile(import.Module.Name, resolved, file.Filename) is { } missing)
+                ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.WrnPackageModuleWithoutLua, import.Module.Name, missing);
 
             if (resolved is { Kind: ModuleKind.NebraSource or ModuleKind.Declaration, File: not null })
             {
@@ -282,273 +269,109 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     }
 
     /// <summary>
-    /// Walks each import statement in <paramref name="file"/> and copies the
-    /// resolved type from the source symbol onto the importer's symbol.
-    /// Invoked from <see cref="ResolveTypeRefsPass"/> after class/interface/enum
-    /// types have been pre-declared, so cross-file <c>import { Vec2 }</c> sees a
-    /// fully-built source type at copy time.
+    /// Copies the type of every exported symbol onto the names importing it. Invoked from
+    /// <see cref="ResolveTypeRefsPass"/> once class, interface and enum types are declared, and
+    /// again by <see cref="InferTypesPass"/> whenever more symbols have their type.
     /// </summary>
-    public static void PropagateImportTypes(PassContext ctx, PackageContext pkg, PreparsedFile file)
+    public static void PropagateImportTypes(PassContext ctx)
     {
-        foreach (var stmt in file.Hir.Body)
+        foreach (var import in ImportGraph.Of(ctx).Imports)
         {
-            if (stmt is not ImportStmt import) continue;
+            if (ExportsOf(import) is not { } exports) continue;
 
-            var cacheKey = $"import_resolved:{file.Filename}:{import.Module.Name}";
-            if (!ctx.Cache.TryGetValue(cacheKey, out var obj) || obj is not ResolvedModule resolved)
-                continue;
-
-            switch (resolved.Kind)
+            foreach (var specifier in import.Import.Specifiers)
             {
-                case ModuleKind.DeclareModule:
-                    ResolveFromDeclareModule(ctx, pkg, import, resolved.DeclareModule!);
-                    break;
-                case ModuleKind.Declaration:
+                if (!exports.Symbols.TryGetValue(specifier.Name.Name, out var exported))
                 {
-                    var sourcePkg = FindPackageOf(ctx, resolved.File!) ?? pkg;
-                    ResolveFromDeclFile(ctx, pkg, sourcePkg, import, resolved.File!);
-                    break;
+                    ReportMissingImportMember(ctx, import, exports, specifier);
+                    continue;
                 }
-                case ModuleKind.NebraSource:
-                {
-                    var sourcePkg = FindPackageOf(ctx, resolved.File!) ?? pkg;
-                    ResolveFromNebraSource(ctx, pkg, sourcePkg, import, resolved.File!);
-                    break;
-                }
+
+                var importName = specifier.Alias ?? specifier.Name;
+                CopySymbolType(exports.Package, exported, import.Package, importName.Sym);
+                LinkImportedOverloads(ctx, import, exports, exported, importName);
             }
+
+            if (import.Import.Alias is { } alias && import.DeclaredModule is { } module)
+                CopySymbolType(import.SourcePackage, module.ModuleName.Sym, import.Package, alias.Sym);
         }
+    }
+
+    /// <summary>What the module of <paramref name="import"/> gives to the file it is written in, or null for a module that was not bound.</summary>
+    internal static ModuleExports? ExportsOf(ResolvedImport import)
+    {
+        var package = import.SourcePackage;
+        var file = import.Module.File!;
+        if (import.DeclaredModule is not { } module)
+        {
+            var fileScope = file.BindingScopeOverride ?? package.Root;
+            return new ModuleExports(package, fileScope, ExportedSymbols(package, fileScope, file.Hir.Body, file.IsDeclarationFile));
+        }
+
+        var isSameLibrary = import.File == file;
+        return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
+            ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope]
+                .SelectMany(block => block.Members.Where(member => isSameLibrary || !block.Hidden.Contains(member)).Concat<Stmt>(block.Imports)), true))
+            : null;
     }
 
     /// <summary>
-    /// Each <c>.neb</c> source file lives in its own <see cref="PackageContext"/>
-    /// (see <c>NebraCompiler.AddSource</c>), so a cross-file import has to look up
-    /// the source symbol in the EXPORTER's package, not the importer's. This
-    /// helper finds the package that owns <paramref name="file"/>.
+    /// Reports a named import the module does not provide, separating a member that exists but was
+    /// never exported from one that does not exist at all. Without this the binding is left untyped
+    /// and the name resolves to nil at runtime. Guarded through the pass cache because import types
+    /// are propagated again after every package is typed, and the same specifier would otherwise be
+    /// reported once per round. A module with syntax errors may be missing what follows from them, so
+    /// only the errors themselves are reported.
     /// </summary>
-    private static PackageContext? FindPackageOf(PassContext ctx, PreparsedFile file)
+    private static void ReportMissingImportMember(PassContext ctx, ResolvedImport import, ModuleExports exports, ImportSpecifier specifier)
     {
-        foreach (var p in ctx.Pkgs)
-        {
-            if (p.Files.Contains(file)) return p;
-        }
-        return null;
-    }
+        if (import.Module.File!.HasSyntaxErrors) return;
+        if (!ctx.Cache.TryAdd($"import_member_missing:{import.Import.ID}:{specifier.Name.Name}", true)) return;
 
-    private static void ResolveFromDeclareModule(PassContext ctx, PackageContext pkg,
-        ImportStmt import, DeclareModuleDecl declModule)
-    {
-        if (!pkg.Scopes.EnclosingScope(declModule.ID, out var moduleScope))
-            return;
-
-        switch (import.Kind)
-        {
-            case ImportKind.Named:
-                foreach (var spec in import.Specifiers)
-                {
-                    var memberName = spec.Name.Name;
-                    if (pkg.Scopes.LookupOnlyCurrent(moduleScope, memberName, out var memberSym))
-                    {
-                        var importName = spec.Alias ?? spec.Name;
-                        CopySymbolType(pkg, memberSym, importName.Sym);
-                    }
-                }
-                break;
-            case ImportKind.Default:
-            case ImportKind.Namespace:
-                if (import.Alias != null)
-                {
-                    var moduleSym = FindModuleSymbol(pkg, declModule.ModuleName.Name);
-                    if (moduleSym != SymID.Invalid)
-                        CopySymbolType(pkg, moduleSym, import.Alias.Sym);
-                }
-                break;
-        }
-    }
-
-    private static void ResolveFromDeclFile(PassContext ctx, PackageContext pkg, PackageContext sourcePkg,
-        ImportStmt import, PreparsedFile declFile)
-    {
-        foreach (var stmt in declFile.Hir.Body)
-        {
-            if (stmt is DeclareModuleDecl dmd && dmd.ModuleName.Name == import.Module.Name)
-            {
-                ResolveFromDeclareModule(ctx, pkg, import, dmd);
-                return;
-            }
-        }
-
-        ResolveFromTopLevelDeclarations(ctx, pkg, sourcePkg, import, declFile);
-    }
-
-    private static void ResolveFromNebraSource(PassContext ctx, PackageContext pkg, PackageContext sourcePkg,
-        ImportStmt import, PreparsedFile sourceFile)
-    {
-        // exports live in the SOURCE file's package (each .neb file gets its
-        // own package); use sourcePkg for the lookups, pkg for the target.
-        var exports = CollectExportedSymbols(sourcePkg, sourceFile);
-
-        switch (import.Kind)
-        {
-            case ImportKind.Named:
-                foreach (var spec in import.Specifiers)
-                {
-                    var memberName = spec.Name.Name;
-                    if (exports.TryGetValue(memberName, out var exportSym))
-                    {
-                        var importName = spec.Alias ?? spec.Name;
-                        CopySymbolType(sourcePkg, exportSym, pkg, importName.Sym);
-                        LinkImportedOverloads(ctx, pkg, sourcePkg, sourceFile, exportSym, import, importName);
-                        continue;
-                    }
-
-                    ReportMissingImportMember(ctx, pkg, sourcePkg, import, sourceFile, spec);
-                }
-                break;
-            case ImportKind.Default:
-            case ImportKind.Namespace:
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Reports a named import the source module does not provide, separating a member that exists
-    /// but was never exported from one that does not exist at all. Without this the binding is
-    /// left untyped and the name resolves to nil at runtime. Guarded through the pass cache
-    /// because import types are propagated again after every package is typed, and the same
-    /// specifier would otherwise be reported once per round.
-    /// </summary>
-    private static void ReportMissingImportMember(PassContext ctx, PackageContext pkg, PackageContext sourcePkg,
-        ImportStmt import, PreparsedFile sourceFile, ImportSpecifier spec)
-    {
-        var key = $"import_member_missing:{pkg.Path}:{import.Module.Name}:{spec.Name.Name}";
-        if (!ctx.Cache.TryAdd(key, true)) return;
-
-        var lookupScope = sourceFile.BindingScopeOverride ?? sourcePkg.Root;
-        var code = sourcePkg.Scopes.Lookup(lookupScope, spec.Name.Name, out _)
+        var code = exports.Declares(specifier.Name.Name)
             ? Diagnostics.DiagnosticCode.ErrSymbolNotExported
             : Diagnostics.DiagnosticCode.ErrSymbolNotFound;
 
-        ctx.Diag.Report(spec.Name.Span, code, spec.Name.Name, import.Module.Name);
+        ctx.Diag.Report(specifier.Name.Span, code, specifier.Name.Name, import.Import.Module.Name);
     }
 
-    private static void ResolveFromTopLevelDeclarations(PassContext ctx, PackageContext pkg, PackageContext sourcePkg,
-        ImportStmt import, PreparsedFile file)
+    /// <summary>
+    /// The symbols the statements of a module export by name. In a module that only declares,
+    /// <paramref name="isDeclared"/>, every declaration is exported unless some are marked with
+    /// <c>export</c>.
+    /// </summary>
+    private static Dictionary<string, SymID> ExportedSymbols(PackageContext package, ScopeID scope, IEnumerable<Stmt> statements, bool isDeclared)
     {
-        var topLevel = new Dictionary<string, SymID>();
+        var body = statements.ToList();
+        var exported = body.Any(statement => statement is ExportStmt) || !isDeclared
+            ? body.OfType<ExportStmt>().Select(export => export.Declaration)
+            : body.OfType<Decl>();
+        var names = body.OfType<ImportStmt>().Where(import => import.IsReExport)
+            .SelectMany(reExport => reExport.Specifiers).Select(specifier => specifier.Alias ?? specifier.Name)
+            .Concat(exported.SelectMany(DeclaredNames));
 
-        foreach (var stmt in file.Hir.Body)
+        var symbols = new Dictionary<string, SymID>(StringComparer.Ordinal);
+        foreach (var name in names)
         {
-            switch (stmt)
-            {
-                case DeclareFunctionDecl dfd when dfd.NamePath.Count == 1:
-                    if (sourcePkg.Scopes.Lookup(sourcePkg.Root, dfd.NamePath[0].Name, out var dfSym))
-                        topLevel[dfd.NamePath[0].Name] = dfSym;
-                    break;
-                case DeclareVariableDecl dvd:
-                    if (sourcePkg.Scopes.Lookup(sourcePkg.Root, dvd.Name.Name, out var dvSym))
-                        topLevel[dvd.Name.Name] = dvSym;
-                    break;
-            }
+            if (name.Sym != SymID.Invalid) symbols[name.Name] = name.Sym;
         }
 
-        if (topLevel.Count == 0) return;
-
-        switch (import.Kind)
-        {
-            case ImportKind.Named:
-                foreach (var spec in import.Specifiers)
-                {
-                    if (topLevel.TryGetValue(spec.Name.Name, out var sym))
-                    {
-                        var importName = spec.Alias ?? spec.Name;
-                        CopySymbolType(sourcePkg, sym, pkg, importName.Sym);
-                    }
-                }
-                break;
-        }
+        return symbols;
     }
 
-    /// <summary>The symbols <paramref name="file"/> exports, by the name others import them under.</summary>
-    internal static Dictionary<string, SymID> CollectExportedSymbols(PackageContext pkg, PreparsedFile file)
+    /// <summary>The names a declaration adds to its module.</summary>
+    internal static IEnumerable<NameRef> DeclaredNames(Decl declaration) => declaration switch
     {
-        var exports = new Dictionary<string, SymID>();
-        var lookupScope = file.BindingScopeOverride ?? pkg.Root;
-
-        foreach (var stmt in file.Hir.Body)
-        {
-            if (stmt is ImportStmt { IsReExport: true } reExport)
-            {
-                foreach (var spec in reExport.Specifiers)
-                {
-                    var exported = spec.Alias ?? spec.Name;
-                    if (exported.Sym != SymID.Invalid)
-                        exports[exported.Name] = exported.Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, exported.Name, out var reExportedSym))
-                        exports[exported.Name] = reExportedSym;
-                }
-            }
-
-            if (stmt is not ExportStmt export) continue;
-
-            switch (export.Declaration)
-            {
-                case FunctionDecl { NamePath.Count: > 0 } fd:
-                {
-                    var name = fd.NamePath[0].Name;
-                    if (fd.NamePath[0].Sym != SymID.Invalid)
-                        exports[name] = fd.NamePath[0].Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, name, out var sym))
-                        exports[name] = sym;
-                    break;
-                }
-                case LocalFunctionDecl lfd:
-                {
-                    if (lfd.Name.Sym != SymID.Invalid)
-                        exports[lfd.Name.Name] = lfd.Name.Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, lfd.Name.Name, out var sym))
-                        exports[lfd.Name.Name] = sym;
-                    break;
-                }
-                case LocalDecl ld:
-                {
-                    foreach (var v in ld.Variables)
-                    {
-                        if (v.Name.Sym != SymID.Invalid)
-                            exports[v.Name.Name] = v.Name.Sym;
-                        else if (pkg.Scopes.Lookup(lookupScope, v.Name.Name, out var sym))
-                            exports[v.Name.Name] = sym;
-                    }
-                    break;
-                }
-                case ClassDecl cd:
-                {
-                    if (cd.Name.Sym != SymID.Invalid)
-                        exports[cd.Name.Name] = cd.Name.Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, cd.Name.Name, out var sym))
-                        exports[cd.Name.Name] = sym;
-                    break;
-                }
-                case InterfaceDecl id:
-                {
-                    if (id.Name.Sym != SymID.Invalid)
-                        exports[id.Name.Name] = id.Name.Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, id.Name.Name, out var sym))
-                        exports[id.Name.Name] = sym;
-                    break;
-                }
-                case EnumDecl ed:
-                {
-                    if (ed.Name.Sym != SymID.Invalid)
-                        exports[ed.Name.Name] = ed.Name.Sym;
-                    else if (pkg.Scopes.Lookup(lookupScope, ed.Name.Name, out var sym))
-                        exports[ed.Name.Name] = sym;
-                    break;
-                }
-            }
-        }
-
-        return exports;
-    }
+        FunctionDecl { NamePath.Count: > 0 } function => [function.NamePath[0]],
+        LocalFunctionDecl function => [function.Name],
+        LocalDecl local => local.Variables.Select(variable => variable.Name),
+        ClassDecl declared => [declared.Name],
+        InterfaceDecl declared => [declared.Name],
+        EnumDecl declared => [declared.Name],
+        DeclareFunctionDecl { NamePath.Count: 1, MethodName: null } function => [function.NamePath[0]],
+        DeclareVariableDecl variable => [variable.Name],
+        _ => [],
+    };
 
     /// <summary>
     /// Copies the resolved type of <paramref name="source"/> (looked up in
@@ -571,49 +394,38 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         tgtSym.ImportedKind = srcSym.ImportedKind ?? srcSym.Kind;
     }
 
-    private static void CopySymbolType(PackageContext pkg, SymID source, SymID target)
-        => CopySymbolType(pkg, source, pkg, target);
-
     /// <summary>
-    /// Gives the name an import binds one more symbol for every overload the module declares under
-    /// the exported name, so a call through the import picks among all of them. Each takes its type
-    /// from the overload it stands for; the call itself goes through the exported dispatcher.
+    /// Gives the name an import binds one more symbol for every overload the module has under the
+    /// exported name, its own or passed on from another module, so a call through the import picks
+    /// among all of them. Each takes its type from the overload it stands for; the call itself goes
+    /// through the exported dispatcher.
     /// </summary>
-    private static void LinkImportedOverloads(PassContext ctx, PackageContext pkg, PackageContext sourcePkg,
-        PreparsedFile sourceFile, SymID exported, ImportStmt import, NameRef importName)
+    private static void LinkImportedOverloads(PassContext ctx, ResolvedImport import, ModuleExports exports, SymID exported, NameRef importName)
     {
-        var cacheKey = $"import_overloads:{pkg.GetHashCode()}:{import.ID}:{importName.Name}";
+        var target = import.Package;
+        var cacheKey = $"import_overloads:{import.Import.ID}:{importName.Name}";
         if (!ctx.Cache.TryGetValue(cacheKey, out var cached) || cached is not List<(SymID Source, SymID Target)> links)
         {
             links = [];
             ctx.Cache[cacheKey] = links;
-            var importSymbol = pkg.Syms.ByID.Values.FirstOrDefault(symbol =>
-                symbol.DeclaringNode == import.ID && symbol.Name == importName.Name && symbol.Kind == SymbolKind.Variable);
-            if (importSymbol == null) return;
-            if (!sourcePkg.Syms.GetByID(exported, out var exportedSymbol) || exportedSymbol.Kind != SymbolKind.Function) return;
+            if (!target.Syms.GetByID(importName.Sym, out var importSymbol) || importSymbol.DeclaringNode != import.Import.ID) return;
+            if (!exports.Package.Syms.GetByID(exported, out var exportedSymbol)) return;
 
-            var lookupScope = sourceFile.BindingScopeOverride ?? sourcePkg.Root;
-            var overloads = sourcePkg.Scopes.LookupAll(lookupScope, exportedSymbol.Name);
+            var overloads = exports.Package.Scopes.LookupInScope(exportedSymbol.Owner, exportedSymbol.Name)
+                .Where(overload => exports.Package.Syms.GetByID(overload, out var symbol) && symbol.Kind == SymbolKind.Function
+                    && symbol.Flags.HasFlag(SymbolFlags.External) == exportedSymbol.Flags.HasFlag(SymbolFlags.External))
+                .ToList();
             if (overloads.Count < 2) return;
 
             foreach (var overload in overloads)
             {
-                if (!sourcePkg.Syms.GetByID(overload, out var overloadSymbol) || overloadSymbol.Kind != SymbolKind.Function) continue;
-
-                var target = pkg.Syms.NewSymbol(SymbolKind.Function, importName.Name, importSymbol.Owner, TypID.Invalid, importSymbol.DeclaringNode);
-                pkg.Scopes.AddOverload(importSymbol.Owner, importName.Name, target);
-                links.Add((overload, target));
+                var link = target.Syms.NewSymbol(SymbolKind.Function, importName.Name, importSymbol.Owner, TypID.Invalid, importSymbol.DeclaringNode);
+                if (target.Syms.GetByID(link, out var linkSymbol)) target.Scopes.AddOverload(importSymbol, linkSymbol);
+                links.Add((overload, link));
             }
         }
 
-        foreach (var (source, target) in links)
-            CopySymbolType(sourcePkg, source, pkg, target);
-    }
-
-    private static SymID FindModuleSymbol(PackageContext pkg, string name)
-    {
-        if (pkg.Scopes.Lookup(pkg.Root, name, out var sym))
-            return sym;
-        return SymID.Invalid;
+        foreach (var (source, link) in links)
+            CopySymbolType(exports.Package, source, target, link);
     }
 }

@@ -1,0 +1,13 @@
+class N
+    v: number
+    constructor(v: number) self.v = v end
+    operator +(o: N): N return new N(self.v + o.v) end
+    operator *(o: N): N return new N(self.v * o.v) end
+    operator -(): N return new N(-self.v) end
+    operator ==(o: N): boolean return self.v == o.v end
+    operator <(o: N): boolean return self.v < o.v end
+    operator ..(o: N): string return "cat" end
+    operator #(): number return self.v end
+end
+local a, b, c = new N(2), new N(3), new N(4)
+print((a + b * c).v, (-a * b).v, a == new N(2), a < b, #c, a .. b)    --> 14	-6	true	true	4	cat

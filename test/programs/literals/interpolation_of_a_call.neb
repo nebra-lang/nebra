@@ -1,0 +1,3 @@
+local function find(name: string)
+end
+print(`found: {find("a")}`)    --> found: nil

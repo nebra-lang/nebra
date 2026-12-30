@@ -1,0 +1,8 @@
+local function two(): (number, number) return 1, 2 end
+async function g(a: number, b: number): number
+    return a + b
+end
+async function main(): nil
+    print(await g(two())) --> 3
+end
+main()

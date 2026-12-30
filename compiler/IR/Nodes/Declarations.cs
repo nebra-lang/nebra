@@ -84,6 +84,16 @@ public sealed class DeclareModuleDecl(
 {
     public NameRef ModuleName { get; } = moduleName;
     public List<Decl> Members { get; } = members;
+
+    /// <summary>The imports the types of the members need, and the re-exports of the module.</summary>
+    public List<ImportStmt> Imports { get; init; } = [];
+
+    /// <summary>
+    /// The types written <c>local</c>: the module uses them without exporting them. The modules
+    /// declared in the same file may import them, as they describe the same library.
+    /// </summary>
+    public HashSet<Decl> Hidden { get; init; } = [];
+
     public List<Annotation> Annotations { get; set; } = [];
 }
 

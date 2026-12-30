@@ -1,5 +1,5 @@
 using Antlr4.Runtime;
-using Nebra.Compiler;
+using Nebra.Syntax;
 
 namespace Nebra.LPS;
 
@@ -38,11 +38,7 @@ public sealed record CompletedSource(string Text, int FirstLine, int LastLine)
         for (var repairs = 0; repairs <= MostRepairs; repairs++)
         {
             var errors = new FirstSyntaxError();
-            var lexer = new NebraLexer(new AntlrInputStream(text));
-            lexer.RemoveErrorListeners();
-            var tokens = new CommonTokenStream(lexer);
-            var parser = new NebraParser(tokens);
-            parser.RemoveErrorListeners();
+            var parser = SourceParser.Create(text, new SyntaxErrorListener(null, null));
             parser.AddErrorListener(errors);
             var tree = parser.script();
 
@@ -52,7 +48,7 @@ public sealed record CompletedSource(string Text, int FirstLine, int LastLine)
                 return this with { Text = text };
             }
 
-            var line = LineToBlame(tokens, offending);
+            var line = LineToBlame(parser.TokenStream, offending);
             if (line >= FirstLine && line <= LastLine) return null;
             if (offending.Type == TokenConstants.EOF) return this with { Text = text };
 
@@ -63,7 +59,7 @@ public sealed record CompletedSource(string Text, int FirstLine, int LastLine)
     }
 
     /// <summary>The line that is not finished: the one before a token that starts a line, since nothing is wrong with that line itself.</summary>
-    private static int LineToBlame(CommonTokenStream tokens, IToken offending)
+    private static int LineToBlame(ITokenStream tokens, IToken offending)
     {
         for (var index = offending.TokenIndex - 1; index >= 0; index--)
         {

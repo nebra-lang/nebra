@@ -1,0 +1,5 @@
+import { raw, Raw } from "native"
+
+export function wrap(size: number): Raw
+    return raw(size)
+end

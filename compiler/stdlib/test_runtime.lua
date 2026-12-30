@@ -1,152 +1,243 @@
--- Runtime implementation of the `nebra:test` module. Loaded via
--- package.preload by NebraRuntime.RegisterTestModule so that
--- `require("nebra:test")` resolves without touching package.path.
-
 local M = {}
+
+local dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, setmetatable, tostring, type, xpcall =
+    dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, setmetatable, tostring, type, xpcall
+local print, error, traceback = print, error, debug.traceback
+
+local GREEN = "\27[32m"
+local RED = "\27[31m"
+local YELLOW = "\27[33m"
+local DIM = "\27[2m"
+local RESET = "\27[0m"
+
+local MAX_DEPTH = 4
+local MAX_ENTRIES = 20
 
 local state = {
     passed = 0,
     failed = 0,
     skipped = 0,
     failures = {},
-    suiteStack = {},
-    currentFile = nil,
-    filter = nil,
+    groups = {},
+    filter = "",
     quiet = false,
-    beforeEach = {},
-    afterEach = {},
+    errorText = tostring,
 }
 
-M.__state = state
+local function newGroup(name)
+    return { name = name, beforeEach = {}, afterEach = {} }
+end
 
-local ANSI_GREEN = "\27[32m"
-local ANSI_RED = "\27[31m"
-local ANSI_YELLOW = "\27[33m"
-local ANSI_DIM = "\27[2m"
-local ANSI_RESET = "\27[0m"
+local function currentGroup()
+    return state.groups[#state.groups]
+end
 
-local function indent()
-    return string.rep("  ", #state.suiteStack)
+local function indentOf(depth)
+    return string.rep("  ", depth - 1)
 end
 
 local function fullName(name)
-    if #state.suiteStack == 0 then return name end
-    return table.concat(state.suiteStack, " > ") .. " > " .. name
+    local names = {}
+    for i = 2, #state.groups do names[#names + 1] = state.groups[i].name end
+    names[#names + 1] = name
+    return table.concat(names, " > ")
 end
 
 local function matchesFilter(name)
-    if not state.filter or state.filter == "" then return true end
     return string.find(name, state.filter, 1, true) ~= nil
 end
 
-local function printLine(s)
-    if not state.quiet then print(s) end
+local function printLine(text)
+    if not state.quiet then print(text) end
 end
 
-local function located(err)
-    local text = tostring(err)
-    return state.locate and state.locate(text) or text
+local function printFileHeading()
+    if state.isFilePrinted then return end
+    state.isFilePrinted = true
+    printLine("")
+    printLine(DIM .. "--- " .. state.currentFile .. " ---" .. RESET)
 end
 
-local function runHooks(hooks)
-    for i = 1, #hooks do
-        local ok, err = xpcall(hooks[i], debug.traceback)
-        if not ok then error("hook failed: " .. located(err), 0) end
-    end
-end
-
-local function tickOk(name)
-    printLine(indent() .. ANSI_GREEN .. "✓" .. ANSI_RESET .. " " .. name)
-end
-
-local function tickFail(name, err)
-    printLine(indent() .. ANSI_RED .. "✗" .. ANSI_RESET .. " " .. name)
-    if err then
-        for line in tostring(err):gmatch("[^\r\n]+") do
-            printLine(indent() .. "    " .. ANSI_DIM .. line .. ANSI_RESET)
+local function printHeadings()
+    printFileHeading()
+    for depth = 2, #state.groups do
+        local group = state.groups[depth]
+        if not group.isPrinted then
+            group.isPrinted = true
+            printLine(indentOf(depth - 1) .. group.name)
         end
     end
 end
 
-local function tickSkip(name)
-    printLine(indent() .. ANSI_YELLOW .. "○" .. ANSI_RESET .. " " .. name .. ANSI_DIM .. " (skipped)" .. ANSI_RESET)
+local function printResult(color, mark, name, details)
+    printHeadings()
+    local indent = indentOf(#state.groups)
+    printLine(indent .. color .. mark .. RESET .. " " .. name)
+    for line in (details or ""):gmatch("[^\r\n]+") do
+        printLine(indent .. "    " .. DIM .. line .. RESET)
+    end
+end
+
+local function withTraceback(value)
+    local text = traceback(state.errorText(value), 2)
+    local ownFrames = string.find(text, "\n\t[C]: in function 'xpcall'\n\t[string \"nebra:test\"]", 1, true)
+    return state.errorText(ownFrames and string.sub(text, 1, ownFrames - 1) or text)
+end
+
+local function run(errors, fn, ...)
+    local ok, err = xpcall(fn, withTraceback, ...)
+    if not ok then errors[#errors + 1] = err end
+    return ok
+end
+
+local function guarded(errors, body)
+    state.exitCall = nil
+    body()
+    if state.exitCall and not string.find(table.concat(errors, "\n"), state.exitCall, 1, true) then
+        errors[#errors + 1] = state.exitCall
+    end
+    state.exitCall = nil
+end
+
+local function recordFailure(name, errors)
+    state.failed = state.failed + 1
+    state.failures[#state.failures + 1] = { name = fullName(name), file = state.currentFile }
+    printResult(RED, "✗", name, table.concat(errors, "\n"))
+end
+
+local function runTest(errors, fn)
+    local isReady = true
+    for _, group in ipairs(state.groups) do
+        for _, hook in ipairs(group.beforeEach) do
+            isReady = isReady and run(errors, hook)
+        end
+    end
+
+    if isReady then run(errors, fn) end
+
+    for depth = #state.groups, 1, -1 do
+        for _, hook in ipairs(state.groups[depth].afterEach) do run(errors, hook) end
+    end
 end
 
 function M.test(name, fn)
-    local full = fullName(name)
-    if not matchesFilter(full) then return end
-    local ok1 = xpcall(function() runHooks(state.beforeEach) end, debug.traceback)
-    local ok, err = xpcall(fn, debug.traceback)
-    if not ok then err = located(err) end
-    local ok2 = xpcall(function() runHooks(state.afterEach) end, debug.traceback)
-    if ok and ok1 and ok2 then
-        state.passed = state.passed + 1
-        tickOk(name)
+    if not matchesFilter(fullName(name)) then return end
+    printHeadings()
+
+    local errors = {}
+    guarded(errors, function() runTest(errors, fn) end)
+    if #errors > 0 then
+        recordFailure(name, errors)
     else
-        state.failed = state.failed + 1
-        state.failures[#state.failures+1] = { name = full, error = err, file = state.currentFile }
-        tickFail(name, err)
+        state.passed = state.passed + 1
+        printResult(GREEN, "✓", name)
     end
 end
 
 M.it = M.test
 
 function M.skip(name, _fn)
+    if not matchesFilter(fullName(name)) then return end
     state.skipped = state.skipped + 1
-    tickSkip(name)
+    printResult(YELLOW, "○", name .. DIM .. " (skipped)" .. RESET)
 end
 
 function M.describe(name, fn)
-    printLine(indent() .. name)
-    state.suiteStack[#state.suiteStack+1] = name
-    local savedBefore = state.beforeEach
-    local savedAfter = state.afterEach
-    state.beforeEach = {}
-    for i = 1, #savedBefore do state.beforeEach[i] = savedBefore[i] end
-    state.afterEach = {}
-    for i = 1, #savedAfter do state.afterEach[i] = savedAfter[i] end
-    local ok, err = xpcall(fn, debug.traceback)
-    if not ok then err = located(err) end
-    state.beforeEach = savedBefore
-    state.afterEach = savedAfter
-    state.suiteStack[#state.suiteStack] = nil
-    if not ok then
-        state.failed = state.failed + 1
-        state.failures[#state.failures+1] = {
-            name = fullName(name), error = err, file = state.currentFile,
-        }
-        printLine(indent() .. ANSI_RED .. "✗ describe block raised: " .. tostring(err) .. ANSI_RESET)
-    end
+    local depth = #state.groups
+    state.groups[depth + 1] = newGroup(name)
+
+    local errors = {}
+    guarded(errors, function() run(errors, fn) end)
+    for i = #state.groups, depth + 1, -1 do state.groups[i] = nil end
+    if #errors > 0 then recordFailure(name, errors) end
 end
 
-function M.beforeEach(fn) state.beforeEach[#state.beforeEach+1] = fn end
-function M.afterEach(fn) state.afterEach[#state.afterEach+1] = fn end
+function M.beforeEach(fn)
+    local hooks = currentGroup().beforeEach
+    hooks[#hooks + 1] = fn
+end
+
+function M.afterEach(fn)
+    local hooks = currentGroup().afterEach
+    hooks[#hooks + 1] = fn
+end
+
+local function quoted(text)
+    return (string.format("%q", text):gsub("\\\n", "\\n"))
+end
+
+local function compareKeys(a, b)
+    if type(a) == "number" and type(b) == "number" then return a < b end
+    if type(a) ~= type(b) then return type(a) < type(b) end
+    return tostring(a) < tostring(b)
+end
+
+local function sortedKeys(value)
+    local keys = {}
+    for key in next, value do keys[#keys + 1] = key end
+    table.sort(keys, compareKeys)
+    return keys
+end
+
+local function fmt(value, enclosing)
+    if type(value) == "string" then return quoted(value) end
+    if value ~= value then return "nan" end
+    if type(value) ~= "table" then return tostring(value) end
+
+    local metatable = getmetatable(value)
+    if type(metatable) == "table" and metatable.__tostring ~= nil then return state.errorText(value) end
+
+    enclosing = enclosing or {}
+    if enclosing[value] then return "<contains itself>" end
+    if next(value) == nil then return "{}" end
+    if (enclosing.depth or 0) >= MAX_DEPTH then return "{ ... }" end
+
+    enclosing[value] = true
+    enclosing.depth = (enclosing.depth or 0) + 1
+    local parts = {}
+    local position = 1
+    for _, key in ipairs(sortedKeys(value)) do
+        if #parts == MAX_ENTRIES then
+            parts[#parts + 1] = "..."
+            break
+        end
+
+        local text = fmt(rawget(value, key), enclosing)
+        if key == position then
+            position = position + 1
+        elseif type(key) == "string" and string.find(key, "^[%a_][%w_]*$") then
+            text = key .. " = " .. text
+        else
+            text = "[" .. (type(key) == "string" and quoted(key) or tostring(key)) .. "] = " .. text
+        end
+        parts[#parts + 1] = text
+    end
+    enclosing[value] = nil
+    enclosing.depth = enclosing.depth - 1
+
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+local function deepEqual(a, b, compared)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+
+    compared = compared or {}
+    compared[a] = compared[a] or {}
+    if compared[a][b] then return true end
+    compared[a][b] = true
+
+    for key, value in pairs(a) do
+        if not deepEqual(value, b[key], compared) then return false, key end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then return false, key end
+    end
+    return true
+end
 
 local Assertion = {}
 Assertion.__index = Assertion
-
-local function fmt(v)
-    local t = type(v)
-    if t == "string" then return string.format("%q", v) end
-    if t == "nil" then return "nil" end
-    if t == "table" then
-        local parts = {}
-        for k, val in pairs(v) do
-            parts[#parts+1] = tostring(k) .. "=" .. tostring(val)
-            if #parts >= 6 then parts[#parts+1] = "..."; break end
-        end
-        return "{ " .. table.concat(parts, ", ") .. " }"
-    end
-    return tostring(v)
-end
-
-local function deepEqual(a, b)
-    if a == b then return true end
-    if type(a) ~= "table" or type(b) ~= "table" then return false end
-    for k, v in pairs(a) do if not deepEqual(v, b[k]) then return false end end
-    for k, _ in pairs(b) do if a[k] == nil then return false end end
-    return true
-end
 
 function Assertion:toBe(other)
     if self.value ~= other then
@@ -161,8 +252,10 @@ function Assertion:toNotBe(other)
 end
 
 function Assertion:toEqual(other)
-    if not deepEqual(self.value, other) then
-        error("expected " .. fmt(self.value) .. " to equal " .. fmt(other), 2)
+    local isEqual, key = deepEqual(self.value, other)
+    if not isEqual then
+        local place = key ~= nil and ", they differ at " .. fmt(key) or ""
+        error("expected " .. fmt(self.value) .. " to equal " .. fmt(other) .. place, 2)
     end
 end
 
@@ -179,9 +272,9 @@ function Assertion:toBeNear(other, eps)
     end
     local diff = self.value - other
     if diff < 0 then diff = -diff end
-    if diff > eps then
+    if not (diff <= eps) then
         error(string.format("expected %s to be within %s of %s",
-            tostring(self.value), tostring(eps), tostring(other)), 2)
+            fmt(self.value), fmt(eps), fmt(other)), 2)
     end
 end
 
@@ -258,9 +351,10 @@ function Assertion:toThrow(expected)
     end
     local ok, err = pcall(self.value)
     if ok then error("expected function to throw", 2) end
-    if expected ~= nil and type(expected) == "string" then
-        if not string.find(tostring(err), expected, 1, true) then
-            error("expected error to contain " .. fmt(expected) .. ", got " .. tostring(err), 2)
+    if expected ~= nil then
+        local text = state.errorText(err)
+        if not string.find(text, expected, 1, true) then
+            error("expected error to contain " .. fmt(expected) .. ", got " .. fmt(text), 2)
         end
     end
 end
@@ -269,46 +363,58 @@ function M.expect(value)
     return setmetatable({ value = value }, Assertion)
 end
 
-function M.__set_filter(f) state.filter = f end
-function M.__set_quiet(b) state.quiet = b end
-function M.__set_locate(fn) state.locate = fn end
-function M.__set_current_file(p) state.currentFile = p end
+function M.__start(options)
+    state.filter = options.filter
+    state.quiet = options.quiet
+    state.errorText = options.errorText
 
-function M.__begin_file(path)
-    state.currentFile = path
-    if not state.quiet then
-        print("")
-        print(ANSI_DIM .. "--- " .. (path or "<anonymous>") .. " ---" .. ANSI_RESET)
+    os.exit = function(code)
+        state.exitCall = "os.exit(" .. (code == nil and "" or tostring(code)) .. ") was called, which would have ended the test run"
+        error(state.exitCall, 2)
     end
 end
 
-function M.__results() return state end
+function M.__run_file(path, source)
+    state.currentFile = source
+    state.groups = { newGroup() }
+    state.isFilePrinted = false
+    if state.filter == "" then printFileHeading() end
 
--- The summary prints in quiet mode too: quiet suppresses the per-test ticks, not the result. A run
--- whose outcome is invisible is worse than a noisy one, and a failing run has to name its failures.
-function M.__summary()
-    if not state.quiet then
-        print("")
-        print("-----------------------------------------")
+    local errors = {}
+    guarded(errors, function() run(errors, dofile, path) end)
+    state.groups = { newGroup() }
+    if #errors > 0 then recordFailure("error outside of a test", errors) end
+end
+
+local function printFailures()
+    print("")
+    for _, failure in ipairs(state.failures) do
+        print(RED .. "  • " .. failure.name .. RESET)
+        print("    " .. DIM .. failure.file .. RESET)
     end
+end
+
+function M.__summary()
+    printLine("")
+    printLine("-----------------------------------------")
+
+    local skipped = state.skipped > 0 and " (" .. state.skipped .. " skipped)" or ""
     local total = state.passed + state.failed
     if state.failed > 0 then
-        print(ANSI_RED .. "✗ " .. tostring(state.failed) .. " failed" .. ANSI_RESET
-            .. ", " .. ANSI_GREEN .. tostring(state.passed) .. " passed" .. ANSI_RESET
-            .. " (" .. tostring(total) .. " total)"
-            .. (state.skipped > 0
-                and (", " .. ANSI_YELLOW .. tostring(state.skipped) .. " skipped" .. ANSI_RESET)
-                or ""))
-        print("")
-        for i = 1, #state.failures do
-            local f = state.failures[i]
-            print(ANSI_RED .. "  • " .. f.name .. ANSI_RESET)
-            if f.file then print("    " .. ANSI_DIM .. f.file .. ANSI_RESET) end
-        end
+        print(RED .. "✗ " .. state.failed .. " failed" .. RESET .. ", " .. GREEN .. state.passed .. " passed" .. RESET
+            .. " (" .. total .. " total)" .. (state.skipped > 0 and ", " .. YELLOW .. state.skipped .. " skipped" .. RESET or ""))
+        printFailures()
+    elseif total > 0 then
+        print(GREEN .. "✓ all " .. state.passed .. " test(s) passed" .. RESET .. skipped)
+    elseif state.skipped > 0 then
+        print(YELLOW .. "○ no test was run" .. RESET .. skipped)
+    elseif state.filter ~= "" then
+        print(RED .. "✗ no test matches " .. quoted(state.filter) .. RESET)
     else
-        print(ANSI_GREEN .. "✓ all " .. tostring(state.passed) .. " test(s) passed" .. ANSI_RESET
-            .. (state.skipped > 0 and (" (" .. tostring(state.skipped) .. " skipped)") or ""))
+        print(RED .. "✗ the test files contain no tests" .. RESET)
     end
+
+    return state.failed == 0 and total + state.skipped > 0
 end
 
 return M

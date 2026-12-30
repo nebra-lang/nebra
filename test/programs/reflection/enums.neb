@@ -1,0 +1,23 @@
+--! [reflection]
+--! mode = "all"
+enum Color
+    Red
+    Green = 5
+    Blue
+end
+enum Dir
+    Up = "up"
+    Down = "down"
+end
+local n = 0
+for name, value in pairs(Color) do
+    n = n + 1
+end
+print(n)    --> 3
+local info = reflect.get("main::Color")
+print(info.members[0].name, info.members[0].value, type(info.members[1].value), info.members[2].value)    --> Red	0	number	6
+print(info.ref.Green)    --> 5
+print(reflect.Of(Color).name, reflect.Of(Color.Red).name, reflect.Of(Color.Red).kind)    --> Color	Color	enum
+local d = reflect.get("main::Dir")
+print(d.members[1].value, d.members[1].name)    --> down	Down
+print(info.nothing)    --> nil
