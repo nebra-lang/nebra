@@ -10,8 +10,9 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// An overload a call takes. It is certain when the call can be bound to it while compiling, and
     /// not when an argument has no type, so only the dispatcher sees at runtime which one fits.
+    /// <paramref name="Function"/> stands for all that may fit then, and <paramref name="Declared"/> is the first of them.
     /// </summary>
-    private readonly record struct PickedOverload(FunctionType Function, int Index, bool IsCertain);
+    private readonly record struct PickedOverload(FunctionType Function, FunctionType Declared, int Index, bool IsCertain);
 
     /// <summary>
     /// Picks the overload that takes the arguments: the first that does in the order the dispatcher
@@ -24,10 +25,8 @@ public sealed partial class InferTypesPass
     {
         var overloads = declared.Select(overload => AsCalled(pc, overload, arguments, isAwaited)).ToList();
         var mask = ResolveFileSideMask(pc);
-        var fitting = Enumerable.Range(0, overloads.Count)
-            .Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask))
-            .Where(index => Takes(pc, overloads[index], arguments))
-            .ToList();
+        var reachable = Enumerable.Range(0, overloads.Count).Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask)).ToList();
+        var fitting = reachable.FindAll(index => Takes(pc, overloads[index], arguments));
         var most = fitting.Select(index => overloads[index].ParamTypes.Count).DefaultIfEmpty().Max();
         var takingAll = fitting.Where(index => TakesAll(overloads[index])).ToList();
         fitting = takingAll.Count > 0 ? takingAll : fitting.Where(index => overloads[index].ParamTypes.Count == most).ToList();
@@ -36,7 +35,10 @@ public sealed partial class InferTypesPass
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
-        return new PickedOverload(declared[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil());
+        if (!TakesNil(pc, overloads[picked], arguments, MayBeNil)) fitting = [.. fitting.Union(TakingOnlyNil(pc, overloads, reachable, arguments))];
+        return fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil()
+            ? new PickedOverload(declared[picked], declared[picked], picked, IsCertain: true)
+            : new PickedOverload(StandingForAll(pc, declared[picked], fitting.ConvertAll(index => declared[index])), declared[picked], picked, IsCertain: false);
 
         bool TakesAll(FunctionType function)
         {

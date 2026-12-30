@@ -45,19 +45,16 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// The constructor of <paramref name="overloads"/> the arguments pick, and the name of its Lua
-    /// function when the call can be bound to it at compile time, such as <c>new__string</c>.
-    /// Reports arguments no constructor takes and returns <c>null</c> for them. One of a side this
-    /// file does not run on is only picked when no other fits, and reported.
+    /// The constructor of <paramref name="overloads"/> the arguments pick. Reports arguments no constructor
+    /// takes and returns <c>null</c> for them. One of a side this file does not run on is only picked when no
+    /// other fits, and reported.
     /// </summary>
-    private FunctionType? PickConstructor(PassContext pc, string className, ClassType owner, List<FunctionType> overloads,
-        CallArguments arguments, out string? overloadName)
+    private PickedOverload? PickConstructor(PassContext pc, string className, ClassType owner, List<FunctionType> overloads, CallArguments arguments)
     {
-        overloadName = null;
         if (overloads.Count == 1)
         {
             CheckConstructorSide(pc, owner, 0, arguments.Span);
-            return overloads[0];
+            return new PickedOverload(overloads[0], overloads[0], 0, IsCertain: true);
         }
 
         if ((PickOverload(pc, overloads, owner.ConstructorSides, arguments) ?? PickOverload(pc, overloads, [], arguments)) is not { } picked)
@@ -67,9 +64,12 @@ public sealed partial class InferTypesPass
         }
 
         CheckConstructorSide(pc, owner, picked.Index, arguments.Span);
-        if (picked.IsCertain) overloadName = owner.Definition.ConstructorNames.ElementAtOrDefault(picked.Index);
-        return picked.Function;
+        return picked;
     }
+
+    /// <summary>The name of the Lua function of <paramref name="picked"/>, such as <c>new__string</c>, when the call can be bound to it at compile time.</summary>
+    private static string? NameOf(ClassType owner, PickedOverload picked) =>
+        picked.IsCertain ? owner.Definition.ConstructorNames.ElementAtOrDefault(picked.Index) : null;
 
     private static Side SideOfConstructor(ClassType owner, int index) => index < owner.ConstructorSides.Count ? owner.ConstructorSides[index] : Side.All;
 

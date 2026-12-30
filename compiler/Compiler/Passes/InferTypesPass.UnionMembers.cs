@@ -59,7 +59,7 @@ public sealed partial class InferTypesPass
             var passed = passesReceiver ? arguments.WithReceiver(receiver.ID) : arguments;
             var (overloads, sides) = CollectMethodOverloads(pc, receiver, name.Name, staticOnly: false);
             if (overloads.Count < 2) return CompleteCall(pc, method, passed, isAwaited, out call);
-            if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked) return CompleteCall(pc, picked.Function, passed, isAwaited, out call);
+            if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked) return CompleteCall(pc, picked, passed, isAwaited, out call);
 
             ReportNoMatchingOverload(pc, name.Name, overloads, passed, passesReceiver);
             return pc.Types.PrimAny.ID;

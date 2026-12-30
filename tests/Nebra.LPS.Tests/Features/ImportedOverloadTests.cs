@@ -240,14 +240,14 @@ public sealed class ImportedOverloadTests
     [InlineData("import { pick as choose } from \"tools\"\n", "choose")]
     [InlineData("import * as tools from \"tools\"\n", "tools.pick")]
     [InlineData("function pick(value: number): string return \"\" end\nfunction pick(value: string): number return 1 end\n", "pick")]
-    public async Task AnUntypedArgumentPicksTheFirstOverloadAsInTheModule(string declaration, string name)
+    public async Task AnUntypedArgumentLeavesTheResultOpenAsInTheModule(string declaration, string name)
     {
         await using var session = await LspSession.StartAsync(
             ("src/tools.neb", "export function pick(value: number): string return \"\" end\nexport function pick(value: string): number return 1 end\n"),
             ("src/main.neb", $"{declaration}local word = \"\"\nlocal amount = 1\nlocal untyped: any = 1\nlocal {{|result|}}result = {name}(untyped)\n{name}({{|argument|}})\n"));
         await session.OpenAsync("src/main.neb");
 
-        Assert.Contains("local result: string", await session.HoverAsync("result"));
+        Assert.Contains("local result: any", await session.HoverAsync("result"));
         var items = await session.CompletionItemsAsync("argument");
         Assert.True(string.CompareOrdinal(items.Single(item => item.Label == "amount").SortText, items.Single(item => item.Label == "word").SortText) < 0);
     }

@@ -14,3 +14,9 @@ print(kind(find()), kind(find() ?? 2))    --> any	number
 local function size(x: string): number return #x end
 local function size(x: any, y: number = 0): number return y end
 print(size("abc"), size(nil), size(nil, nil), size({}, 4))    --> 3	0	0	4
+
+local function given(n: number): string return "number" end
+local function given(n: nil): string return "nil" end
+local missing: number? = nil
+local present: number? = 3
+print(given(missing), given(present))    --> nil	number

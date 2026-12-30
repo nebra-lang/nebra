@@ -1,0 +1,52 @@
+local function get(s: string): string return s end
+local function get(n: number): number return n end
+local function next_(x) return get(x) + 1 end
+print(next_(4))    --> 5
+class V
+    x: number = 1
+    function mul(o: V): V return self end
+    function mul(n: number): number return n * 2 end
+end
+local two: any = 2
+local four = new V():mul(two)
+print(four)    --> 4
+print(new V():mul(new V() as any).x)    --> 1
+local w: any = "abc"
+local function flag(n: number): number return n end
+local function flag(s: string): boolean return false end
+print(flag(w) ?? "none")    --> false
+local function key(s: string): number return #s end
+local function key(n: number): string return "k" + n end
+local t: { [number | string]: string } = { k4 = "four", [2] = "two" }
+local z: any = 4
+print(t[key(z)], t["k4"])    --> four	four
+match get(w) case s: string then print("text", s) case n: number then print("number", n) end    --> text	abc
+class Shape
+    static function make(n: number): number return n end
+    static function make(s: string): string return s .. "!" end
+    operator +(o: number): number return 1 end
+    operator +(o: string): string return "plus" end
+    operator [](o: number): number return 1 end
+    operator [](o: string): string return "entry" end
+    operator ()(o: number): number return 1 end
+    operator ()(o: string): string return "call" end
+    async function later(n: number): number return n end
+    async function later(s: string): string return s .. "?" end
+end
+local shape = new Shape()
+print(Shape.make(w), shape + w, shape[w], shape(w))    --> abc!	plus	entry	call
+print(Shape.make(z) + 1, (shape + z) + 1, shape[z] + 1, shape(z) + 1)    --> 5	2	2	2
+async function run()
+    print(await shape:later(w), (await shape:later(z)) + 1)    --> abc?	5
+end
+run()
+local function on(s: string, f: (string) -> string): string return f(s) end
+local function on(n: number, f: (number) -> number): number return f(n) end
+print(on(z, function(e) return e + 1 end), on(w, function(e) return `{e}1` end))    --> 5	abc1
+local function many(s: string): (string, string) return s, s end
+local function many(n: number): number return n end
+local a, b = many(w)
+print(a, b, select("#", many(z)), select("#", many(w)))    --> abc	abc	1	2
+local function base(s: string): string return s end
+local function base(n: number): string? return nil end
+print(base(z) ?? "missing", base(w) ?? "missing")    --> missing	abc

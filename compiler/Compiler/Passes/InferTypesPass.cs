@@ -1141,15 +1141,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         var (owner, overloads) = constructors.Value;
-        var ctorType = PickConstructor(pc, baseClass.Name, owner, overloads, arguments, out var overloadName);
-        if (ctorType == null) return;
+        if (PickConstructor(pc, baseClass.Name, owner, overloads, arguments) is not { } picked) return;
 
-        if (owner.LocalConstructors.Contains(ctorType) && !baseClass.Definition.HasLocalConstructor)
+        if (owner.LocalConstructors.Contains(overloads[picked.Index]) && !baseClass.Definition.HasLocalConstructor)
             pc.Diag.ReportWithHelp(superCall.Span, DiagnosticCode.ErrLocalConstructor, $"call another constructor of '{owner.Name}' with 'super(...)'", null, owner.Name);
 
-        superCall.Called = ctorType;
-        if (owner.Definition == baseClass.Definition) superCall.OverloadName = overloadName;
-        CheckConstructorArguments(pc, baseClass.Name, ctorType, arguments);
+        superCall.Called = overloads[picked.Index];
+        if (owner.Definition == baseClass.Definition) superCall.OverloadName = NameOf(owner, picked);
+        CheckConstructorArguments(pc, baseClass.Name, picked.Function, arguments);
     }
 
     private void CheckConstructorArguments(PassContext pc, string className, FunctionType constructor, CallArguments arguments)
@@ -2317,16 +2316,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         var (owner, declared) = constructors.Value;
         var overloads = declared.Select(constructor => ThroughClass(pc, classType, constructor)).ToList();
-        var ctorType = PickConstructor(pc, newExpr.ClassName.Name, owner, overloads, arguments, out var overloadName);
-        if (ctorType == null) return InferredInstantiation(pc, classType, null, arguments).ID;
+        if (PickConstructor(pc, newExpr.ClassName.Name, owner, overloads, arguments) is not { } picked) return InferredInstantiation(pc, classType, null, arguments).ID;
 
-        newExpr.Called = ctorType;
-        if (owner.Definition == classType.Definition) newExpr.OverloadName = overloadName;
-        if (owner.LocalConstructors.Contains(declared[overloads.IndexOf(ctorType)]) && _currentClass?.Definition != owner.Definition)
+        newExpr.Called = overloads[picked.Index];
+        if (owner.Definition == classType.Definition) newExpr.OverloadName = NameOf(owner, picked);
+        if (owner.LocalConstructors.Contains(declared[picked.Index]) && _currentClass?.Definition != owner.Definition)
             pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrLocalConstructor, owner.Name);
 
-        CheckConstructorArguments(pc, newExpr.ClassName.Name, ctorType, arguments);
-        return InferredInstantiation(pc, classType, ctorType, arguments).ID;
+        CheckConstructorArguments(pc, newExpr.ClassName.Name, picked.Function, arguments);
+        return InferredInstantiation(pc, classType, picked.Function, arguments).ID;
     }
 
     /// <summary>
@@ -2729,7 +2727,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (receiverTyp is ClassType receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
                 if (picked.IsCertain && isClassRef && receiverTyp is ClassType staticOwner)
                     dotForOverload.OverloadName = OverloadNameOf(staticOwner, fname, picked.Index, isStatic: true);
-                return CompleteCall(pc, picked.Function, arguments, isAwaited, out called);
+                return CompleteCall(pc, picked, arguments, isAwaited, out called);
             }
         }
 
@@ -2739,7 +2737,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (!IsImported(pc, ne.Name.Sym)) ne.Name.Sym = symbol;
             ne.CallsResolvedOverload = overload.IsCertain;
-            return CompleteCall(pc, overload.Function, arguments, isAwaited, out called);
+            return CompleteCall(pc, overload, arguments, isAwaited, out called);
         }
 
         var calleeTyp = FirstValue(pc, SynthesizeCallee(pc, call.Callee, receiver));
@@ -2756,7 +2754,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return pc.Types.PrimAny.ID;
             }
 
-            return CompleteCall(pc, picked.Function, arguments, isAwaited, out called);
+            return CompleteCall(pc, picked, arguments, isAwaited, out called);
         }
 
         if (calleeType is FunctionType function)
@@ -2784,6 +2782,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         AdoptArguments(pc, signature, arguments);
         CheckArguments(pc, signature, arguments);
         return SpecializedReturn(pc, function, arguments);
+    }
+
+    /// <summary>Completes a call of <paramref name="picked"/>, which is noted as the function called also where another one may run.</summary>
+    private TypID CompleteCall(PassContext pc, PickedOverload picked, CallArguments arguments, bool isAwaited, out CheckedCall? called)
+    {
+        var result = CompleteCall(pc, picked.Function, arguments, isAwaited, out called);
+        called = called! with { Declared = picked.Declared };
+        return result;
     }
 
     /// <summary>
@@ -2862,7 +2868,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 if (picked.IsCertain && objType is ClassType overloadReceiver)
                     mc.OverloadName = OverloadNameOf(overloadReceiver, mc.MethodName.Name, picked.Index, isStatic: false);
-                return CompleteCall(pc, picked.Function, passed, isAwaited, out called);
+                return CompleteCall(pc, picked, passed, isAwaited, out called);
             }
 
             if (!isAwaited)

@@ -10,6 +10,9 @@ public sealed partial class InferTypesPass
     /// <summary>A call that was checked: the function it turned out to run, the overload picked where there are several, and what it passes.</summary>
     private sealed record CheckedCall(FunctionType Function, CallArguments Arguments)
     {
+        /// <summary>The function as it is declared, where <see cref="Function"/> stands for several.</summary>
+        public FunctionType Declared { get; init; } = Function;
+
         /// <summary>The calls it may be instead, one for each further type of a union the function or its object is of.</summary>
         public IReadOnlyList<CheckedCall> Others { get; init; } = [];
 
@@ -118,7 +121,7 @@ public sealed partial class InferTypesPass
         var result = call is MethodCallExpr method
             ? InferMethodCall(pc, method, isAwaited, out called)
             : InferFunctionCall(pc, (FunctionCallExpr)call, isAwaited, out called);
-        RecordCalled(call, called?.Function);
+        RecordCalled(call, called?.Declared);
         return result;
     }
 
