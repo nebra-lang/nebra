@@ -83,6 +83,8 @@ public sealed partial class InferTypesPass
             var replaced = method.IsOperator ? null : ReplacedMember(pc, cd, classType, method.Name, MemberKind.Method, isStatic);
             if (replaced != null)
                 CheckMethodOverride(pc, cd, classType.BaseClass!, method, function);
+            else if (method.IsOperator && classType.BaseClass != null)
+                CheckOperatorOverride(pc, cd, classType.BaseClass, method, function);
             else if (method.IsOverride && !HasInherited(classType, name) && !IsInterfaceMethod(classType, name, isStatic) && !Type.HasUnknownParent(classType))
                 pc.Diag.Report(method.Span, DiagnosticCode.ErrOverrideNoParent, name);
         }
@@ -165,6 +167,25 @@ public sealed partial class InferTypesPass
             return;
         }
 
+        CheckReplacedResult(pc, cd, method, function, name, owner, declared);
+    }
+
+    /// <summary>
+    /// Compares an operator with the inherited one for the same operands, whose place it takes without being marked
+    /// with <c>override</c>.
+    /// </summary>
+    private void CheckOperatorOverride(PassContext pc, ClassDecl cd, ClassType baseClass, ClassMethodNode method, FunctionType function)
+    {
+        if (cd.IsDeclare) return;
+
+        var key = OverloadSignature.Key(function, hasSelf: true);
+        foreach (var (owner, declared) in OverloadSignature.VisibleOverloads(baseClass, method.Name.Name, isStatic: false).Select(overload => (overload.Owner, overload.Function)).Where(overload => OverloadSignature.Key(overload.Function, hasSelf: true) == key))
+            CheckReplacedResult(pc, cd, method, function, "operator " + OperatorSymbol(method.Name.Name), owner, declared);
+    }
+
+    /// <summary>Reports a method whose result is no <paramref name="declared"/> one, which callers that know <paramref name="owner"/> rely on.</summary>
+    private void CheckReplacedResult(PassContext pc, ClassDecl cd, ClassMethodNode method, FunctionType function, string name, ClassType owner, FunctionType declared)
+    {
         if (method.ReturnType == null) return;
 
         var returned = WithTypeParametersOf(pc, function, declared).ReturnType;
@@ -213,7 +234,7 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        if (!accessor.IsOverride || cd.IsDeclare) return;
+        if (cd.IsDeclare) return;
 
         var own = classType.OwnMembersNamed(name).First(member => member.Kind == kind).ValueType;
         var fits = kind == MemberKind.Getter

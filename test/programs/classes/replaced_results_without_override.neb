@@ -1,0 +1,30 @@
+class Money
+    amount: number = 1
+    get size(): number return 1 end
+    set size(value: number) end
+    operator +(other: number): number return 1 end
+    operator -(): number return 1 end
+    operator #(): number return 1 end
+    operator [](key: number): number return 1 end
+    operator ()(key: number): number return 1 end
+    operator ==(other: Money): boolean return true end
+    operator *(other: Money): Money return self end
+end
+
+class Wrong extends Money
+    get size(): string return "x" end    --!! E404E
+    set size(value: string) end    --!! E404E
+    operator +(other: number): string return "x" end    --!! E404E
+    operator -(): string return "x" end    --!! E404E
+    operator #(): string return "x" end    --!! E404E
+    operator [](key: number): string return "x" end    --!! E404E
+    operator ()(key: number): string return "x" end    --!! E404E
+end
+
+class Right extends Money
+    get size(): 1 return 1 end
+    set size(value: number | string) end
+    operator +(other: number): number return 2 end
+    operator +(other: string): string return "x" end
+    operator *(other: Money): Right return self end
+end
