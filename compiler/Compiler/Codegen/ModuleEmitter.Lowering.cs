@@ -100,11 +100,11 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Whether <paramref name="destination"/> can hold an intermediate value while
-    /// <paramref name="later"/> is evaluated.
+    /// <paramref name="later"/> is evaluated, which looks its globals up in an <c>_ENV</c>.
     /// </summary>
     private bool CanStoreFirst(Destination? destination, params Expr[] later)
     {
-        if (destination is not { Names: [var name] } || Mentions(later, [name])) return false;
+        if (destination is not { Names: [var name] } || IsEnvironment(name) || Mentions(later, [name])) return false;
         if (destination.Declares) return true;
         return LuaCode.IsVariableName(name) && !(destination.IsVisible && EffectsOf(later).RunsCode);
     }

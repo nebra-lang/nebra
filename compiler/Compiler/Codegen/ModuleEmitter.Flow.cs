@@ -458,7 +458,9 @@ internal sealed partial class ModuleEmitter
             .ToList();
         foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
             _renamed[name.Sym] = _gen.FreshName(EmittedName(name) + "_");
-        if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
+        var names = declared.Select(EmittedName).Distinct().ToList();
+        if (names.RemoveAll(IsEnvironment) > 0) _gen.WriteStatement($"local {LuaEnvironment.Variable} = {LuaEnvironment.Variable}");
+        if (names.Count > 0) _gen.WriteStatement("local " + string.Join(", ", names));
         _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
     }
 

@@ -1,0 +1,66 @@
+local out = print
+local k = 1
+local none: any = nil
+do
+    local _ENV = match k case 1 then setmetatable({ who = "match" }, { __index = _G }) case _ then _G end
+    out(_ENV.who)    --> match
+end
+do
+    local _ENV = none ?? setmetatable({ who = "coalesce" }, { __index = _G })
+    out(_ENV.who)    --> coalesce
+end
+do
+    local _ENV: any = setmetatable({ who = "step", n = k++ }, { __index = _G })
+    out(_ENV.who, _ENV.n)    --> step	1
+end
+do
+    local _ENV, other = match k case 2 then setmetatable({ who = "list" }, { __index = _G }) case _ then _G end, k++
+    out(_ENV.who, other)    --> list	2
+end
+do
+    local _ENV = none?.x ?? setmetatable({ who = "chain" }, { __index = _G })
+    out(_ENV.who)    --> chain
+end
+local function f(_ENV: any = match k case 3 then setmetatable({ who = "default" }, { __index = _G }) case _ then _G end)
+    out(_ENV.who)
+end
+f()    --> default
+f(setmetatable({ who = "given" }, { __index = _G }))    --> given
+local fn: (() -> any)? = function() return setmetatable({ who = "optional" }, { __index = _G }) end
+do
+    local _ENV = fn?()
+    out(_ENV.who)    --> optional
+end
+do
+    local _ENV = match k case n: number then setmetatable({ who = tostring(n) }, { __index = _G }) end
+    out(_ENV.who)    --> 3
+end
+out("ok")    --> ok
+do
+    local _ENV: any = setmetatable({ who = "outer" }, { __index = _G })
+    _ENV = none ?? setmetatable({ who = "assigned" }, { __index = _G })
+    out(_ENV.who)    --> assigned
+    _ENV = match k case 3 then setmetatable({ who = "matched" }, { __index = _G }) case _ then _G end
+    out(_ENV.who)    --> matched
+    _ENV = k == 3 and none ?? setmetatable({ who = "and" }, { __index = _G })
+    out(_ENV.who)    --> and
+end
+local async function later(_ENV: any = none ?? setmetatable({ who = "async" }, { __index = _G }), name: string = _ENV.who)
+    out(_ENV.who, name)
+end
+later()    --> async	async
+class Reader
+    text: string
+    constructor(_ENV: any = none ?? setmetatable({ who = "constructor" }, { __index = _G }))
+        self.text = _ENV.who
+    end
+end
+out(new Reader().text)    --> constructor
+local rounds = 0
+repeat
+    rounds++
+    local _ENV: any = setmetatable({ who = rounds, last = rounds == 2 }, { __index = _G })
+    if rounds == 1 then continue end
+    out(_ENV.who)    --> 2
+until _ENV.last
+out(rounds)    --> 2

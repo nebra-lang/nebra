@@ -626,7 +626,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         return _renamed[name.Sym] = _gen.FreshName(emitted + "_");
     }
 
-    private bool IsEnvironment(NameRef name) => LuaEnvironment.IsVariable(name.Name, _gen.Features);
+    private bool IsEnvironment(NameRef name) => IsEnvironment(name.Name);
+
+    private bool IsEnvironment(string name) => LuaEnvironment.IsVariable(name, _gen.Features);
 
     /// <summary>
     /// The emitted name of the class table a static member is stored on, when <paramref name="sym"/>

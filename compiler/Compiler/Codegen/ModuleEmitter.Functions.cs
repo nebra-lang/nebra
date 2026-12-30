@@ -33,7 +33,7 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void WriteFunction(List<Parameter> parameters, bool isAsync, Action writeBody, bool hasSelf = false)
     {
-        var names = parameters.Select(parameter => parameter.IsVararg ? "..." : ResolveName(parameter.Name)).ToList();
+        var names = parameters.Select(parameter => parameter.IsVararg ? "..." : HasDefaultEnvironment(parameter) ? EnvironmentArgument : ResolveName(parameter.Name)).ToList();
         if (hasSelf) names.Insert(0, "self");
         if (isAsync && !parameters.Any(parameter => parameter.IsVararg)) names.Add(_gen.InternalName("__done"));
 
@@ -124,12 +124,27 @@ internal sealed partial class ModuleEmitter
                 if (parameter.Name.Name != "..." && _usage.IsUsed(parameter.Name))
                     _gen.WriteStatement($"local {ResolveName(parameter.Name)} = {{ ... }}");
             }
-            else if (parameter.DefaultValue != null && Unwrap(parameter.DefaultValue) is not NilLiteralExpr)
+            else if (HasDefaultEnvironment(parameter))
             {
-                EmitUnlessSet(ResolveName(parameter.Name), parameter.DefaultValue);
+                EmitUnlessSet(EnvironmentArgument, parameter.DefaultValue!);
+                _gen.WriteStatement($"local {ResolveName(parameter.Name)} = {EnvironmentArgument}");
+            }
+            else if (HasDefault(parameter))
+            {
+                EmitUnlessSet(ResolveName(parameter.Name), parameter.DefaultValue!);
             }
         }
     }
+
+    private static bool HasDefault(Parameter parameter) => parameter.DefaultValue != null && Unwrap(parameter.DefaultValue) is not NilLiteralExpr;
+
+    /// <summary>
+    /// Whether a parameter is the <c>_ENV</c> of its function and may be left out. Its default needs the globals
+    /// around the function, so the argument has another name until that is evaluated.
+    /// </summary>
+    private bool HasDefaultEnvironment(Parameter parameter) => IsEnvironment(parameter.Name) && HasDefault(parameter);
+
+    private string EnvironmentArgument => _gen.InternalName("__environment");
 
     /// <summary>
     /// Writes <c>if target == nil then target = value end</c>, which evaluates the value only
@@ -432,7 +447,7 @@ internal sealed partial class ModuleEmitter
         _gen.Statement(() =>
         {
             LuaCode[] values;
-            if (declaration.Values is [var value] && !frozen[0] && attributed.SequenceEqual(names))
+            if (declaration.Values is [var value] && !frozen[0] && attributed.SequenceEqual(names) && !names.Exists(IsEnvironment))
             {
                 var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.List(names);
                 destination.Declares = !isDeclared;
