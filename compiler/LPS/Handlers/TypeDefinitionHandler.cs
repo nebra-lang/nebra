@@ -41,10 +41,8 @@ public sealed class TypeDefinitionHandler(NebraWorkspace workspace) : TypeDefini
 
     private static Type? MemberType(AnalysisResult result, CursorTarget target)
     {
-        var access = MemberResolver.FindAccess(
-            NodeFinder.Find(result.Hir, target.Name.Span.StartLn, target.Name.Span.StartCol), target.Name);
-        if (access == null || !result.Types.GetByID(access.Receiver.Type, out var receiver)) return null;
-        return MemberResolver.FindType(receiver, target.Name.Name);
+        var receiver = result.Snapshot.Names.ReceiverOf(result, target.Written);
+        return receiver == null ? null : MemberResolver.FindType(receiver, target.Name.Name);
     }
 
     /// <summary>

@@ -3,63 +3,12 @@ using Type = Nebra.IR.Type;
 
 namespace Nebra.LPS;
 
-/// <summary>A member access the cursor sits on: the receiver expression and the member name.</summary>
-public sealed record MemberAccess(Expr Receiver, NameRef Member);
-
 /// <summary>
-/// Resolves member accesses (<c>obj.field</c>, <c>obj:method()</c>) to the declaration of the
-/// member, following base classes, implemented and extended interfaces, and extension blocks.
+/// Finds the type, the signature and the owner of a member of a type, following base classes,
+/// implemented and extended interfaces, and extension blocks.
 /// </summary>
 public static class MemberResolver
 {
-    /// <summary>
-    /// Returns the member access <paramref name="nameRef"/> names inside <paramref name="node"/>,
-    /// or null when the name is not the member part of an access.
-    /// </summary>
-    public static MemberAccess? FindAccess(Node? node, NameRef nameRef)
-    {
-        if (node is ExprStmt statement)
-        {
-            node = statement.Expression;
-        }
-
-        return node switch
-        {
-            MethodCallExpr call when call.MethodName == nameRef => new MemberAccess(call.Object, call.MethodName),
-            DotAccessExpr dot when dot.FieldName == nameRef => new MemberAccess(dot.Object, dot.FieldName),
-            FunctionCallExpr { Callee: DotAccessExpr callee } when callee.FieldName == nameRef =>
-                new MemberAccess(callee.Object, callee.FieldName),
-            _ => null
-        };
-    }
-
-    /// <summary>
-    /// Returns the name the member <paramref name="memberName"/> of <paramref name="receiverType"/>
-    /// was declared under, or null when the type has no such member or it has no source.
-    /// </summary>
-    public static NameRef? FindDeclaration(Type receiverType, string memberName)
-    {
-        foreach (var owner in MemberOwners(receiverType))
-        {
-            if (owner is ClassType classType && classType.MemberDeclarations.TryGetValue(memberName, out var classMember))
-            {
-                return classMember;
-            }
-
-            if (owner is InterfaceType interfaceType && interfaceType.MemberDeclarations.TryGetValue(memberName, out var interfaceMember))
-            {
-                return interfaceMember;
-            }
-
-            if (owner.ExtensionMethodNodes.TryGetValue(memberName, out var extension))
-            {
-                return extension.Name;
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// Returns the type a use of the member <paramref name="memberName"/> of
     /// <paramref name="receiverType"/> produces: a field's type, a getter's result, a method's

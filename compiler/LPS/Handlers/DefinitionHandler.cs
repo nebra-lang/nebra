@@ -38,96 +38,34 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
             return new LocationOrLocationLinks(location);
         }
 
-        var nameRef = NodeFinder.FindNameRef(result.Hir, line, col);
-        if (nameRef == null)
-            return null;
+        if (NodeFinder.FindName(result.Hir, line, col) is not { } written) return null;
 
-        if (nameRef.Sym == SymID.Invalid)
-            return FindMemberDefinition(result, nameRef, line, col);
-
-        if (!result.Syms.GetByID(nameRef.Sym, out var sym))
-            return null;
-
-        if (IsOnDeclaration(nameRef, sym, result))
+        var declarations = result.Snapshot.Names.DeclarationsOf(result, written);
+        if (declarations.Contains(written.Name, ReferenceEqualityComparer.Instance)
+            && await UsesAcrossWorkspaceAsync(request, line, col, ct) is { Count: > 0 } uses)
         {
-            var usages = await FindUsagesAcrossWorkspace(request, line, col, ct);
-            if (usages.Count > 0)
-            {
-                var links = usages.Select(l => new LocationOrLocationLink(l)).ToList();
-                return new LocationOrLocationLinks(links);
-            }
+            return new LocationOrLocationLinks(uses.Select(use => new LocationOrLocationLink(use)));
         }
 
-        if (result.ImportedDeclarations.TryGetValue(nameRef.Sym, out var imported))
-        {
-            var loc = new Location
-            {
-                Uri = DocumentUri.FromFileSystemPath(imported.FilePath),
-                Range = NebraWorkspace.SpanToRange(NodeFinder.DeclaredNameSpan(imported.DeclNode, sym.Name))
-            };
-            return new LocationOrLocationLinks(loc);
-        }
-
-        if (sym.DeclaringNode == NodeID.Invalid)
-            return null;
-
-        if (!result.NodeRegistry.TryGetValue(sym.DeclaringNode, out var declNode))
-            return null;
-
-        var fileUri = result.Uri;
-        if (result.FileMap.TryGetValue(sym.DeclaringNode, out var declFile))
-            fileUri = DocumentUri.FromFileSystemPath(declFile).ToString();
-
-        var location2 = new Location
-        {
-            Uri = DocumentUri.Parse(fileUri),
-            Range = NebraWorkspace.SpanToRange(NodeFinder.DeclaredNameSpan(declNode, sym.Name))
-        };
-
-        return new LocationOrLocationLinks(location2);
+        var locations = declarations
+            .Select(declaration => NameLocations.Of(result.Snapshot, declaration))
+            .OfType<Location>()
+            .Select(location => new LocationOrLocationLink(location))
+            .ToList();
+        return locations.Count == 0 ? null : new LocationOrLocationLinks(locations);
     }
 
     /// <summary>
-    /// Resolves a member name (<c>obj:method()</c>, <c>obj.field</c>) through the receiver's type to
-    /// the place the member is declared, which may be in another file.
+    /// The uses of the declaration under the cursor in every file. A snapshot of one document only
+    /// knows that document and what it imports, so the name is looked up again in the one of the
+    /// workspace.
     /// </summary>
-    private static LocationOrLocationLinks? FindMemberDefinition(AnalysisResult result, NameRef nameRef, int line, int col)
-    {
-        var access = MemberResolver.FindAccess(NodeFinder.Find(result.Hir, line, col), nameRef);
-        if (access == null || access.Receiver.Type == TypID.Invalid)
-            return null;
-
-        if (!result.Types.GetByID(access.Receiver.Type, out var receiverType))
-            return null;
-
-        var declaration = MemberResolver.FindDeclaration(receiverType, access.Member.Name);
-        if (declaration == null)
-            return null;
-
-        var file = string.IsNullOrEmpty(declaration.Span.File) ? result.FilePath : declaration.Span.File;
-        if (!File.Exists(file))
-            return null;
-
-        return new LocationOrLocationLinks(new Location
-        {
-            Uri = DocumentUri.FromFileSystemPath(file),
-            Range = NebraWorkspace.SpanToRange(declaration.Span)
-        });
-    }
-
-    /// <summary>
-    /// The uses of the declaration under the cursor in every file. Symbols are only comparable
-    /// within one snapshot, so the name is looked up again in the workspace snapshot rather than
-    /// carried over from the single-document one.
-    /// </summary>
-    private async Task<List<Location>> FindUsagesAcrossWorkspace(DefinitionParams request, int line, int col, CancellationToken ct)
+    private async Task<List<Location>> UsesAcrossWorkspaceAsync(DefinitionParams request, int line, int col, CancellationToken ct)
     {
         var result = await workspace.GetWorkspaceResultAsync(request.TextDocument.Uri.ToString(), ct);
-        var nameRef = result == null ? null : NodeFinder.FindNameRef(result.Hir, line, col);
-        if (result == null || nameRef == null || nameRef.Sym == SymID.Invalid)
-            return [];
+        if (result?.Snapshot.Occurrences is not { } occurrences || occurrences.At(result, line, col) is not { } declaration) return [];
 
-        return workspace.FindUsages(nameRef.Sym, result);
+        return occurrences.MeaningTheSame(declaration).Where(found => !found.IsDeclaration).Select(NameLocations.Of).ToList();
     }
 
     /// <summary>The file defining the annotation whose name is under the cursor; null for built-in annotations.</summary>
@@ -135,24 +73,6 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
     {
         var found = AnnotationCatalog.NameAt(result.SourceText, position.Line, position.Character);
         return found == null ? null : AnnotationCatalog.Find(result, found.Value.Name)?.SourcePath;
-    }
-
-    private static bool IsOnDeclaration(NameRef nameRef, Symbol sym, AnalysisResult result)
-    {
-        if (sym.DeclaringNode == NodeID.Invalid) return false;
-        if (!result.NodeRegistry.TryGetValue(sym.DeclaringNode, out var dn)) return false;
-        return dn switch
-        {
-            FunctionDecl fd => fd.NamePath.Any(n => ReferenceEquals(n, nameRef)),
-            LocalFunctionDecl lfd => ReferenceEquals(lfd.Name, nameRef),
-            LocalDecl ld => ld.Variables.Any(v => ReferenceEquals(v.Name, nameRef)),
-            EnumDecl ed => ReferenceEquals(ed.Name, nameRef),
-            ClassDecl cd => ReferenceEquals(cd.Name, nameRef),
-            InterfaceDecl id => ReferenceEquals(id.Name, nameRef),
-            DeclareFunctionDecl dfd => dfd.NamePath.Any(n => ReferenceEquals(n, nameRef)),
-            DeclareVariableDecl dvd => ReferenceEquals(dvd.Name, nameRef),
-            _ => false
-        };
     }
 
     private string? TryResolveImportPath(AnalysisResult result, Position pos)

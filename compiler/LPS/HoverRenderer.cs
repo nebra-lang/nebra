@@ -21,6 +21,27 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
     /// <summary>The parts of a hover; everything but the code is optional.</summary>
     private sealed record HoverText(string Code, Side Side = Side.All, DocComment? Doc = null, Type? Mentions = null);
 
+    /// <summary>
+    /// The hover for the name <paramref name="written"/>, whether it declares or uses a symbol or a
+    /// member. Null when nothing is known about it.
+    /// </summary>
+    public string? ForName(WrittenName written)
+    {
+        var names = result.Snapshot.Names;
+        var targets = names.TargetsOf(result, written);
+
+        var bound = targets.OfType<SymbolTarget>().FirstOrDefault()?.Symbol ?? (targets.Count == 0 ? written.Name.Sym : SymID.Invalid);
+
+        if (result.Snapshot.TryGetSymbol(bound, out var symbol))
+        {
+            var isTyped = written.Owner is NameExpr used && used.Type != TypID.Invalid;
+            return ForSymbol(symbol, isTyped ? ((NameExpr)written.Owner).Type : symbol.Type);
+        }
+
+        var receiver = names.ReceiverOf(result, written) ?? targets.OfType<MemberTarget>().FirstOrDefault()?.Owner;
+        return receiver == null ? null : ForMember(receiver, written.Name.Name);
+    }
+
     /// <summary>The hover for a name bound to <paramref name="symbol"/>, typed <paramref name="effectiveType"/> where it is used.</summary>
     public string ForSymbol(Symbol symbol, TypID effectiveType)
     {
@@ -67,6 +88,11 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             return ForEnumMember(enumType, name);
         }
 
+        if (receiver is StructType structType && structType.Fields.Find(field => field.Name.Name == name) is { } entry)
+        {
+            return Render(new HoverText($"(field) {name}: {Format(entry.Type)}", Mentions: entry.Type));
+        }
+
         var owner = MemberResolver.FindOwner(receiver, name);
         if (owner == null)
         {
@@ -83,11 +109,6 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             InterfaceType interfaceType => ForInterfaceMember(interfaceType, ownerName, name, side, doc),
             _ => null
         };
-    }
-
-    public string ForMemberDeclaration(Type owner, string name)
-    {
-        return ForMember(owner, name) ?? $"```nebra\n{name}\n```";
     }
 
     /// <summary>

@@ -1151,33 +1151,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         return new TypeDeclLocation(filePath, span);
     }
 
-    /// <summary>
-    /// Every use of the symbol <paramref name="targetSym"/> across the workspace, including uses
-    /// in other files through an import of it. <paramref name="originResult"/> has to come from
-    /// <see cref="GetWorkspaceResultAsync"/>; a single-document snapshot only knows its own file.
-    /// </summary>
-    public List<Location> FindUsages(SymID targetSym, AnalysisResult originResult)
-    {
-        var snapshot = originResult.Snapshot;
-        var origin = snapshot.Origin(targetSym);
-        var locations = new List<Location>();
-
-        foreach (var other in snapshot.SourceResults())
-        {
-            foreach (var nameRef in NodeFinder.CollectAllNameRefs(other.Hir))
-            {
-                if (nameRef.Sym == SymID.Invalid || snapshot.Origin(nameRef.Sym) != origin) continue;
-                locations.Add(new Location
-                {
-                    Uri = DocumentUri.Parse(other.Uri),
-                    Range = SpanToRange(nameRef.Span)
-                });
-            }
-        }
-
-        return locations;
-    }
-
     public Dictionary<string, ExportInfo>? CollectExportsFromModule(AnalysisResult result, string moduleName)
     {
         if (moduleName.EndsWith(".neb")) moduleName = moduleName[..^4];
@@ -1278,23 +1251,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         {
             return false;
         }
-    }
-
-    /// <summary>
-    /// Searches the workspace root for <c>.neb</c> / <c>.d.neb</c> files that export
-    /// a top-level symbol with the given name and returns each as a tuple of
-    /// (absolute path, module specifier suitable for <c>import { X } from "..."</c>).
-    /// </summary>
-    /// <summary>
-    /// The source files of <paramref name="origin"/>'s snapshot whose text mentions
-    /// <paramref name="symbolName"/>, which narrows a workspace-wide edit to the files it can touch.
-    /// <paramref name="origin"/> has to come from <see cref="GetWorkspaceResultAsync"/>.
-    /// </summary>
-    public static List<AnalysisResult> FilesMentioning(AnalysisResult origin, string symbolName)
-    {
-        return origin.Snapshot.SourceResults()
-            .Where(result => result.SourceText.Contains(symbolName, StringComparison.Ordinal))
-            .ToList();
     }
 
     /// <summary>

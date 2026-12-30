@@ -175,22 +175,22 @@ public static class SideMarkers
                 Add(markers, creation.ClassName, classSymbol.Side, "reference");
                 break;
             case DotAccessExpr access:
-                AddMemberUse(result, markers, access.Object, access.FieldName);
+                AddMemberUse(result, markers, new WrittenName(access.FieldName, NameRole.MemberAccess, access));
                 break;
             case MethodCallExpr call:
-                AddMemberUse(result, markers, call.Object, call.MethodName);
+                AddMemberUse(result, markers, new WrittenName(call.MethodName, NameRole.MemberAccess, call));
                 break;
         }
     }
 
-    private static void AddMemberUse(AnalysisResult result, List<SideMarker> markers, Expr receiver, NameRef member)
+    private static void AddMemberUse(AnalysisResult result, List<SideMarker> markers, WrittenName member)
     {
-        if (!result.Types.GetByID(receiver.Type, out var receiverType)) return;
+        if (result.Snapshot.Names.ReceiverOf(result, member) is not { } receiver) return;
 
-        var owner = MemberResolver.FindOwner(receiverType, member.Name);
+        var owner = MemberResolver.FindOwner(receiver, member.Name.Name);
         if (owner == null) return;
 
-        Add(markers, member, MemberSide(result, owner, member.Name), "reference");
+        Add(markers, member.Name, MemberSide(result, owner, member.Name.Name), "reference");
     }
 
     /// <summary>The side <paramref name="member"/> of <paramref name="owner"/> is annotated with, or that of the owner itself.</summary>
