@@ -126,7 +126,8 @@ public sealed partial class InferTypesPass
             case BinaryExpr { Op: BinaryOp.And } both:
                 return CouldFit(pc, both.Right, expected);
             case BinaryExpr { Op: BinaryOp.Or or BinaryOp.NilCoalesce } either:
-                return CouldFit(pc, either.Left, MakeNullable(pc, expected)) && CouldFit(pc, either.Right, expected);
+                return CouldFit(pc, either.Left, MakeNullable(pc, expected))
+                    && (CouldFit(pc, either.Right, expected) || either.Op == BinaryOp.Or && !CanBeFalsy(pc, FirstValue(pc, Probe(pc, either.Left))));
             case MatchExpr match:
                 return match.Arms.All(arm => CouldFit(pc, arm.Value, expected));
             case NameExpr { IsUnresolved: true } name when EnumsIn(pc, expected).Any(candidate => candidate.Members.Any(member => member.Name == name.Name.Name)):

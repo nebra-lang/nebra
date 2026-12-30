@@ -1,0 +1,36 @@
+class Pool
+    size: number = 1
+end
+
+local function show(value: Pool): string return "pool" end
+local function show(value: boolean): string return "boolean" end
+
+local function describe(pool: Pool, text: string, count: number, list: number[])
+    print(typeof (pool or true), (pool or true) is Pool, (pool or true) is boolean)
+    print(typeof (text or false), `{text or false}`, "x" + (text or "y"))
+    print(typeof (count or "none"), (count or "none") is string, `{count or "none"}`)
+    print(typeof (count or 5), `{count or 5}`, typeof (list or false))
+    print(typeof ((count or "none")), typeof (count or "none" or 1))
+end
+
+describe(nil, nil, nil, nil)
+--> boolean	false	true
+--> boolean	false	xy
+--> string	true	none
+--> number	5	boolean
+--> string	string
+describe(new Pool(), "t", 1, { 1 })
+--> Pool	true	false
+--> string	t	xt
+--> number	false	1
+--> number	1	table
+--> number	number
+
+local pool = new Pool()
+print(show(pool or true))    --> pool
+local text: string | number = "a"
+local function change() text = 5 end
+if text is string then
+    change()
+    print(typeof (text ?? "none"), typeof (text or "none"), `{text ?? "none"}`)    --> number	number	5
+end

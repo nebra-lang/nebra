@@ -66,12 +66,19 @@ public sealed partial class InferTypesPass
     /// <summary>The type <paramref name="expression"/>, of which only the one checked with is known, surely has. Invalid when it is the same.</summary>
     private TypID HeldTypeOf(PassContext pc, Expr expression)
     {
-        if (_narrowed.IsEmpty) return TypID.Invalid;
-
         switch (expression)
         {
             case ParenExpr paren:
                 return paren.Inner.HeldType;
+            case BinaryExpr { Op: BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce } choice when MayGiveAnotherType(pc, choice):
+                var either = UnionOfValues(pc, new[] { choice.Left, choice.Right }.Select(operand => GetType(pc, HeldOrKnownType(pc, operand))));
+                return either == expression.Type ? TypID.Invalid : either;
+        }
+
+        if (_narrowed.IsEmpty) return TypID.Invalid;
+
+        switch (expression)
+        {
             case NonNilAssertExpr { Inner.HeldType: var asserted }:
                 return asserted == TypID.Invalid ? asserted : StripNil(pc, asserted);
             case NameExpr or DotAccessExpr or IndexAccessExpr when GetAccessPath(expression) is { } path && MayHaveChanged(pc, path):
@@ -80,6 +87,20 @@ public sealed partial class InferTypesPass
             default:
                 return TypID.Invalid;
         }
+    }
+
+    private TypID HeldOrKnownType(PassContext pc, Expr operand) => operand.HeldType == TypID.Invalid ? FirstValue(pc, operand.Type) : operand.HeldType;
+
+    /// <summary>
+    /// Whether <paramref name="choice"/> may give a value its type leaves out: an operand may have changed since it was tested,
+    /// or the left side of <c>or</c> is missing although its type says otherwise, which only <c>strict_nil</c> rules out.
+    /// </summary>
+    private bool MayGiveAnotherType(PassContext pc, BinaryExpr choice)
+    {
+        if (choice.Left.HeldType != TypID.Invalid || choice.Right.HeldType != TypID.Invalid) return true;
+
+        return choice.Op == BinaryOp.Or && !pc.Config.Rules.StrictNil && !IsTypeAssignable(pc, choice.Type, FirstValue(pc, choice.Right.Type))
+            && !Presence.IsNeverNil(pc.Types, choice.Left, strictNil: false);
     }
 
     /// <summary>Whether something is known about <paramref name="path"/>, or the object it is reached through, that need not hold any more.</summary>
