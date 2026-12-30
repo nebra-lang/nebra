@@ -32,6 +32,12 @@ public sealed class PackageWithoutLuaTests
             ("nebra_modules/lib/init.neb", "export interface Who\n    name: string\nend\n")));
     }
 
+    [Fact]
+    public void ADeclaredModuleComesFromElsewhere()
+    {
+        Assert.Empty(WarningsOf("import { who } from \"lib/names\"\nprint(who())\n", ("nebra_modules/lib/names.d.neb", "export declare function who(): string\n")));
+    }
+
     [Theory]
     [InlineData("nebra_modules/lib/init.lua")]
     [InlineData("nebra_modules/lib.lua")]
