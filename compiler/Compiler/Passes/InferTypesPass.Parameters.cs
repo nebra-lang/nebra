@@ -7,7 +7,7 @@ public sealed partial class InferTypesPass
 {
     /// <summary>
     /// The parameters of a function as its type holds them: the named ones, those among them that may
-    /// be left out for a default value, and what <c>...</c> takes, which is <c>null</c> for anything.
+    /// be left out, and what <c>...</c> takes, which is <c>null</c> for anything.
     /// </summary>
     private sealed record ParameterTypes(List<Tuple<string, Type>> Named, List<int> Defaults, bool IsVararg, Type? VarargType)
     {
@@ -24,7 +24,8 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Gives the names of <paramref name="parameters"/> their types: the annotated ones, or those of
     /// the signature <paramref name="expected"/> the function is written for. The name of a
-    /// <c>...rest</c> holds a list of the arguments.
+    /// <c>...rest</c> holds a list of the arguments. One with a default value may be left out, and as
+    /// in Lua one without a type too, unless every type has to be spelled out.
     /// </summary>
     private ParameterTypes TypeParameters(PassContext pc, List<Parameter> parameters, FunctionType? expected = null)
     {
@@ -35,7 +36,8 @@ public sealed partial class InferTypesPass
         for (var i = 0; i < parameters.Count; i++)
         {
             var parameter = parameters[i];
-            var type = ParamTypeFrom(expected, parameter, i) ?? ResolveParamType(pc, parameter);
+            var given = ParamTypeFrom(expected, parameter, i);
+            var type = given ?? ResolveParamType(pc, parameter);
             if (parameter.Name.Sym != SymID.Invalid)
                 pc.Pkg!.Syms.SetType(parameter.Name.Sym, parameter.IsVararg ? pc.Types.ArrayOf(type) : type.ID);
             if (parameter.IsVararg)
@@ -46,7 +48,7 @@ public sealed partial class InferTypesPass
             }
 
             named.Add(new Tuple<string, Type>(parameter.Name.Name, type));
-            if (parameter.DefaultValue != null) defaults.Add(i);
+            if (parameter.DefaultValue != null || given == null && parameter.TypeAnnotation == null && pc.Config.Rules.AllowAny) defaults.Add(i);
         }
 
         return new ParameterTypes(named, defaults, isVararg, varargType);

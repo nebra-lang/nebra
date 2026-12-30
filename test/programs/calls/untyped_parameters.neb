@@ -1,0 +1,25 @@
+local function log(message, level, target)
+    print(message, level or "info", target)
+end
+log("a")    --> a	info	nil
+log("a", "warn")    --> a	warn	nil
+log()    --> nil	info	nil
+
+local show = function(value, suffix) return tostring(value) .. (suffix or "") end
+print(show(1), show(1, "!"))    --> 1	1!
+
+local actions = { run = function(name, times) return name .. (times or 1) end }
+print(actions.run("x"), actions.run("x", 2))    --> x1	x2
+
+class Counter
+    value = 0
+    function add(by)
+        self.value = self.value + (by or 1)
+        return self.value
+    end
+end
+local counter = new Counter()
+print(counter:add(), counter:add(5))    --> 1	6
+
+local function pad(text: string, width) return text .. (width or 0) end
+print(pad("a"), pad("a", 3))    --> a0	a3

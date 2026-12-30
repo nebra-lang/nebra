@@ -1,0 +1,5 @@
+local function pad(text: string, width) return text .. (width or 0) end
+pad()    --!! E2004
+pad(1)    --!! E2001
+local function add(first, second: number) return second end
+add(1)    --!! E2004
