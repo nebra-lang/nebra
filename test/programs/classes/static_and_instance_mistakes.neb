@@ -14,3 +14,6 @@ end
 local counter = Counter:create() --!! E4064
 print(Counter.step()) --!! E2033
 print(Counter.create():create()) --!! E4064
+
+local Kind = Counter
+print(Counter:step(), Kind:step())    --!! E2033 E2033

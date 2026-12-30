@@ -2860,6 +2860,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         if (ReportsNeedlessColon(pc, mc, objType)) return pc.Types.PrimAny.ID;
+        if (objType is ClassTableType { Class: var calledClass } && IsInstanceMethodOf(calledClass, mc.MethodName.Name))
+        {
+            pc.Diag.Report(mc.MethodName.Span, DiagnosticCode.ErrInstanceMethodOnClass, mc.MethodName.Name, calledClass.Name);
+            return pc.Types.PrimAny.ID;
+        }
+
         if (Type.ClassOf(objType) is { } receiverClass) UseClassMember(pc, receiverClass, mc.MethodName.Name, mc.MethodName.Span, objType is ClassTableType, isAssigned: false);
 
         var instance = Type.ClassOf(objType)?.ID ?? objTyp;
