@@ -55,11 +55,16 @@ public sealed class ConfigLoadingTests : IDisposable
     [InlineData("version = 1.0", "(1,11): 'version' has to be a string, but it is a number with a fraction")]
     [InlineData("target = [\"5.4\"]", "(1,10): 'target' has to be a string, but it is a list")]
     [InlineData("code = 5", "(1,8): 'code' has to be a table, but it is a whole number")]
+    [InlineData("[[rules]]\nstrict_nil = true", "(1,3): 'rules' has to be a table, but it is a list")]
+    [InlineData("\n[target]\na = 1", "(2,2): 'target' has to be a string, but it is a table")]
+    [InlineData("target.a = 1", "(1,1): 'target' has to be a string, but it is a table")]
+    [InlineData("[rules.strict_nil]\na = 1", "(1,2): 'rules.strict_nil' has to be true or false, but it is a table")]
+    [InlineData("name = \"a\"\n[[globals]]\na = 1", "(2,3): every entry of 'globals' has to be a string, but one is a table")]
     [InlineData("code = { index_base = \"x\" }", "(1,23): 'code.index_base' has to be a whole number, but it is a string")]
     [InlineData("name = \"ä[\"\n[rules]\nstrict_nil = 1", "(3,14): 'rules.strict_nil' has to be true or false, but it is a whole number")]
     [InlineData("[sides]\n\"a b\" = \"x\"", "(2,9): 'sides.\"a b\"' has to be a list, but it is a string")]
     [InlineData("[code]\nlibs = [\"a\",\n  2]", "(3,3): every entry of 'code.libs' has to be a string, but one is a whole number")]
-    [InlineData("[annotations]\nx = 1", "a setting has to be a list, but it is a table")]
+    [InlineData("[annotations]\nx = 1", "(1,2): 'annotations' has to be a list, but it is a table")]
     public void AValueOfTheWrongTypeNamesItsSetting(string manifest, string message)
     {
         Assert.EndsWith(message, Failure(manifest + "\n").Message);

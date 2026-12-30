@@ -17,12 +17,16 @@ internal static partial class TypeMismatch
 
         var (expected, actual) = (NameOf(mismatch.Groups["expected"].Value), NameOf(mismatch.Groups["actual"].Value));
         var place = ConfigProblem.Of(file, message, isError: true);
-        if (!mismatch.Groups["place"].Success || SettingBefore(place.Line - 1, place.Column - 1, file, text) is not var (setting, isEntry))
-            return $"{mismatch.Groups["place"].Value}a setting has to be {expected}, but it is {actual}";
+        if (mismatch.Groups["place"].Success && SettingBefore(place.Line - 1, place.Column - 1, file, text) is var (setting, isEntry))
+            return mismatch.Groups["place"].Value + Explain(setting, isEntry);
+        if (ConfigKeys.WrittenAsSection(ConfigSyntax.Parse(file, text)) is var (section, position, isEntryOfList))
+            return $"{position}: {Explain(section, isEntryOfList)}";
 
-        return mismatch.Groups["place"].Value + (isEntry
-            ? $"every entry of '{setting}' has to be {expected}, but one is {actual}"
-            : $"'{setting}' has to be {expected}, but it is {actual}");
+        return $"{mismatch.Groups["place"].Value}a setting has to be {expected}, but it is {actual}";
+
+        string Explain(string name, bool isOneOfMany) => isOneOfMany
+            ? $"every entry of '{name}' has to be {expected}, but one is {actual}"
+            : $"'{name}' has to be {expected}, but it is {actual}";
     }
 
     /// <summary>The setting whose value holds a place, and whether the place is an entry of a list in it.</summary>

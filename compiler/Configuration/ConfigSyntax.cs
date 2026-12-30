@@ -8,6 +8,9 @@ internal sealed record ConfigKey(IReadOnlyList<string> Path, SourceSpan Span, bo
 {
     /// <summary>The place of the key, the way messages about TOML name it.</summary>
     public string Position => $"({Span.Start.Line + 1},{Span.Start.Column + 1})";
+
+    /// <summary>Whether it is a section written with two brackets, <c>[[name]]</c>, which is an entry of a list.</summary>
+    public bool IsEntry { get; init; }
 }
 
 /// <summary>The keys of a configuration file with the places they are written at.</summary>
@@ -36,7 +39,7 @@ internal sealed class ConfigSyntax
         foreach (var table in document.Tables)
         {
             var path = TomlText.PartsOf(table.Name);
-            keys.Add(new ConfigKey(path, table.Name!.Span, IsSection: true));
+            keys.Add(new ConfigKey(path, table.Name!.Span, IsSection: true) { IsEntry = table is TableArraySyntax });
             Collect(table.Items, path, keys);
         }
 

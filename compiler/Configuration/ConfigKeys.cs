@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -26,6 +27,34 @@ internal static class ConfigKeys
     }
 
     private static string KeyOf(PropertyInfo property) => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name);
+
+    /// <summary>
+    /// The first setting <paramref name="syntax"/> writes as a section although it holds a single value or a list, as in
+    /// <c>[target]</c>, or a section written as an entry of a list, as in <c>[[rules]]</c>. <c>IsEntry</c> tells of one that
+    /// holds a list and is written as an entry of it, as in <c>[[globals]]</c>.
+    /// </summary>
+    public static (string Setting, string Position, bool IsEntry)? WrittenAsSection(ConfigSyntax syntax)
+    {
+        foreach (var key in syntax.Keys)
+        {
+            var name = key.Path[0];
+            var isSection = Sections.ContainsKey(name);
+            if (key.IsEntry && isSection && key.Path.Count == 1) return (name, key.Position, false);
+
+            var path = key.Path.Take(isSection ? 2 : 1).ToList();
+            var hasParts = key.Path.Count > path.Count || key.IsSection && (!isSection || path.Count == 2);
+            if (hasParts && SettingAt(path) is { } setting && !typeof(IDictionary).IsAssignableFrom(setting.PropertyType))
+                return (string.Join('.', path), key.Position, key.IsEntry && typeof(IList).IsAssignableFrom(setting.PropertyType));
+        }
+
+        return null;
+    }
+
+    private static PropertyInfo? SettingAt(List<string> path)
+    {
+        var setting = SettingsOf(typeof(Config)).FirstOrDefault(property => KeyOf(property) == path[0]);
+        return path.Count == 1 || setting == null ? setting : SettingsOf(setting.PropertyType).FirstOrDefault(property => KeyOf(property) == path[1]);
+    }
 
     /// <summary>One message for every key of <paramref name="syntax"/> that has no effect.</summary>
     public static IEnumerable<string> Unknown(ConfigSyntax syntax)
