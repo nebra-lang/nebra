@@ -1654,7 +1654,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         foreach (var value in stmt.Values)
         {
             var waits = TakesTypeFromContext(value) || MayChooseTested(value);
-            if (waits) _waiting.Add(value);
+            if (waits) _waiting[value] = _narrowed;
             valueTypes.Add(waits ? LiteralOr(pc, value, pc.Types.PrimAny.ID) : SynthesizeExpr(pc, value));
         }
 
@@ -1673,7 +1673,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (ReportsReplacement(pc, target, target.Span)) continue;
             if (!TrySynthesizeTarget(pc, target, value, ref assigned, out var targetType)) continue;
             if (ReportsReadOnly(pc, target)) continue;
-            if (i < stmt.Values.Count && _waiting.Contains(stmt.Values[i]))
+            if (i < stmt.Values.Count && _waiting.ContainsKey(stmt.Values[i]))
                 assigned = FirstValue(pc, SynthesizeFor(pc, stmt.Values[i], targetType));
             TypeAddedField(pc, place, i < stmt.Values.Count ? stmt.Values[i] : null, assigned);
             if (place != null) NoteAssignment(pc, place, assigned);

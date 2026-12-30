@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Nebra.Compiler.Annotations;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -17,9 +18,10 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// The arguments and assigned values that are not typed yet, since the type they are written for
-    /// is only known once the function called or the target is.
+    /// is only known once the function called or the target is, each with what was known about the
+    /// variables where it stands: <c>x, list = nil, { x }</c> reads <c>x</c> before it is <c>nil</c>.
     /// </summary>
-    private readonly HashSet<Expr> _waiting = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Expr, ImmutableDictionary<AccessPath, TypID>> _waiting = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The types <see cref="Probe"/> found.</summary>
     private readonly Dictionary<Expr, TypID> _probed = new(ReferenceEqualityComparer.Instance);
@@ -64,7 +66,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID SynthesizeFor(PassContext pc, Expr value, TypID expected)
     {
-        _waiting.Remove(value);
+        if (_waiting.Remove(value, out var known)) return Knowing(known, () => SynthesizeFor(pc, value, expected));
         if (expected == TypID.Invalid || !(TakesTypeFromContext(value) || MayChooseTested(value))) return AsTypeParameter(pc, value, expected, SynthesizeExpr(pc, value));
 
         if (value is NameExpr name) name.ExpectedType = expected;
@@ -85,7 +87,7 @@ public sealed partial class InferTypesPass
     /// <summary>Types the values among <paramref name="values"/> no expected type was found for.</summary>
     private void SynthesizeWaiting(PassContext pc, IEnumerable<Expr> values)
     {
-        foreach (var value in values.Where(_waiting.Contains)) SynthesizeFor(pc, value, TypID.Invalid);
+        foreach (var value in values.Where(_waiting.ContainsKey)) SynthesizeFor(pc, value, TypID.Invalid);
     }
 
     /// <summary>
@@ -96,9 +98,9 @@ public sealed partial class InferTypesPass
     {
         if (_probed.TryGetValue(value, out var known)) return known;
 
-        var isWaiting = _waiting.Contains(value);
+        var isWaiting = _waiting.TryGetValue(value, out var knownThere);
         var type = SynthesizeFor(WithoutDiagnostics(pc), value, TypID.Invalid);
-        if (isWaiting) _waiting.Add(value);
+        if (isWaiting) _waiting.Add(value, knownThere!);
         _probed[value] = type;
         return type;
     }

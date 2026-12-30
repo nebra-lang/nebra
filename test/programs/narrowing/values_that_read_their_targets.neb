@@ -1,0 +1,45 @@
+--! [rules]
+--! strict_nil = true
+
+class Node
+    value: number = 1
+    next: Node? = nil
+end
+
+local size: number? = nil
+local list: number[] = {}
+local record: { value: number } = { value = 0 }
+local count = 0
+size = 5
+size, list = nil, { size + 1 }
+print(size, list[0])    --> nil	6
+size = 7
+size, record = nil, { value = size }
+print(size, record.value)    --> nil	7
+
+local mixed: string | number = 3
+mixed, count = "x", mixed is number and mixed + 1 or 0
+print(mixed, count)    --> x	4
+mixed = 5
+mixed, count = "y", match mixed case value: number then value + 1 case _ then 0 end
+print(mixed, count)    --> y	6
+
+local node: Node? = nil
+node = new Node()
+node, list = node.next, { node.value, 2 }
+print(node, #list)    --> nil	2
+node = new Node()
+node.value, node, list = 4, nil, { node.value }
+print(node, list[0])    --> nil	1
+
+local mode: "on" | "off" = "off"
+local text = ""
+mode, text = "on", mode == "off" and "was off" or "was on"
+print(mode, text)    --> on	was off
+mode, text = "off", mode == "off" and "was off" or "was on"
+print(mode, text)    --> off	was on
+
+size = 5
+size, list = nil, { size }
+list = { size }    --!! E2001
+print(#list)

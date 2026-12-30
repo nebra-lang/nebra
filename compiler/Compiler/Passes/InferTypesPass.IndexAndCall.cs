@@ -51,7 +51,7 @@ public sealed partial class InferTypesPass
         if (target.Index is StringLiteralExpr member && Type.ClassOf(type) is { } owner && owner.MembersNamed(member.Value).Any()) return false;
 
         key = LiteralOr(pc, target.Index, key);
-        if (written != null && _waiting.Contains(written) && OperandOf(pc, objectType, NewIndexOperator, 2, key) is var expected && expected != TypID.Invalid)
+        if (written != null && _waiting.ContainsKey(written) && OperandOf(pc, objectType, NewIndexOperator, 2, key) is var expected && expected != TypID.Invalid)
             value = LiteralOr(pc, written, SynthesizeOne(pc, written, expected));
 
         if (ReportsOperatorOfClass(pc, target.Object, type.ID, NewIndexOperator)) return true;

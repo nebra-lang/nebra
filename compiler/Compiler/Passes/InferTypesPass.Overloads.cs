@@ -93,7 +93,7 @@ public sealed partial class InferTypesPass
 
     /// <summary>The type of the argument at <paramref name="position"/>, by itself while it waits for that of its parameter.</summary>
     private TypID TypeAlone(PassContext pc, CallArguments arguments, int position) =>
-        arguments.WrittenAt(position) is { } written && _waiting.Contains(written) ? Probe(pc, written) : arguments.Types[position];
+        arguments.WrittenAt(position) is { } written && _waiting.ContainsKey(written) ? Probe(pc, written) : arguments.Types[position];
 
     /// <summary>Whether a call with <paramref name="arguments"/> fits <paramref name="function"/>, by their number and their types.</summary>
     private bool Takes(PassContext pc, FunctionType function, CallArguments arguments)
@@ -106,7 +106,7 @@ public sealed partial class InferTypesPass
             if (ParameterAt(function, position) is not { } parameter) continue;
 
             var expected = TakingDefault(pc, function, position, parameter.ID);
-            var fits = arguments.WrittenAt(position) is { } written && _waiting.Contains(written)
+            var fits = arguments.WrittenAt(position) is { } written && _waiting.ContainsKey(written)
                 ? CouldFit(pc, written, expected)
                 : Fits(pc, expected, arguments.Types[position], arguments.WrittenAt(position));
             if (!fits) return false;

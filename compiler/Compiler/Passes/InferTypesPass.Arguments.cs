@@ -52,7 +52,7 @@ public sealed partial class InferTypesPass
         {
             if (TakesTypeFromContext(written[i]) || MayChooseTested(written[i]))
             {
-                _waiting.Add(written[i]);
+                _waiting[written[i]] = _narrowed;
                 types.Add(LiteralOr(pc, written[i], pc.Types.PrimAny.ID));
                 continue;
             }
@@ -106,7 +106,7 @@ public sealed partial class InferTypesPass
         foreach (var index in Enumerable.Range(0, arguments.Written.Count).OrderBy(index => HoldsUntypedFunction(arguments.Written[index])))
         {
             var value = arguments.Written[index];
-            if (!_waiting.Contains(value)) continue;
+            if (!_waiting.ContainsKey(value)) continue;
 
             var position = index + arguments.Receivers;
             var parameter = ParameterAt(function, position);
@@ -121,7 +121,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private Type Specialize(PassContext pc, Type parameter, FunctionType function, CallArguments arguments)
     {
-        var bindings = BindingsOf(pc, function, arguments, position => arguments.WrittenAt(position) is not { } written || !_waiting.Contains(written));
+        var bindings = BindingsOf(pc, function, arguments, position => arguments.WrittenAt(position) is not { } written || !_waiting.ContainsKey(written));
         return bindings.Count == 0 ? parameter : pc.Pkg!.Types.Substitute(parameter, bindings);
     }
 
@@ -148,7 +148,7 @@ public sealed partial class InferTypesPass
 
         for (var position = 0; position < arguments.Types.Count; position++)
         {
-            if (arguments.WrittenAt(position) is { } written && _waiting.Contains(written)) continue;
+            if (arguments.WrittenAt(position) is { } written && _waiting.ContainsKey(written)) continue;
             if (ParameterAt(function, position) is UtilityType utility)
                 BindThroughUtility(pc, utility, GetType(pc, arguments.Types[position]), bindings);
         }
