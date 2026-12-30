@@ -40,6 +40,7 @@ public static class NebraLanguageServer
             .WithHandler<SemanticTokensHandler>()
             .WithHandler<ReferencesHandler>()
             .WithHandler<RenameHandler>()
+            .WithHandler<PrepareRenameHandler>()
             .WithHandler<SignatureHelpHandler>()
             .WithHandler<CodeActionHandler>()
             .WithHandler<ExecuteCompileCommandHandler>()
