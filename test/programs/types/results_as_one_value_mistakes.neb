@@ -1,0 +1,19 @@
+local pair: (string, number) = nil    --!! E2052
+local rest: ...number = 1    --!! E2052
+local function take(value: ...number): nil end    --!! E2052
+local function late(value: (string, number)?): nil end    --!! E2052
+local lists: (...number)[] = {}    --!! E2052
+local entries: { [string]: (string, number) } = {}    --!! E2052
+local record: { at: (number, number) } = { at = 1 }    --!! E2052
+class Holder
+    x: (number, string) = 1    --!! E2052
+    y: ...number = 1    --!! E2052
+end
+interface Reader
+    last: ...string    --!! E2052
+end
+local function both(): (number, (...number)[]) return 1, {} end    --!! E2052
+local function nested(): ((string, number), string) return "a", "b" end    --!! E2052
+local callback: ((string, number)) -> nil = function(a) end    --!! E2052
+local x: any = 1
+print(x is (string, number))    --!! E2052

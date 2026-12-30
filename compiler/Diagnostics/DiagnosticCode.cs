@@ -437,6 +437,12 @@ public enum DiagnosticCode
     [Help("join text with '..', or find out first with 'is' which one the value is")]
     WrnCalculatesWithText = 0x2051,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' stands for the results of a function and cannot be the type of a single value")]
+    [Help("name the type of the one value; several values can be kept in a table, such as '{{ x: number, y: number }}' or 'number[]'")]
+    ErrResultsAsValue = 0x2052,
+
     #endregion
 
     #region Module

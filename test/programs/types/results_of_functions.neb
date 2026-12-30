@@ -1,0 +1,19 @@
+local function two(): (string, number) return "a", 1 end
+local function open(): (string, ...number) return "a", 1, 2 end
+local function maybe(): (string, number)? return nil end
+local function rest(): ...number return 1, 2 end
+local function grouped(): (...number) return 3, 4 end
+local callback: (string, ...number) -> (string, number) = function(text, ...) return text, select("#", ...) end
+local list: ((...any) -> (string, ...number))[] = { open }
+local function pass<T>(f: () -> T): T return f() end
+local unknown: any = two
+local text, count = unknown() as (string, number)
+print(two(), open())    --> a	a	1	2
+print(maybe(), rest())    --> nil	1	2
+print(grouped())    --> 3	4
+print(callback("x", 1, 2))    --> x	2
+print(list[0](), text, count)    --> a	a	1
+print(pass(two))    --> a	1
+local function unpacked(): (number, ...number, string) return 1, 2, 3, "end" end
+local a, b, c, d = unpacked()
+if d is string then print(a + 1, b, c, d) end    --> 2	2	3	end

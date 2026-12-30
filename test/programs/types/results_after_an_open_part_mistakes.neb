@@ -1,0 +1,4 @@
+local function open(): (number, ...number, string) return 1, 2, "a" end
+local a, b = open()
+local c: number = a
+local d: number = b    --!! E2001

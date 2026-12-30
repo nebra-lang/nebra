@@ -114,7 +114,10 @@ internal partial class IRVisitor
     }
 
     public override Node VisitVariadicType(NebraParser.VariadicTypeContext context)
-        => new VariadicTypeRef(NewNodeID, SpanFromCtx(context), TypeOf(context.typeSingle()));
+    {
+        var element = TypeOf(context.typeSingle());
+        return ReportsResultsAsValue(context) ? element : new VariadicTypeRef(NewNodeID, SpanFromCtx(context), element);
+    }
 
     public override Node VisitFuncType(NebraParser.FuncTypeContext context)
         => Visit(context.functionType());
@@ -126,7 +129,46 @@ internal partial class IRVisitor
     {
         var types = context.typeExpr().Select(t => TypeOf(t)).ToList();
         if (types.Count == 1) return types[0];
-        return new TupleTypeRef(NewNodeID, SpanFromCtx(context), types);
+        return ReportsResultsAsValue(context) ? new PrimitiveTypeRef(NewNodeID, SpanFromCtx(context), TypeKind.PrimitiveAny) : new TupleTypeRef(NewNodeID, SpanFromCtx(context), WithOpenEnd(types));
+    }
+
+    /// <summary>
+    /// The parts of a tuple with a <c>...T</c> that is not the last one. Nobody knows at which place the parts after it
+    /// start, so <c>(A, ...B, C)</c> is <c>(A, ...(B | C))</c>.
+    /// </summary>
+    private List<TypeRef> WithOpenEnd(List<TypeRef> types)
+    {
+        var start = types.FindIndex(type => type is VariadicTypeRef);
+        if (start < 0 || start == types.Count - 1) return types;
+
+        var rest = types.Skip(start).Select(type => type is VariadicTypeRef open ? open.ElementType : type).ToList();
+        var span = types[start].Span;
+        return [.. types.Take(start), new VariadicTypeRef(NewNodeID, span, new UnionTypeRef(NewNodeID, span, rest))];
+    }
+
+    /// <summary>
+    /// Reports the tuple or <c>...T</c> <paramref name="type"/> where a single value is described, such as a variable or a
+    /// field. Only the results of a function, or the values <c>as</c> takes them for, are several; <c>...T</c> may
+    /// also be part of a tuple or end the parameters of a function type.
+    /// </summary>
+    private bool ReportsResultsAsValue(NebraParser.TypeAtomContext type)
+    {
+        for (var outer = type.Parent; ; outer = outer.Parent)
+        {
+            switch (outer)
+            {
+                case NebraParser.PostfixTypeContext postfix when postfix.typeSuffix().All(suffix => suffix is NebraParser.NullableSuffixContext):
+                case NebraParser.UnionTypeContext:
+                case NebraParser.GroupedOrTupleTypeContext { } group when (group.typeExpr().Length == 1 || type is NebraParser.VariadicTypeContext):
+                    continue;
+                case NebraParser.PlainReturnContext or NebraParser.FunctionTypeContext or NebraParser.TypeCastExprContext or NebraParser.ConcreteTypeArgContext:
+                case NebraParser.FunctionTypeParamContext when type is NebraParser.VariadicTypeContext:
+                    return false;
+                default:
+                    if (WrittenText(type) is { } written) diag.Report(SpanFromCtx(type), DiagnosticCode.ErrResultsAsValue, written);
+                    return true;
+            }
+        }
     }
 
     public override Node VisitFunctionType(NebraParser.FunctionTypeContext context)
