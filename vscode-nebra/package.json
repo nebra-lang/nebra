@@ -77,7 +77,7 @@
     "commands": [
       {
         "command": "nebra.compileFile",
-        "title": "Nebra: Compile this file",
+        "title": "Compile this file",
         "category": "Nebra"
       },
       {

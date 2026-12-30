@@ -42,7 +42,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
             Command = new Command
             {
                 Title = "Compile this file",
-                Name = "nebra.compileFile",
+                Name = ExecuteCompileCommandHandler.CommandName,
                 Arguments = new JArray(uri)
             }
         }));
@@ -177,6 +177,8 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 /// </summary>
 public sealed class ExecuteCompileCommandHandler(NebraWorkspace workspace) : ExecuteCommandHandlerBase
 {
+    public const string CommandName = "nebra.compileFile";
+
     public override Task<Unit> Handle(ExecuteCommandParams request, CancellationToken ct)
     {
         if (request.Arguments == null || request.Arguments.Count == 0)
@@ -206,7 +208,7 @@ public sealed class ExecuteCompileCommandHandler(NebraWorkspace workspace) : Exe
     {
         return new ExecuteCommandRegistrationOptions
         {
-            Commands = new Container<string>("nebra.compileFile")
+            Commands = new Container<string>(CommandName)
         };
     }
 }
