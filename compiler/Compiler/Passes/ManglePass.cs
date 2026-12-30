@@ -29,8 +29,10 @@ public sealed partial class ManglePass() : Pass(PassName, PassScope.PerFile, tru
             .Concat(context.Pkgs.SelectMany(other => other.Syms.ByID.Values).Where(IsFixed).Select(symbol => symbol.Name))
             .ToHashSet(StringComparer.Ordinal);
         var features = LuaFeatureSet.For(context.Config.Target);
+        var ofHost = package.Files.SelectMany(file => file.Hir.Body.OfType<ImportStmt>()).Where(import => import is { IsAutomatic: true, IsTypeOnly: true, Alias: not null })
+            .Select(import => import.Alias!.Sym).ToHashSet();
         var number = 0;
-        foreach (var symbol in package.Syms.ByID.Values.Where(symbol => !LuaEnvironment.IsVariable(symbol.Name, features) && IsMangled(symbol, fileScopes.Contains(symbol.Owner), settings)).OrderBy(symbol => symbol.ID.Value))
+        foreach (var symbol in package.Syms.ByID.Values.Where(symbol => !LuaEnvironment.IsVariable(symbol.Name, features) && !ofHost.Contains(symbol.ID) && IsMangled(symbol, fileScopes.Contains(symbol.Owner), settings)).OrderBy(symbol => symbol.ID.Value))
         {
             string name;
             do name = NameOf(number++);

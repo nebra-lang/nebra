@@ -152,6 +152,23 @@ public sealed class AutomaticImportTests
     }
 
     [Fact]
+    public void AModuleTheHostLoadsKeepsItsNameWhenNamesAreMangled()
+    {
+        var build = ProjectBuild.Run(config =>
+            {
+                (config.Code.AutoImports, config.Code.AutoImportsEmit) = (["Shared"], false);
+                (config.Mangle.Enabled, config.Mangle.MangleTopLevel, config.Mangle.KeepFunctionNames) = (true, true, false);
+                config.Reflection.Mode = ReflectionMode.None;
+            },
+            ("src/Shared.neb", Value),
+            ("src/main.neb", "local count = 1\nprint(Shared.value + count)\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Contains("Shared.value + ", build.Lua("src/main.neb"));
+        Assert.DoesNotContain("count", build.Lua("src/main.neb"));
+    }
+
+    [Fact]
     public void WithoutEmittingNothingIsLoadedAndTheModulesKnowEachOther()
     {
         var build = ProjectBuild.Run(config => (config.Code.AutoImports, config.Code.AutoImportsEmit) = (["Shared", "Util"], false),
