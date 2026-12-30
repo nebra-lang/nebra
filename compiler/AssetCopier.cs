@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Configuration;
 
 namespace Nebra;
@@ -35,7 +36,7 @@ internal static class AssetCopier
         var source = Path.GetFullPath(Path.Combine(projectRoot, asset));
         var isDirectory = Directory.Exists(source);
         if (!isDirectory && !File.Exists(source)) return $"asset '{asset}' not found";
-        if (!Program.IsUnderDirectory(TargetOf(target, outputDirectory), Path.GetFullPath(outputDirectory)))
+        if (!SourcePaths.IsInside(TargetOf(target, outputDirectory), outputDirectory))
             return $"the target '{target}' of asset '{asset}' is outside of the output directory";
 
         var destination = isDirectory ? TargetOf(target, outputDirectory) : FileTargetOf(source, target, outputDirectory);
@@ -77,7 +78,7 @@ internal static class AssetCopier
     private static bool LeadsBack(string directory)
     {
         var target = new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true);
-        return target != null && Program.IsUnderDirectory(directory, target.FullName);
+        return target != null && SourcePaths.IsInside(directory, target.FullName);
     }
 
     private static void CopyFile(string source, string destination)

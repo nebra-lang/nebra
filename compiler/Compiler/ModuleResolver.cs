@@ -127,10 +127,11 @@ public sealed class ModuleResolver(Config config)
         if (moduleName.EndsWith(".neb"))
             moduleName = moduleName[..^4];
 
-        if (!HasOwnSource(moduleName, importerPath) && FindDeclareModule(moduleName, pkgs) is { } declared) return declared;
-
-        var inPackage = ResolveInsideInstalledPackage(moduleName, pkgs, diag, nodeAlloc);
-        if (inPackage != null) return inPackage;
+        if (!HasOwnSource(moduleName, importerPath))
+        {
+            if (FindDeclareModule(moduleName, pkgs) is { } declared) return declared;
+            if (ResolveInsideInstalledPackage(moduleName, pkgs, diag, nodeAlloc) is { } inPackage) return inPackage;
+        }
 
         var searchDirs = BuildSearchPaths(importerPath);
 

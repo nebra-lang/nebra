@@ -16,10 +16,12 @@ public sealed class NebraBundleTests : IDisposable
         new(path, Encoding.UTF8.GetBytes(source), lines.Length > 0 ? "src/" + Path.GetFileNameWithoutExtension(path) + ".neb" : "", lines);
 
     /// <summary>Runs a program from its stored form and returns its exit code and its error.</summary>
-    private static (int ExitCode, string Error) Run(BundledFile[] files, params string[] arguments)
+    private static (int ExitCode, string Error) Run(BundledFile[] files, params string[] arguments) => RunPackage("", files, arguments);
+
+    private static (int ExitCode, string Error) RunPackage(string package, BundledFile[] files, params string[] arguments)
     {
         using var stored = new MemoryStream();
-        new NebraBundle("app", "out/main.lua", ["out", "nebra_modules"], files).Save(stored);
+        new NebraBundle("app", "out/main.lua", ["out", "nebra_modules"], files, package).Save(stored);
         stored.Position = 0;
         var errors = new StringWriter();
         var exitCode = NebraBundle.Load(stored).Run(arguments, errors);
@@ -51,6 +53,20 @@ public sealed class NebraBundleTests : IDisposable
             File("nebra_modules/both.lua", "return 'package'"),
             File("nebra_modules/@s/pkg/init.lua", "return 'scoped'"),
             File("nebra_modules/dep/inner/x.lua", "return 'inner'"),
+        ]);
+
+        Assert.Equal((0, ""), result);
+    }
+
+    [Fact]
+    public void ALibraryFindsItsOwnModulesBelowItsName()
+    {
+        var result = RunPackage("@own/lib",
+        [
+            File("out/main.lua", "assert(require('@own/lib') == 'root')\nassert(require('@own/lib/part/a') == 'a')\nassert(require('dep') == 'dep')"),
+            File("out/init.lua", "return 'root'"),
+            File("out/part/a.lua", "return 'a'"),
+            File("nebra_modules/dep.lua", "return 'dep'"),
         ]);
 
         Assert.Equal((0, ""), result);

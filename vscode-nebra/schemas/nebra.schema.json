@@ -166,10 +166,10 @@
         },
         "import_path": {
           "type": "string",
-          "description": "How imports of the project's own modules are written: as in the source, or as the normalized path from the output root, such as `Server/types/Calendar`, for loaders that cache modules under the path they are given.",
-          "enum": ["relative", "root"],
-          "enumDescriptions": ["The path as the source writes it, such as `../types/Calendar`", "The path from the output root, such as `Server/types/Calendar`"],
-          "default": "relative"
+          "description": "How imports of the project's own modules are written: as the path from the output root, with the name of the package in front for a library of several modules, or as in the source for loaders that resolve a path against the file asking for it.",
+          "enum": ["root", "package", "relative"],
+          "enumDescriptions": ["The path from the output root, such as `Server/types/Calendar`", "The path below the name of the package, such as `my-lib/types/Calendar`", "The path as the source writes it, such as `../types/Calendar`"],
+          "default": "root"
         },
         "strip_unused": {
           "type": "boolean",

@@ -49,13 +49,14 @@ public sealed class CodeSection
     public string ImportExtension { get; set; } = "";
 
     /// <summary>
-    /// How the path of an import of one of the project's own modules is written: <c>"relative"</c>
-    /// passes it on as the source writes it, <c>"root"</c> as the module's normalized path from the
-    /// output root, such as <c>Server/types/Calendar</c>, for loaders that key their cache on the
-    /// path they are given without resolving it. Modules of packages and declarations are always
+    /// How the path of an import of one of the project's own modules is written: <c>"root"</c> as its
+    /// path from the output directory, such as <c>Server/types/Calendar</c>, <c>"package"</c> with
+    /// the name of the package in front, as the projects using a library load it, and
+    /// <c>"relative"</c> as the source writes it, for loaders that resolve a path against the file
+    /// asking for it. Modules of packages and those declared with <c>declare module</c> are always
     /// passed on as written.
     /// </summary>
-    public string ImportPath { get; set; } = "relative";
+    public string ImportPath { get; set; } = "root";
 
     /// <summary>
     /// Whether to strip unused variables, functions, and other declarations from the generated code. This can help to

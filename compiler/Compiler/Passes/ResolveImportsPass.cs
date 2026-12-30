@@ -42,11 +42,37 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         if (freshlyInjected.Count > 0)
             BindAndResolveNewFiles(context, freshlyInjected);
 
+        OutputLayout.Of(context).Include(newFiles.Where(file => !file.IsDeclarationFile).Select(file => file.Filename!));
         ReportImportCycles(context);
         SortFilesByImportOrder(context);
         LinkAllImportedOverloads(context);
+        ReportUnreachableModules(context);
 
         return true;
+    }
+
+    /// <summary>
+    /// Reports imports of code the output cannot load: a file the build does not write, and one
+    /// whose path <c>require</c> takes apart at a dot.
+    /// </summary>
+    private static void ReportUnreachableModules(PassContext context)
+    {
+        var layout = OutputLayout.Of(context);
+        var config = context.Config;
+        var splitsAtDots = config.Code.ImportStatement.StartsWith("require", StringComparison.Ordinal);
+        var libraries = config.Code.Libs.Select(library => Path.Combine(config.ProjectRoot, library)).ToList();
+
+        foreach (var import in ImportGraph.Of(context).Imports)
+        {
+            if (import.Import.IsTypeImport || import.Import.IsTypeOnly || layout.ModuleOf(import.File.Filename!) == null) continue;
+            if (import.Module is not { Kind: ModuleKind.NebraSource, RuntimeGlobal: null, FilePath: { } path }) continue;
+
+            var module = layout.ModuleOf(path);
+            if (module == null && !SourcePaths.IsInstalled(path) && !libraries.Any(library => SourcePaths.IsInside(path, library)))
+                context.Diag.Report(import.Import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleOutsideSource, import.Import.Module.Name, config.Source);
+            else if (splitsAtDots && (module ?? import.Import.Module.Name).Contains('.'))
+                context.Diag.Report(import.Import.Module.Span, Diagnostics.DiagnosticCode.WrnModuleNameWithDot, module ?? import.Import.Module.Name);
+        }
     }
 
     /// <summary>
@@ -82,7 +108,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     {
         foreach (var pkg in context.Pkgs)
         {
-            var byPath = new Dictionary<string, PreparsedFile>(StringComparer.OrdinalIgnoreCase);
+            var byPath = new Dictionary<string, PreparsedFile>(SourcePaths.Comparer);
             foreach (var file in pkg.Files)
             {
                 if (string.IsNullOrEmpty(file.Filename)) continue;
@@ -142,7 +168,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private void ReportImportCycles(PassContext context)
     {
-        var edges = new Dictionary<string, List<ImportEdge>>(StringComparer.OrdinalIgnoreCase);
+        var edges = new Dictionary<string, List<ImportEdge>>(SourcePaths.Comparer);
 
         foreach (var pkg in context.Pkgs)
         {
@@ -168,7 +194,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
-        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var state = new Dictionary<string, int>(SourcePaths.Comparer);
         foreach (var start in edges.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
             WalkForCycle(context, edges, state, start);
@@ -325,7 +351,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     private static void ReportMissingImportMember(PassContext ctx, ResolvedImport import, ModuleExports exports, ImportSpecifier specifier)
     {
         if (import.Module.File!.HasSyntaxErrors) return;
-        if (!ctx.Cache.TryAdd($"import_member_missing:{import.Import.ID}:{specifier.Name.Name}", true)) return;
+        if (!ctx.Cache.TryAdd($"import_member_missing:{import.File.Filename}:{specifier.Name.Span}", true)) return;
 
         var code = exports.Declares(specifier.Name.Name)
             ? Diagnostics.DiagnosticCode.ErrSymbolNotExported

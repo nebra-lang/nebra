@@ -121,7 +121,7 @@ internal sealed partial class ReplSession : IDisposable
         var overrides = new Dictionary<string, string>();
         var config = CompilerConfig(overrides);
         config.ReplMode = true;
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.InPlace(config) };
 
         var file = AddSource(compiler, path, text);
         if (file == null) return new CompiledInput(compiler, null, new DeclaringInput(path, text, [], label), false);
@@ -407,7 +407,8 @@ internal sealed partial class ReplSession : IDisposable
 
     private LuaModule CompileModule(string path)
     {
-        var compiler = new NebraCompiler { Config = CompilerConfig(new Dictionary<string, string>()) };
+        var config = CompilerConfig(new Dictionary<string, string>());
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.InPlace(config) };
         compiler.AddSource(path);
         var succeeded = compiler.Compile();
         var chunk = ChunkName(path);

@@ -1,0 +1,4 @@
+print("state is loaded")
+export class Counter
+    static count: number = 0
+end

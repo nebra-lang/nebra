@@ -11,7 +11,8 @@ namespace Nebra.Compiler;
 /// <param name="Name">The name of the program and of its file, without an extension.</param>
 /// <param name="Target">The .NET runtime identifier of the platform it is made for.</param>
 /// <param name="IsAheadOfTime">Whether it is compiled to native code.</param>
-internal sealed record BinaryOptions(string Name, string Target, bool IsAheadOfTime)
+/// <param name="Package">The name its own modules are loaded below with <c>import_path = "package"</c>, otherwise empty.</param>
+internal sealed record BinaryOptions(string Name, string Target, bool IsAheadOfTime, string Package = "")
 {
     public string FileName => Target.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? Name + ".exe" : Name;
 }
@@ -86,7 +87,7 @@ internal sealed class BinaryBuilder(string workingDirectory)
     public async Task<IReadOnlyList<string>?> PublishAsync(BinaryOptions options, string runtimeLibrary, string entry, List<BundledFile> files)
     {
         await using (var stream = File.Create(Path.Combine(workingDirectory, "bundle")))
-            new NebraBundle(options.Name, $"{OutputRoot}/{entry.Replace('\\', '/')}", [OutputRoot, PackagesRoot], files).Save(stream);
+            new NebraBundle(options.Name, $"{OutputRoot}/{entry.Replace('\\', '/')}", [OutputRoot, PackagesRoot], files, options.Package).Save(stream);
         await File.WriteAllTextAsync(Path.Combine(workingDirectory, "Launcher.csproj"), Project(options, runtimeLibrary));
         await File.WriteAllTextAsync(Path.Combine(workingDirectory, "Program.cs"), """
             using var bundle = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("bundle")!;

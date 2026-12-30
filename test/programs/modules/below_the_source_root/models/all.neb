@@ -1,0 +1,2 @@
+import "./*"
+print("all are loaded")

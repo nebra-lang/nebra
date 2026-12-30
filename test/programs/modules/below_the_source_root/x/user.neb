@@ -1,0 +1,5 @@
+import { place } from "util"
+import { place as same } from "./util"
+import { place as root } from "../util"
+import { depth } from "./deep"
+export local found: string = place .. " " .. same .. " " .. root .. " " .. depth

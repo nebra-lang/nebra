@@ -17,7 +17,8 @@ public sealed record BundledFile(string Path, byte[] Source, string SourceName, 
 /// <param name="entry">The path of the file the program starts with.</param>
 /// <param name="roots">The directories modules are searched in, in this order.</param>
 /// <param name="files">Every Lua file of the program.</param>
-public sealed class NebraBundle(string name, string entry, IReadOnlyList<string> roots, IReadOnlyList<BundledFile> files)
+/// <param name="package">The name of a package its own modules, those of the first root, are loaded below as well, or an empty text.</param>
+public sealed class NebraBundle(string name, string entry, IReadOnlyList<string> roots, IReadOnlyList<BundledFile> files, string package = "")
 {
     private readonly Dictionary<string, BundledFile> _files = files.ToDictionary(file => file.Path, StringComparer.Ordinal);
 
@@ -46,8 +47,15 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
     /// </summary>
     private BundledFile? Find(string module)
     {
+        if (package.Length > 0 && NebraRuntime.PathInPackage(package, module) is { } own) return FindBelow(roots.Take(1), own);
+
+        return FindBelow(roots, module);
+    }
+
+    private BundledFile? FindBelow(IEnumerable<string> directories, string module)
+    {
         var path = string.Join('/', module.Replace('.', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
-        return roots.SelectMany(root => new[] { $"{root}/{path}.lua", $"{root}/{path}/init.lua" })
+        return directories.SelectMany(root => new[] { $"{root}/{path}.lua", $"{root}/{path}/init.lua" })
             .Select(candidate => _files.GetValueOrDefault(candidate))
             .FirstOrDefault(file => file != null);
     }
@@ -72,6 +80,7 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         writer.Write(name);
         writer.Write(entry);
+        writer.Write(package);
         writer.Write(roots.Count);
         foreach (var root in roots) writer.Write(root);
         writer.Write(files.Count);
@@ -89,8 +98,11 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
     public static NebraBundle Load(Stream stream)
     {
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-        return new NebraBundle(reader.ReadString(), reader.ReadString(), ReadMany(reader, () => reader.ReadString()), ReadMany(reader, () =>
-            new BundledFile(reader.ReadString(), reader.ReadBytes(reader.ReadInt32()), reader.ReadString(), ReadMany(reader, reader.Read7BitEncodedInt))));
+        var (name, entry, package) = (reader.ReadString(), reader.ReadString(), reader.ReadString());
+        var roots = ReadMany(reader, reader.ReadString);
+        var files = ReadMany(reader, () =>
+            new BundledFile(reader.ReadString(), reader.ReadBytes(reader.ReadInt32()), reader.ReadString(), ReadMany(reader, reader.Read7BitEncodedInt)));
+        return new NebraBundle(name, entry, roots, files, package);
     }
 
     private static T[] ReadMany<T>(BinaryReader reader, Func<T> read)

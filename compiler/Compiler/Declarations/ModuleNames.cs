@@ -4,17 +4,22 @@ using Nebra.PackageManager;
 namespace Nebra.Compiler.Declarations;
 
 /// <summary>
-/// The names other projects import modules by. A module of this project is found below the name of
-/// its package, as the installer puts the package into a directory of that name.
+/// The names modules are loaded by: those other projects use, where a module of this project is
+/// found below the name of its package, as the installer puts the package into a directory of that
+/// name, and those the project itself uses.
 /// </summary>
 internal sealed class ModuleNames
 {
     private readonly List<(string Directory, string? Package)> _roots = [];
+    private readonly OutputLayout _layout;
     private readonly string _sourceRoot;
+    private readonly string _importPath;
 
     public ModuleNames(PassContext context)
     {
         var config = context.Config;
+        _layout = OutputLayout.Of(context);
+        _importPath = config.Code.ImportPath;
         _sourceRoot = Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Source));
         _roots.Add((_sourceRoot, config.Name));
 
@@ -35,13 +40,9 @@ internal sealed class ModuleNames
     /// </summary>
     public string? Of(string file)
     {
-        var path = Path.GetFullPath(file);
         foreach (var (directory, package) in _roots)
         {
-            var relative = Path.GetRelativePath(directory, path);
-            if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative)) continue;
-
-            var name = WithoutExtension(relative).Replace('\\', '/');
+            if (SourcePaths.ModuleBelow(directory, file) is not { } name) continue;
             if (string.IsNullOrWhiteSpace(package)) return name;
             if (name == "init") return package;
 
@@ -52,18 +53,22 @@ internal sealed class ModuleNames
     }
 
     /// <summary>
-    /// The name code of this project loads the module in <paramref name="file"/> by: one of its own
-    /// by the path below the output directory, any other as <see cref="Of"/> names it.
+    /// The path this project loads one of its own modules by, or <c>null</c> for any other module:
+    /// the path from the output directory, below the name of the package with <c>import_path = "package"</c>.
     /// </summary>
-    public string? PathOf(string file)
+    public string? OwnPathOf(string file)
     {
-        var relative = Path.GetRelativePath(_sourceRoot, Path.GetFullPath(file));
-        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? Of(file) : WithoutExtension(relative).Replace('\\', '/');
+        if (_layout.ModuleOf(file) is not { } module) return null;
+
+        return _importPath == "package" && SourcePaths.ModuleBelow(_sourceRoot, file) != null ? Of(file) : module;
     }
 
-    private static string WithoutExtension(string path)
+    /// <summary>The path the module in <paramref name="importer"/> loads the one in <paramref name="file"/> by, or <c>null</c> when it cannot.</summary>
+    public string? PathOf(string file, string importer)
     {
-        var extension = IR.PreparsedFile.IsDeclarationPath(path) ? ".d.neb" : Path.GetExtension(path);
-        return path[..^extension.Length];
+        if (_importPath != "relative" || _layout.ModuleOf(file) == null) return OwnPathOf(file) ?? Of(file);
+
+        var path = SourcePaths.WithoutExtension(Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(importer))!, Path.GetFullPath(file))).Replace('\\', '/');
+        return path.StartsWith("../", StringComparison.Ordinal) ? path : "./" + path;
     }
 }

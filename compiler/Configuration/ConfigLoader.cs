@@ -44,7 +44,11 @@ internal sealed class ConfigLoader
     {
         var loader = new ConfigLoader(path, isPackage: false);
         warnings = loader._warnings;
-        return loader.Load(path);
+        var config = loader.Load(path);
+        if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
+            throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
+
+        return config;
     }
 
     /// <summary>
@@ -141,7 +145,13 @@ internal sealed class ConfigLoader
     private void Check(string path, ConfigSyntax syntax, Config config)
     {
         RequireOneOf(path, syntax, config.Preset ?? "relaxed", ["relaxed", "strict"], "preset");
-        RequireOneOf(path, syntax, config.Code.ImportPath, ["relative", "root"], "code", "import_path");
+        RequireOneOf(path, syntax, config.Code.ImportPath, ["root", "package", "relative"], "code", "import_path");
+        config.Code.ImportPath = config.Code.ImportPath.ToLowerInvariant();
+        if (!config.Code.ImportStatement.Contains("%s", StringComparison.Ordinal))
+        {
+            throw new ConfigException(path, $"{syntax.PositionOf("code", "import_statement")}: import_statement needs a '%s' where the path of the module belongs, such as \"require(%s)\"");
+        }
+
         if (LuaGenerator.ConcatOperator(config) == null)
         {
             throw new ConfigException(path,

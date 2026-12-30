@@ -1,0 +1,5 @@
+import { Counter } from "../state"
+export function first(): number
+    Counter.count = Counter.count + 1
+    return Counter.count
+end

@@ -197,6 +197,12 @@ public enum DiagnosticCode
     [Help("name a global or package such as 'io', or a member such as 'string.dump'")]
     WrnUnknownStdlibName = 0x1015,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'require' reads the dot in '{0}' as a directory separator, so it does not find the module")]
+    [Help("rename the file or directory without the dot, or set 'import_statement' to a loader that takes the path as it is")]
+    WrnModuleNameWithDot = 0x1016,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]
@@ -366,6 +372,12 @@ public enum DiagnosticCode
     [Category(DiagnosticCategory.Semantic)]
     [Format("Symbol '{0}' does not exist in module '{1}'")]
     ErrSymbolNotFound = 0x3003,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' lies outside of the source directory '{1}', so the build does not write it")]
+    [Help("move the file below the source directory, or use 'import type' for types")]
+    ErrModuleOutsideSource = 0x3004,
 
     #endregion
 

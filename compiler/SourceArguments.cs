@@ -1,3 +1,5 @@
+using Nebra.Compiler;
+
 namespace Nebra;
 
 /// <summary>
@@ -42,7 +44,7 @@ internal sealed class SourceArguments
 
         if (parsed.ConfigPath == null && parsed._files.Count > 0)
         {
-            var project = ProjectDirectory.Find(Program.FindCommonParent(parsed._files));
+            var project = ProjectDirectory.Find(SourcePaths.CommonDirectory(parsed._files));
             if (project != null) parsed.ConfigPath = Path.Combine(project, ProjectDirectory.ConfigFileName);
         }
 

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Nebra.Compiler.Declarations;
 using Nebra.Compiler.Passes;
 using Nebra.IR;
 
@@ -379,7 +380,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (import.IsTypeOnly || import.IsTypeImport) return;
 
         var runtimeGlobal = RuntimeGlobalOf(import);
-        var module = runtimeGlobal ?? _gen.ImportExpression(ImportPathOf(import));
+        var module = runtimeGlobal ?? _gen.ImportExpression(ModulePathOf(import));
         var extensions = ImportedExtensions(import);
 
         if (import.Kind is ImportKind.Default or ImportKind.Namespace)
@@ -458,21 +459,12 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         return $"{resolved.RuntimeGlobal} or {_gen.Global("error")}({LuaString.Quote(message)}, 0)";
     }
 
-    /// <summary>
-    /// The path an import loads its module by. With <c>import_path = "root"</c>, one of the
-    /// project's own modules is named by its path from the source root, which the output mirrors,
-    /// so every importer names it the same way; anything else keeps the path as written.
-    /// </summary>
-    private string ImportPathOf(ImportStmt import)
+    /// <summary>The path an import loads its module by: that of the file for the project's own modules, any other as written.</summary>
+    private string ModulePathOf(ImportStmt import)
     {
-        if (ctx.Config.Code.ImportPath != "root") return import.Module.Name;
-        if (ResolvedImport(import) is not { Kind: ModuleKind.NebraSource, FilePath: { } filePath }) return import.Module.Name;
-
-        var sourceRoot = Path.GetFullPath(Path.Combine(ctx.Config.ProjectRoot, ctx.Config.Source));
-        var relative = Path.GetRelativePath(sourceRoot, Path.GetFullPath(filePath));
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative)) return import.Module.Name;
-
-        return Path.ChangeExtension(relative, null).Replace(Path.DirectorySeparatorChar, '/');
+        return ctx.Config.Code.ImportPath != "relative" && ResolvedImport(import) is { DeclareModule: null, FilePath: { } path }
+            ? new ModuleNames(ctx).OwnPathOf(path) ?? import.Module.Name
+            : import.Module.Name;
     }
 
     private ResolvedModule? ResolvedImport(ImportStmt import)

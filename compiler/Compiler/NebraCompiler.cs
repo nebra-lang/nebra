@@ -73,6 +73,15 @@ public class NebraCompiler
     /// </summary>
     public Config Config { get; set; } = new();
 
+    /// <summary>Where the output of this build is written, by default as for the project of <see cref="Config"/>.</summary>
+    public OutputLayout Layout
+    {
+        get => _layout ??= OutputLayout.OfProject(Config);
+        set => _layout = value;
+    }
+
+    private OutputLayout? _layout;
+
     /// <summary>Called after each pass of <see cref="Compile"/> or <see cref="Check"/> with its name and duration.</summary>
     public Action<string, TimeSpan>? PassCompleted { get; set; }
 
@@ -152,6 +161,7 @@ public class NebraCompiler
             CancellationToken = CancellationToken
         };
         manager.BuildOrder(pipeline);
+        Layout.Use(Cache);
 
         return DeepStack.Run(() => manager.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc,
             Names, Cache, Config));

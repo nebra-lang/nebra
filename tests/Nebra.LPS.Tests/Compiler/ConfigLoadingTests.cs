@@ -72,7 +72,7 @@ public sealed class ConfigLoadingTests : IDisposable
 
     [Theory]
     [InlineData("preset = \"striict\"", "(1,1): invalid preset 'striict'. Expected: relaxed, strict")]
-    [InlineData("[code]\nimport_path = \"absolute\"", "(2,1): invalid import_path 'absolute'. Expected: relative, root")]
+    [InlineData("[code]\nimport_path = \"absolute\"", "(2,1): invalid import_path 'absolute'. Expected: root, package, relative")]
     [InlineData("[code]\nconcat_operator = \"foo\"", "(2,1): 'foo' cannot join strings. Expected one of: + - * / // % ^ ..")]
     [InlineData("[code]\nconcat_operator = \"&\"", "(2,1): '&' cannot join strings. Expected one of: + - * / // % ^ ..")]
     [InlineData("[sides]\n\"src/**\" = [\"client\", \"cleint\"]", "(2,1): unknown side 'cleint' for \"src/**\". Expected: client, server, shared, all")]

@@ -45,6 +45,29 @@ public sealed partial class NebraRuntime
     }
 
     /// <summary>
+    /// Lets <c>require</c> find the modules below <paramref name="directories"/> also with
+    /// <paramref name="name"/> in front, as if they were installed as a package of that name.
+    /// </summary>
+    public void AddPackage(string name, IEnumerable<string> directories)
+    {
+        var roots = directories.ToList();
+        AddModuleLoader(module => PathInPackage(name, module) is { } path
+            ? roots.SelectMany(root => new[] { Path.Combine(root, path + ".lua"), Path.Combine(root, path, "init.lua") })
+                .Where(File.Exists)
+                .Select(file => new LuaModule(File.ReadAllBytes(file), "@" + file.Replace('\\', '/')))
+                .FirstOrDefault()
+            : null);
+    }
+
+    /// <summary>The path of <paramref name="module"/> inside the package <paramref name="name"/>, or <c>null</c> when it belongs to another.</summary>
+    internal static string? PathInPackage(string name, string module)
+    {
+        if (module == name) return "init";
+
+        return module.StartsWith(name + "/", StringComparison.Ordinal) ? module[(name.Length + 1)..] : null;
+    }
+
+    /// <summary>
     /// Sets the global <c>arg</c>, which holds the arguments of a program from index 1 on and its
     /// name at index 0.
     /// </summary>

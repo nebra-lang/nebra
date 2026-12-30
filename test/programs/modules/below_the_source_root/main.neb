@@ -1,0 +1,9 @@
+import { found } from "x/user"
+import { place } from "x/util"
+import { depth } from "x/deep"
+import "models/all"
+print(found, place, depth)
+--> first is loaded
+--> second is loaded
+--> all are loaded
+--> x x root deep below root	x	deep below root

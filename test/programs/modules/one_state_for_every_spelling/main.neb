@@ -1,0 +1,6 @@
+import { Counter } from "./state"
+import { first } from "a/first"
+import { second } from "./b/second"
+print(first(), second(), Counter.count)
+--> state is loaded
+--> 1	3	3

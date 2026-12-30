@@ -80,7 +80,7 @@ internal sealed partial class ModuleEmitter
         }
 
         if (ctx.Pkgs.SelectMany(package => package.Files).FirstOrDefault(candidate => candidate.Filename == declaringFile) is not { } source) return null;
-        if (StandsAlone(source, node) || new ModuleNames(ctx).PathOf(declaringFile) is not { } path) return null;
+        if (StandsAlone(source, node) || new ModuleNames(ctx).PathOf(declaringFile, file.Filename!) is not { } path) return null;
 
         var owner = IR.Type.ImplementedInterfaces(current.Type!).FirstOrDefault(implemented => implemented.DefaultMethodNodes.GetValueOrDefault(method) == node);
         return owner == null ? null : (path, DefaultExportName(owner.Name, method));

@@ -1,0 +1,2 @@
+import { place } from "../../util"
+export local depth: string = "deep below " .. place

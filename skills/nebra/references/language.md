@@ -440,7 +440,7 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | `generate_declarations` | `true` | |
 | `source_maps`, `minify`, `types_only` | `false` | |
 | `[code] index_base` | `0` | set 1 for Lua semantics |
-| `[code] import_statement`, `import_extension`, `import_path` | `require(%s)`, empty, `relative` | host loaders |
+| `[code] import_statement`, `import_extension`, `import_path` | `require(%s)`, empty, `root` | host loaders; `import_path = "package"` for a library of several modules, with `name` set to its installed name (versions up to 0.5.25: default `relative`, which breaks imports below the source root under plain `require`) |
 | `[rules] allow_any` | `true` | `false` has no effect up to 0.5.24 |
 | `[rules] strict_nil`, `immutable_default`, `deep_freeze` | `false` | |
 | `[rules] exhaustive_match` | `none` | `relaxed`, `explicit` |

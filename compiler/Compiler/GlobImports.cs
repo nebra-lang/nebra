@@ -99,7 +99,7 @@ public static class GlobImports
     private static bool IsModule(string path, string importer)
     {
         if (path.EndsWith(DeclarationExtension, StringComparison.OrdinalIgnoreCase)) return false;
-        if (string.Equals(Path.GetFullPath(path), importer, StringComparison.OrdinalIgnoreCase)) return false;
+        if (SourcePaths.Comparer.Equals(Path.GetFullPath(path), importer)) return false;
 
         return !path.Replace('\\', '/').Contains($"/{ModulesDirectory}/", StringComparison.Ordinal);
     }

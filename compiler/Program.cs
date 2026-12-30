@@ -210,7 +210,7 @@ internal static class Program
         OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir);
 
         Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, srcDir, outDir, config);
+        await WriteOutputFilesAsync(compiler, outDir, config);
 
         Console.WriteLine($"Build SUCCESS — {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
 
@@ -470,7 +470,7 @@ internal static class Program
     {
         var nebraFiles = sources.Files;
 
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources)) };
         foreach (var file in nebraFiles)
             compiler.AddSource(file);
 
@@ -490,60 +490,23 @@ internal static class Program
         }
 
         Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, BaseDirectoryOf(compiler, sources, config), outDir, config, declarations: sources.ConfigPath == null);
+        await WriteOutputFilesAsync(compiler, outDir, config, declarations: sources.ConfigPath == null);
 
         Console.WriteLine($"Build SUCCESS — {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
         return 0;
     }
 
-    /// <summary>
-    /// The directory whose layout the output of a build of single files mirrors: the source
-    /// directory when all of them lie in it, as in a build of the project, and otherwise the
-    /// deepest one they share with the files they import.
-    /// </summary>
-    private static string BaseDirectoryOf(NebraCompiler compiler, SourceArguments sources, Config config)
-    {
-        var sourceDirectory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, config.Source));
-        if (sources.ConfigPath != null && sources.Files.All(file => IsUnderDirectory(file, sourceDirectory))) return sourceDirectory;
-
-        var project = sources.ConfigPath == null ? null : Environment.CurrentDirectory;
-        var imported = compiler.AllPackages.SelectMany(package => package.Files)
-            .Where(file => file is { GeneratedLua: not null, IsDeclarationFile: false } && !string.IsNullOrEmpty(file.Filename))
-            .Select(file => Path.GetFullPath(file.Filename!))
-            .Where(file => !IsInstalled(file) && (project == null || IsUnderDirectory(file, project)));
-        return FindCommonParent([.. sources.Files, .. imported]);
-    }
-
-    private static bool IsInstalled(string file)
-    {
-        return file.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(InstalledPackages.ModulesDirName);
-    }
-
-    /// <summary>
-    /// Where the Lua of <paramref name="file"/> is written; <c>null</c> for a file that is not.
-    /// Files pulled in from outside <paramref name="baseDir"/> - a dependency's sources under
-    /// <c>nebra_modules/</c>, a path from <c>[code] libs</c> - are compiled into the type universe
-    /// but never written: their relative path would escape <paramref name="outDir"/> and land back
-    /// in the dependency, overwriting the output that dependency built under its own configuration.
-    /// </summary>
-    private static string? OutputPathOf(Nebra.IR.PreparsedFile file, string baseDir, string fullBaseDir, string outDir)
-    {
-        if (file.GeneratedLua == null || file.IsDeclarationFile) return null;
-        if (file.Filename != null && !IsUnderDirectory(file.Filename, fullBaseDir)) return null;
-        if (file.Filename != null && IsInstalled(Path.GetRelativePath(baseDir, file.Filename))) return null;
-
-        return GeneratedPathOf(file.Filename ?? "output.lua", baseDir, outDir);
-    }
+    /// <summary>The directory of the project given files belong to, or <c>null</c> for files outside of one.</summary>
+    private static string? ProjectOf(SourceArguments sources) => sources.ConfigPath == null ? null : Environment.CurrentDirectory;
 
     /// <summary>The positions of the files written to <paramref name="outDir"/>, named relative to the working directory.</summary>
-    private static SourceLocations SourceLocationsOf(NebraCompiler compiler, string baseDir, string outDir)
+    private static SourceLocations SourceLocationsOf(NebraCompiler compiler, string outDir)
     {
-        var fullBaseDir = Path.GetFullPath(baseDir);
         var locations = new SourceLocations();
         foreach (var file in compiler.AllPackages.SelectMany(package => package.Files))
         {
             if (file.Filename == null || file.GeneratedLineSources == null) continue;
-            if (OutputPathOf(file, baseDir, fullBaseDir, outDir) is not { } outputPath) continue;
+            if (compiler.Layout.OutputPathOf(file, outDir) is not { } outputPath) continue;
 
             locations.Add(outputPath, Path.GetRelativePath(Environment.CurrentDirectory, file.Filename), file.GeneratedLineSources);
         }
@@ -555,10 +518,8 @@ internal static class Program
     /// Writes the generated Lua of the project's files, the modules they import included, its
     /// declarations unless <paramref name="declarations"/> is <c>false</c>, and its assets.
     /// </summary>
-    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string baseDir, string outDir, Config config, bool declarations = true)
+    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string outDir, Config config, bool declarations = true)
     {
-        var fullBaseDir = Path.GetFullPath(baseDir);
-
         foreach (var pkg in compiler.AllPackages)
         {
             foreach (var file in pkg.Files)
@@ -566,7 +527,7 @@ internal static class Program
                 // A file whose generated chunk is empty is still written: a module holding only
                 // types compiles to nothing, and importers emit a `require` for it regardless, so
                 // omitting the file turns the import into a load-time failure.
-                if (OutputPathOf(file, baseDir, fullBaseDir, outDir) is not { } outputPath) continue;
+                if (compiler.Layout.OutputPathOf(file, outDir) is not { } outputPath) continue;
 
                 var outputFileDir = Path.GetDirectoryName(outputPath);
                 if (outputFileDir != null) Directory.CreateDirectory(outputFileDir);
@@ -591,36 +552,6 @@ internal static class Program
         }
 
         AssetCopier.Copy(config, Environment.CurrentDirectory, outDir);
-    }
-
-    /// <summary>
-    /// Reports whether <paramref name="path"/> sits inside <paramref name="fullRoot"/>, which is
-    /// expected to be an absolute path already.
-    /// </summary>
-    internal static bool IsUnderDirectory(string path, string fullRoot)
-    {
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        var root = Path.TrimEndingDirectorySeparator(fullRoot);
-        if (full.Equals(root, comparison)) return true;
-
-        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return full.StartsWith(prefix, comparison);
-    }
-
-    internal static string FindCommonParent(List<string> paths)
-    {
-        if (paths.Count == 0) return Environment.CurrentDirectory;
-        var dirs = paths.Select(p => Path.GetDirectoryName(p) ?? "").ToList();
-        var common = dirs[0];
-        foreach (var dir in dirs.Skip(1))
-        {
-            while (common.Length > 0 && !IsUnderDirectory(dir, common))
-            {
-                common = Path.GetDirectoryName(common) ?? "";
-            }
-        }
-        return string.IsNullOrEmpty(common) ? Environment.CurrentDirectory : common;
     }
 
     private static async Task<int> RunExecuteAsync(string[] fileArgs)
@@ -657,7 +588,7 @@ internal static class Program
             }
         }
 
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config, Layout = projectMode ? OutputLayout.OfProject(config) : OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources)) };
         foreach (var file in nebraFiles)
             compiler.AddSource(file);
 
@@ -669,20 +600,16 @@ internal static class Program
             return 1;
         }
 
-        var baseDir = projectMode
-            ? Path.Combine(Environment.CurrentDirectory, config.Source)
-            : BaseDirectoryOf(compiler, sources, config);
-
         using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
         var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
 
         Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
+        await WriteOutputFilesAsync(compiler, outDir, config);
 
         string? entryPath;
         if (sources.Files.Count == 1)
         {
-            entryPath = GeneratedPathOf(sources.Files[0], baseDir, outDir);
+            entryPath = compiler.Layout.OutputPathOf(sources.Files[0], outDir);
         }
         else if (projectMode && !string.IsNullOrEmpty(config.Entry))
         {
@@ -703,7 +630,7 @@ internal static class Program
         }
         else
         {
-            entryPath = ResolveDefaultEntry(outDir) ?? (nebraFiles.Count == 1 ? GeneratedPathOf(nebraFiles[0], baseDir, outDir) : null);
+            entryPath = ResolveDefaultEntry(outDir) ?? (nebraFiles.Count == 1 ? compiler.Layout.OutputPathOf(nebraFiles[0], outDir) : null);
             if (entryPath == null)
             {
                 await Console.Error.WriteLineAsync(projectMode
@@ -714,33 +641,17 @@ internal static class Program
         }
 
         var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
-        string[] packagePath = projectMode ? [outDir, modulesDir] : [outDir, .. ModuleRootsOf(baseDir, outDir, entryPath, config), modulesDir];
+        IEnumerable<string> besides = projectMode ? [] : [Path.GetDirectoryName(entryPath)!, .. compiler.Layout.WrittenTo(outDir, Path.Combine(config.ProjectRoot, config.Source))];
+        string[] packagePath = [outDir, .. besides, modulesDir];
         Environment.CurrentDirectory = ProjectDirectory.StartedIn;
 
-        using var runtime = new NebraRuntime { ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
+        using var runtime = new NebraRuntime { ErrorTranslator = SourceLocationsOf(compiler, outDir).Translate };
         runtime.AddPackagePath(packagePath);
+        AddOwnPackage(runtime, compiler, outDir);
         runtime.SetArguments(passThroughArgs);
         if (temporary != null) runtime.BeforeExit(temporary.Delete);
 
         return runtime.RunFile(entryPath) ? 0 : 1;
-    }
-
-    /// <summary>
-    /// Where the modules a single file imports are found in <paramref name="outDir"/> when they were
-    /// not compiled from the source directory: next to the file, and where the source directory went.
-    /// </summary>
-    private static IEnumerable<string> ModuleRootsOf(string baseDir, string outDir, string entryPath, Config config)
-    {
-        yield return Path.GetDirectoryName(entryPath)!;
-
-        var sourceDirectory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, config.Source));
-        if (IsUnderDirectory(sourceDirectory, Path.GetFullPath(baseDir)))
-            yield return Path.GetFullPath(Path.Combine(outDir, Path.GetRelativePath(baseDir, sourceDirectory)));
-    }
-
-    private static string GeneratedPathOf(string file, string baseDir, string outDir)
-    {
-        return Path.Combine(outDir, Path.ChangeExtension(Path.GetRelativePath(baseDir, file), ".lua"));
     }
 
     private static string? ResolveDefaultEntry(string outDir)
@@ -948,11 +859,11 @@ internal static class Program
             return 1;
         }
 
-        var allNebraFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allNebraFiles = new HashSet<string>(SourcePaths.Comparer);
         foreach (var f in sourceFiles) allNebraFiles.Add(f);
         foreach (var f in testFiles) allNebraFiles.Add(f);
 
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfProjectWith(config, allNebraFiles) };
         foreach (var file in allNebraFiles) compiler.AddSource(file);
 
         var success = compiler.Compile();
@@ -965,15 +876,12 @@ internal static class Program
 
         using var temporary = new TemporaryDirectory("nebra-test");
         var outDir = temporary.Path;
-        var baseDir = FindCommonParent([.. allNebraFiles]);
-        await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
+        await WriteOutputFilesAsync(compiler, outDir, config);
 
         var compiledPaths = new List<(string Lua, string Source)>();
         foreach (var nebraPath in testFiles)
         {
-            var rel = Path.GetRelativePath(baseDir, nebraPath);
-            var luaPath = Path.Combine(outDir, Path.ChangeExtension(rel, ".lua"));
-            if (!File.Exists(luaPath))
+            if (compiler.Layout.OutputPathOf(nebraPath, outDir) is not { } luaPath || !File.Exists(luaPath))
             {
                 await Console.Error.WriteLineAsync($"nebra test: compiled output missing for {nebraPath}");
                 return 1;
@@ -982,10 +890,10 @@ internal static class Program
             compiledPaths.Add((luaPath, Path.GetRelativePath(Environment.CurrentDirectory, nebraPath).Replace('\\', '/')));
         }
 
-        using var runtime = new NebraRuntime { Command = "nebra test", ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
-        runtime.AddPackagePath(TestPackageRoots(config, baseDir, outDir));
-        var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
-        if (Directory.Exists(modulesDir)) runtime.AddPackagePath(modulesDir);
+        using var runtime = new NebraRuntime { Command = "nebra test", ErrorTranslator = SourceLocationsOf(compiler, outDir).Translate };
+        var testDirectories = compiler.Layout.WrittenTo(outDir, config.Test.Dirs.Select(directory => Path.Combine(config.ProjectRoot, directory)));
+        runtime.AddPackagePath([.. compiler.Layout.SearchRoots(outDir).Union(testDirectories), Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName)]);
+        AddOwnPackage(runtime, compiler, outDir);
         runtime.SetArguments([]);
 
         if (!runtime.RegisterEmbeddedModule("nebra:test", typeof(Program).Assembly, "test_runtime.lua"))
@@ -1001,24 +909,19 @@ internal static class Program
     }
 
     /// <summary>
-    /// Where the compiled modules a test imports are looked up: beneath the source directory, as in
-    /// the project itself, beneath the directory everything was compiled to, and beneath the
-    /// directories of the tests.
+    /// Lets a library load its own modules by the name others import them by, which its Lua uses
+    /// with <c>import_path = "package"</c>.
     /// </summary>
-    private static string[] TestPackageRoots(Config config, string baseDir, string outDir)
+    private static void AddOwnPackage(NebraRuntime runtime, NebraCompiler compiler, string outDir)
     {
-        return new[] { config.Source }.Concat(config.Test.Dirs)
-            .Select(directory => Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, directory)))
-            .Where(directory => IsUnderDirectory(directory, Path.GetFullPath(baseDir)))
-            .Select(directory => Path.GetFullPath(Path.Combine(outDir, Path.GetRelativePath(baseDir, directory))))
-            .Append(outDir)
-            .Distinct()
-            .ToArray();
+        if (OwnPackageOf(compiler.Config) is { Length: > 0 } name) runtime.AddPackage(name, compiler.Layout.SearchRoots(outDir));
     }
+
+    private static string OwnPackageOf(Config config) => config.Code.ImportPath == "package" ? config.Name ?? "" : "";
 
     internal static List<string> DiscoverTestFiles(Config config, IEnumerable<string> sourceFiles)
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new HashSet<string>(SourcePaths.Comparer);
 
         foreach (var f in sourceFiles)
         {
@@ -1216,7 +1119,7 @@ internal static class Program
         try
         {
             var builder = new BinaryBuilder(workingDirectory);
-            await WriteOutputFilesAsync(compiler, srcDir, builder.OutputDirectory, config);
+            await WriteOutputFilesAsync(compiler, builder.OutputDirectory, config);
             var entry = builder.FindEntry(config);
             if (entry == null)
             {
@@ -1227,7 +1130,7 @@ internal static class Program
             }
 
             var name = SanitizeAppName(appName ?? (string.IsNullOrEmpty(config.Name) ? Path.GetFileNameWithoutExtension(entry) : config.Name));
-            var options = new BinaryOptions(name, targetRid, aot);
+            var options = new BinaryOptions(name, targetRid, aot, OwnPackageOf(config));
             var target = Path.GetFullPath(outPath ?? options.FileName);
             if (outPath == null && Directory.Exists(target))
             {
@@ -1236,7 +1139,7 @@ internal static class Program
             }
 
             Console.WriteLine($"[2/5] Bundle target: {options.FileName} for {targetRid}{(aot ? " (AOT - experimental)" : "")}");
-            var files = builder.CollectFiles(Path.Combine(Environment.CurrentDirectory, "nebra_modules"), GeneratedFrom(compiler, srcDir, builder.OutputDirectory));
+            var files = builder.CollectFiles(Path.Combine(Environment.CurrentDirectory, "nebra_modules"), GeneratedFrom(compiler, builder.OutputDirectory));
 
             Console.WriteLine($"[3/5] Bundling {files.Count} module(s) and publishing (this may take a while)...");
             var published = await builder.PublishAsync(options, runtimeLibrary, entry, files);
@@ -1272,11 +1175,11 @@ internal static class Program
     }
 
     /// <summary>Finds the source a file in <paramref name="outDir"/> was generated from, with the source line of each of its lines.</summary>
-    private static Func<string, (string Source, int[] Lines)?> GeneratedFrom(NebraCompiler compiler, string srcDir, string outDir)
+    private static Func<string, (string Source, int[] Lines)?> GeneratedFrom(NebraCompiler compiler, string outDir)
     {
-        var sources = compiler.Packages.Values.SelectMany(package => package.Files)
+        var sources = compiler.AllPackages.SelectMany(package => package.Files)
             .Where(file => file.Filename != null && file.GeneratedLineSources != null)
-            .Select(file => (Output: OutputPathOf(file, srcDir, Path.GetFullPath(srcDir), outDir), File: file))
+            .Select(file => (Output: compiler.Layout.OutputPathOf(file, outDir), File: file))
             .Where(entry => entry.Output != null)
             .ToDictionary(entry => entry.Output!, entry => (Path.GetRelativePath(Environment.CurrentDirectory, entry.File.Filename!).Replace('\\', '/'), entry.File.GeneratedLineSources!));
         return path => sources.TryGetValue(path, out var source) ? source : null;

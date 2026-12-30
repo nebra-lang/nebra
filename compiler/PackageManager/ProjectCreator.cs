@@ -330,15 +330,11 @@ public sealed class ProjectCreator
 
         foreach (var file in compiler.AllPackages.SelectMany(package => package.Files))
         {
-            if (file.GeneratedLua == null || string.IsNullOrEmpty(file.Filename)) continue;
+            if (compiler.Layout.OutputPathOf(file, outputDirectory) is not { } luaPath) continue;
 
-            var path = Path.GetRelativePath(Path.GetDirectoryName(setupPath)!, file.Filename);
-            if (path.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(path)) continue;
-
-            var luaPath = Path.Combine(outputDirectory, Path.ChangeExtension(path, ".lua"));
             Directory.CreateDirectory(Path.GetDirectoryName(luaPath)!);
             await File.WriteAllTextAsync(luaPath, file.GeneratedLua);
-            locations.Add(luaPath, path, file.GeneratedLineSources ?? []);
+            locations.Add(luaPath, Path.GetRelativePath(compiler.Layout.BaseDirectory, file.Filename!), file.GeneratedLineSources ?? []);
         }
 
         return true;
