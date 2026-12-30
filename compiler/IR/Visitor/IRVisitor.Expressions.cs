@@ -329,6 +329,12 @@ internal partial class IRVisitor
         return new MethodCallExpr(NewNodeID, SpanFromCtx(context), obj, NameRefFromMember(context.memberName()), VisitArgsContent(context.args()));
     }
 
+    public override Node VisitOptionalCall(NebraParser.OptionalCallContext context)
+    {
+        var callee = BuildSuffixChain(context.varOrExp(), context.suffix());
+        return new FunctionCallExpr(NewNodeID, SpanFromCtx(context), callee, VisitArgsContent(context.args()), isOptional: true);
+    }
+
     #endregion
 
     #region Function Definitions (anonymous)

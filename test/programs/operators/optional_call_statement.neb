@@ -1,0 +1,33 @@
+class Emitter
+    handler: ((string) -> nil)?
+    function on(handler: (string) -> nil): Emitter
+        self.handler = handler
+        return self
+    end
+    function emit(text: string): nil
+        self.handler?(text)
+    end
+end
+local function argument(): string
+    print("argument")
+    return "evaluated"
+end
+local mut callback: ((string) -> nil)? = nil
+callback?(argument())
+callback = function(text: string): nil print("called", text) end
+callback?(argument())
+--> argument
+--> called	evaluated
+local nested: { inner: { run: (() -> (() -> nil)?)? }? }? = nil
+nested?.inner?.run?()
+nested = { inner = { run = function(): (() -> nil)? return nil end } }
+nested?.inner?.run?()?()
+nested = { inner = { run = function(): (() -> nil)? return function(): nil print("deep") end end } }
+nested?.inner?.run?()?()
+--> deep
+local emitter = new Emitter()
+emitter:emit("nobody listens")
+emitter:on(function(text: string): nil print("heard", text) end):emit("hello")
+--> heard	hello
+emitter.handler?"string argument"
+--> heard	string argument

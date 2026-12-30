@@ -165,10 +165,12 @@ incDecStat
 //
 // Examples:
 //   defer file:close()
+//   defer super:close()
 //   defer do cleanup() end
 
 deferStat
     : DEFER functionCall                                         # DeferCallStat
+    | DEFER SUPER COLON memberName args                          # DeferSuperStat
     | DEFER doBlock                                              # DeferBlockStat
     ;
 
@@ -978,6 +980,7 @@ var
 functionCall
     : varOrExp suffix* args                                     # DirectCall
     | varOrExp suffix* COLON memberName args                    # MethodCall
+    | varOrExp suffix* QMARK args                               # OptionalCall
     ;
 
 // --- Call Arguments ---

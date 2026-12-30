@@ -173,6 +173,7 @@ print(work("a"))
 ```
 
 - `defer` takes a call or a `do ... end` block. It is not allowed at the top level, in constructors or inside `try`.
+- `callback?(x)` as a statement, `defer callback?()` and `defer super:close()` need a version after 0.5.25. Before, use `if callback ~= nil then callback(x) end` and a `defer do ... end` block.
 - `break`, `continue` and `goto` cannot leave a `try` block. `finally` cannot return.
 - `guard condition` returns when the condition is falsy. `guard condition else value` returns the value.
 - `break 2` leaves two loops and needs a target other than 5.1.

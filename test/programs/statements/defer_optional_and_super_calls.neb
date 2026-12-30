@@ -1,0 +1,30 @@
+local function announce(callback: ((string) -> nil)?): nil
+    defer callback?("deferred")
+    print("body")
+end
+announce(nil)
+announce(function(text: string): nil print(text) end)
+--> body
+--> body
+--> deferred
+local function replaced(): nil
+    local mut callback: ((string) -> nil)? = function(text: string): nil print("first", text) end
+    defer callback?("call")
+    callback = nil
+    print("replaced")
+end
+replaced()
+--> replaced
+--> first	call
+class Resource
+    function close(reason: string): nil print("Resource.close", reason) end
+end
+class File extends Resource
+    override function close(reason: string): nil
+        defer super:close(reason)
+        print("File.close")
+    end
+end
+new File():close("done")
+--> File.close
+--> Resource.close	done
