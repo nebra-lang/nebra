@@ -1,0 +1,30 @@
+--! [rules]
+--! strict_nil = true
+local function read(): string?
+    return nil
+end
+
+local function late(): string
+    local content: string? = "x"
+    try
+        content = read()
+        error("late")
+    catch (problem)
+        print(problem)
+    end
+    return content --!! E2006
+end
+
+local function inside(): string
+    local content: string? = "x"
+    if content == nil then return "none" end
+    try
+        content = nil
+        content = "y"
+    catch (problem)
+        print(content:upper()) --!! E2006
+    end
+    return "done"
+end
+
+print(late(), inside())

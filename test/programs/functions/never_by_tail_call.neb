@@ -1,0 +1,11 @@
+local function fail(message: string): never
+    return error(message, 0)
+end
+
+local function checked(value: number?): number
+    if value == nil then return fail("no value") end
+    return value + 1
+end
+
+print(checked(1))    --> 2
+print(pcall(checked))    --> false	no value

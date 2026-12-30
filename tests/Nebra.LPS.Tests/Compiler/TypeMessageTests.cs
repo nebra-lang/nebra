@@ -36,4 +36,46 @@ public sealed class TypeMessageTests
         Assert.Equal(message, error.Message);
         Assert.Equal(help, error.Help);
     }
+
+    [Theory]
+    [InlineData("local place: Point = { x = 1 }\nprint(place)\n", "it has no 'y', 'show'")]
+    [InlineData("local place = { x = 1, y = \"2\", show = print }\nlocal point: Point = place\nprint(point)\n", "its 'y' is a 'string', not a 'number'")]
+    [InlineData("local place: Point = { x = 1, y = \"2\", show = print }\nprint(place)\n", "'y' is a field of 'Point'")]
+    [InlineData("local function take(first: string): nil end\ntake(5)\n", "it is given to the parameter 'first'")]
+    public void ANoteTellsWhichPartDoesNotFit(string source, string note)
+    {
+        var error = Only("interface Point\n    x: number\n    y: number\n    label: string?\n    method show(): nil\nend\n" + source);
+
+        Assert.Equal(DiagnosticCode.ErrTypeMismatch, error.Code);
+        Assert.Equal([note], error.Notes);
+    }
+
+    [Fact]
+    public void AParameterWithoutANameIsNotMentioned()
+    {
+        Assert.Null(Only("local call: (string) -> nil = print\ncall(5)\n").Notes);
+    }
+
+    [Theory]
+    [InlineData("local name = \"x\"\nprint(name.length)\n", "type 'string' has no field 'length'", "write '#' in front of the string for its length")]
+    [InlineData("local size: number = 1\nif size == \"x\" then print(1) end\n", "this comparison is always false: a value of type 'number' never equals one of type '\"x\"'", "check the spelling of the value, or widen the type it is compared with")]
+    [InlineData("for item in { 1, 2 } do print(item) end\n", "cannot loop over a value of type 'number[]'", "loop over 'ipairs(...)' of the list, as in 'for index, value in ipairs(list) do'")]
+    [InlineData("local function show(a: number): nil end\nlocal function show(a: string): nil end\nshow(true)\n", "no overload of 'show' takes the arguments (boolean)", "its overloads take: (number), (string)")]
+    public void AMistakeComesWithAdvice(string source, string message, string help)
+    {
+        var diagnostic = Only(source);
+
+        Assert.Equal(message, diagnostic.Message);
+        Assert.Equal(help, diagnostic.Help);
+    }
+
+    [Fact]
+    public void AValueThatMayBeNilIsExplained()
+    {
+        var error = Assert.Single(ProjectBuild.Run(config => config.Rules.StrictNil = true, ("src/main.neb", "local name: string? = nil\nname = tostring(1) as string?\nprint(name:upper())\n")).Errors);
+
+        Assert.Equal(DiagnosticCode.ErrPossiblyNil, error.Code);
+        Assert.Equal("Expression of type 'string | nil' is possibly nil", error.Message);
+        Assert.Equal("check for nil first", error.Help);
+    }
 }

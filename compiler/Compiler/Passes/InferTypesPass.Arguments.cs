@@ -183,7 +183,8 @@ public sealed partial class InferTypesPass
         if (ReportsBoundViolation(pc, type, argument, written?.Span ?? arguments.Span)) return;
 
         var name = position < function.ParamNames.Count ? function.ParamNames[position] : "...";
-        CheckValue(pc, written, written?.Span ?? arguments.Span, ExpectedForMessage(pc, parameter), argument, $"the parameter '{name}' takes it");
+        CheckValue(pc, written, written?.Span ?? arguments.Span, ExpectedForMessage(pc, parameter), argument,
+            name == $"arg{position}" ? null : $"it is given to the parameter '{name}'");
     }
 
     /// <summary>

@@ -39,4 +39,26 @@ public sealed partial class InferTypesPass
             return !isHidden && MemberOf(pc, source, name) is { } member ? IsTypeAssignable(pc, field.Type.ID, member.ID) : TakesNil(pc, field.Type.ID);
         });
     }
+
+    /// <summary>
+    /// What keeps a table of type <paramref name="actual"/> from being a <paramref name="expected"/>:
+    /// the members it lacks, otherwise the first field of another type. <c>null</c> for other types.
+    /// </summary>
+    private string? UnfitMember(PassContext pc, TypID expected, TypID actual)
+    {
+        if (!pc.Types.GetByID(actual, out var given) || given is not StructType table) return null;
+        if (!pc.Types.GetByID(StripNil(pc, expected), out var wanted)) return null;
+
+        var contracts = wanted is InterfaceType contract ? Type.BaseInterfacesOf(contract).Prepend(contract).ToList() : [];
+        var fields = wanted is StructType shape
+            ? shape.Fields.Where(field => !field.IsMeta).Select(field => (field.Name.Name, field.Type)).ToList()
+            : contracts.SelectMany(part => part.Fields.Select(field => (field.Key, field.Value.Type))).ToList();
+        var missing = fields.Where(field => Type.FieldTypeOf(table, field.Item1) == null && !IsNullable(pc, field.Item2.ID)).Select(field => field.Item1)
+            .Concat(contracts.SelectMany(part => part.Methods.Keys).Where(method => Type.FieldTypeOf(table, method) == null))
+            .Distinct().Select(name => $"'{name}'").ToList();
+        if (missing.Count > 0) return $"it has no {string.Join(", ", missing)}";
+
+        var (name, type) = fields.FirstOrDefault(field => Type.FieldTypeOf(table, field.Item1) is { } held && !IsTypeAssignable(pc, field.Item2.ID, held.ID));
+        return name == null ? null : $"its '{name}' is a '{TypeName(pc, Type.FieldTypeOf(table, name)!.ID)}', not a '{TypeName(pc, type.ID)}'";
+    }
 }

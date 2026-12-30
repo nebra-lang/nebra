@@ -2792,7 +2792,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (!CanBeFalsy(pc, l)) return r;
         if (l == r) return l;
         if (!CanBeFalse(pc, l)) return MakeNullable(pc, r);
-        return pc.Types.UnionOf([GetType(pc, l), GetType(pc, r)]);
+        return pc.Types.UnionOf([GetType(pc, Split(pc, l, Truthiness(pc)).Failing ?? l), GetType(pc, r)]);
     }
 
     /// <summary>
@@ -2829,7 +2829,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private static bool MayBeFalse(Type type)
     {
         return type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveBool or TypeKind.Predicate
-            or TypeKind.TypeParameter or TypeKind.Tuple or TypeKind.Variadic;
+            or TypeKind.TypeParameter or TypeKind.Tuple or TypeKind.Variadic || IsFalse(type);
     }
 
     private static bool MayBeNil(Type type)
@@ -4743,7 +4743,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (InnerMismatch(pc, value, expected) is var (part, wanted, partNote))
             ReportMismatch(pc, part, wanted, FirstValue(pc, part.Type), null, partNote ?? note);
         else
-            pc.Diag.ReportWithHelp(place ?? value.Span, DiagnosticCode.ErrTypeMismatch, null, note == null ? null : [note], TypeName(pc, expected), TypeName(pc, actual));
+        {
+            var notes = new[] { UnfitMember(pc, expected, actual), note }.OfType<string>().ToList();
+            pc.Diag.ReportWithHelp(place ?? value.Span, DiagnosticCode.ErrTypeMismatch, null, notes.Count == 0 ? null : notes, TypeName(pc, expected), TypeName(pc, actual));
+        }
     }
 
     /// <summary>Whether <paramref name="actual"/> would fit <paramref name="expected"/> if it was not possibly nil.</summary>

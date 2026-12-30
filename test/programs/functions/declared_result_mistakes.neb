@@ -1,0 +1,19 @@
+local missing = function(): number --!! E200E
+    print("z")
+end
+
+class Box
+    get size(): number --!! E200E
+        print("x")
+    end
+end
+
+local returns = function(): never --!! E402A
+    print("x")
+end
+
+local gives = function(): never
+    return 1 --!! E402B
+end
+
+print(missing, Box, returns, gives)
