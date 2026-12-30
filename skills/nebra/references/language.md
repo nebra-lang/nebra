@@ -448,6 +448,7 @@ Top-level keys must stand before the first `[section]`, as in any TOML file.
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
 | `nebra migrate --dry-run` | converts old Lux projects, not Lua |
 | `nebra check` | looks for a newer release; it is not a type check |
+| `nebra <command> --help` | arguments and flags of a command, in versions after 0.5.25; older ones run the command |
 
 ```nebra
 import { describe, test, expect } from "nebra:test"

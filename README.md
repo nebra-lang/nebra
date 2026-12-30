@@ -190,11 +190,13 @@ and run `nebra install` afterwards.
 | `nebra install`            | Install dependencies into `nebra_modules/`                 |
 | `nebra add <spec>`         | Add a runtime dependency (e.g. `github:owner/repo@v1`)   |
 | `nebra remove <name>`      | Remove a declared dependency                             |
-| `nebra registry refresh`   | Refresh the cached alias registry                        |
+| `nebra pm <command>`       | `prune` the cache, `update` dependencies, `refresh-registry` |
 | `nebra lps`                | Start the LSP language server over stdio                 |
 | `nebra migrate [dir]`      | Convert a project from the old `lux` toolchain to Nebra   |
+| `nebra use [path]`         | Forward every call to another build, until `nebra unuse` |
+| `nebra check`, `nebra upgrade` | Look for a newer release, install it                 |
 | `nebra version`            | Print the Nebra version                                  |
-| `nebra help`               | Show CLI help                                            |
+| `nebra help [command]`     | Show CLI help, also as `nebra <command> --help`          |
 
 The installer also links `neb` as a shorthand, so `neb build` and `nebra build` are the same command.
 
