@@ -71,15 +71,12 @@ public sealed partial class InferTypesPass
     {
         if (access.Index is not StringLiteralExpr key) return null;
 
-        return owner switch
-        {
-            ClassType classType => UseClassMember(pc, classType, key.Value, access.Index.Span, IsClassName(pc, access.Object), isAssigned)?.ID,
-            InterfaceType contract => InterfaceMember(contract, key.Value)?.ValueType.ID,
-            _ => null,
-        };
+        return owner is InterfaceType contract
+            ? InterfaceMember(contract, key.Value)?.ValueType.ID
+            : Type.ClassOf(owner) is { } classType ? UseClassMember(pc, classType, key.Value, access.Index.Span, owner is ClassTableType, isAssigned)?.ID : null;
     }
 
-    /// <summary>Whether <paramref name="expression"/> names a class, rather than holding an instance of it.</summary>
+    /// <summary>Whether <paramref name="expression"/> is the name of a class, rather than a variable or field holding one.</summary>
     private static bool IsClassName(PassContext pc, Expr expression) => ClassReference.IsClass(pc.Pkg!, expression);
 
     /// <summary>
@@ -100,10 +97,11 @@ public sealed partial class InferTypesPass
             IndexAccessExpr { Index: StringLiteralExpr key } access => (access.Object, key.Value, key.Span),
             _ => default,
         };
-        if (owner == null || GetType(pc, MemberTypeOf(pc, StripNil(pc, FirstValue(pc, owner.Type)))) is not ClassType classType) return false;
+        var type = owner == null ? null : GetType(pc, MemberTypeOf(pc, StripNil(pc, FirstValue(pc, owner.Type))));
+        if (Type.ClassOf(type) is not { } classType) return false;
 
         var members = classType.MembersNamed(name).ToList();
-        if (classType.IsCompiledFromSource && !IsClassName(pc, owner) && members.Find(member => member is { IsStatic: true, Kind: MemberKind.Field }) is { } shared)
+        if (classType.IsCompiledFromSource && type is ClassType && members.Find(member => member is { IsStatic: true, Kind: MemberKind.Field }) is { } shared)
             pc.Diag.Report(span, DiagnosticCode.WarnStaticFieldOfInstance, name, shared.OwnerName);
 
         if (!members.Exists(member => member.Kind == MemberKind.Getter) || members.Exists(member => member.Kind is MemberKind.Field or MemberKind.Setter)) return false;
@@ -119,12 +117,9 @@ public sealed partial class InferTypesPass
     private static bool ReportsNeedlessColon(PassContext pc, MethodCallExpr call, Type receiver)
     {
         var name = call.MethodName.Name;
-        var member = receiver switch
-        {
-            ClassType classType => classType.MembersNamed(name).FirstOrDefault(candidate => candidate.Kind == MemberKind.Method),
-            InterfaceType interfaceType => InterfaceMember(interfaceType, name),
-            _ => null,
-        };
+        var member = receiver is InterfaceType interfaceType
+            ? InterfaceMember(interfaceType, name)
+            : Type.ClassOf(WithStaticMethod(receiver, name) ?? receiver)?.MembersNamed(name).FirstOrDefault(candidate => candidate.Kind == MemberKind.Method);
         if (member is not { Kind: MemberKind.Method, IsStatic: true, Type: FunctionType function } || StartsWithSelfParam(function)) return false;
 
         var contract = member.Owner as InterfaceType ?? ((ClassType)member.Owner).InheritedDefaults.Find(inherited => inherited.IsStatic && inherited.Name == name)?.Contract;
@@ -137,11 +132,12 @@ public sealed partial class InferTypesPass
     /// Resolves a member that neither a class nor anything it extends or implements has: an
     /// extension method, or a mistake, which is reported rather than let through as <c>any</c>.
     /// </summary>
-    private TypID ResolveUndeclaredMember(PassContext pc, ClassType classType, DotAccessExpr dot)
+    private TypID ResolveUndeclaredMember(PassContext pc, Type receiver, ClassType classType, DotAccessExpr dot)
     {
         var name = dot.FieldName.Name;
-        if (FindExtension(pc, classType, ExtensionMemberKind.Method, name) is { Signature: { } extension }) return extension.ID;
+        if (FindExtension(pc, receiver, ExtensionMemberKind.Method, name) is { Signature: { } extension }) return extension.ID;
         if (name == "new" && ClassReference.MemberOfModule(pc.Pkg!, dot.Object as DotAccessExpr) != null) return ConstructorValue(pc, classType, dot);
+        if (receiver is ClassTableType && ReportsExtensionOfInstances(pc, classType, dot.FieldName)) return pc.Types.PrimAny.ID;
 
         if (classType.Name.Length > 0 && !Type.HasUnknownParent(classType))
             pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, ConstructorHelp(pc, dot.Object, name), null, classType.Name, name);
@@ -150,7 +146,7 @@ public sealed partial class InferTypesPass
 
     /// <summary>What to write instead of <c>Player.new(...)</c>, the way plain Lua creates an instance.</summary>
     private static string? ConstructorHelp(PassContext pc, Expr receiver, string member) =>
-        member == "new" && receiver is NameExpr name && IsClassName(pc, receiver) ? $"create an instance with 'new {name.Name.Name}(...)'" : null;
+        member == "new" && receiver is NameExpr name && pc.Types.GetByID(receiver.Type, out var type) && type is ClassTableType ? $"create an instance with 'new {name.Name.Name}(...)'" : null;
 
     /// <summary>
     /// The method of an interface as an object of <paramref name="receiver"/> has it: with a leading

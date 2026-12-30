@@ -146,7 +146,7 @@ public sealed class EvaluationOrder(AnalysisResult result)
         if (type is InterfaceType member) return Type.BaseInterfacesOf(member).Prepend(member).Select(owner => owner.Methods);
 
         var methods = new List<Dictionary<string, FunctionType>>();
-        for (var owner = type as ClassType; owner != null; owner = owner.BaseClass) methods.Add(owner.Methods);
+        for (var owner = Type.ClassOf(type); owner != null; owner = owner.BaseClass) methods.Add(owner.Methods);
         return methods;
     }
 
@@ -286,7 +286,7 @@ public sealed class EvaluationOrder(AnalysisResult result)
     private bool HasFixedMethods(Expr receiver)
     {
         return result.Types.GetByID(receiver.Type, out var type)
-            && (type is ClassType { IsCompiledFromSource: true } || type.Kind == TypeKind.PrimitiveString);
+            && (Type.ClassOf(type) is { IsCompiledFromSource: true } || type.Kind == TypeKind.PrimitiveString);
     }
 
     /// <summary>Whether a <c>?.</c> or <c>?()</c> before the last step of a chain may skip the rest of it.</summary>

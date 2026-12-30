@@ -183,6 +183,7 @@ public sealed partial class InferTypesPass
     {
         var tested = check.TargetType?.ResolvedType ?? TypID.Invalid;
         if (tested == TypID.Invalid) tested = LookupSymbolType(pc, check.ClassName.Sym);
+        if (GetType(pc, tested) is ClassTableType { Class: var classType }) tested = classType.ID;
         return tested == TypID.Invalid || tested == pc.Types.PrimAny.ID ? null : tested;
     }
 
@@ -397,8 +398,8 @@ public sealed partial class InferTypesPass
         LiteralType literal => LuaTypeNames(literal.BaseType),
         EnumType enumeration => LuaTypeNames(enumeration.BaseType),
         FunctionType => ["function"],
-        ClassType { IsCompiledFromSource: true } or StructType or TableArrayType or TableMapType => ["table"],
-        ClassType or InterfaceType => ["table", "userdata"],
+        ClassType { IsCompiledFromSource: true } or ClassTableType { Class.IsCompiledFromSource: true } or StructType or TableArrayType or TableMapType => ["table"],
+        ClassType or ClassTableType or InterfaceType => ["table", "userdata"],
         _ => type.Kind switch
         {
             TypeKind.PrimitiveNil => ["nil"],

@@ -397,6 +397,8 @@ public sealed partial class InferTypesPass
                 return kind == ExtensionMemberKind.Getter && IsTypeAssignable(pc, map.KeyType.ID, pc.Types.LiteralOf(LiteralValue.Of(name)).ID);
             case EnumType enumType:
                 return enumType.Members.Any(member => member.Name == name);
+            case ClassTableType { Class: var named }:
+                return HasOwnMember(pc, named, kind, name);
             case ClassType classType:
                 for (var current = classType; current != null; current = current.BaseClass)
                 {

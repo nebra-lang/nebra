@@ -1,0 +1,18 @@
+import * as shapes from "shapes"
+import { Circle, Pool, kinds, kindOf } from "shapes"
+
+local function take(circle: Circle): number return circle.radius end
+local Round = shapes.Circle
+
+take(shapes.Circle)    --!! E2001
+take(Circle)    --!! E2001
+take(Round)    --!! E2001
+take(kinds.circle)    --!! E2001
+take(shapes.kinds.circle)    --!! E2001
+take(kindOf())    --!! E2001
+print(shapes.Circle.radius)    --!! E4063
+print(Round.radius)    --!! E4063
+print(kinds.circle.radius)    --!! E4063
+print(kinds.pool.items)    --!! E4063
+print(kindOf().radius)    --!! E4063
+local pool: Pool<number> = kinds.pool    --!! E2001

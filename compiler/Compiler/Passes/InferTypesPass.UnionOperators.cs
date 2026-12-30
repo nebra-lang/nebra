@@ -85,7 +85,7 @@ public sealed partial class InferTypesPass
     private bool TryClassEquality(PassContext pc, BinaryExpr comparison, TypID left, TypID right)
     {
         const string metamethod = "__eq";
-        if (GetType(pc, left) is not (ClassType or UnionType or TypeParameterType) || IsClassName(pc, comparison.Left)) return false;
+        if (GetType(pc, left) is not (ClassType or UnionType or TypeParameterType)) return false;
 
         var operands = OperandsOf(pc, left);
         var owners = operands.Where(operand => HasOperator(pc, operand, metamethod)).Cast<ClassType>().ToList();

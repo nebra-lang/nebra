@@ -1,0 +1,33 @@
+import { Vector } from "shapes"
+
+export class Pool<T>
+    static limit: number = 8
+    items: T[] = {}
+
+    static function of<U>(value: U): Pool<U>
+        local pool = new Pool()
+        pool.items[0] = value
+        return pool
+    end
+end
+
+export class Rack
+    kind = Pool
+    static shared = Pool
+end
+
+export local kinds = { pool = Pool, vector = Vector, several = { Pool, Vector } }
+export local Kept = Pool
+
+export function kindOf()
+    return Pool
+end
+
+export function kindFor(isPool: boolean)
+    if isPool then return Pool end
+    return Vector
+end
+
+export function kindsOf()
+    return 1, Pool
+end

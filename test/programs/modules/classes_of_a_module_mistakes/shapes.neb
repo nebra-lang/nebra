@@ -1,0 +1,14 @@
+export class Circle
+    static count: number = 0
+    radius: number = 1
+
+    function area(): number return self.radius * 3 end
+end
+
+export class Pool<T>
+    items: T[] = {}
+end
+
+export local kinds = { circle = Circle, pool = Pool }
+
+export function kindOf() return Circle end

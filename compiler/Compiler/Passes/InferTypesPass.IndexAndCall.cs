@@ -18,7 +18,7 @@ public sealed partial class InferTypesPass
     {
         key = LiteralOr(pc, idx.Index, key);
         var written = new CallArguments(idx.Index.Span, [idx.Index], [key]);
-        if (HasOperator(pc, objectType, IndexOperator) && ReportsOperatorOfClass(pc, idx.Object, objectType.ID))
+        if (ReportsOperatorOfClass(pc, idx.Object, objectType.ID, IndexOperator))
         {
             result = pc.Types.PrimAny.ID;
             return true;
@@ -48,13 +48,13 @@ public sealed partial class InferTypesPass
         var objectType = StripNil(pc, container);
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
-        if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
+        if (target.Index is StringLiteralExpr member && Type.ClassOf(type) is { } owner && owner.MembersNamed(member.Value).Any()) return false;
 
         key = LiteralOr(pc, target.Index, key);
         if (written != null && _waiting.Contains(written) && OperandOf(pc, objectType, NewIndexOperator, 2, key) is var expected && expected != TypID.Invalid)
             value = LiteralOr(pc, written, SynthesizeOne(pc, written, expected));
 
-        if (HasOperator(pc, type, NewIndexOperator) && ReportsOperatorOfClass(pc, target.Object, type.ID)) return true;
+        if (ReportsOperatorOfClass(pc, target.Object, type.ID, NewIndexOperator)) return true;
         if (TryUnionIndexOperator(pc, target, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _)) return true;
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
         {
@@ -97,9 +97,6 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, CallArguments arguments, out TypID result)
     {
-        result = pc.Types.PrimAny.ID;
-        if (IsClassName(pc, call.Callee)) return false;
-
         if (TryUnionCallOperator(pc, call, calleeType, arguments, out result)) return true;
         if (TryCallHeld(pc, calleeType, arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;

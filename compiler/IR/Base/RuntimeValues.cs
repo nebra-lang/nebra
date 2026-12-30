@@ -61,7 +61,7 @@ public static class RuntimeValues
             TypeKind.PrimitiveThread => "thread",
             TypeKind.PrimitiveUserdata => "userdata",
             TypeKind.Function or TypeKind.PrimitiveFunction => "function",
-            TypeKind.Class or TypeKind.Interface or TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct or TypeKind.Tuple => "table",
+            TypeKind.Class or TypeKind.ClassTable or TypeKind.Interface or TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct or TypeKind.Tuple => "table",
             _ => null,
         },
     };

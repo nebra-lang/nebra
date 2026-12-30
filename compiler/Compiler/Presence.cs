@@ -42,7 +42,7 @@ internal static class Presence
     private static bool HasNoNil(Type type) => type switch
     {
         UnionType union => union.Types.TrueForAll(HasNoNil),
-        LiteralType or EnumType or ClassType or InterfaceType or StructType or TableArrayType or TableMapType or FunctionType => true,
+        LiteralType or EnumType or ClassType or ClassTableType or InterfaceType or StructType or TableArrayType or TableMapType or FunctionType => true,
         _ => type.Kind is TypeKind.PrimitiveNumber or TypeKind.PrimitiveString or TypeKind.PrimitiveBool or TypeKind.PrimitiveFunction
             or TypeKind.PrimitiveThread or TypeKind.PrimitiveUserdata,
     };

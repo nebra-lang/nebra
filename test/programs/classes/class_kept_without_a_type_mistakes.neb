@@ -1,0 +1,111 @@
+class Plain
+    x: number = 1
+    static count: number = 0
+
+    get y(): number return 2 end
+
+    function get(): number return self.x end
+
+    operator +(other: Plain): number return self.x + other.x end
+
+    operator ()(): number return 7 end
+
+    operator #(): number return 7 end
+end
+
+class Derived extends Plain end
+
+class Other
+    label: string = "other"
+end
+
+class Box<T>
+    value: T
+
+    constructor(value: T)
+        self.value = value
+    end
+end
+
+class Holder
+    kind = Plain
+    static shared = Plain
+end
+
+extend Plain
+    function doubled(): number return self.x * 2 end
+
+    get tripled(): number return self.x * 3 end
+end
+
+local function take(plain: Plain): number return plain.x end
+local function id<T>(value: T): T return value end
+local function kindOf() return Plain end
+local function kindsOf() return 1, Plain end
+
+local P = Plain
+local kinds = { plain = Plain, deep = { plain = Plain } }
+local list = { Plain, Derived }
+local holder = new Holder()
+local box = new Box(Plain)
+local first, second = Plain, Derived
+local _, returned = kindsOf()
+
+take(P)    --!! E2001
+take((P))    --!! E2001
+take(kinds.plain)    --!! E2001
+take(kinds.deep.plain)    --!! E2001
+take(list[0])    --!! E2001
+take(kindOf())    --!! E2001
+take(returned)    --!! E2001
+take(second)    --!! E2001
+take(id(Plain))    --!! E2001
+take(box.value)    --!! E2001
+take(holder.kind)    --!! E2001
+take(Holder.shared)    --!! E2001
+take(P or new Plain())    --!! E2001
+take(P ?? new Plain())    --!! E2001
+take(P and first)    --!! E2001
+take(match 1
+    case 1 then P    --!! E2001
+    case _ then new Plain()
+end)
+
+for _, kind in ipairs(list) do take(kind) end    --!! E2001
+
+local annotated: Plain = P    --!! E2001
+local optional: Plain? = P    --!! E2001
+local either: Plain | string = kinds.plain    --!! E2001
+local plains: Plain[] = { P }    --!! E2001
+local byName: { [string]: Plain } = { plain = P }    --!! E2001
+local shape: { plain: Plain } = { plain = P }    --!! E2001
+local function result(): Plain return P end    --!! E2001
+
+print(P.x)    --!! E4063
+print(kinds.plain.x)    --!! E4063
+print(list[0].x)    --!! E4063
+print(kindOf().x)    --!! E4063
+print(id(Plain).x)    --!! E4063
+print(P.y)    --!! E4063
+print(P["x"])    --!! E4063
+P.x = 4    --!! E4063
+P.count = "one"    --!! E2001
+
+print(P:doubled())    --!! E4063
+print(P.tripled)    --!! E4063
+print(P + new Plain())    --!! E2001
+print(P())    --!! E2001
+print(#P)    --!! E2001
+
+local current = Plain
+current = Derived
+current = Other    --!! E2001
+current = new Plain()    --!! E2001
+print(annotated, optional, either, plains, byName, shape, result, current)
+
+local function bounded<T extends Plain>(value: T): number return value.x end
+bounded(new Derived())
+bounded(Plain)    --!! E4022
+bounded(Derived)    --!! E4022
+local KeptLast = Plain
+bounded(KeptLast)    --!! E4022

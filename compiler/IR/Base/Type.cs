@@ -35,6 +35,7 @@ public enum TypeKind
     Function,
     Enum,
     Class,
+    ClassTable,
     Interface,
     TypeParameter,
     Parameterized,
@@ -210,7 +211,7 @@ public class Type(TypeKind kind)
 
     /// <summary>
     /// The names of the fields of a struct, class or interface, inherited ones included, in the
-    /// order they are declared; <c>null</c> for any other type.
+    /// order they are declared; <c>null</c> for any other type. The class itself has the static ones.
     /// </summary>
     public static List<string>? FieldNamesOf(Type shape)
     {
@@ -219,6 +220,7 @@ public class Type(TypeKind kind)
             StructType structType => structType.Fields.Where(field => !field.IsMeta).Select(field => field.Name.Name),
             InterfaceType interfaceType => BaseInterfacesOf(interfaceType).Reverse().Append(interfaceType).SelectMany(candidate => candidate.Fields.Keys),
             ClassType classType => ClassChain(classType).Reverse().SelectMany(candidate => candidate.InstanceFields.Keys),
+            ClassTableType { Class: var named } => ClassChain(named).Reverse().SelectMany(candidate => candidate.InstanceFields.Keys.Where(candidate.StaticFields.Contains)),
             _ => null,
         };
         return names?.Distinct().ToList();
@@ -231,7 +233,7 @@ public class Type(TypeKind kind)
     public static List<string>? PublicFieldNamesOf(Type shape)
     {
         var names = FieldNamesOf(shape);
-        return shape is ClassType classType
+        return ClassOf(shape) is { } classType
             ? names?.Where(name => !ClassChain(classType).Any(candidate => candidate.PrivateMembers.Contains(name) || candidate.ProtectedMembers.Contains(name))).ToList()
             : names;
     }
@@ -263,6 +265,7 @@ public class Type(TypeKind kind)
         {
             StructType structType => structType.Fields.FirstOrDefault(field => !field.IsMeta && field.Name.Name == name)?.Type,
             ClassType classType => ClassChain(classType).Select(candidate => candidate.InstanceFields.GetValueOrDefault(name)?.Type).FirstOrDefault(type => type != null),
+            ClassTableType { Class: var named } => ClassChain(named).FirstOrDefault(candidate => candidate.StaticFields.Contains(name))?.InstanceFields.GetValueOrDefault(name)?.Type,
             InterfaceType interfaceType => BaseInterfacesOf(interfaceType).Prepend(interfaceType)
                 .Select(candidate => candidate.Fields.GetValueOrDefault(name)?.Type)
                 .FirstOrDefault(type => type != null),
@@ -287,6 +290,9 @@ public class Type(TypeKind kind)
         StructType table => table.ElementType,
         _ => null,
     };
+
+    /// <summary>The class <paramref name="type"/> is about: that of an object, or the class itself. <c>null</c> for any other type.</summary>
+    public static ClassType? ClassOf(Type? type) => type is ClassTableType table ? table.Class : type as ClassType;
 
     /// <summary><paramref name="classType"/> and the classes it extends, nearest first.</summary>
     public static IEnumerable<ClassType> ClassChainOf(ClassType classType) => ClassChain(classType);
@@ -1054,6 +1060,9 @@ public sealed class ClassType(
     /// <summary>The class itself, or the generic class it instantiates.</summary>
     public ClassType Definition => GenericDefinition ?? this;
 
+    /// <summary>The type of the class itself, once <see cref="TypeTable.TableOf(ClassType)"/> was asked for it.</summary>
+    public ClassTableType? Table { get; set; }
+
     /// <summary>The type arguments of an instantiation, or the type parameters of a generic definition, as written after its name.</summary>
     public IReadOnlyList<Type> ShownArguments => GenericDefinition != null ? TypeArguments : TypeParams;
 
@@ -1063,6 +1072,17 @@ public sealed class ClassType(
             ? $"class<{QualifiedName}>"
             : $"class<{QualifiedName}<{string.Join(", ", TypeArguments.Select(argument => argument.Key.Value))}>>";
     }
+}
+
+/// <summary>
+/// The type of the name of a class: the class itself with its static members, while
+/// <see cref="ClassType"/> is that of an instance.
+/// </summary>
+public sealed class ClassTableType(ClassType classType) : Type(TypeKind.ClassTable)
+{
+    public ClassType Class { get; } = classType;
+
+    protected override TypeKey GenerateNewKey() => $"table<{Class.Key.Value}>";
 }
 
 public sealed class InterfaceType(
@@ -1607,6 +1627,9 @@ public sealed partial class TypeTable
 
     /// <summary>The type of the table <paramref name="enumeration"/> compiles to.</summary>
     public EnumTableType TableOf(EnumType enumeration) => enumeration.Table ??= (EnumTableType)DeclareType(new EnumTableType(enumeration));
+
+    /// <summary>The type of the class <paramref name="classType"/> itself.</summary>
+    public ClassTableType TableOf(ClassType classType) => classType.Table ??= (ClassTableType)DeclareType(new ClassTableType(classType));
 
     public ClassType ClassOf(string name, ClassType? baseClass = null, List<InterfaceType>? interfaces = null, bool isAbstract = false, string? origin = null)
     {

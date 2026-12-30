@@ -372,7 +372,7 @@ internal sealed partial class ModuleEmitter
         null => true,
         UnionType union => union.Types.Any(MayBeFalse),
         LiteralType literal => literal.BaseType.Kind == TypeKind.PrimitiveBool,
-        ClassType or InterfaceType or StructType or EnumType or KeyOfType or FunctionType or TableArrayType or TableMapType => false,
+        ClassType or ClassTableType or InterfaceType or StructType or EnumType or KeyOfType or FunctionType or TableArrayType or TableMapType => false,
         _ => type.Kind is not (TypeKind.PrimitiveNil or TypeKind.PrimitiveNumber or TypeKind.PrimitiveString
             or TypeKind.PrimitiveFunction or TypeKind.PrimitiveThread or TypeKind.PrimitiveUserdata),
     };

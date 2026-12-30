@@ -147,7 +147,7 @@ internal sealed partial class ModuleEmitter
             && ctx.Types.GetByID(symbol.Type, out var named) && NamedTypeName(named) != null)
             return Call("reflect.get", LuaString.Quote(NamedId(named)));
 
-        return TypeOf(argument) switch
+        return (Type.ClassOf(TypeOf(argument)) ?? TypeOf(argument)) switch
         {
             { } type when NamedTypeName(type) != null => Call("reflect.get", LuaString.Quote(NamedId(type))),
             { Kind: not TypeKind.PrimitiveAny } type => new LuaCode(TypeDescriptor(type), Precedence.Literal),

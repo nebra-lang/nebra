@@ -41,12 +41,13 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID? ViolatedBound(PassContext pc, TypeParameterType typeParameter, TypID argument, Dictionary<TypID, Type> bindings)
     {
+        var checkedType = GetType(pc, argument);
         foreach (var bound in BoundsOf(typeParameter))
         {
             var expected = GetType(pc, bound);
             if (ContainsTypeParameter(expected))
-                expected = pc.Types.Substitute(expected, new Dictionary<TypID, Type>(bindings) { [typeParameter.ID] = GetType(pc, argument) });
-            if (!IsTypeAssignable(pc, expected.ID, argument)) return Evaluate(pc, expected).ID;
+                expected = pc.Types.Substitute(expected, new Dictionary<TypID, Type>(bindings) { [typeParameter.ID] = checkedType });
+            if (!IsTypeAssignable(pc, expected.ID, checkedType.ID)) return Evaluate(pc, expected).ID;
         }
 
         return null;

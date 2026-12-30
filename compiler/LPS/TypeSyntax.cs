@@ -20,7 +20,7 @@ public static class TypeSyntax
             FunctionType { Overloads.Count: > 0 } => null,
             FunctionType function => Function(function),
             TableArrayType array => Of(array.ElementType) is { } element ? Type.Grouped(array.ElementType, element) + "[]" : null,
-            TableMapType { IsTable: true } => "table",
+            TableMapType { IsTable: true } or ClassTableType => "table",
             TableMapType map => Join([map.KeyType, map.ValueType]) is [var key, var value] ? $"{{ [{key}]: {value} }}" : null,
             TupleType tuple => Join(tuple.Fields.Select(field => field.Type)) is { } fields ? $"({string.Join(", ", fields)})" : null,
             VariadicType variadic => Of(variadic.ElementType) is { } element ? "..." + Type.Grouped(variadic.ElementType, element) : null,
@@ -88,7 +88,7 @@ public static class TypeSyntax
         if (others.Count == 1 && union.Types.Count == 2 && others[0] is not VariadicType)
             return Of(others[0]) is { } single ? Type.Grouped(others[0], single) + "?" : null;
 
-        return Join(union.Types) is { } parts ? string.Join(" | ", parts.Zip(union.Types, (part, member) => Type.Grouped(member, part))) : null;
+        return Join(union.Types) is { } parts ? string.Join(" | ", parts.Zip(union.Types, (part, member) => Type.Grouped(member, part)).Distinct()) : null;
     }
 
     private static string? Function(FunctionType function)

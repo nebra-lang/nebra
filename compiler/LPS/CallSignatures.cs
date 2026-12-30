@@ -82,7 +82,7 @@ public static class CallSignatures
         var names = result.Snapshot.Names;
         var signatures = call switch
         {
-            NewExpr creation => Constructors(result, names.TypeOf(creation.ClassName.Sym) as ClassType, creation.ClassName.Name),
+            NewExpr creation => Constructors(result, NebraType.ClassOf(names.TypeOf(creation.ClassName.Sym)), creation.ClassName.Name),
             SuperCallExpr => Constructors(result, MemberCompletion.ClassAround(result, call.Span.StartLn, call.Span.StartCol)?.BaseClass, "super"),
             MethodCallExpr method => OfMethod(result, new WrittenName(method.MethodName, WrittenRole.MemberAccess, method)),
             FunctionCallExpr function => OfCallee(result, function.Callee),
@@ -204,7 +204,7 @@ public static class CallSignatures
 
         var isType = names.IsTypeName(result, member.Object);
         var methods = Methods(result, receiver, member.FieldName.Name, isType).Select(signature => signature with { TakesReceiver = false }).ToList();
-        if (methods.Count == 0 && isType && member.FieldName.Name == "new") methods = Constructors(result, receiver as ClassType, "new").ToList();
+        if (methods.Count == 0 && isType && member.FieldName.Name == "new") methods = Constructors(result, NebraType.ClassOf(receiver), "new").ToList();
         if (methods.Count > 0) return methods;
 
         if (OfTable(result, new WrittenName(member.FieldName, WrittenRole.MemberAccess, member)) is { } added) return [added with { Name = member.FieldName.Name }];
@@ -285,6 +285,7 @@ public static class CallSignatures
             UnionType union => FirstOf(Extensions(result, union, name), union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).SelectMany(member => Methods(result, member, name, isStatic))),
             LiteralType literal => FirstOf(Extensions(result, literal, name), Methods(result, literal.BaseType, name, isStatic)),
             TypeParameterType parameter when types.GetByID(parameter.ExtendsBound ?? parameter.ImplementsBounds.FirstOrDefault(TypID.Invalid), out var bound) => Methods(result, bound, name, isStatic),
+            ClassTableType table => Methods(result, table.Class, name, isStatic: true),
             ClassType classType when isStatic => ClassesOf(classType).SelectMany(current => Declared(result.Snapshot.Names, current, name, isStatic: true)),
             ClassType classType => FirstOf(
                 OverloadSignature.VisibleOverloads(classType, name, isStatic: false).SelectMany(overload => Declared(result.Snapshot.Names, overload.Owner, name, isStatic: false).Where(declared => ReferenceEquals(declared.Function, overload.Function))),

@@ -1,0 +1,117 @@
+interface Maker
+    label: string
+    function describe(): string
+end
+
+class Shape
+    static count: number = 0
+    static label: string = "shape"
+    corners: number = 0
+
+    static function describe(): string return "a shape" end
+    static function sum(first: number): number return first end
+    static function sum(first: number, second: number): number return first + second end
+    static function wrap<T>(value: T): T[] return { value } end
+
+    function twice(): number return self.corners * 2 end
+end
+
+class Circle extends Shape implements Maker
+    static label: string = "circle"
+
+    static override function describe(): string return "a circle" end
+end
+
+class Square extends Shape
+    constructor()
+        super()
+        self.corners = 4
+    end
+end
+
+local Kind = Shape
+Kind.count = 4
+Kind.count++
+Kind.count = Kind.count + 2
+print(Shape.count, Kind.count, Circle.count)    --> 7	7	7
+print(Kind.describe(), Kind.sum(2), Kind.sum(2, 3), Kind.wrap("a")[0])    --> a shape	2	5	a
+print(Kind == Shape, Shape == Kind, Kind ~= Circle, Kind == nil)    --> true	true	true	false
+print(Kind is Shape, Kind instanceof Shape, new Kind() is Shape)    --> false	false	true
+print(type(Kind), typeof Kind, new Kind():twice())    --> table	table	0
+
+local kinds = { circle = Circle, square = Square, nested = { Circle } }
+print(kinds.circle == Circle, kinds.circle.describe(), kinds.square.describe())    --> true	a circle	a shape
+local Kept = kinds.square
+print(new Kept():twice(), kinds.nested[0].label)    --> 8	circle
+
+local names = { [Shape] = "shape", [Circle] = "circle" }
+print(names[Kind], names[kinds.circle], names[Square])    --> shape	circle	nil
+
+for _, kind in ipairs({ Circle, Square }) do
+    print(kind.label, kind.describe())
+end
+--> circle	a circle
+--> shape	a shape
+
+for name, kind in pairs({ circle = Circle }) do
+    print(name, kind.label)    --> circle	circle
+end
+
+local function pick(isRound: boolean)
+    if isRound then return Circle end
+    return Square
+end
+
+local function id<T>(value: T): T return value end
+local function open(kind) return kind.label end
+local function take(kind: any, other: table): any return kind == other end
+local function label(maker: Maker): string return maker.label .. ": " .. maker.describe() end
+local function count(counted: { count: number }): number return counted.count end
+
+print(pick(true).label, pick(false).label, id(Kind).label, id(Circle).describe())    --> circle	shape	shape	a circle
+print(open(Kind), take(Kind, Shape), label(kinds.circle), count(Kind))    --> shape	true	circle: a circle	7
+
+local missing: string? = nil
+local first = missing == nil and Circle or Square
+local second = nil ?? Kind
+local third = match 1 case 1 then Square case _ then Circle end
+print(first.label, second.label, third.label)    --> circle	shape	shape
+
+local current = Shape
+current = Circle
+print(current.describe(), current == Circle)    --> a circle	true
+
+class Holder
+    kind = Circle
+    static fallback = Square
+end
+
+local holder = new Holder()
+print(holder.kind.label, Holder.fallback.label, holder?.kind?.label)    --> circle	shape	circle
+
+print(rawget(Kind, "label"), rawequal(Kind, Shape), getmetatable(new Kind()) == Kind)    --> shape	true	true
+print(setmetatable({ corners = 3 }, Kind):twice())    --> 6
+print(tostring(Kind) == tostring(Shape), #tostring(Kind) > 0)    --> true	true
+
+class Steps
+    function iterator(): () -> number?
+        local step = 0
+        return function(): number?
+            step++
+            return step < 3 and step or nil
+        end
+    end
+end
+
+local Walk = Steps
+for step in Walk do print(step) end
+--> 1
+--> 2
+
+local function kept<T>(kind: T): T return kind end
+local function either(isRound: boolean) return isRound and Circle or Square end
+print(kept(Kind).count, kept(either(true)).label, kept(either(false)).label)    --> 7	circle	shape
+
+local late: any = Shape
+local same = late as table
+print(same.describe(), Kind.sum(1, 2), Kind?.describe())    --> a shape	3	a shape

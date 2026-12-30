@@ -238,7 +238,7 @@ internal sealed class RunningCode
     private IEnumerable<Reference> MemberOf(Expr receiver, string name, MemberKind kind, string shown, TextSpan span, bool isSuper = false)
     {
         if (!isSuper && _overridden.Contains((name, kind))) return [];
-        if (!_types.GetByID(receiver.Type, out var type) || type is not ClassType classType) return [];
+        if (!_types.GetByID(receiver.Type, out var type) || Nebra.IR.Type.ClassOf(type) is not { } classType) return [];
 
         var owner = Nebra.IR.Type.ClassChainOf(classType).Skip(isSuper ? 1 : 0).FirstOrDefault(current => current.OwnMembersNamed(name).Any(member => member.Kind == kind));
         return owner?.Definition.DeclaredAt is { } declared ? [new Reference(new Call(new Member(declared.Sym, name, kind)), shown, span)] : [];

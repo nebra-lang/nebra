@@ -54,6 +54,7 @@ public sealed class TypeDefinitionHandler(NebraWorkspace workspace) : TypeDefini
         return type switch
         {
             { DeclaredAt: not null } => type,
+            ClassTableType table => table.Class,
             UnionType union => union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).Select(NamedType).FirstOrDefault(found => found != null),
             TableArrayType array => NamedType(array.ElementType),
             FunctionType function => NamedType(function.ReturnType),

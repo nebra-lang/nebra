@@ -1,0 +1,35 @@
+export class Circle
+    static count: number = 0
+    radius: number = 1
+
+    static function unit(): Circle
+        Circle.count++
+        return new Circle()
+    end
+
+    static function describe(): string return "a circle" end
+end
+
+export class Pool<T>
+    static limit: number = 8
+    items: T[] = {}
+
+    static function of<U>(value: U): Pool<U>
+        local pool = new Pool()
+        pool.items[0] = value
+        return pool
+    end
+end
+
+export enum Unit
+    Meter = 1
+    Mile = 2
+end
+
+export local kinds = { circle = Circle, pool = Pool }
+export local Kept = Circle
+
+export function kindOf(name: string)
+    if name == "pool" then return Pool end
+    return Pool
+end

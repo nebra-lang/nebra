@@ -256,7 +256,7 @@ internal sealed partial class RenameHazards
     /// Whether a value of <paramref name="type"/> has the name somewhere in it as a plain table. An
     /// object of a class is made by the class, which the change covers.
     /// </summary>
-    private bool HoldsData(Type type) => type is not ClassType && Holds(type);
+    private bool HoldsData(Type type) => type is not (ClassType or ClassTableType) && Holds(type);
 
     /// <summary>Whether a value of <paramref name="type"/> has the name itself or in something it holds.</summary>
     private bool Holds(Type type)
@@ -273,6 +273,7 @@ internal sealed partial class RenameHazards
             TupleType tuple => tuple.Fields.Any(field => Holds(field.Type)),
             StructType structType => structType.Fields.Any(field => Holds(field.Type)),
             InterfaceType interfaceType => interfaceType.Fields.Values.Any(field => Holds(field.Type)) || interfaceType.BaseInterfaces.Any(Holds),
+            ClassTableType table => Holds(table.Class),
             ClassType classType => classType.InstanceFields.Values.Any(field => Holds(field.Type)) || classType.BaseClass != null && Holds(classType.BaseClass),
             _ => false,
         };

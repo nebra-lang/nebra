@@ -1083,7 +1083,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var baseTyp = LookupSymbolType(pc, cd.BaseClass.Sym);
         if (baseTyp == TypID.Invalid) return;
 
-        if (!pc.Types.GetByID(baseTyp, out var bt) || bt is not ClassType baseCls)
+        if (!pc.Types.GetByID(baseTyp, out var bt) || Type.ClassOf(bt) is not { } baseCls)
         {
             if (report)
                 pc.Diag.Report(cd.BaseClass.Span, Diagnostics.DiagnosticCode.ErrExtendsNonClass, cd.BaseClass.Name);
@@ -2301,7 +2301,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var classTypId = LookupSymbolType(pc, newExpr.ClassName.Sym);
         var arguments = SynthesizeArguments(pc, newExpr.Span, newExpr.Arguments);
 
-        if (classTypId == TypID.Invalid || !pc.Types.GetByID(classTypId, out var rawType) || rawType is not ClassType classType)
+        if (classTypId == TypID.Invalid || !pc.Types.GetByID(classTypId, out var rawType) || Type.ClassOf(rawType) is not { } classType)
         {
             if (!IsUnknown(pc, newExpr.ClassName))
                 pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrNewNonClass, newExpr.ClassName.Name);
@@ -2311,7 +2311,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (classType.IsAbstract)
         {
             pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrInstantiateAbstract, newExpr.ClassName.Name);
-            return classTypId;
+            return classType.ID;
         }
 
         var constructors = ResolveConstructorOverloads(classType);
@@ -2480,7 +2480,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     return pc.Types.PrimAny.ID;
                 }
 
-                resultType = ClassReference.MemberOfModule(pc.Pkg, dot) is { } exported ? NamedValueType(pc, exported, field.Type.ID) : field.Type.ID;
+                resultType = field.Type.ID;
                 break;
             }
             case TableMapType mt:
@@ -2512,11 +2512,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 resultType = member is { Kind: MemberKind.Method, IsStatic: false } ? MethodValue(pc, ift, member) : member.Type.ID;
                 break;
             }
-            case ClassType ct:
+            case ClassType or ClassTableType:
             {
-                var isAssigned = ReferenceEquals(dot, _assignmentTarget);
-                resultType = UseClassMember(pc, ct, dot.FieldName.Name, dot.FieldName.Span, IsClassName(pc, dot.Object), isAssigned)?.ID
-                    ?? ResolveUndeclaredMember(pc, ct, dot);
+                var classType = Type.ClassOf(baseType)!;
+                resultType = UseClassMember(pc, classType, dot.FieldName.Name, dot.FieldName.Span, baseType is ClassTableType, ReferenceEquals(dot, _assignmentTarget))?.ID
+                    ?? ResolveUndeclaredMember(pc, baseType, classType, dot);
                 break;
             }
             case { Kind: TypeKind.PrimitiveAny }:
@@ -2642,14 +2642,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (!pc.Pkg!.Types.GetByID(receiver, out var receiverType)) return false;
 
-        var isClassReference = IsClassName(pc, callee.Object);
         var name = callee.FieldName.Name;
         var receiverName = callee.Object is NameExpr receiverExpr ? receiverExpr.Name.Name : "obj";
         var candidates = receiverType is UnionType union ? union.Types : [receiverType];
 
         foreach (var candidate in candidates)
         {
-            if (candidate is ClassType receiverClass && !isClassReference && IsInstanceMethodOf(receiverClass, name))
+            if (candidate is ClassType receiverClass && IsInstanceMethodOf(receiverClass, name))
             {
                 pc.Diag.Report(callee.Span, DiagnosticCode.ErrInstanceMethodNeedsColon, name, receiverClass.Name, receiverName);
                 return true;
@@ -2671,8 +2670,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool ReportsMissingInstance(PassContext pc, Expr callee, CallArguments arguments)
     {
-        if (callee is not DotAccessExpr { Object: var owner, FieldName: var method } || !ClassReference.IsClass(pc.Pkg!, owner)) return false;
-        if (!pc.Types.GetByID(owner.Type, out var type) || type is not ClassType classType || !IsInstanceMethodOf(classType, method.Name)) return false;
+        if (callee is not DotAccessExpr { Object: var owner, FieldName: var method } || ClassItself(pc, owner) is not { } classType || !IsInstanceMethodOf(classType, method.Name)) return false;
         if (arguments.Rest != null || arguments.Types is [var first, ..] && IsTypeAssignable(pc, classType.ID, first)) return false;
 
         pc.Diag.Report(method.Span, DiagnosticCode.ErrInstanceMethodOnClass, method.Name, classType.Name);
@@ -2722,19 +2720,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && pc.Pkg!.Types.GetByID(receiver, out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
-            var isClassRef = IsClassName(pc, dotForOverload.Object);
+            var isClassRef = receiverTyp is ClassTableType;
             var (declared, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
             if (declared.Count > 1)
             {
-                var ovFns = isClassRef && receiverTyp is ClassType reached ? declared.Select(overload => ThroughClass(pc, reached, overload)).ToList() : declared;
+                var ovFns = receiverTyp is ClassTableType { Class: var reached } ? declared.Select(overload => ThroughClass(pc, reached, overload)).ToList() : declared;
                 if (PickMethod(pc, receiverTyp, dotForOverload.FieldName, ovFns, ovSides, arguments, isAwaited) is not { } picked)
                 {
                     ReportNoMatchingOverload(pc, fname, ovFns, arguments, skipSelf: false);
                     return pc.Types.PrimAny.ID;
                 }
 
-                if (receiverTyp is ClassType receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
-                if (picked.IsCertain && isClassRef && receiverTyp is ClassType staticOwner)
+                if (Type.ClassOf(receiverTyp) is { } receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
+                if (picked.IsCertain && receiverTyp is ClassTableType { Class: var staticOwner } && IsClassName(pc, dotForOverload.Object))
                     dotForOverload.OverloadName = OverloadNameOf(staticOwner, fname, picked.Index, isStatic: true);
                 return CompleteCall(pc, picked, arguments, isAwaited, out called);
             }
@@ -2775,8 +2773,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (calleeType.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) return pc.Types.PrimAny.ID;
         if (TryCallOperator(pc, call, calleeType, arguments, out var callResult) || TryCallEveryMember(pc, calleeType, arguments, isAwaited, out callResult, out called)) return callResult;
 
-        var help = calleeType is ClassType created && IsClassName(pc, call.Callee) ? $"an instance is created with 'new {created.Name}(...)'" : null;
-        pc.Diag.ReportWithHelp(call.Callee.Span, DiagnosticCode.ErrTypeMismatch, help, null, "function", GivenName(pc, call.Callee, calleeTyp));
+        var help = calleeType is ClassTableType { Class: var created } ? $"an instance is created with 'new {(call.Callee as NameExpr)?.Name.Name ?? created.Name}(...)'" : null;
+        pc.Diag.ReportWithHelp(call.Callee.Span, DiagnosticCode.ErrTypeMismatch, help, null, "function", TypeName(pc, calleeTyp));
         return pc.Types.PrimAny.ID;
     }
 
@@ -2862,7 +2860,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         if (ReportsNeedlessColon(pc, mc, objType)) return pc.Types.PrimAny.ID;
-        if (objType is ClassType receiverClass) UseClassMember(pc, receiverClass, mc.MethodName.Name, mc.MethodName.Span, throughClass: false, isAssigned: false);
+        if (Type.ClassOf(objType) is { } receiverClass) UseClassMember(pc, receiverClass, mc.MethodName.Name, mc.MethodName.Span, objType is ClassTableType, isAssigned: false);
+
+        var instance = Type.ClassOf(objType)?.ID ?? objTyp;
 
         // Overload dispatch for `receiver:method(...)`. The args here are the
         // explicit args at the call site — `self` is implicit, so for class
@@ -2871,11 +2871,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var (mcFns, mcSides) = CollectMethodOverloads(pc, objType, mc.MethodName.Name, staticOnly: false);
         if (mcFns.Count > 1)
         {
-            var passesSelf = objType is ClassType || StartsWithSelfParam(mcFns[0]);
-            var passed = passesSelf ? arguments.WithReceiver(objTyp) : arguments;
+            var passesSelf = Type.ClassOf(objType) != null || StartsWithSelfParam(mcFns[0]);
+            var passed = passesSelf ? arguments.WithReceiver(instance) : arguments;
             if (PickMethod(pc, objType, mc.MethodName, mcFns, mcSides, passed, isAwaited) is { } picked)
             {
-                if (picked.IsCertain && mc.Object.HeldType == TypID.Invalid && objType is ClassType overloadReceiver)
+                if (picked.IsCertain && mc.Object.HeldType == TypID.Invalid && Type.ClassOf(objType) is { } overloadReceiver)
                     mc.OverloadName = OverloadNameOf(overloadReceiver, mc.MethodName.Name, picked.Index, isStatic: false);
                 return CompleteCall(pc, picked, passed, isAwaited, out called);
             }
@@ -2911,8 +2911,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (objType.Kind == TypeKind.PrimitiveAny || objType is ClassType { Name: "" } || held?.Kind == TypeKind.PrimitiveAny || Type.HasUnknownParent(objType)) return pc.Types.PrimAny.ID;
                 if (held != null && TryCallHeld(pc, held, arguments.WithReceiver(objTyp), out var result)) return result;
 
-                pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, ConstructorHelp(pc, mc.Object, mc.MethodName.Name), null,
-                    TypeName(pc, objTyp), mc.MethodName.Name);
+                if (objType is ClassTableType { Class: var classItself }) ReportNoMethodOfClass(pc, classItself, mc);
+                else pc.Diag.Report(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, TypeName(pc, objTyp), mc.MethodName.Name);
                 return pc.Types.PrimAny.ID;
             }
 
@@ -2923,8 +2923,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (objType is StructType) return CallHeldFunction(pc, mc.MethodName, methodFn, objTyp, arguments, isAwaited, out called);
 
-        var passesReceiver = objType is ClassType || StartsWithSelfParam(methodFn);
-        return CompleteCall(pc, methodFn, passesReceiver ? arguments.WithReceiver(objTyp) : arguments, isAwaited, out called);
+        var passesReceiver = Type.ClassOf(objType) != null || StartsWithSelfParam(methodFn);
+        return CompleteCall(pc, methodFn, passesReceiver ? arguments.WithReceiver(instance) : arguments, isAwaited, out called);
     }
 
     private static bool StartsWithSelfParam(FunctionType ft)
@@ -2934,7 +2934,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private FunctionType? ResolveMethodOnType(PassContext pc, Type baseType, string methodName)
     {
-        if (baseType is ClassType ct)
+        if (Type.ClassOf(baseType) is { } ct)
         {
             var cur = ct;
             while (cur != null)
@@ -3002,7 +3002,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var fns = new List<FunctionType>();
         var sides = new List<Side>();
 
-        if (baseType is ClassType ct)
+        if (Type.ClassOf(baseType) is { } ct)
         {
             for (var cur = ct; cur != null; cur = cur.BaseClass)
             {
@@ -3205,7 +3205,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void CheckReturned(PassContext pc, TypID declared, List<Expr> values, TextSpan span)
     {
         var type = ComputeReturnType(pc, values);
-        if (values is [var single] ? Fits(pc, declared, type, single) : IsTypeAssignable(pc, declared, type) && !values.Exists(NeedsCheckOfItsOwn)) return;
+        if (values is [var single] ? Fits(pc, declared, type, single) : IsTypeAssignable(pc, declared, type) && _fixedTypeParams.Count == 0) return;
 
         if (values is [var call] && SurplusAdvice(pc, declared, type) is { } advice)
         {
@@ -3230,8 +3230,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         CheckValue(pc, null, span, declared, type);
-
-        bool NeedsCheckOfItsOwn(Expr value) => NamesClass(pc, value) || _fixedTypeParams.Count > 0;
     }
 
     /// <summary>
@@ -3446,6 +3444,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     if (cur.Definition == dstCls.Definition) return TypeArgumentsFit(pc, ClassArguments(dstCls), ClassArguments(cur));
                 }
             }
+
+            if (srcTypeNode is ClassTableType named) return ClassItselfFits(pc, dstTypeNode, named);
 
             if (dstTypeNode is InterfaceType { IsContract: true } closed && srcTypeNode is InterfaceType wider && HasMemberOutside(wider, closed)) return false;
 
@@ -3736,7 +3736,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var notes = new[] { UnfitMember(pc, expected, actual), note }.OfType<string>().ToList();
             pc.Diag.ReportWithHelp(place ?? value.Span, DiagnosticCode.ErrTypeMismatch, NamedTypeHelp(pc, value, expected, GetType(pc, actual)), notes.Count == 0 ? null : notes,
-                TypeName(pc, expected), GivenName(pc, value, actual));
+                TypeName(pc, expected), TypeName(pc, actual));
         }
     }
 
@@ -3927,6 +3927,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return $"{(ft.IsAsync ? "async " : "")}({ps}) -> {ret}";
             }
             case ClassType c: return Type.WithTypeArguments(c.Name, c.ShownArguments, Part);
+            case ClassTableType table: return $"class {Part(table.Class)}";
             case InterfaceType i: return Type.WithTypeArguments(i.Name, i.ShownArguments, Part);
             case EnumType e: return e.Name;
             case TypeParameterType tp: return tp.Name;

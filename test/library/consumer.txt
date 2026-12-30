@@ -34,6 +34,9 @@ token	4
 3	5
 Player	model/player::Actor
 model/player::Actor	false	1
+true	8	a	true	true
+2	8	8	8	true
+2	true	8
 2	2	8
 7	5	second
 abab

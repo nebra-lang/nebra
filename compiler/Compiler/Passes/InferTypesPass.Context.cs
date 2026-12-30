@@ -299,6 +299,7 @@ public sealed partial class InferTypesPass
     {
         return owner switch
         {
+            ClassTableType { Class: var named } => MethodOf(named, name),
             ClassType classType => Type.ClassChainOf(classType).Select(current => current.Methods.GetValueOrDefault(name)).FirstOrDefault(method => method != null),
             InterfaceType interfaceType => Type.BaseInterfacesOf(interfaceType).Prepend(interfaceType)
                 .Select(candidate => candidate.Methods.GetValueOrDefault(name))
@@ -310,7 +311,7 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Types the implicit <c>self</c> of <c>function a.b:method(...)</c> as what <c>a.b</c> is,
     /// the table the method is called on. A method added to the <c>string</c> library is called on
-    /// a string.
+    /// a string, and one added to a class on an instance.
     /// </summary>
     private void TypeMethodSelf(PassContext pc, FunctionDecl declaration)
     {
@@ -319,6 +320,7 @@ public sealed partial class InferTypesPass
 
         var owner = TypeOfPath(pc, declaration.NamePath);
         if (owner is { Kind: not TypeKind.PrimitiveAny } && owner == pc.Types.PrimString.MethodLibrary) owner = pc.Types.PrimString;
+        if (owner is ClassTableType { Class: var classType }) owner = classType;
         pc.Pkg.Syms.SetType(self, owner != null ? StripNil(pc, owner.ID) : pc.Types.PrimAny.ID);
     }
 

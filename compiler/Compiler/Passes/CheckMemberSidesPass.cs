@@ -49,16 +49,15 @@ public sealed class CheckMemberSidesPass()
                 CheckAccess(access.Object, key.Value, key.Span);
                 break;
             case MethodCallExpr call:
-                ReportsMember(ctx, TypeOf(ctx, call), call.MethodName.Name, call.MethodName.Span, isClass: false, MemberKind.Setter, fileMask);
+                ReportsMember(ctx, TypeOf(ctx, call), call.MethodName.Name, call.MethodName.Span, MemberKind.Setter, fileMask);
                 break;
         }
 
         void CheckAccess(Expr receiver, string name, TextSpan span)
         {
             var type = ctx.Pkg!.Types.GetByID(receiver.Type, out var known) ? Definition(known) : null;
-            var isClass = receiver is NameExpr named && ctx.Pkg.Syms.GetByID(named.Name.Sym, out var symbol) && symbol.Kind == SymbolKind.Class;
-            if (!isWritten && ReportsMember(ctx, type, name, span, isClass, MemberKind.Setter, fileMask)) return;
-            if (isWritten || isCounted) ReportsMember(ctx, type, name, span, isClass, MemberKind.Getter, fileMask);
+            if (!isWritten && ReportsMember(ctx, type, name, span, MemberKind.Setter, fileMask)) return;
+            if (isWritten || isCounted) ReportsMember(ctx, type, name, span, MemberKind.Getter, fileMask);
         }
     }
 
@@ -66,7 +65,9 @@ public sealed class CheckMemberSidesPass()
     private static Type? TypeOf(PassContext ctx, MethodCallExpr call)
     {
         if (!ctx.Pkg!.Types.GetByID(call.Object.Type, out var type)) return null;
-        return call.IsSuper ? (Definition(type) as ClassType)?.BaseClass : Definition(type);
+
+        var owner = Definition(type);
+        return call.IsSuper ? (owner as ClassType)?.BaseClass : Type.ClassOf(owner) ?? owner;
     }
 
     /// <summary>
@@ -75,10 +76,10 @@ public sealed class CheckMemberSidesPass()
     /// declares a member again without a side of its own offers it everywhere, whatever the class it
     /// extends says.
     /// </summary>
-    private static bool ReportsMember(PassContext ctx, Type? type, string name, TextSpan span, bool isClass, MemberKind unused, Side fileMask)
+    private static bool ReportsMember(PassContext ctx, Type? type, string name, TextSpan span, MemberKind unused, Side fileMask)
     {
         var members = MembersNamed(ctx, type, name).ToList();
-        var member = (isClass ? members.Find(candidate => candidate.IsStatic) : null) ?? members.Find(candidate => candidate.Kind != unused);
+        var member = (type is ClassTableType ? members.Find(candidate => candidate.IsStatic) : null) ?? members.Find(candidate => candidate.Kind != unused);
         if (member == null) return false;
 
         var sides = SidesOf(member);
@@ -96,6 +97,7 @@ public sealed class CheckMemberSidesPass()
     private static IEnumerable<ClassMember> MembersNamed(PassContext ctx, Type? type, string name) => type switch
     {
         ClassType classType => classType.MembersNamed(name),
+        ClassTableType table => table.Class.MembersNamed(name),
         InterfaceType contract => Type.BaseInterfacesOf(contract).Prepend(contract).SelectMany(current => current.OwnMembersNamed(name)),
         TypeParameterType typeParameter => typeParameter.ImplementsBounds.Prepend(typeParameter.ExtendsBound ?? TypID.Invalid)
             .SelectMany(bound => ctx.Pkg!.Types.GetByID(bound, out var boundType) ? MembersNamed(ctx, Definition(boundType), name) : []),

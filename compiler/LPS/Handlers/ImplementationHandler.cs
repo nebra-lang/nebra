@@ -44,9 +44,10 @@ public sealed class ImplementationHandler(NebraWorkspace workspace) : Implementa
         if (!result.Snapshot.TryGetSymbol(symbol, out var declared)) return null;
         if (!result.Types.GetByID(declared.Type, out var type)) return null;
 
-        return type is UnionType union
+        var target = type is UnionType union
             ? union.Types.FirstOrDefault(member => member.Kind != TypeKind.PrimitiveNil)
             : type;
+        return Type.ClassOf(target) ?? target;
     }
 
     private static IEnumerable<NameRef> TypeImplementations(List<Type> types, Type? type)

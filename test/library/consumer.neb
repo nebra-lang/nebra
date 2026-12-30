@@ -10,6 +10,7 @@ import { Repeat } from "toolbox/same/first"
 import { shape, rest, instance, list, first as one, second as two, total, localFunction, node } from "toolbox/same/second"
 import { log, mixed, gather, collect, counted, typed, anything, group, Sink, Logger } from "toolbox/util/variadic"
 import { alias, picked, limit, joined, converters } from "toolbox/util/aliases"
+import { Pool, Rack, kinds, Kept, kindOf, kindFor, kindsOf } from "toolbox/util/kinds"
 import Counter from "toolbox/returned/class"
 import tokens from "toolbox/returned/table"
 import scaled from "toolbox/returned/function"
@@ -104,6 +105,10 @@ local counter: Repeat = {
 print(counter.plain(3), counter:over(4))
 print(reflect.get("model/player::Player").name, reflect.get("main::Boss").base)
 print(reflect.get("model/player::Player").base, reflect.get("util/functions::clamp") == nil, #reflect.implementorsOf("util/contracts::Shape"))
+print(kinds.pool == Pool, kinds.pool.limit, kinds.pool.of("a").items[0], kinds.vector ~= Kept, kinds.several[0] == Pool)
+print(Kept.of(2).items[0], kindOf().limit, kindFor(true).limit, new Rack().kind.limit, Rack.shared.of(true).items[0])
+local position, returned = kindsOf()
+print(position + 1, returned == Pool, returned.limit)
 async function main(): nil
     print(await delayed(1), await wait(2), await player:wait(4))
     local run = waiter(3)

@@ -70,6 +70,14 @@ public static class ClassMembers
         return classType.BaseClass == null ? [] : Type.ClassChainOf(classType.BaseClass).SelectMany(current => current.OwnMembersNamed(name));
     }
 
+    /// <summary>
+    /// The interfaces the class <paramref name="classType"/> itself fits, and not only an object of it: those it
+    /// implements all members of, and there is one, with static ones.
+    /// </summary>
+    public static IEnumerable<InterfaceType> InterfacesOfItself(this ClassType classType) => Type.ImplementedInterfaces(classType).Where(contract =>
+        Type.BaseInterfacesOf(contract).Prepend(contract).SelectMany(part => part.Fields.Keys.Concat(part.Methods.Keys)).ToList() is { Count: > 0 } members
+        && members.TrueForAll(name => classType.MembersNamed(name).FirstOrDefault() is { IsStatic: true }));
+
     /// <summary>The members called <paramref name="name"/> that <paramref name="classType"/> declares itself.</summary>
     public static IEnumerable<ClassMember> OwnMembersNamed(this ClassType classType, string name)
     {

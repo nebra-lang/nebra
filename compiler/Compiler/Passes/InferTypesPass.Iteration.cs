@@ -45,7 +45,7 @@ public sealed partial class InferTypesPass
 
     private FunctionType? IteratorMethodOf(PassContext pc, Type type)
     {
-        if (type is not (ClassType or InterfaceType or StructType or TypeParameterType) && type.Kind != TypeKind.Parameterized) return null;
+        if (type is not (ClassType or ClassTableType or InterfaceType or StructType or TypeParameterType) && type.Kind != TypeKind.Parameterized) return null;
 
         var method = ResolveMethodOnType(pc, type, "iterator");
         var receiverCount = method is { ParamNames: ["self", ..] } ? 1 : 0;

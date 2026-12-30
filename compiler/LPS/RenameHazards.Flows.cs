@@ -155,6 +155,7 @@ internal sealed partial class RenameHazards
             TupleType tuple => tuple.Fields.Select(field => field.Type),
             StructType structType => structType.Fields.Select(field => field.Type),
             InterfaceType interfaceType => Type.BaseInterfacesOf(interfaceType).Prepend(interfaceType).SelectMany(owner => owner.Fields.Values).Select(field => field.Type),
+            ClassTableType table => [table.Class],
             ClassType classType => Type.ClassChainOf(classType).SelectMany(owner => owner.InstanceFields.Values).Select(field => field.Type),
             _ => Enumerable.Empty<Type>(),
         };
@@ -186,7 +187,7 @@ internal sealed partial class RenameHazards
             LiteralType literal => MayBeText(literal.BaseType),
             EnumType enumType => MayBeText(enumType.BaseType),
             UnionType union => union.Types.Any(MayBeText),
-            ClassType or StructType or TableArrayType or TableMapType or FunctionType => false,
+            ClassType or ClassTableType or StructType or TableArrayType or TableMapType or FunctionType => false,
             _ => type.Kind is not (TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool or TypeKind.PrimitiveNil or TypeKind.PrimitiveFunction),
         };
     }

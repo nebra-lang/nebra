@@ -53,8 +53,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
     {
         var names = result.Snapshot.Names;
         return written.Owner is NewExpr creation
-            ? names.TypeOf(result.Snapshot.Origin(creation.ClassName.Sym)) as ClassType
-            : names.ReceiverOf(result, written) as ClassType;
+            ? Type.ClassOf(names.TypeOf(result.Snapshot.Origin(creation.ClassName.Sym)))
+            : Type.ClassOf(names.ReceiverOf(result, written));
     }
 
     /// <summary>

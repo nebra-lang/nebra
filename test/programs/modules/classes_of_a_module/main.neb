@@ -1,0 +1,29 @@
+import * as shapes from "shapes"
+import whole from "shapes"
+import { Circle, Pool as Store, kinds, Kept, kindOf } from "shapes"
+import { Circle as Passed, kinds as passedKinds } from "again"
+import Square from "square"
+
+local Round = shapes.Circle
+Round.count = 4
+Round.count++
+print(Round.count, Circle.count, shapes.Circle.count, whole.Circle.count)    --> 5	5	5	5
+print(Round == Circle, Kept == Circle, Passed == Circle, passedKinds.circle == Round)    --> true	true	true	true
+print(Round.unit().radius, new Round().radius, Kept.describe())    --> 1	1	a circle
+
+local modules = { shapes = shapes, Square }
+print(modules.shapes.Circle.describe(), modules.shapes.Unit.Mile, modules[0].corners)    --> a circle	2	4
+
+local same = shapes
+print(same.Unit.Meter == shapes.Unit.Meter, same.Circle == Circle)    --> true	true
+
+print(kinds.circle.describe(), kinds.pool.limit, kinds.pool.of("a").items[0]:upper())    --> a circle	8	A
+print(kindOf("pool").of(2).items[0] + 1, Store.of(true).items[0])    --> 3	true
+
+for _, kind in ipairs({ shapes.Circle, Store }) do
+    print(kind == Circle, kind.limit)
+end
+--> true	nil
+--> false	8
+
+print(shapes.Circle is Circle, new Round() is Circle, new Round() is Passed)    --> false	true	true

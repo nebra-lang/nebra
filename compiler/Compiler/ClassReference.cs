@@ -1,4 +1,5 @@
 using Nebra.IR;
+using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler;
 
@@ -22,6 +23,17 @@ internal static class ClassReference
 
     /// <summary>What <paramref name="symbol"/> names, which for an import is what the other module declares.</summary>
     public static SymbolKind KindOf(Symbol symbol) => symbol.ImportedKind ?? symbol.Kind;
+
+    /// <summary>
+    /// The type of the value <paramref name="symbol"/> names, which is declared as <paramref name="type"/>. The name of
+    /// an enum is the table with its members, not one of them, and that of a class the class, not an object of it.
+    /// </summary>
+    public static Type ValueTypeOf(TypeTable types, Symbol symbol, Type type) => (KindOf(symbol), type) switch
+    {
+        (SymbolKind.Enum, EnumType enumeration) => types.TableOf(enumeration),
+        (SymbolKind.Class, ClassType classType) => types.TableOf(classType),
+        _ => type,
+    };
 
     /// <summary>The export <paramref name="member"/> reads from a module imported as a whole, if it does.</summary>
     public static Symbol? MemberOfModule(PackageContext package, DotAccessExpr? member)

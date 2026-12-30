@@ -81,7 +81,7 @@ public sealed class TypeHierarchyPrepareHandler(NebraWorkspace workspace) : Type
         if (!result.Types.GetByID(symbol.Type, out var type)) return null;
 
         var shown = type is UnionType union ? union.Types.FirstOrDefault(member => member.Kind != TypeKind.PrimitiveNil) : type;
-        var item = shown is ClassType or InterfaceType ? TypeHierarchyItems.From(shown) : null;
+        var item = (Type.ClassOf(shown) ?? shown) is { } named and (ClassType or InterfaceType) ? TypeHierarchyItems.From(named) : null;
         return item == null ? null : new Container<TypeHierarchyItem>(item);
     }
 

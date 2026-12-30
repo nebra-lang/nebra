@@ -1,0 +1,12 @@
+--! [reflection]
+--! mode = "all"
+class Circle
+    static count: number = 0
+    kind = Circle
+end
+
+local Kept = Circle
+local kinds = { circle = Circle }
+
+print(reflect.Of(Circle).name, reflect.Of(Kept).name, reflect.Of(kinds.circle).name, reflect.Of(new Kept()).name)    --> Circle	Circle	Circle	Circle
+print(reflect.get("main::Kept").type.name, reflect.get("main::Circle").fields[0].type.name)    --> table	table

@@ -571,7 +571,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>The Lua a class declares with <c>@overrideNew</c> for creating its instances, if any.</summary>
     private string? CreationTemplate(NameRef className)
     {
-        if (!TryResolveType<ClassType>(className, out var type)) return null;
+        if (!TryResolveType<IR.Type>(className, out var named) || IR.Type.ClassOf(named) is not { } type) return null;
         return type.EffectiveInheritTemplate != null ? type.NearestCtorTemplate : type.CtorTemplate;
     }
 

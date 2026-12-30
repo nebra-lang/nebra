@@ -1,0 +1,6 @@
+class Square
+    static corners: number = 4
+    side: number = 2
+end
+
+return Square

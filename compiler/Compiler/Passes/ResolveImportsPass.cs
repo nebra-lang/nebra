@@ -374,7 +374,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             .OfType<FunctionType>().DistinctBy(function => function.ID).ToList();
         if (overloads.Count > 1) return ctx.Types.DeclareType(FunctionType.Overloaded(overloads));
 
-        return ctx.Types.GetByID(exported.Type, out var exportedType) ? exportedType : ctx.Types.PrimAny;
+        return ctx.Types.GetByID(exported.Type, out var exportedType) ? ClassReference.ValueTypeOf(ctx.Types, exported, exportedType) : ctx.Types.PrimAny;
     }
 
     /// <summary>What the module of <paramref name="import"/> gives to the file it is written in, or null for a module that was not bound.</summary>

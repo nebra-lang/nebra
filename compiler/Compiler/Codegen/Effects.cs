@@ -121,7 +121,7 @@ public sealed class Effects
     private static bool MayRunCodeOnAccess(Expr owner, string? member, TypeTable types)
     {
         if (!types.GetByID(owner.Type, out var type)) return true;
-        switch (type)
+        switch (IR.Type.ClassOf(type) ?? type)
         {
             case ClassType classType:
                 for (var current = classType; current != null; current = current.BaseClass)

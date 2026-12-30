@@ -71,6 +71,28 @@ public sealed class GeneratedDeclarationTests
             "end"), declarations);
     }
 
+    [Fact]
+    public void AValueHoldingAClassIsATable()
+    {
+        var declarations = Generate("lib", ("src/kinds.neb", "export class Pool<T>\n    kind = Pool\nend\nclass Plain\nend\nexport local kinds = { pool = Pool, plain = Plain }\nexport local Kept = Pool\nexport function kindOf() return Pool end\nexport function either(first: boolean) return first and Pool or Plain end\n"));
+
+        Assert.EndsWith(Lines(
+            "    class Pool<T>",
+            "        kind: table",
+            "    end",
+            "    kinds: { pool: table, plain: table }",
+            "    Kept: table",
+            "    function kindOf(): table",
+            "    function either(first: boolean): table",
+            "end"), declarations);
+
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/lib.d.neb", declarations),
+            ("src/main.neb", "import { kinds, Kept, kindOf, Pool } from \"lib/kinds\"\nprint(kinds.pool.limit, Kept == Pool, kindOf().limit, new Pool().kind == Pool)\n"));
+
+        Assert.Empty(build.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+
     /// <summary>
     /// A subclass in another project cannot see the body of the base constructor, so the declaration
     /// says whether that constructor shows its instance and is there as an initializer.

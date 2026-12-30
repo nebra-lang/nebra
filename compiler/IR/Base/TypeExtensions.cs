@@ -45,6 +45,7 @@ public static class TypeExtensions
         var related = receiver switch
         {
             ClassType classType => Type.ClassChainOf(classType).Concat<Type>(Type.ImplementedInterfaces(classType)),
+            ClassTableType { Class: var named } => named.InterfacesOfItself(),
             InterfaceType interfaceType => Type.BaseInterfacesOf(interfaceType).Prepend(interfaceType),
             TypeParameterType typeParameter => BoundsOf(typeParameter, types).SelectMany(bound => NearestTargets(bound, types)),
             _ => [],
@@ -82,7 +83,7 @@ public static class TypeExtensions
 
     private static bool TakesPlain(Type target, Type type, TypeTable types) => target switch
     {
-        TableMapType { IsTable: true } => type is ClassType or InterfaceType or StructType or TableArrayType or TableMapType,
+        TableMapType { IsTable: true } => type is ClassType or ClassTableType or InterfaceType or StructType or TableArrayType or TableMapType,
         TableArrayType list => type is TableArrayType items && Takes(list.ElementType, items.ElementType, types),
         TableMapType map => TakesEntries(map, type, types),
         StructType shape => TakesFields(shape, type, types),
@@ -107,7 +108,7 @@ public static class TypeExtensions
     /// </summary>
     private static bool TakesFields(StructType target, Type type, TypeTable types)
     {
-        if (type is not (StructType or ClassType or InterfaceType)) return false;
+        if (type is not (StructType or ClassType or ClassTableType or InterfaceType)) return false;
 
         return target.Fields.All(field => HeldAs(field) is { } held ? Takes(field.Type, held, types) : !field.IsMeta && Takes(field.Type, types.PrimNil, types));
 
@@ -115,8 +116,9 @@ public static class TypeExtensions
         {
             var name = field.Name.Name;
             if (field.IsMeta) return (type as StructType)?.Fields.Find(candidate => candidate.IsMeta && candidate.Name.Name == name)?.Type;
-            if (type is not ClassType classType) return Type.FieldTypeOf(type, name);
+            if (Type.ClassOf(type) is not { } classType) return Type.FieldTypeOf(type, name);
             if (classType.MembersNamed(name).FirstOrDefault() is { Visibility: not MemberVisibility.Public }) return null;
+            if (type is ClassTableType) return classType.MembersNamed(name).FirstOrDefault(member => member.IsStatic)?.ValueType;
             return Type.FieldTypeOf(type, name) ?? Type.ClassChainOf(classType).Select(current => current.Getters.GetValueOrDefault(name)?.ReturnType).FirstOrDefault(result => result != null);
         }
     }

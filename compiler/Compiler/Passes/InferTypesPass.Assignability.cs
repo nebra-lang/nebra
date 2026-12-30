@@ -17,8 +17,8 @@ public sealed partial class InferTypesPass
         if (!pc.Pkg!.Types.GetByID(destination, out var wanted) || !pc.Pkg.Types.GetByID(source, out var given)) return false;
         if (wanted.Kind == TypeKind.PrimitiveFunction) return given is FunctionType;
         if (given.Kind == TypeKind.PrimitiveFunction) return wanted is FunctionType;
-        if (wanted.Kind == TypeKind.PrimitiveUserdata) return given is ClassType or InterfaceType && LuaTypeNames(given).Contains("userdata");
-        if (IsAnyTable(wanted)) return given is ClassType or InterfaceType or StructType or UtilityType or TableArrayType or TableMapType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
+        if (wanted.Kind == TypeKind.PrimitiveUserdata) return given is ClassType or ClassTableType or InterfaceType && LuaTypeNames(given).Contains("userdata");
+        if (IsAnyTable(wanted)) return given is ClassType or ClassTableType or InterfaceType or StructType or UtilityType or TableArrayType or TableMapType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
         return IsAnyTable(given) && wanted is TableArrayType or TableMapType or StructType or InterfaceType;
     }
 
@@ -28,15 +28,16 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Whether an object of the class or interface <paramref name="source"/> has every field of
     /// <paramref name="shape"/>, as <c>Pick&lt;User, "name"&gt;</c> asks of a <c>User</c>. Members
-    /// other code cannot reach do not count.
+    /// other code cannot reach do not count, and of a class itself only the static ones do.
     /// </summary>
     private bool HasEveryField(PassContext pc, Type source, StructType shape)
     {
         return shape.Fields.Where(field => !field.IsMeta).All(field =>
         {
             var name = field.Name.Name;
-            var isHidden = source is ClassType classType && classType.MembersNamed(name).FirstOrDefault() is { Visibility: not MemberVisibility.Public };
-            return !isHidden && MemberOf(pc, source, name) is { } member ? IsTypeAssignable(pc, field.Type.ID, member.ID) : TakesNil(pc, field.Type.ID);
+            var isHidden = Type.ClassOf(source) is { } classType && classType.MembersNamed(name).FirstOrDefault() is { Visibility: not MemberVisibility.Public };
+            var held = isHidden ? null : source is ClassTableType table ? StaticMemberOf(pc, table.Class, name) : MemberOf(pc, source, name);
+            return held is { } member ? IsTypeAssignable(pc, field.Type.ID, member.ID) : TakesNil(pc, field.Type.ID);
         });
     }
 

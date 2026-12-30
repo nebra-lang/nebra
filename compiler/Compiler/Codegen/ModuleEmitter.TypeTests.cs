@@ -148,6 +148,7 @@ internal sealed partial class ModuleEmitter
             EnumType enumeration => enumeration.Name,
             EnumTableType table => table.Enum.Name,
             ClassType { IsCompiledFromSource: false } declared => declared.Name,
+            ClassTableType { Class: { IsCompiledFromSource: false } declared } => declared.Name,
             _ => null,
         };
         var name = declaredName ?? type?.Kind switch

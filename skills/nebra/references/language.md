@@ -314,7 +314,7 @@ print(new Person():shout(), describe(State.Idle))
 - A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
 - Enum members without values count from 0. A value is a constant or an operation on constants, such as `1 << 3`; after 0.5.25 anything else is E4050. Where the enum type is expected, `Idle` stands for `State.Idle`, after 0.5.25 also as the operand of an operator that takes the enum (`board[Up]`).
-- The name of a class or enum is not a value of its type: after 0.5.25 `take(Animal)` for `animal: Animal` and `paint(Color)` for `color: Color` are E2001. Type a parameter that takes the class itself `any` or `table`.
+- The name of a class or enum is not a value of its type: after 0.5.25 `take(Animal)` for `animal: Animal` and `paint(Color)` for `color: Color` are E2001. Type a parameter that takes the class itself `any` or `table`. In versions after 0.5.25 a value without a declared type keeps knowing that it holds a class: with `local Kind = Animal` or `local kinds = { animal = Animal }`, `Kind.create()`, `new Kind()` and `kinds.animal.create()` work, while `take(Kind)` is E2001 and `Kind.name` E4063. A generated `.d.neb` writes `table` for such an export; import the class itself for `new`.
 - Interfaces, contracts and type parameters have no value at runtime; after 0.5.25 using their name as one is E4069. `reflect.Of(Shape)` and names of a `declare interface` are fine.
 - An enum cannot be changed: after 0.5.25 `Color.Red = 5`, `Color.New = 1` and `function Color.name()` are E406A.
 - An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
@@ -582,7 +582,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4060 | member clashes with an inherited one of another kind, or is private there | rename it |
 | E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |
 | E4062 | interface `function` implemented by an instance method | write `method` in the interface |
-| E4063 | instance member read on the class itself | use an instance, or make it `static` |
+| E4063 | instance member, or one of an `extend` block, read on the class itself, also through a variable holding the class | use an instance, or make it `static` |
 | E407A | static field assigned through an object (warning) | assign it through the class: `Counter.total = 1` |
 | E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
 | E4065 | two imported modules extend the type with the same name | import only one of them |

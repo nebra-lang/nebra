@@ -55,8 +55,8 @@ public sealed partial class InferTypesPass
         TypID CallMethod(Type receiver, FunctionType method, out CheckedCall? call)
         {
             call = null;
-            var passesReceiver = receiver is ClassType || StartsWithSelfParam(method) || Type.LibraryMethodsOf(receiver).Any();
-            var passed = passesReceiver ? arguments.WithReceiver(receiver.ID) : arguments;
+            var passesReceiver = Type.ClassOf(receiver) != null || StartsWithSelfParam(method) || Type.LibraryMethodsOf(receiver).Any();
+            var passed = passesReceiver ? arguments.WithReceiver(Type.ClassOf(receiver)?.ID ?? receiver.ID) : arguments;
             var (overloads, sides) = CollectMethodOverloads(pc, receiver, name.Name, staticOnly: false);
             if (overloads.Count < 2) return CompleteCall(pc, method, passed, isAwaited, out call);
             if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked) return CompleteCall(pc, picked, passed, isAwaited, out call);
@@ -141,6 +141,7 @@ public sealed partial class InferTypesPass
         ClassType classType => Type.FieldTypeOf(type, name)
             ?? Type.ClassChainOf(classType).Select(current => current.Getters.GetValueOrDefault(name)?.ReturnType).FirstOrDefault(result => result != null)
             ?? MethodOf(type, name),
+        ClassTableType { Class: var classType } => StaticMemberOf(pc, classType, name) ?? MethodOf(classType, name),
         _ => Type.FieldTypeOf(type, name) ?? MethodOf(type, name) ?? LibraryMethodOf(type, name) ?? OpenLibraryMember(pc, type),
     };
 

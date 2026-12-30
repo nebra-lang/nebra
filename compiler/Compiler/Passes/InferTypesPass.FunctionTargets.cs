@@ -34,7 +34,7 @@ public sealed partial class InferTypesPass
         var assigned = declaration.MethodName != null ? WithSelfParam(pc, pc.Types.PrimAny, function) : function;
         TypeAddedField(pc, place, null, assigned.ID);
         _narrowed = Without(_narrowed, place);
-        if ((IsExternal(pc, declaration.NamePath[0]) || IsClassName(pc, member.Object)) && TypeOfPath(pc, NamesOf(declaration)) == null) return;
+        if ((IsExternal(pc, declaration.NamePath[0]) || HoldsClass(pc, member.Object)) && TypeOfPath(pc, NamesOf(declaration)) == null) return;
         var given = assigned.ID;
         if (!TrySynthesizeTarget(pc, target, null, ref given, out var field)) return;
 

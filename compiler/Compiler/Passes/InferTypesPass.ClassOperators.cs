@@ -30,10 +30,9 @@ public sealed partial class InferTypesPass
         var (receiver, argument) = isSwapped ? (binary.Right, binary.Left) : (binary.Left, binary.Right);
         var (receiverType, argumentType) = isSwapped ? (right, left) : (left, right);
 
+        if (ReportsOperatorOfClass(pc, receiver, receiverType, metamethod)) return true;
         if (OperatorsOf(pc, receiverType, metamethod) is { Overloads.Count: > 0 } declared)
         {
-            if (ReportsOperatorOfClass(pc, receiver, receiverType)) return true;
-
             EnsureNotNil(pc, receiver.Span, receiverType);
             var arguments = new CallArguments(binary.Span, [argument], [StripNil(pc, receiverType), LiteralOr(pc, argument, argumentType)], receivers: 1);
             result = ApplyOperator(pc, declared.Class, metamethod, arguments) ?? result;
@@ -97,9 +96,9 @@ public sealed partial class InferTypesPass
     {
         result = pc.Types.PrimAny.ID;
         if (UnaryOpToMetamethod(unary.Op) is not { } metamethod) return false;
+        if (ReportsOperatorOfClass(pc, unary.Operand, operand, metamethod)) return true;
         if (TryUnionOperator(pc, unary.Operand, operand, metamethod, new CallArguments(unary.Span, [], []), member => BuiltinResult(pc, unary.Op, member), out result)) return true;
         if (OperatorsOf(pc, operand, metamethod) is not { Overloads.Count: > 0 } declared) return false;
-        if (ReportsOperatorOfClass(pc, unary.Operand, operand)) return true;
 
         EnsureNotNil(pc, unary.Operand.Span, operand);
         var arguments = new CallArguments(unary.Span, [], [StripNil(pc, operand)], receivers: 1);
@@ -140,7 +139,7 @@ public sealed partial class InferTypesPass
             .Where(overload => overload.ParamTypes.Count > 1)
             .Select(overload => TypeName(pc, overload.ParamTypes[1].ID))
             .Distinct();
-        pc.Diag.ReportWithHelp(operand.Span, DiagnosticCode.ErrTypeMismatch, help ?? NamedTypeHelp(pc, operand, classType.ID, GetType(pc, type)), null, string.Join(" or ", accepted), GivenName(pc, operand, type));
+        pc.Diag.ReportWithHelp(operand.Span, DiagnosticCode.ErrTypeMismatch, help ?? NamedTypeHelp(pc, operand, classType.ID, GetType(pc, type)), null, string.Join(" or ", accepted), TypeName(pc, type));
     }
 
     /// <summary>
@@ -166,7 +165,7 @@ public sealed partial class InferTypesPass
     {
         return MembersOf(pc, WithoutLiterals(pc, type)).Any(member => member.Kind switch
         {
-            TypeKind.PrimitiveNil or TypeKind.Class or TypeKind.Interface or TypeKind.Struct or TypeKind.TableArray or TypeKind.TableMap => false,
+            TypeKind.PrimitiveNil or TypeKind.Class or TypeKind.ClassTable or TypeKind.Interface or TypeKind.Struct or TypeKind.TableArray or TypeKind.TableMap => false,
             _ => true,
         });
     }

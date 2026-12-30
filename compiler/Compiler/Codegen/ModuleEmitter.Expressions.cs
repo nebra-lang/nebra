@@ -307,7 +307,7 @@ internal sealed partial class ModuleEmitter
         var function = callee.Write(receivers).AtLeast(Precedence.Prefix);
         if (statements == null) return Call(function, arguments);
 
-        var isFixed = Unwrap(call.Callee) is DotAccessExpr access && TypeOf(access.Object) is ClassType;
+        var isFixed = Unwrap(call.Callee) is DotAccessExpr access && TypeOf(access.Object) is ClassType or ClassTableType;
         var lookup = EffectsOf(isFixed ? callee.Operands.Select(operand => operand.Expression) : [call.Callee]);
         if (lookup.ConflictsWith(early)) function = Spill(function);
         _gen.Prerequisite(statements);
@@ -383,7 +383,7 @@ internal sealed partial class ModuleEmitter
 
     private LuaCode LowerMethodCall(MethodCallExpr call)
     {
-        if (call.Extension == null && !call.IsSuper && TypeOf(call.Object) is not (ClassType or { Kind: TypeKind.PrimitiveString })) return LowerCallOfField(call);
+        if (call.Extension == null && !call.IsSuper && TypeOf(call.Object) is not (ClassType or ClassTableType or { Kind: TypeKind.PrimitiveString })) return LowerCallOfField(call);
 
         var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]);
         if (call.Extension != null) return Call(ResolveExtension(call.Extension), codes);

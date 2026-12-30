@@ -109,7 +109,7 @@ public static class MemberResolver
     {
         var target = WithoutNil(type);
 
-        if (target is ClassType classType)
+        if (Type.ClassOf(target) is { } classType)
         {
             for (var current = classType; current != null; current = current.BaseClass)
             {

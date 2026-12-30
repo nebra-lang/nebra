@@ -47,7 +47,7 @@ public sealed partial class InferTypesPass
     private bool HasWrittenType(PassContext pc, AccessPath? place) => (place == null ? null : AssignmentsOf(pc)?.Resolve(place)) switch
     {
         SymPath variable => AssignmentsOf(pc)!.IsAnnotated(variable.Sym),
-        FieldPath field => GetType(pc, StripNil(pc, ResolveAccessPathType(pc, field.Base))) is ClassType or InterfaceType || HasWrittenType(pc, field.Base),
+        FieldPath field => GetType(pc, StripNil(pc, ResolveAccessPathType(pc, field.Base))) is ClassType or ClassTableType or InterfaceType || HasWrittenType(pc, field.Base),
         IndexPath entry => HasWrittenType(pc, entry.Base),
         _ => false,
     };

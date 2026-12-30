@@ -18,7 +18,7 @@ end
 local function takeAny(value: any): any return value end
 local function takeTable(value: table): table return value end
 local function id<T>(value: T): T return value end
-local function bounded<T extends Circle>(value: T): T return value end
+local function bounded<T implements Factory>(value: T): T return value end
 local function make(factory: Factory): Circle return factory.make() end
 local function firstOf(...values: any): any return values[0] end
 

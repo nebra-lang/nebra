@@ -103,7 +103,7 @@ public sealed class MemberCompletion
             KeyOfType => MembersOf(_result.Types.PrimString),
             ParameterizedType parameterized => MembersOf(parameterized.Definition),
             TypeParameterType parameter when BoundOf(parameter) is { } bound => MembersOf(bound),
-            ClassType classType when _isTypeName => _isMethodCall ? [] : StaticMembers(classType),
+            ClassTableType table => _isMethodCall ? [] : StaticMembers(table.Class),
             ClassType classType => InstanceMembers(classType).Concat(Extensions(classType)),
             InterfaceType interfaceType => _isTypeName ? [] : InterfaceMembers(NebraType.BaseInterfacesOf(interfaceType).Prepend(interfaceType)).Concat(Extensions(interfaceType)),
             EnumType enumType when _isTypeName => _isMethodCall ? [] : enumType.Members.Select(member => EnumMember(enumType, member)),

@@ -164,7 +164,7 @@ public sealed partial class InferTypesPass
     private string ArgumentTypes(PassContext pc, CallArguments arguments)
     {
         var types = Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
-            .Select(position => GivenName(pc, arguments.WrittenAt(position), WithoutLiterals(pc, TypeAlone(pc, arguments, position))));
+            .Select(position => TypeName(pc, WithoutLiterals(pc, TypeAlone(pc, arguments, position))));
         return string.Join(", ", arguments.Rest != null ? types.Append("...") : types);
     }
 }

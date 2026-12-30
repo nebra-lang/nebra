@@ -33,7 +33,7 @@ public static class RuntimeTypeNames
                 var members = union.Types.Select(Of).ToList();
                 return members.Any(member => member == null) ? null : string.Join("|", members.OrderBy(member => member, StringComparer.Ordinal));
             }
-            case TableMapType or StructType or TupleType:
+            case TableMapType or StructType or TupleType or ClassTableType:
                 return "table";
         }
 

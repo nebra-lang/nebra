@@ -140,7 +140,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     /// <summary>Whether <paramref name="written"/> creates an object of a class that takes <paramref name="constructor"/> over from its base class.</summary>
     private bool IsInherited(WrittenName written, CallSignature constructor)
     {
-        return written.Owner is NewExpr creation && (constructor.Owner == null || TypeOf(creation.ClassName.Sym) is not { } created || Definition(created) != Definition(constructor.Owner));
+        return written.Owner is NewExpr creation && (constructor.Owner == null || Type.ClassOf(TypeOf(creation.ClassName.Sym)) is not { } created || Definition(created) != Definition(constructor.Owner));
     }
 
     /// <summary>
@@ -218,6 +218,22 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>
+    /// The type of the value the export <paramref name="id"/> names, which for a class or an enum is that of the table
+    /// with its members. The compiler made it for the import of the whole module.
+    /// </summary>
+    private Type? ValueTypeOf(SymID id)
+    {
+        if (!snapshot.TryGetSymbol(id, out var symbol) || TypeOf(symbol.Type) is not { } type) return null;
+
+        return (ClassReference.KindOf(symbol), type) switch
+        {
+            (SymbolKind.Class, ClassType { Table: { } table }) => table,
+            (SymbolKind.Enum, EnumType { Table: { } table }) => table,
+            _ => type,
+        };
+    }
+
+    /// <summary>
     /// The type of the value of <paramref name="expression"/>. What is reached through a module
     /// imported as a whole has no type to the compiler; it is worked out from what the module exports.
     /// </summary>
@@ -229,7 +245,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
         return expression switch
         {
             DotAccessExpr access when ModuleBehind(file, access.Object) is { } module =>
-                ExportsOf(module).TryGetValue(access.FieldName.Name, out var exported) ? TypeOf(exported) : type,
+                ExportsOf(module).TryGetValue(access.FieldName.Name, out var exported) ? ValueTypeOf(exported) : type,
             DotAccessExpr access when TypeOf(file, access.Object) is { } receiver => MemberType(receiver, access.FieldName.Name) ?? type,
             FunctionCallExpr call when TypeOf(file, call.Callee) is FunctionType function => function.ReturnType,
             FunctionCallExpr { Callee: DotAccessExpr access } when TypeOf(file, access.Object) is { } receiver =>
@@ -480,6 +496,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
                 yield break;
             case EnumTableType table:
                 foreach (var target in Members(table.Enum, name, visited)) yield return target;
+                yield break;
+            case ClassTableType table:
+                foreach (var target in Members(table.Class, name, visited).OfType<MemberTarget>()) yield return target;
                 yield break;
             case StructType or EnumType when DeclaredMembers(type).Contains(name):
                 yield return new MemberTarget(type, name);
