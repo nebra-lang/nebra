@@ -1,0 +1,11 @@
+local function f(x: any): string
+    if type(x) == "number" then
+        return "n" .. (x + 1)
+    elseif type(x) == "string" then
+        return x:upper()
+    elseif type(x) == "table" then
+        return "t" .. #x .. tostring(x[0])
+    end
+    return type(x)
+end
+print(f(1), f("a"), f({ 7 }), f(nil))    --> n2	A	t17	nil

@@ -191,7 +191,7 @@ internal sealed partial class ModuleEmitter
             };
         }
 
-        switch (KindOfKey(TypeOf(key)))
+        switch (IsArithmetic(key) ? KeyKind.Number : KindOfKey(TypeOf(key)))
         {
             case KeyKind.Other:
                 return Lower(key);
@@ -210,6 +210,14 @@ internal sealed partial class ModuleEmitter
         var code = Lower(key);
         return offset == 0 ? code : LuaCode.Join(Precedence.Additive, code.AtLeast(Precedence.Additive), offset < 0 ? " - " : " + ", Math.Abs(offset).ToString());
     }
+
+    /// <summary>Whether <paramref name="key"/> is calculated. Its type may be unknown, but as a key only a number makes sense.</summary>
+    private static bool IsArithmetic(Expr key) => Unwrap(key) switch
+    {
+        BinaryExpr { Extension: null, JoinsText: false, Op: BinaryOp.Add or BinaryOp.Sub or BinaryOp.Mul or BinaryOp.Div or BinaryOp.FloorDiv or BinaryOp.Mod or BinaryOp.Pow } => true,
+        UnaryExpr { Extension: null, Op: UnaryOp.Negate } => true,
+        _ => false,
+    };
 
     private static int? IntegerValue(object? value) => value switch
     {

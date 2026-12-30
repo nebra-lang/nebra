@@ -1,0 +1,28 @@
+class Animal
+    name: string = "a"
+end
+class Dog extends Animal end
+interface Named
+    function label(): string
+end
+class Cage<T extends Animal>
+    x: T?
+    constructor(x: T?) self.x = x end
+end
+class Shelf<T implements Named>
+    x: T? = nil
+end
+interface Holder<T extends Animal>
+end
+local a: Cage<number>? = nil    --!! E4022
+local b: Shelf<string>? = nil    --!! E4022
+class Sub extends Cage<number>    --!! E4022
+    constructor() super(nil) end
+end
+class Other implements Holder<number> end    --!! E4022
+local c: Cage<Dog> = new Cage(new Dog())
+local function f(x: Cage<string>): nil end    --!! E4022
+local list: Cage<boolean>[] = {}    --!! E4022
+print(new Cage(5))    --!! E4022
+local function describe<T implements Named>(value: T): string return value:label() end
+describe(5)    --!! E4022

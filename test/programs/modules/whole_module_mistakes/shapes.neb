@@ -1,0 +1,15 @@
+export class Circle
+    radius: number = 1
+
+    function area(): number
+        return self.radius * 3
+    end
+end
+
+export abstract class Shape end
+
+export function describe(value: number): string
+    return "number " .. value
+end
+
+function hidden(): nil end

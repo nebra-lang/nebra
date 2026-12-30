@@ -1,0 +1,5 @@
+class User
+    name: string = "n"
+end
+local a: { name: number } = new User()    --!! E2001
+local b: { name: string, age: number } = new User()    --!! E2001

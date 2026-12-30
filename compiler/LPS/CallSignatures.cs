@@ -64,7 +64,7 @@ public static class CallSignatures
             NewExpr creation => Constructors(result, names.TypeOf(creation.ClassName.Sym) as ClassType, creation.ClassName.Name),
             SuperCallExpr => Constructors(result, MemberCompletion.ClassAround(result, call.Span.StartLn, call.Span.StartCol)?.BaseClass, "super"),
             MethodCallExpr method => names.ReceiverOf(result, new WrittenName(method.MethodName, WrittenRole.MemberAccess, method)) is { } receiver
-                ? Methods(result, receiver, method.MethodName.Name, isStatic: false).Select(signature => signature with { TakesReceiver = signature.Function.ParamNames is ["self", ..] })
+                ? Methods(result, receiver, method.MethodName.Name, isStatic: false).Select(signature => signature with { TakesReceiver = signature.TakesReceiver || signature.Function.ParamNames is ["self", ..] })
                 : [],
             FunctionCallExpr function => OfCallee(result, function.Callee),
             _ => [],
@@ -117,7 +117,7 @@ public static class CallSignatures
 
         var written = member != null ? new WrittenName(member.FieldName, WrittenRole.MemberAccess, member) : default;
         var methods = member != null && names.ReceiverOf(result, written) is { } receiver
-            ? Methods(result, receiver, member.FieldName.Name, names.IsTypeName(result, member.Object)).ToList()
+            ? Methods(result, receiver, member.FieldName.Name, names.IsTypeName(result, member.Object)).Select(signature => signature with { TakesReceiver = false }).ToList()
             : [];
         if (methods.Count > 0) return methods;
 
@@ -170,8 +170,16 @@ public static class CallSignatures
                 InterfaceMethods(result, NebraType.BaseInterfacesOf(interfaceType).Prepend(interfaceType), name),
                 Extensions(result, interfaceType, name)),
             StructType structType => structType.Fields.Where(field => field.Name.Name == name).Select(field => field.Type).OfType<FunctionType>().Select(function => new CallSignature(function, name, null, false)),
-            _ => Extensions(result, receiver, name),
+            _ => FirstOf(Extensions(result, receiver, name), LibraryMethods(result, receiver, name)),
         };
+    }
+
+    /// <summary>The functions of the string library as methods of a string, which is their first argument.</summary>
+    private static IEnumerable<CallSignature> LibraryMethods(AnalysisResult result, NebraType receiver, string name)
+    {
+        return NebraType.MethodLibraryOf(receiver) is { } library
+            ? Methods(result, library, name, isStatic: false).Select(signature => signature with { TakesReceiver = true })
+            : [];
     }
 
     private static IEnumerable<CallSignature> InterfaceMethods(AnalysisResult result, IEnumerable<InterfaceType> interfaces, string name)

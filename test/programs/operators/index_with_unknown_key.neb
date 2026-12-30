@@ -1,0 +1,38 @@
+local t: any = { x = 1, ["10"] = 7 }
+for key, value in pairs(t) do print(t[key] == value) end
+--> true
+--> true
+
+local function get(object, name)
+    return object[name]
+end
+print(get({ x = 1 }, "x"))    --> 1
+print(get({ 5, 6 }, 0))    --> 5
+print(t["10"])    --> 7
+
+enum S
+    X = "x"
+end
+local s: { [S]: number } = { [S.X] = 5 }
+print(s[S.X])    --> 5
+
+function read<K, V>(source: { [K]: V }, key: K): V
+    return source[key]
+end
+print(read({ a = 3 }, "a"))    --> 3
+
+local either: string | number = "x"
+print((t as any)[either])    --> 1
+
+class Bag
+    components: { [string]: boolean } = {}
+    function has(...kinds: string): boolean
+        for _, kind in ipairs(kinds) do
+            if not self.components[kind] then return false end
+        end
+        return true
+    end
+end
+local bag = new Bag()
+bag.components["a"] = true
+print(bag:has("a"), bag:has("a", "b"))    --> true	false

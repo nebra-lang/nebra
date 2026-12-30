@@ -160,7 +160,7 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitOverloadDispatcher(string header, string name, List<OverloadBranch> branches)
     {
-        var ordered = branches.OrderByDescending(Specificity).ToList();
+        var ordered = OverloadOrder.Sort(branches, branch => branch.Function, branch => branch.HasSelf);
         var arity = ordered.Max(branch => ParametersOf(branch).Count);
         var count = _gen.InternalName("__n");
 
@@ -211,28 +211,12 @@ internal sealed partial class ModuleEmitter
             var check = RuntimeCheck(parameters[position], argument, precise);
             if (check == null) continue;
 
-            conditions.Add(position >= required && !check.Contains($"{argument} == nil") ? $"({argument} == nil or {check})" : check);
+            var mayBeNil = branch.Function.DefaultParams.Contains(position + (branch.HasSelf ? 1 : 0));
+            conditions.Add(mayBeNil && !check.Contains($"{argument} == nil") ? $"({argument} == nil or {check})" : check);
         }
 
         return string.Join(" and ", conditions);
     }
 
     private static bool HoldsTable(Type type) => type is UnionType union ? union.Types.Any(HoldsTable) : IsTableValue(type);
-
-    /// <summary>
-    /// How narrowly an overload's parameters match, so the dispatcher tests a subclass before the
-    /// class it extends, a typed parameter before an untyped one, and an overload taking any
-    /// number of arguments after all others.
-    /// </summary>
-    private static int Specificity(OverloadBranch branch) =>
-        ParametersOf(branch).Sum(ParameterSpecificity) - (branch.Function.IsVararg ? 1000 : 0);
-
-    private static int ParameterSpecificity(Type type) => type switch
-    {
-        ClassType classType => 10 + Type.ClassChainOf(classType).Count(),
-        InterfaceType => 6,
-        UnionType union => union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).Select(ParameterSpecificity).DefaultIfEmpty(0).Min() - 1,
-        _ when type.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter => 0,
-        _ => 3,
-    };
 }

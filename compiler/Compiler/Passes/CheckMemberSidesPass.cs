@@ -244,9 +244,7 @@ public sealed class CheckMemberSidesPass()
         // Unwrap nullable / parameterized to the underlying definition.
         recvType = Unwrap(recvType);
 
-        var isClassRef = receiver is NameExpr ne
-            && pkg.Syms.GetByID(ne.Name.Sym, out var s)
-            && s.Kind == SymbolKind.Class;
+        var isClassRef = ClassReference.IsClass(pkg, receiver);
 
         if (recvType is ClassType ct)
         {

@@ -1,0 +1,11 @@
+local function get(url: string, options: { timeout: number }?, done: (string) -> nil): nil
+    done(url .. tostring(options == nil))
+end
+local function wait(seconds: number, done: () -> nil): nil done() end
+async function main(): nil
+    print(await get("u"))    --> utrue
+    print(await get("u", { timeout = 1 }))    --> ufalse
+    print(await get("u", nil))    --> utrue
+    await wait(1)
+end
+main()

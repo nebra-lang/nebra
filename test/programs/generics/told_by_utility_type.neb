@@ -1,0 +1,15 @@
+local function names<T>(part: Partial<T>): number
+    local count = 0
+    for _ in pairs(part) do count = count + 1 end
+    return count
+end
+print(names({ a = 1, b = 2 }))    --> 2
+
+local function same<T>(value: Required<T>): T return value as T end
+print(same({ a = 1 }).a + 1)    --> 2
+
+local function pick<T, K extends keyof T>(all: T, part: Pick<T, K>): T
+    for key, value in pairs(part) do (all as any)[key] = value end
+    return all
+end
+print(pick({ a = 1, b = 2 }, { a = 5 }).a)    --> 5

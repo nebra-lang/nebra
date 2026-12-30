@@ -1,0 +1,4 @@
+--! [rules]
+--! allow_any = false
+local function add(first, second: number): number return second end    --!! E2015
+print(add())    --!! E2004

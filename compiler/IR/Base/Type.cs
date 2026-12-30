@@ -97,6 +97,12 @@ public class Type(TypeKind kind)
     public Dictionary<string, List<ExtensionMethodNode>> ExtensionOperators { get; } = new();
 
     /// <summary>
+    /// The library whose functions every value of this type has as methods, as strings have those of
+    /// <c>string</c>; <c>null</c> for all other types. A function takes the value as its first argument.
+    /// </summary>
+    public Type? MethodLibrary { get; set; }
+
+    /// <summary>
     /// The stable reflection id (<c>package::Name</c>) for a named type (class/interface/enum),
     /// assigned once at type creation using its defining package's namespace. Both the metadata
     /// emission and cross-references read this so ids stay consistent across files and packages.
@@ -125,11 +131,6 @@ public class Type(TypeKind kind)
         arguments.Count == 0 ? name : $"{name}<{string.Join(", ", arguments.Select(format))}>";
 
     /// <summary>
-    /// <paramref name="text"/>, the rendering of <paramref name="type"/>, in parentheses when it is
-    /// a union or a function and stands inside another union, an array or a variadic, so the
-    /// rendering reads back as the same type.
-    /// </summary>
-    /// <summary>
     /// The name of a field as it is written in a type: as it is when it is a name, quoted when it
     /// is a key such as <c>"user:login"</c>.
     /// </summary>
@@ -137,14 +138,15 @@ public class Type(TypeKind kind)
         System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]*$") ? name : LiteralValue.Of(name).Text;
 
     /// <summary>
-    /// The rendering of the types only Nebra's checker knows, literal, <c>keyof</c> and indexed
-    /// access types, with <paramref name="format"/> for the types inside them; <c>null</c> for any other type.
+    /// The rendering of the types only Nebra's checker knows, literal, <c>keyof</c>, indexed access
+    /// and wildcard types, with <paramref name="format"/> for the types inside them; <c>null</c> for any other type.
     /// </summary>
     public static string? FormatComputed(Type type, Func<Type, string> format)
     {
         return type switch
         {
             LiteralType literal => literal.Value.Text,
+            SupertypeOf wildcard => "? super " + format(wildcard.Bound),
             KeyOfType keyOf => "keyof " + GroupedComputed(keyOf.Target, format(keyOf.Target)),
             IndexedAccessType indexed => GroupedComputed(indexed.Target, format(indexed.Target)) + "[" + format(indexed.Index) + "]",
             UtilityType utility => utility.Keys == null
@@ -157,6 +159,11 @@ public class Type(TypeKind kind)
     private static string GroupedComputed(Type type, string text) =>
         type is UnionType or FunctionType or KeyOfType ? $"({text})" : text;
 
+    /// <summary>
+    /// <paramref name="text"/>, the rendering of <paramref name="type"/>, in parentheses when it is
+    /// a union or a function and stands inside another union, an array or a variadic, so the
+    /// rendering reads back as the same type.
+    /// </summary>
     public static string Grouped(Type type, string text) =>
         type is UnionType or FunctionType ? $"({text})" : text;
 
@@ -334,6 +341,26 @@ public class Type(TypeKind kind)
         return names?.Distinct().ToList();
     }
 
+    /// <summary>
+    /// The functions values of <paramref name="type"/> have as methods because a library declares
+    /// them, by name; see <see cref="MethodLibrary"/>.
+    /// </summary>
+    public static IEnumerable<KeyValuePair<string, FunctionType>> LibraryMethodsOf(Type type) => MethodLibraryOf(type) switch
+    {
+        InterfaceType library => library.Methods,
+        StructType library => library.Fields.Where(field => field.Type is FunctionType)
+            .Select(field => KeyValuePair.Create(field.Name.Name, (FunctionType)field.Type)),
+        _ => [],
+    };
+
+    /// <summary>The library with the methods of the values of <paramref name="type"/>, a string literal or enum included.</summary>
+    public static Type? MethodLibraryOf(Type type) => type switch
+    {
+        LiteralType literal => literal.BaseType.MethodLibrary,
+        EnumType enumeration => enumeration.BaseType.MethodLibrary,
+        _ => type.MethodLibrary,
+    };
+
     /// <summary>The type of the field <paramref name="name"/> of a struct, class or interface, inherited ones included.</summary>
     public static Type? FieldTypeOf(Type shape, string name)
     {
@@ -379,7 +406,43 @@ public class Type(TypeKind kind)
     /// <summary>
     /// The type key. This is a string representation of the type, and is used to identify the type in the type table.
     /// </summary>
-    public TypeKey Key => field ??= GenerateNewKey();
+    public TypeKey Key => field ??= Shortened(GenerateNewKey());
+
+    /// <summary>
+    /// The length from which on a key is replaced by its hash. The key of a type holds those of its
+    /// parts, so one made of the same parts over and over would double in length with every level.
+    /// </summary>
+    private const int MaxKeyLength = 2048;
+
+    private TypeKey Shortened(TypeKey key) => key.Value.Length <= MaxKeyLength
+        ? key
+        : $"{Kind}#{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key.Value)))}";
+
+    /// <summary>How deep types inside of types are written out in messages and in the editor; <c>...</c> stands for deeper ones.</summary>
+    public const int MaxShownDepth = 8;
+
+    /// <summary>Whether a type parameter is part of this type. It is known once per type, as types share their parts.</summary>
+    public bool ContainsTypeParameter => _containsTypeParameter ??= this switch
+    {
+        TypeParameterType => true,
+        UnionType union => union.Types.Any(member => member.ContainsTypeParameter),
+        TableArrayType list => list.ElementType.ContainsTypeParameter,
+        TableMapType map => map.KeyType.ContainsTypeParameter || map.ValueType.ContainsTypeParameter,
+        TupleType tuple => tuple.Fields.Any(entry => entry.Type.ContainsTypeParameter),
+        VariadicType variadic => variadic.ElementType.ContainsTypeParameter,
+        StructType structure => structure.Fields.Any(entry => entry.Type.ContainsTypeParameter),
+        SupertypeOf wildcard => wildcard.Bound.ContainsTypeParameter,
+        FunctionType function => function.ParamTypes.Any(parameter => parameter.ContainsTypeParameter)
+            || function.VarargType is { ContainsTypeParameter: true } || function.ReturnType.ContainsTypeParameter,
+        ClassType classType => classType.TypeArguments.Any(argument => argument.ContainsTypeParameter),
+        InterfaceType interfaceType => interfaceType.TypeArguments.Any(argument => argument.ContainsTypeParameter),
+        KeyOfType keyOf => keyOf.Target.ContainsTypeParameter,
+        UtilityType utility => utility.Target.ContainsTypeParameter || utility.Keys is { ContainsTypeParameter: true },
+        IndexedAccessType indexed => indexed.Target.ContainsTypeParameter || indexed.Index.ContainsTypeParameter,
+        _ => false,
+    };
+
+    private bool? _containsTypeParameter;
 
     /// <summary>
     /// The key without the files the types in it come from, the same on every machine, for the
@@ -454,6 +517,9 @@ public sealed class TableMapType(Type keyType, Type valueType) : Type(TypeKind.T
     /// The value type of the table map type. This is the type of the values that are mapped by the keys in the table map type.
     /// </summary>
     public Type ValueType { get; } = valueType;
+
+    /// <summary>Whether this is <c>table</c>, a table of which nothing else is known.</summary>
+    public bool IsTable => KeyType.Kind == TypeKind.PrimitiveAny && ValueType.Kind == TypeKind.PrimitiveAny;
 
     protected override TypeKey GenerateNewKey()
     {
@@ -606,7 +672,14 @@ public sealed class FunctionType : Type
     /// </summary>
     public TypePredicate? Predicate { get; set; }
 
-    public int MinParamCount => ParamTypes.Count - DefaultParams.Count;
+    /// <summary>
+    /// The functions this one stands for, when it is the value of an overloaded name: it takes the
+    /// arguments of any of them. Its own signature is that of the first. Empty for a single function.
+    /// </summary>
+    public IReadOnlyList<FunctionType> Overloads { get; private init; } = [];
+
+    /// <summary>The number of arguments a call passes at least: those up to the last parameter that cannot be left out.</summary>
+    public int MinParamCount => Enumerable.Range(0, ParamTypes.Count).LastOrDefault(index => !DefaultParams.Contains(index), -1) + 1;
 
     public FunctionType(IEnumerable<Tuple<string, Type>> paramTypes, Type returnType, bool isVararg = false, Type? varargType = null, List<int>? defaultParams = null, bool isAsync = false) : base(TypeKind.Function)
     {
@@ -646,22 +719,37 @@ public sealed class FunctionType : Type
         IsAsync = isAsync;
     }
 
+    /// <summary>This function as a method whose receiver is passed as the first argument, which a call does not write.</summary>
+    public FunctionType WithoutReceiver() => new(ParamTypes.Skip(1), ParamNames.Skip(1).ToList(), ReturnType, IsVararg, VarargType,
+        DefaultParams.Where(index => index > 0).Select(index => index - 1).ToList(), IsAsync);
+
+    /// <summary>The function the overloaded name of <paramref name="overloads"/> stands for as a value.</summary>
+    public static FunctionType Overloaded(IReadOnlyList<FunctionType> overloads)
+    {
+        var first = overloads[0];
+        return new FunctionType(first.ParamTypes, first.ParamNames, first.ReturnType, first.IsVararg, first.VarargType, first.DefaultParams, first.IsAsync)
+        {
+            Overloads = overloads,
+        };
+    }
+
     /// <summary>
     /// Auto-extends the explicit <paramref name="defaults"/> list with the
     /// indices of every <em>trailing</em> nullable parameter so callers can
     /// elide them at the call site. With this, a signature like
     /// <c>(a: number, b: number?, c: number?)</c> accepts 1, 2, or 3 args
     /// without requiring the author to spell out <c>= nil</c>. Stops at the
-    /// first non-nullable param walking from the end, matching how
-    /// TypeScript's <c>?</c> works.
+    /// first param walking from the end that is neither nullable nor has a
+    /// default, matching how TypeScript's <c>?</c> works.
     /// </summary>
     private static List<int> AddImplicitTrailingNullableDefaults(List<Type> paramTypes, List<int>? defaults)
     {
         var result = defaults != null ? new List<int>(defaults) : [];
         for (var i = paramTypes.Count - 1; i >= 0; i--)
         {
+            if (result.Contains(i)) continue;
             if (!IsNullableParamType(paramTypes[i])) break;
-            if (!result.Contains(i)) result.Add(i);
+            result.Add(i);
         }
         return result;
     }
@@ -679,6 +767,8 @@ public sealed class FunctionType : Type
 
     protected override TypeKey GenerateNewKey()
     {
+        if (Overloads.Count > 0) return string.Join(" & ", Overloads.Select(GroupedKey));
+
         var prefix = IsAsync ? "async " : "";
         var parameters = new List<string>();
         for (var i = 0; i < ParamTypes.Count; i++)
@@ -1120,6 +1210,17 @@ public sealed class LiteralType(LiteralValue value, Type baseType) : Type(TypeKi
 }
 
 /// <summary>
+/// <c>? super T</c> as a type argument: a type every value of <see cref="Bound"/> fits. What is read
+/// through it may be anything, so it counts as <c>any</c> there, and what is written has to fit the bound.
+/// </summary>
+public sealed class SupertypeOf(Type bound) : Type(TypeKind.PrimitiveAny)
+{
+    public Type Bound { get; } = bound;
+
+    protected override TypeKey GenerateNewKey() => $"super<{Bound.Key}>";
+}
+
+/// <summary>
 /// <c>keyof T</c>: the names of the fields of <see cref="Target"/>, each as a string literal type.
 /// Kept as it is written until <see cref="Target"/> is known, as for a type parameter, and until
 /// the members of a class or interface are declared.
@@ -1523,6 +1624,11 @@ public sealed partial class TypeTable
                 var element = Substitute(variadic.ElementType, subst);
                 return ReferenceEquals(element, variadic.ElementType) ? t : DeclareType(new VariadicType(element));
             }
+            case SupertypeOf wildcard:
+            {
+                var bound = Substitute(wildcard.Bound, subst);
+                return ReferenceEquals(bound, wildcard.Bound) ? t : DeclareType(new SupertypeOf(bound));
+            }
             case KeyOfType keyOf:
             {
                 var target = Substitute(keyOf.Target, subst);
@@ -1542,6 +1648,11 @@ public sealed partial class TypeTable
                 return ReferenceEquals(target, indexed.Target) && ReferenceEquals(index, indexed.Index)
                     ? t : DeclareType(new IndexedAccessType(target, index));
             }
+            case FunctionType { Overloads.Count: > 0 } overloaded:
+            {
+                var overloads = overloaded.Overloads.Select(overload => (FunctionType)Substitute(overload, subst)).ToList();
+                return overloads.SequenceEqual(overloaded.Overloads) ? t : DeclareType(FunctionType.Overloaded(overloads));
+            }
             case FunctionType fn:
             {
                 var changed = false;
@@ -1556,8 +1667,13 @@ public sealed partial class TypeTable
                 if (!ReferenceEquals(newVararg, fn.VarargType)) changed = true;
                 var newRet = Substitute(fn.ReturnType, subst);
                 if (!ReferenceEquals(newRet, fn.ReturnType)) changed = true;
+                var newTarget = fn.Predicate == null ? null : Substitute(fn.Predicate.TargetType, subst);
+                if (!ReferenceEquals(newTarget, fn.Predicate?.TargetType)) changed = true;
                 return changed
-                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync))
+                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync)
+                    {
+                        Predicate = newTarget == null ? null : new TypePredicate(fn.Predicate!.ParamName, newTarget),
+                    })
                     : t;
             }
             default:

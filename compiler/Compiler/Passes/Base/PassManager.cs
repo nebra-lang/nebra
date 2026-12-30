@@ -30,6 +30,7 @@ public sealed class PassManager
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
         ValidateGenericConstraintsPass.PassName,
+        RequireTypesPass.PassName,
         DetectUnusedPass.PassName,
         DeclGenPass.PassName,
         ManglePass.PassName,
@@ -57,7 +58,8 @@ public sealed class PassManager
         CheckDefinitionOrderPass.PassName,
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName
+        ValidateGenericConstraintsPass.PassName,
+        RequireTypesPass.PassName
     ];
 
     public static readonly string[] SingleFilePipeline = [
@@ -72,7 +74,8 @@ public sealed class PassManager
         CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName
+        ValidateGenericConstraintsPass.PassName,
+        RequireTypesPass.PassName
     ];
 
     public static readonly string[] SingleFilePhase1 = [
@@ -90,7 +93,8 @@ public sealed class PassManager
         CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName
+        ValidateGenericConstraintsPass.PassName,
+        RequireTypesPass.PassName
     ];
 
     /// <summary>
@@ -143,6 +147,7 @@ public sealed class PassManager
         Register(new CheckReflectionPass());
         Register(new CheckMemberSidesPass());
         Register(new ValidateGenericConstraintsPass());
+        Register(new RequireTypesPass());
         Register(new DetectUnusedPass());
         Register(new DeclGenPass());
         Register(new ManglePass());

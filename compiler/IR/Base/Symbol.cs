@@ -168,6 +168,9 @@ public sealed class Symbol(SymID id, SymbolKind kind, string name, ScopeID owner
     /// itself, a variable, does not tell. An interface, for one, does not exist at runtime.
     /// </summary>
     public SymbolKind? ImportedKind { get; set; }
+
+    /// <summary>The module a name stands for that an import binds to all of it.</summary>
+    public Nebra.Compiler.ImportedModule? Module { get; set; }
 }
 
 /// <summary>

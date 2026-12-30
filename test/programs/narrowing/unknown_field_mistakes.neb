@@ -1,0 +1,20 @@
+interface Circle
+    kind: "circle"
+    radius: number
+end
+interface Square
+    kind: "square"
+    size: number
+end
+local function f(shape: Circle | Square): nil
+    print(shape.kind)
+    print(shape.nothing)    --!! E2012
+end
+local n: number = 1
+print(n.foo)    --!! E2012
+local b: boolean = true
+print(b.foo)    --!! E2012
+local text = "abc"
+print(text.length)    --!! E2012
+print(print.name)    --!! E2012
+f({ kind = "circle", radius = 1 })

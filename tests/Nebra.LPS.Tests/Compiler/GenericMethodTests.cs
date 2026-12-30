@@ -46,6 +46,6 @@ public sealed class GenericMethodTests
         const string bounded = "interface Named\n    method label(): string\nend\n\nclass Tag implements Named\n    function label(): string\n        return \"tag\"\n    end\nend\n\nlocal function describe<T implements Named>(value: T): string\n    return value:label()\nend\n\n";
 
         Assert.Empty(Errors(bounded + "print(describe(new Tag()))\n"));
-        Assert.Equal(DiagnosticCode.ErrTypeMismatch, Assert.Single(Errors(bounded + "print(describe(5))\n")).Code);
+        Assert.Equal(DiagnosticCode.ErrTypeParamBoundViolation, Assert.Single(Errors(bounded + "print(describe(5))\n")).Code);
     }
 }

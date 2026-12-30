@@ -1,0 +1,3 @@
+local function pick<T, K extends keyof T>(all: T, part: Pick<T, K>): T return all end
+pick({ a = 1, b = 2 }, { c = 5 })    --!! E2001
+pick({ a = 1, b = 2 }, { a = "x" })    --!! E2001

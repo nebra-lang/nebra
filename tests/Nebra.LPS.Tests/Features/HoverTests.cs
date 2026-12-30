@@ -214,6 +214,7 @@ public sealed class HoverTests
         var hover = await session.HoverAsync("method");
 
         Assert.Contains("method IoFile:read(...: any): any", hover);
+        Assert.Contains("method IoFile:read(format: \"a\" | \"*a\"): string", hover);
         Assert.Contains("Reads from the file following formats", hover);
     }
 

@@ -1,0 +1,19 @@
+class Animal
+    name: string = "a"
+end
+class Dog extends Animal end
+class Cat extends Animal end
+local function f(x: Dog | Cat): nil
+    match x
+    case a: Animal then print(a.name)
+    end
+end
+f(new Dog())    --> a
+local function g(x: "a" | "b" | number): nil
+    match x
+    case s: string then print(s:upper())
+    case n: number then print(n + 1)
+    end
+end
+g("a")    --> A
+g(1)    --> 2

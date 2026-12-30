@@ -164,7 +164,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
                 return NotClosed(bracket);
             if (OpenBlock(context) is not { } opening) continue;
 
-            var closing = context is NebraParser.RepeatLoopContext ? "until" : "end";
+            var closing = MissingKeyword(context) ?? (context is NebraParser.RepeatLoopContext ? "until" : "end");
             var advice = context is NebraParser.IfStatContext branch && EndsWithElseIf(branch)
                 ? "; `else if` opens an `if` of its own, `elseif` does not"
                 : "";
@@ -308,6 +308,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (startsLine && token.Type is NebraParser.DSLASH or NebraParser.HASH) return "a comment starts with `--`";
 
         var next = TextBehind(token);
+        if (token.Type == NebraParser.ASSIGN && next.StartsWith('>')) return "an anonymous function is written `function(x) ... end`";
         if (token.Type is NebraParser.PLUS or NebraParser.MINUS or NebraParser.STAR or NebraParser.SLASH or NebraParser.CONCAT
             && next.StartsWith('='))
             return $"there is no `{token.Text}=`; write `x = x {token.Text} y`";

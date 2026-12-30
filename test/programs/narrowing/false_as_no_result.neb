@@ -1,0 +1,19 @@
+function find(name: string): string | false
+    if name == "a" then return "found" end
+    return false
+end
+local found = find("a")
+if found then print(found:upper()) end    --> FOUND
+if not found then print(found) else print(found:lower()) end    --> found
+local name = find("b") or "none"
+print(name:upper())    --> NONE
+local text = find("a") and "yes" or "no"
+print(text:len())    --> 3
+local size = find("a") and 5
+if size then print(size + 1) end    --> 6
+local flag: number | false = find("b") and 5
+print(flag)    --> false
+local function pick(on: boolean, value: string): string | boolean
+    return on and value
+end
+print(pick(false, "x"), pick(true, "x"))    --> false	x

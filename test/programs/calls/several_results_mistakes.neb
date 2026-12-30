@@ -1,0 +1,7 @@
+local function pair(): (number, string) return 1, "a" end
+local function add(a: number, b: number): number return a + b end
+local function three(a: number, b: string, c: number): nil end
+add(pair())    --!! E2001
+three(pair())    --!! E2004
+three((pair()))    --!! E2004
+math.max(pair())    --!! E2001

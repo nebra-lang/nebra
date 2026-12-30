@@ -1,0 +1,36 @@
+interface Named
+    function label(): string
+end
+interface Counted
+    function count(): number
+end
+class Base
+    size: number = 7
+end
+class Tag extends Base implements Named, Counted
+    function label(): string return "tag" end
+    function count(): number return 2 end
+end
+local function second<T implements Named, U>(first: T, value: U): U
+    print(first:label())
+    return value
+end
+local n: number = second(new Tag(), 5)
+print(n)    --> tag
+--> 5
+local function both<T implements Named, Counted>(value: T): string return value:label() .. value:count() end
+print(both(new Tag()))    --> tag2
+local function all<T extends Base implements Named, Counted>(value: T): string return value:label() .. value:count() .. value.size end
+print(all(new Tag()))    --> tag27
+class Pair<A implements Named, B>
+    first: A
+    second: B
+    constructor(first: A, second: B)
+        self.first = first
+        self.second = second
+    end
+end
+local pair: Pair<Tag, string> = new Pair(new Tag(), "x")
+print(pair.first:label(), pair.second:upper())    --> tag	X
+local function three<T implements Named, U, V implements Counted>(a: T, b: U, c: V): string return a:label() .. tostring(b) .. c:count() end
+print(three(new Tag(), true, new Tag()))    --> tagtrue2

@@ -405,6 +405,10 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
         {
             yield return new ExtensionTarget(method);
         }
+        else if (Type.MethodLibraryOf(type) is { } library)
+        {
+            foreach (var target in Members(library, name, visited)) yield return target;
+        }
     }
 
     /// <summary>The type of the member <paramref name="name"/> of <paramref name="type"/>, or null when it has none.</summary>

@@ -20,7 +20,7 @@ public sealed class UtilityTypeTests
     }
 
     [Theory]
-    [InlineData("local changes: Partial<User> = { age = \"31\" }\n", "expected 'Partial<User>', but got '{ age: string }'")]
+    [InlineData("local changes: Partial<User> = { age = \"31\" }\n", "expected 'number | nil', but got 'string'")]
     [InlineData("local person: Pick<User, \"name\" | \"email\"> = { name = \"a\" }\n", "expected 'Pick<User, \"name\" | \"email\">'")]
     [InlineData("local person: Required<User> = { name = \"a\", email = \"b\", age = 1 }\n", "expected 'Required<User>'")]
     public void AValueMustFitTheStructAUtilityTypeMakes(string source, string message)

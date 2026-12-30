@@ -1,0 +1,39 @@
+local function kinds(value: any): string
+    local result = ""
+    if value is string | number then result = result .. "string or number;" end
+    if value is string? then result = result .. "string?;" end
+    if value is "x" then result = result .. "x;" end
+    if value is "x" | "y" then result = result .. "x or y;" end
+    if value is function then result = result .. "function;" end
+    if value is thread then result = result .. "thread;" end
+    if value is userdata then result = result .. "userdata;" end
+    if value is boolean | nil then result = result .. "boolean?;" end
+    if value is number[] then result = result .. "list;" end
+    if value is table then result = result .. "table;" end
+    return result
+end
+
+print(kinds("x"))    --> string or number;string?;x;x or y;
+print(kinds("y"))    --> string or number;string?;x or y;
+print(kinds(1))    --> string or number;
+print(kinds(nil))    --> string?;boolean?;
+print(kinds(false))    --> boolean?;
+print(kinds(print))    --> function;
+print(kinds(coroutine.create(function() end)))    --> thread;
+print(kinds(io.stdout))    --> userdata;
+print(kinds({ 1 }))    --> list;table;
+
+local function matched(value: any): string
+    match value
+        case q: string | boolean then return "string or boolean"
+        case q: 1 | 2 then return "one or two"
+        case q: number? then return "number?"
+        case q: function then return "function"
+        case q: thread then return "thread"
+        case q: userdata then return "userdata"
+        case _ then return "other"
+    end
+end
+
+print(matched("a"), matched(1), matched(3), matched(nil))    --> string or boolean	one or two	number?	number?
+print(matched(print), matched(coroutine.create(function() end)), matched(io.stdout), matched({}))    --> function	thread	userdata	other

@@ -1,0 +1,31 @@
+--! [rules]
+--! strict_nil = true
+local function show(x: string | number | nil): string
+    if type(x) == "string" then return x:upper() end
+    if type(x) ~= "number" then return "nil" end
+    return "n" .. (x + 1)
+end
+print(show("a"), show(1), show(nil))    --> A	n2	nil
+local function size(x: string | number[]): number
+    if "table" == type(x) then
+        return #x + x[0]
+    else
+        return x:len()
+    end
+end
+print(size("abc"), size({ 5, 6 }))    --> 3	7
+local function call(x: (() -> string) | boolean): string
+    if type(x) == "function" then return x() end
+    return x and "yes" or "no"
+end
+print(call(function() return "called" end), call(true))    --> called	yes
+local function typed(x: string | number): number
+    if typeof x == "number" then return x + 1 end
+    return x:len()
+end
+print(typed(1), typed("abcd"))    --> 2	4
+local function both(x: string | number | nil, y: string | number): string
+    if type(x) == "string" and type(y) == "string" then return x:upper() .. y:upper() end
+    return "other"
+end
+print(both("a", "b"), both(1, "b"))    --> AB	other

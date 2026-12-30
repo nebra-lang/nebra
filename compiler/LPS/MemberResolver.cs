@@ -45,7 +45,7 @@ public static class MemberResolver
 
     /// <summary>
     /// Returns the signature of the method <paramref name="memberName"/> of
-    /// <paramref name="receiverType"/>, or null when it has no such method.
+    /// <paramref name="receiverType"/> as a call of it is written, or null when it has no such method.
     /// </summary>
     public static FunctionType? FindMethod(Type receiverType, string memberName)
     {
@@ -58,7 +58,7 @@ public static class MemberResolver
                 case ClassType classType when classType.StaticMethods.TryGetValue(memberName, out var staticMethod):
                     return staticMethod;
                 case InterfaceType interfaceType when interfaceType.Methods.TryGetValue(memberName, out var interfaceMethod):
-                    return interfaceMethod;
+                    return owner == Type.MethodLibraryOf(WithoutNil(receiverType)) ? interfaceMethod.WithoutReceiver() : interfaceMethod;
             }
 
             if (owner.ExtensionMethods.TryGetValue(memberName, out var extension))
@@ -131,6 +131,7 @@ public static class MemberResolver
         }
 
         yield return target;
+        if (Type.MethodLibraryOf(target) is { } library) yield return library;
     }
 
     private static Type WithoutNil(Type type)

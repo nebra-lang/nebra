@@ -234,12 +234,19 @@ public sealed partial class InferTypesPass
         IEnumerable<Type> parts = type switch
         {
             TypeParameterType typeParameter => [],
-            FunctionType function => function.ParamTypes.Append(function.ReturnType),
+            FunctionType function => function.ParamTypes.Append(function.VarargType).Append(function.ReturnType).OfType<Type>(),
             UnionType union => union.Types,
             TableArrayType list => [list.ElementType],
             TableMapType map => [map.KeyType, map.ValueType],
+            TupleType tuple => tuple.Fields.Select(field => field.Type),
+            StructType structure => structure.Fields.Select(field => field.Type),
+            VariadicType variadic => [variadic.ElementType],
+            SupertypeOf wildcard => [wildcard.Bound],
+            ClassType classType => classType.TypeArguments,
+            InterfaceType interfaceType => interfaceType.TypeArguments,
             KeyOfType keyOf => [keyOf.Target],
             IndexedAccessType indexed => [indexed.Target, indexed.Index],
+            UtilityType utility => utility.Keys == null ? [utility.Target] : [utility.Target, utility.Keys],
             _ => [],
         };
 
@@ -280,70 +287,39 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// The type <paramref name="value"/> takes from <paramref name="expected"/>: the literal type
-    /// of a literal where literal types are wanted, or the enum of a name without a declaration
-    /// that names one of its members; <c>null</c> otherwise.
+    /// The type of the literal <paramref name="value"/>: its literal type where the type it is
+    /// written for wants one, and <paramref name="baseType"/> everywhere else.
     /// </summary>
-    private TypID? ContextualTypeFor(PassContext pc, Expr value, TypID expected)
+    private TypID LiteralTypeOf(PassContext pc, Expr value, Type baseType)
     {
-        if (EnumMemberFor(pc, value, expected) is { } member) return member;
-        if (expected == TypID.Invalid || LiteralValue.Of(value) is not { } literal || !WantsLiteral(pc, expected)) return null;
-        return pc.Types.LiteralOf(literal).ID;
-    }
-
-    /// <summary>
-    /// The argument types an overload is picked by: a literal argument counts as its literal type,
-    /// which fits both a parameter of its base type and one of a union of literals, such as the
-    /// <c>"fill" | "line"</c> of a drawing mode, so the overload taking it can be told apart.
-    /// </summary>
-    private List<TypID> WithLiteralTypes(PassContext pc, List<Expr> arguments, List<TypID> argTypes)
-    {
-        var result = new List<TypID>(argTypes);
-        for (var i = 0; i < arguments.Count && i < result.Count; i++)
-        {
-            if (LiteralValue.Of(arguments[i]) is { } literal) result[i] = pc.Types.LiteralOf(literal).ID;
-        }
-
-        return result;
-    }
-
-    /// <summary>Gives the literal arguments of a call the literal types their parameters ask for.</summary>
-    private void AdoptLiteralArguments(PassContext pc, FunctionType fnType, List<Expr> arguments, List<TypID> argTypes, int offset)
-    {
-        for (var i = 0; i < arguments.Count; i++)
-        {
-            var position = i + offset;
-            if (position >= argTypes.Count) break;
-
-            var parameter = position < fnType.ParamTypes.Count ? fnType.ParamTypes[position] : fnType.IsVararg ? fnType.VarargType : null;
-            if (parameter != null && ContextualTypeFor(pc, arguments[i], parameter.ID) is { } literal) argTypes[position] = literal;
-        }
+        var expected = ExpectedTypeOf(value);
+        return expected != TypID.Invalid && LiteralValue.Of(value) is { } literal && WantsLiteral(pc, expected) ? pc.Types.LiteralOf(literal).ID : baseType.ID;
     }
 
     /// <summary>
     /// <paramref name="fnType"/> with the parameters whose type depends on a type parameter
     /// through <c>keyof</c> or an indexed access, such as <c>callback: Events[K]</c>, filled in
-    /// from the arguments, so each argument is checked against the field its key names.
+    /// from the arguments, so each argument is checked against the field its key names. A type
+    /// parameter bounded by <c>keyof T</c> takes the names of the fields of what <c>T</c> stands for.
     /// </summary>
-    private FunctionType WithDependentParameters(PassContext pc, FunctionType fnType, List<TypID> argTypes)
+    private FunctionType WithDependentParameters(PassContext pc, FunctionType fnType, CallArguments arguments)
     {
-        if (!fnType.ParamTypes.Any(IsDependent)) return fnType;
+        if (!fnType.ParamTypes.Append(fnType.VarargType).OfType<Type>().Any(type => IsDependent(type) || DependentBound(pc, type) != null)) return fnType;
 
-        var bindings = new Dictionary<TypID, Type>();
-        for (var i = 0; i < argTypes.Count && i < fnType.ParamTypes.Count; i++)
-        {
-            if (!IsDependent(fnType.ParamTypes[i]) && pc.Pkg!.Types.GetByID(argTypes[i], out var argument))
-                Bind(pc, fnType.ParamTypes[i], argument, bindings);
-        }
-
+        var bindings = BindingsOf(pc, fnType, arguments, position => position < fnType.ParamTypes.Count && !IsDependent(fnType.ParamTypes[position]));
         if (bindings.Count == 0) return fnType;
 
-        var parameters = fnType.ParamTypes
-            .Select(parameter => IsDependent(parameter) ? Evaluate(pc, pc.Pkg!.Types.Substitute(parameter, bindings)) : parameter)
-            .ToList();
-        return (FunctionType)pc.Pkg!.Types.DeclareType(new FunctionType(parameters, fnType.ParamNames, fnType.ReturnType,
-            fnType.IsVararg, fnType.VarargType, fnType.DefaultParams, fnType.IsAsync));
+        return (FunctionType)pc.Pkg!.Types.DeclareType(new FunctionType(fnType.ParamTypes.Select(FilledIn), fnType.ParamNames, fnType.ReturnType,
+            fnType.IsVararg, fnType.VarargType == null ? null : FilledIn(fnType.VarargType), fnType.DefaultParams, fnType.IsAsync));
+
+        Type FilledIn(Type parameter) => (DependentBound(pc, parameter) ?? (IsDependent(parameter) ? parameter : null)) is { } dependent
+            ? Evaluate(pc, pc.Pkg!.Types.Substitute(dependent, bindings))
+            : parameter;
     }
+
+    /// <summary>The bound of a type parameter where it depends on another one, as in <c>K extends keyof T</c>.</summary>
+    private Type? DependentBound(PassContext pc, Type type) =>
+        type is TypeParameterType { ExtendsBound: { } bound } && GetType(pc, bound) is var bounded && IsDependent(bounded) ? bounded : null;
 
     private static bool IsDependent(Type type)
     {
@@ -397,22 +373,5 @@ public sealed partial class InferTypesPass
             return destination is LiteralType ? destination.ID == source.ID : IsTypeAssignable(pc, destination.ID, sourceLiteral.BaseType.ID);
         if (destination is LiteralType) return false;
         return null;
-    }
-
-    /// <summary>
-    /// The types of the values of a <c>return</c>, where a literal keeps the literal type the
-    /// declared return type asks for.
-    /// </summary>
-    private void AdoptReturnedLiterals(PassContext pc, List<Expr> values)
-    {
-        if (_declaredReturn == TypID.Invalid || !pc.Pkg!.Types.GetByID(_declaredReturn, out var declared)) return;
-
-        for (var i = 0; i < values.Count; i++)
-        {
-            var expected = declared is TupleType tuple
-                ? i < tuple.Fields.Count ? tuple.Fields[i].Type.ID : TypID.Invalid
-                : i == 0 ? declared.ID : TypID.Invalid;
-            if (ContextualTypeFor(pc, values[i], expected) is { } literal) values[i].Type = literal;
-        }
     }
 }

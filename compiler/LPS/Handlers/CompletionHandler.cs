@@ -28,7 +28,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     ];
 
     private static readonly string[] PrimitiveTypes =
-        ["string", "number", "boolean", "any", "void", "nil", "never", "function", "thread", "userdata"];
+        ["string", "number", "boolean", "any", "void", "nil", "never", "function", "thread", "userdata", "table"];
 
     public override async Task<CompletionList> Handle(CompletionParams request, CancellationToken ct)
     {

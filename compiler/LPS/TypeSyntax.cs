@@ -17,13 +17,15 @@ public static class TypeSyntax
             EnumType enumType => enumType.Name,
             TypeParameterType parameter => parameter.Name,
             UnionType union => Union(union),
+            FunctionType { Overloads.Count: > 0 } => null,
             FunctionType function => Function(function),
             TableArrayType array => Of(array.ElementType) is { } element ? Type.Grouped(array.ElementType, element) + "[]" : null,
+            TableMapType { IsTable: true } => "table",
             TableMapType map => Join([map.KeyType, map.ValueType]) is [var key, var value] ? $"{{ [{key}]: {value} }}" : null,
             TupleType tuple => Join(tuple.Fields.Select(field => field.Type)) is { } fields ? $"({string.Join(", ", fields)})" : null,
             VariadicType variadic => Of(variadic.ElementType) is { } element ? "..." + Type.Grouped(variadic.ElementType, element) : null,
             StructType structure => Structure(structure),
-            LiteralType or KeyOfType or IndexedAccessType or UtilityType => Type.FormatComputed(type, member => Of(member) ?? "any"),
+            LiteralType or SupertypeOf or KeyOfType or IndexedAccessType or UtilityType => Type.FormatComputed(type, member => Of(member) ?? "any"),
             _ => Primitive(type.Kind)
         };
     }
@@ -60,6 +62,7 @@ public static class TypeSyntax
             TupleType tuple => tuple.Fields.Select(field => field.Type),
             VariadicType variadic => [variadic.ElementType],
             StructType structure => structure.Fields.Select(field => field.Type),
+            SupertypeOf wildcard => [wildcard.Bound],
             KeyOfType keyOf => [keyOf.Target],
             IndexedAccessType indexed => [indexed.Target, indexed.Index],
             UtilityType utility => utility.Keys == null ? [utility.Target] : [utility.Target, utility.Keys],

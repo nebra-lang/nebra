@@ -39,9 +39,7 @@ public sealed partial class InferTypesPass
     private void ResolveReturn(PassContext pc, Stmt statement, List<Expr> values)
     {
         if (_finallyDepth > 0) pc.Diag.Report(statement.Span, DiagnosticCode.ErrReturnInFinally);
-        foreach (var value in values) SynthesizeReturned(pc, value, values.Count);
-
-        AdoptReturnedLiterals(pc, values);
+        SynthesizeReturned(pc, values);
         if (values.Count == 0) return;
 
         if (_isDeferred)

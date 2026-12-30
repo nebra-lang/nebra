@@ -1,0 +1,7 @@
+local handlers: { [string]: (string) -> number } = { a = function(text) return text * 2 end }    --!! E2001
+local steps: ((string) -> number)[] = { function(text) return text + 1 end }    --!! E2001
+local modes: ("a" | "b")[] = { "a", "c" }    --!! E2001
+local list: { mode: "fill" | "line" }[] = {
+    { mode = "fill" },
+    { mode = "filled" }    --!! E2001
+}

@@ -269,7 +269,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("The type of '{0}' is inferred as 'any', which is not allowed since 'allow_any' is off")]
-    [Help("annotate the variable with its type, or set [rules] allow_any = true")]
+    [Help("annotate it with its type, or set [rules] allow_any = true")]
     ErrInferredAnyNotAllowed = 0x2015,
     
     [Level(DiagnosticLevel.Error)]
@@ -290,7 +290,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Expression of type '{0}' is possibly nil. Use '?.' to access fields safely or check for nil first.")]
+    [Format("Expression of type '{0}' is possibly nil")]
+    [Help("check for nil first, or give a value to use instead with '??'")]
     ErrPossiblyNil = 0x2006,
 
     [Level(DiagnosticLevel.Error)]
@@ -374,6 +375,29 @@ public enum DiagnosticCode
     [Help("declare 'operator []=(key, value)' to support assignments by index")]
     ErrIndexWithoutAssignment = 0x2024,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("this comparison is always {2}: a value of type '{0}' never equals one of type '{1}'")]
+    [Help("check the spelling of the value, or widen the type it is compared with")]
+    WrnNeverEqual = 0x2030,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("cannot loop over a value of type '{0}'")]
+    [Help("loop over 'pairs(table)', 'ipairs(list)', a range such as '1..10', an iterator function, or a value with an 'iterator()' method")]
+    ErrNotIterable = 0x2031,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("the bound of type parameter '{0}' leads back to '{0}' itself")]
+    [Help("bound it by a type, or leave the bound out")]
+    ErrCyclicBound = 0x2032,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' is a method of the objects of '{1}', not of the class")]
+    [Help("call it on an object, as in 'object:{0}()', or declare it 'static function {0}()'")]
+    ErrInstanceMethodOnClass = 0x2033,
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("'{0}' may be read here before it has a value, but its type '{1}' does not allow nil")]
@@ -688,8 +712,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("an interpolated string cannot be a literal type")]
-    [Help("write the literal without interpolation, such as \"user:login\"")]
+    [Format("an interpolated string cannot be a literal type or the name of a field")]
+    [Help("write it without interpolation, such as \"user:login\"")]
     ErrInterpolatedLiteralType = 0x403C,
 
     [Level(DiagnosticLevel.Error)]
@@ -810,6 +834,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Type argument '{0}' does not satisfy the constraint '{1}' of type parameter '{2}'")]
+    [Help("use '{1}' or a type that extends or implements it")]
     ErrTypeParamBoundViolation = 0x4022,
 
     [Level(DiagnosticLevel.Error)]
@@ -819,17 +844,19 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Wildcard type arguments are only allowed inside generic type references")]
+    [Format("'?' is not allowed as a type argument of '{0}' here, since a class or interface extends or implements one definite type")]
+    [Help("name the type, or 'any' if it is to take every type")]
     ErrWildcardNotAllowedHere = 0x4024,
 
     [Level(DiagnosticLevel.Warning)]
     [Category(DiagnosticCategory.Type)]
-    [Format("'{0}' has type arguments that are type parameters, which are not known at runtime; only its class is checked")]
+    [Format("'{0}' has type arguments that are not known at runtime, such as type parameters; only its class is checked")]
     WarnGenericInstanceOfErased = 0x4025,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("'instanceof' requires a class or interface type, but got '{0}'")]
+    [Help("test for other types with 'is {0}'")]
     ErrInstanceOfNonClass = 0x4026,
 
     [Level(DiagnosticLevel.Error)]

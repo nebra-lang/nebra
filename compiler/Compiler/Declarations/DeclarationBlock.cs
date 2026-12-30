@@ -447,8 +447,15 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             var text = type != null ? Format(type) : "any";
             if (parameter.IsVararg) return (parameter.Name.Name == "..." ? "..." : "..." + parameter.Name.Name) + ": " + text;
 
-            return parameter.Name.Name + ": " + text + (parameter.DefaultValue != null ? " = " + DefaultText(parameter.DefaultValue) : "");
+            return parameter.Name.Name + ": " + text + DefaultOf(parameter);
         })) + ")";
+    }
+
+    /// <summary>What says that a parameter may be left out: its default, or that it has one where it has no type and takes <c>nil</c> as well.</summary>
+    private string DefaultOf(Parameter parameter)
+    {
+        if (parameter.DefaultValue != null) return " = " + DefaultText(parameter.DefaultValue);
+        return parameter.TypeAnnotation == null && context.Config.Rules.AllowAny ? " = ..." : "";
     }
 
     private string Signature(FunctionType function)
@@ -551,8 +558,10 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         return type switch
         {
+            FunctionType { Overloads.Count: > 0 } => "function",
             FunctionType function => FormatFunction(function),
             TableArrayType array => Type.Grouped(array.ElementType, Format(array.ElementType)) + "[]",
+            TableMapType { IsTable: true } => "table",
             TableMapType map => $"{{ [{Format(map.KeyType)}]: {Format(map.ValueType)} }}",
             UnionType union => string.Join(" | ", union.Types.Select(member => Type.Grouped(member, Format(member)))),
             StructType { Fields.Count: 0 } => "{}",

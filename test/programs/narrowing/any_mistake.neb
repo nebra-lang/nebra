@@ -1,0 +1,6 @@
+local function f(x: any): nil
+    if type(x) == "string" then
+        x:nothing()    --!! E2011
+    end
+end
+f("a")

@@ -200,6 +200,11 @@ public sealed class MemberCompletion
             yield return Method(name, method, "(extension) ");
         }
 
+        foreach (var (name, method) in NebraType.LibraryMethodsOf(type))
+        {
+            yield return Method(name, method.WithoutReceiver());
+        }
+
         if (_isMethodCall) yield break;
 
         foreach (var getter in NebraType.EnumerateExtensionGetters(type, _result.Types.PrimFunction))
@@ -221,7 +226,7 @@ public sealed class MemberCompletion
 
     private CompletionItem Item(string name, CompletionItemKind kind, NebraType type, string prefix = "")
     {
-        return new CompletionItem { Label = name, Kind = kind, Detail = prefix + NebraProject.FormatType(_result.Types, type.ID) };
+        return new CompletionItem { Label = name, Kind = kind, Detail = prefix + NebraProject.FormatType(_result.Types, type) };
     }
 
     private static CompletionItem EnumMember(EnumType enumType, EnumType.Member member)

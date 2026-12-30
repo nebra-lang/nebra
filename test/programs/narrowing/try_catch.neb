@@ -1,0 +1,36 @@
+local function read(name: string): string?
+    if name == "bad" then error("cannot read " .. name, 0) end
+    return name
+end
+
+local function first(name: string): string
+    local content: string? = nil
+    try
+        content = read(name)
+        if content == nil then return "nothing" end
+        print(content:upper())
+    catch (problem)
+        return "failed: " .. tostring(problem)
+    end
+    return content:lower()
+end
+
+print(first("Good"))    --> GOOD
+--> good
+print(first("bad"))    --> failed: cannot read bad
+
+local function second(value: string | number): string
+    if value is number then return "number" end
+    try
+        print(value:upper())
+    catch (problem)
+        return value:lower()
+    finally
+        print(value:len())
+    end
+    return value
+end
+
+print(second("Abc"))    --> ABC
+--> 3
+--> Abc

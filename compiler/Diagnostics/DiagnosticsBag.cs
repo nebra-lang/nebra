@@ -35,6 +35,9 @@ public sealed class DiagnosticsBag
     
     private readonly ConcurrentQueue<Diagnostic> _diagnostics = [];
 
+    /// <summary>What is reported already, since several passes may come across the same mistake.</summary>
+    private readonly ConcurrentDictionary<(DiagnosticCode Code, string? File, int Line, int Column, string Message), Diagnostic> _reported = new();
+
     private readonly int[] _counts = new int[Enum.GetValues<DiagnosticLevel>().Length];
 
     /// <summary>
@@ -92,6 +95,9 @@ public sealed class DiagnosticsBag
 
     private void Add(Diagnostic diagnostic)
     {
+        var span = diagnostic.Span;
+        if (!_reported.TryAdd((diagnostic.Code, span.File, span.StartLn, span.StartCol, diagnostic.Message), diagnostic)) return;
+
         _diagnostics.Enqueue(diagnostic);
         Interlocked.Increment(ref _counts[(int)diagnostic.Level]);
     }

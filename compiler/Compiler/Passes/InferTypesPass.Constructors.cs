@@ -56,28 +56,55 @@ public sealed partial class InferTypesPass
     /// function when the call can be bound to it at compile time, such as <c>new__string</c>.
     /// Reports arguments no constructor takes and returns <c>null</c> for them.
     /// </summary>
-    private FunctionType? PickConstructor(PassContext pc, TextSpan span, string className, ClassType owner, List<FunctionType> overloads,
-        List<Expr> arguments, List<TypID> argTypes, out string? overloadName)
+    private FunctionType? PickConstructor(PassContext pc, string className, ClassType owner, List<FunctionType> overloads,
+        CallArguments arguments, out string? overloadName)
     {
         overloadName = null;
         if (overloads.Count == 1) return overloads[0];
 
-        var picked = PickOverload(pc, overloads, [], WithLiteralTypes(pc, arguments, argTypes), false, out var certain);
-        if (picked == null)
+        if (PickOverload(pc, overloads, [], arguments) is not { } picked)
         {
-            var signatures = overloads.Select(overload => "(" + string.Join(", ", overload.ParamTypes.Select(type => TypeName(pc, type.ID))) + ")");
-            pc.Diag.Report(span, DiagnosticCode.ErrNoMatchingConstructor, className,
-                string.Join(", ", argTypes.Select(type => TypeName(pc, type))), string.Join(", ", signatures));
+            pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingConstructor, className, ArgumentTypes(pc, arguments), Signatures(pc, overloads, false));
             return null;
         }
 
         var definition = owner.Definition;
-        var index = overloads.IndexOf(picked);
-        if (certain && definition.IsCompiledFromSource && index >= 0 && index < definition.ConstructorOverloads.Count
+        var index = picked.Index;
+        if (picked.IsCertain && definition.IsCompiledFromSource && index < definition.ConstructorOverloads.Count
             && OverloadSignature.AreDistinct(definition.ConstructorOverloads, false))
             overloadName = OverloadSignature.VariantName("new", definition.ConstructorOverloads[index], false);
 
-        return picked;
+        return picked.Function;
+    }
+
+    /// <summary>
+    /// The constructor <paramref name="access"/> reads as a function of its class. <c>new</c> takes the
+    /// name of a class, so this is how objects of a class are created whose module is imported as a
+    /// whole: <c>shapes.Circle.new(1)</c>. Anywhere else it is reported, <c>new Circle(1)</c> does it.
+    /// </summary>
+    private TypID ConstructorValue(PassContext pc, ClassType classType, DotAccessExpr access)
+    {
+        if (ClassReference.MemberOfModule(pc.Pkg!, access.Object as DotAccessExpr) == null || classType.CtorTemplate != null)
+        {
+            pc.Diag.ReportWithHelp(access.FieldName.Span, DiagnosticCode.ErrNoSuchField, $"create an object with 'new {classType.Name}(...)'", null, classType.Name, "new");
+            return pc.Types.PrimAny.ID;
+        }
+
+        if (classType.IsAbstract) pc.Diag.Report(access.Span, DiagnosticCode.ErrInstantiateAbstract, classType.Name);
+
+        var typeParameters = classType.TypeParams.ToDictionary(own => own.ID, own => (Type)pc.Types.TypeParamOf(own.Name, own.OwnerKey + ".new", own.Index, own.ExtendsBound, own.ImplementsBounds));
+        var created = pc.Types.Instantiate(classType, typeParameters.Values.ToList());
+        var constructors = ResolveConstructorOverloads(classType);
+        if (constructors == null) return pc.Types.DeclareType(new FunctionType([], [], created, false, null, null)).ID;
+
+        var callable = constructors.Value.Overloads.Where(constructor => !constructors.Value.Owner.LocalConstructors.Contains(constructor)).ToList();
+        if (callable.Count == 0) pc.Diag.Report(access.Span, DiagnosticCode.ErrLocalConstructor, classType.Name);
+
+        var values = callable
+            .Select(constructor => (FunctionType)pc.Types.Substitute(constructor, typeParameters))
+            .Select(constructor => (FunctionType)pc.Types.DeclareType(new FunctionType(constructor.ParamTypes, constructor.ParamNames, created, constructor.IsVararg, constructor.VarargType, constructor.DefaultParams)))
+            .ToList();
+        return ValueOfOverloads(pc, values) ?? values.FirstOrDefault()?.ID ?? pc.Types.PrimAny.ID;
     }
 
     /// <summary>Whether the base class of a class with its own constructor can be created without arguments.</summary>

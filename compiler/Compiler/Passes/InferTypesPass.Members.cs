@@ -96,7 +96,7 @@ public sealed partial class InferTypesPass
     /// classes describe tables the runtime owns, which Lua code may legitimately patch.
     /// </summary>
     private bool IsClassReference(PassContext pc, NameExpr name) =>
-        pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol) && symbol.Kind == SymbolKind.Class
+        ClassReference.IsClass(pc.Pkg!, name) && pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol)
         && pc.Types.GetByID(symbol.Type, out var type) && type is ClassType { IsCompiledFromSource: true };
 
     /// <summary>Whether <paramref name="name"/> is the constructor or a method, static or not, of the class <paramref name="owner"/> names.</summary>

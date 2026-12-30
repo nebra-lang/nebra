@@ -1,0 +1,65 @@
+local start, stop, digits = string.find("ab=12", "(%d+)")
+print(start, stop, "d" .. digits)    --> 4	5	d12
+local position = ("abc"):match("()b")
+print(position + 1)    --> 3
+for at in ("abab"):gmatch("()b") do print(at * 2) end    --> 4
+--> 8
+
+local function gone(name: string): boolean?
+    return os.remove(name)
+end
+print(gone("/nonexistent/y"))    --> nil	/nonexistent/y: No such file or directory	2
+
+local function trimmed(text: string): string
+    return text:gsub("^%s+", "")
+end
+local clean: string = trimmed("  a")
+print(clean)    --> a
+
+local function replace(edit: (text: string) -> string): string
+    return (edit("a"))
+end
+print(replace(function(text: string) return text:gsub("a", "b") end))    --> b
+
+local rows = { { 3 }, { 1 } }
+table.sort(rows, function(a, b) return a[0] < b[0] end)
+print(rows[0][0])    --> 1
+local mixed = { 2, 1 }
+table.sort(mixed, function(a, b) return a > b end)
+print(mixed[0])    --> 2
+
+local function sorted(list)
+    table.sort(list, function(a, b) return a.order < b.order end)
+    return list[0].order
+end
+print(sorted({ { order = 2 }, { order = 1 } }))    --> 1
+
+local function keys(object)
+    local result = {}
+    for key in pairs(object) do table.insert(result, key) end
+    table.sort(result)
+    return table.concat(result, ",")
+end
+print(keys({ a = 1, b = 2 }))    --> a,b
+
+local function size<T>(object: T): number
+    local count = 0
+    for _ in pairs(object) do count = count + 1 end
+    return count
+end
+print(size({ 1, 2, 3 }))    --> 3
+
+enum Color
+    Red
+    Green
+end
+for name, color in pairs(Color) do
+    if name == "Green" then print(name:upper(), color == Color.Green) end    --> GREEN	true
+end
+
+local function names<T>(part: Partial<T>): number
+    local count = 0
+    for _ in pairs(part) do count = count + 1 end
+    return count
+end
+print(names({ a = 1, b = 2 }))    --> 2

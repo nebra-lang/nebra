@@ -1,0 +1,26 @@
+class Animal
+    name: string = "a"
+end
+class Dog extends Animal end
+class Cage<T extends Animal>
+    pet: T
+    constructor(pet: T) self.pet = pet end
+end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+end
+local cage: Cage<Animal> = new Cage(new Dog())
+print(cage is Cage<Animal>)    --> true
+local plain: any = new Cage(new Animal())
+print(plain is Cage<Dog>, plain is Cage<Animal>)    --> false	true
+local x: any = new Box("s")
+match x
+    case b: Box<number> then print("num", b.value + 1)
+    case b: Box<string> then print("str", b.value .. "!")    --> str	s!
+end
+print(x is Box<string?>, x is Box<string | number>, x is Box<any>, x is Box<boolean>)    --> true	true	true	false
+local dogs: any = new Box(new Box(new Dog()))
+print(dogs is Box<Box<Animal>>, dogs is Box<Box<Dog>>, dogs is Box<Box<string>>)    --> true	true	false
+local list: any = new Box({ new Dog() })
+print(list is Box<Animal[]>, list is Box<string[]>)    --> true	false

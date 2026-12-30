@@ -1,0 +1,26 @@
+interface Options
+    x: number?
+end
+local function f(options: Options): number return options.x or 3 end
+print(f({}))    --> 3
+local options: Options = {}
+print(options.x)    --> nil
+local counts = {}
+for _, word in ipairs({ "a", "b", "a" }) do
+    counts[word] = (counts[word] or 0) + 1
+end
+print(counts["a"], counts.b)    --> 2	1
+local flags = {}
+flags.debug = true
+flags["trace"] = false
+local function configure(all: { [string]: boolean }): boolean return all["debug"] end
+print(configure(flags))    --> true
+local list = {}
+table.insert(list, "x")
+list[#list] = "y"
+local function join(all: string[]): string return table.concat(all, "+") end
+print(#list, join(list))    --> 2	x+y
+local point = { x = 1 }
+local key = "y"
+point[key] = 2
+print(point.x, point[key])    --> 1	2

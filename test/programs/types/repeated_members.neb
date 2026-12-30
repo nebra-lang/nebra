@@ -1,0 +1,12 @@
+enum Color Red Green Red end --!! E4052
+
+interface Named
+    name: string
+    name: number --!! E4052
+    method rename(to: string): nil
+    method rename(to: string): string --!! E4052
+    method rename(to: number): nil
+end
+
+local point: { x: number, y: number, x: string }? = nil --!! E4052
+print(point == nil)

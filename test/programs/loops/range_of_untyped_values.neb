@@ -1,0 +1,23 @@
+local function count(from, to)
+    local seen = {}
+    for i in from..to do table.insert(seen, i) end
+    for i in from * 2..to * 2 do table.insert(seen, i) end
+    return table.concat(seen, " ")
+end
+print(count(1, 2))    --> 1 2 2 3 4
+
+local function upTo(last: number?, step: 1 | 2): string
+    local text = ""
+    for i in step..last do text = text .. i end
+    for i in 1..step do text = text .. "+" end
+    return text
+end
+print(upTo(3, 2))    --> 23++
+
+local function key(x, y)
+    return x * 2 .. y * 2
+end
+print(key(1, 2))    --> 24
+
+local level: 1 | 2 = 2
+print(#(level..4))    --> 3

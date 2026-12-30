@@ -1,0 +1,7 @@
+local function get(url: string, seconds: number, done: (string) -> nil): nil done(url) end
+async function main(): nil
+    print(await get("u"))    --!! E2004
+    print(await get("u", 1))
+    print(await get(1, 1))    --!! E2001
+end
+main()

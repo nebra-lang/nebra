@@ -1,0 +1,21 @@
+class A
+    function m(x: any = 1 as keyof number): any    --!! E403E
+        return x as keyof number    --!! E403E
+    end
+end
+local function v(): ...keyof number return "a" end    --!! E403E
+class Bounded<T extends keyof number> end    --!! E403E
+local s = `{1 as keyof number}`    --!! E403E
+interface P
+    a: number
+end
+local i: number["a"] = 1    --!! E2002
+local j: string[]["a"] = 1    --!! E2001
+local k: P[number] = 1    --!! E403D
+local l: string[][number] = "x"
+local m: { [string]: number }["a"] = 1
+interface Q
+    b: number
+end
+local a: keyof P[] = "a"    --!! E403E
+local b: keyof (P | Q) = "a"    --!! E403E

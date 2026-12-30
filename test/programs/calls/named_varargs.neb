@@ -1,0 +1,21 @@
+class A
+    sum: number = 0
+    constructor(...all: number) self.sum = #all end
+    function count(...rest: number): number return #rest end
+    static function first(...rest: number): number
+        local list: number[] = rest
+        return list[0]
+    end
+    operator ()(...rest: string): number return #rest end
+end
+print(new A(1, 2).sum, new A():count(1, 2, 3), A.first(7, 8), new A()("a", "b"))    --> 2	3	7	2
+interface Counter
+    function count(...rest: number): number return #rest end
+end
+class C implements Counter end
+print(new C():count(1, 2))    --> 2
+extend number
+    function plus(...rest: number): number return self + #rest end
+end
+local n: number = 1
+print(n:plus(5, 6))    --> 3

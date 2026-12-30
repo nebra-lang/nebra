@@ -1,0 +1,26 @@
+local function key(): (string, number) return "a", 2 end
+local function count(): (number, string) return 3, "x" end
+local function maker(): ((number) -> number, string) return function(x: number): number return x + 1 end, "f" end
+local function box(): ({ name: string, list: number[] }, number) return { name = "n", list = { 7, 8 } }, 1 end
+
+local map: { [string]: number } = { a = 5 }
+local list: number[] = { 1, 2, 3, 4 }
+map[key()] = map[key()] + 1
+print(map[key()], list[count()])    --> 6	4
+print(maker()(4), box().name, box().list[count() - 2], box().name:upper())    --> 5	n	8	N
+
+for i = count(), 4 do print(i) end    --> 3
+--> 4
+for i = 7, count(), -count() do print(i) end    --> 7
+--> 4
+
+class Point
+    x: number = count()
+    y = count()
+
+    function sum(): number
+        return self.x + self.y
+    end
+end
+print(new Point():sum())    --> 6
+

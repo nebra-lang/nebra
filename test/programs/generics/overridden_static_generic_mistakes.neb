@@ -1,0 +1,32 @@
+declare interface EntityEvents
+    Spawn: (entity: Entity) -> nil
+    Destroy: (entity: Entity) -> nil
+end
+
+declare interface CharacterEvents
+    HealthChange: (who: Character, old: number, new: number) -> nil
+end
+
+declare class Entity
+    name: string
+    static function Subscribe<K extends keyof EntityEvents>(event: K, callback: EntityEvents[K]): function
+end
+
+declare class Character extends Entity
+    health: number
+    static function Subscribe<K extends keyof CharacterEvents>(event: K, callback: CharacterEvents[K]): function
+end
+
+Character.Subscribe("HealthChange", function(who, old)
+    print(who.Foo) --!! E2012
+    print(old:upper()) --!! E2011
+    print(who.health, old + 1)
+end)
+Character.Subscribe("Destroy", function(entity)
+    print(entity.name)
+    print(entity.health) --!! E2012
+end)
+Character.Subscribe("HealthChanged", function(who) print(who) end) --!! E4046
+Character.Subscribe("HealthChange", 5) --!! E4046
+Character.Subscribe("HealthChange", function(who: string) print(who) end) --!! E4046
+local wrong: string = Character.Subscribe("Spawn", function(entity) print(entity.name) end) --!! E2001

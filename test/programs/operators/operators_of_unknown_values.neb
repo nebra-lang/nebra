@@ -1,0 +1,22 @@
+local vectorTable = {}
+vectorTable.__add = function(a, b) return setmetatable({ x = a.x + b.x }, vectorTable) end
+vectorTable.__mul = function(a, b) return setmetatable({ x = a.x * b }, vectorTable) end
+vectorTable.__unm = function(a) return setmetatable({ x = 0 - a.x }, vectorTable) end
+vectorTable.__index = { length = function(self) return self.x end }
+
+local function vector(x)
+    return setmetatable({ x = x }, vectorTable)
+end
+
+local function middle(a, b)
+    return (a + b) * 0.5
+end
+
+local a, b = vector(2), vector(4)
+print((a + b).x, (a + b):length())    --> 6	6
+print(middle(a, b).x > 2.5, (-a).x)    --> true	-2
+
+local function at(list, position)
+    return list[position + 1], list[position * 2], list[position - 1]
+end
+print(at({ "a", "b", "c" }, 1))    --> c	c	a

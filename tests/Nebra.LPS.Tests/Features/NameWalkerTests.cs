@@ -12,7 +12,7 @@ public sealed class NameWalkerTests
         ["from", "type", "sealed", "contract", "operator", "get", "set", "method", "const", "close", "_"];
 
     private static readonly HashSet<string> BuiltinTypes =
-        ["any", "boolean", "never", "number", "string", "thread", "userdata", "void"];
+        ["any", "boolean", "never", "number", "string", "table", "thread", "userdata", "void"];
 
     private const string EveryForm = """
         import { first, second as renamed } from "module"

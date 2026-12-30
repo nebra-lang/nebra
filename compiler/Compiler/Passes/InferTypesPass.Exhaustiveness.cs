@@ -24,14 +24,14 @@ public sealed partial class InferTypesPass
     {
         var hasDefault = match.Arms.Any(arm => arm is { Guard: null, Pattern.Kind: MatchPatternKind.Wildcard });
         var tests = match.Arms.Where(arm => arm.Guard == null).Select(arm => TestOf(pc, arm.Pattern)).OfType<MatchTest>().ToList();
-        if (CheckEveryCase(pc, match.Scrutinee.Type, tests, match.Span, hasDefault, yieldsValue: false)) _handlingEveryCase.Add(match);
+        if (CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: false)) _handlingEveryCase.Add(match);
     }
 
     private void CheckExhaustiveMatch(PassContext pc, MatchExpr match)
     {
         var hasDefault = match.Arms.Any(arm => arm is { Guard: null, Pattern.Kind: MatchPatternKind.Wildcard });
         var tests = match.Arms.Where(arm => arm.Guard == null).Select(arm => TestOf(pc, arm.Pattern)).OfType<MatchTest>().ToList();
-        CheckEveryCase(pc, match.Scrutinee.Type, tests, match.Span, hasDefault, yieldsValue: true);
+        CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: true);
     }
 
     /// <summary>
@@ -59,18 +59,17 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// Reports a pattern no value of <paramref name="scrutinee"/> can match: neither is the type
-    /// of the pattern one the scrutinee may have, nor a more general one such as a base class.
+    /// Reports a pattern no value of <paramref name="scrutinee"/> matches. One of its types has to be
+    /// able to hold a value of <paramref name="pattern"/>, or the other way around.
     /// </summary>
     private void CheckPatternFits(PassContext pc, TypID scrutinee, TypID pattern, TextSpan span)
     {
-        if (!pc.Pkg!.Types.GetByID(scrutinee, out var type) || pattern == TypID.Invalid) return;
+        if (scrutinee == TypID.Invalid || pattern == TypID.Invalid) return;
 
-        var members = Evaluate(pc, type) is UnionType union ? union.Types : [type];
-        if (members.Any(member => IsTypeAssignable(pc, member.ID, pattern) || IsTypeAssignable(pc, pattern, member.ID))) return;
-        if (IsTypeAssignable(pc, scrutinee, pattern)) return;
-
-        pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, TypeName(pc, scrutinee), TypeName(pc, pattern));
+        var patterns = MembersOf(pc, pattern).ToList();
+        var fits = MembersOf(pc, scrutinee).Select(member => Evaluate(pc, member))
+            .Any(member => patterns.Any(part => CanBecome(pc, member, part) || IsTypeAssignable(pc, part.ID, member.ID)));
+        if (!fits) pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, TypeName(pc, scrutinee), TypeName(pc, pattern));
     }
 
     /// <summary>

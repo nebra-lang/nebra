@@ -60,9 +60,9 @@ total = total + count
 | Several returns | `(A, B)`, or `(A, ...B)` for a variable number |
 | Literal | `"a" \| "b"`, `1 \| 2`, `true` |
 
-- There is one number type. `integer` and `table` are not types. Use `any`, a map, an array or a struct for tables.
-- A local without annotation takes its type from its value. `local x = nil` has type `nil` and accepts nothing else, so write `local x: Thing? = nil`.
-- An empty table without annotation is an `any[]`. Annotate it.
+- There is one number type. `integer` is no type. `table` takes any table after 0.5.25; up to then lists do not fit it, so use `any`, a map, an array or a struct.
+- A local without annotation takes its type from its value. After 0.5.25 `local x = nil` takes anything, unless `allow_any = false`. Up to then it has type `nil` and accepts nothing else, so write `local x: Thing? = nil`.
+- An empty table without annotation is a `table`, which takes list elements and any keys. Up to 0.5.25 it is an `any[]` and `t.name` or `t["name"]` on it can be an error. Annotate it either way.
 - Extra fields fit structs and interfaces, but reading a field the type does not declare is an error.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
@@ -88,12 +88,14 @@ print(lengthOf(nil), label(nil))
 
 | Narrows | Does not narrow (verified) |
 |---|---|
-| `if x ~= nil then` | `x = x ?? value` and `x = x or value` |
-| `if x == nil then return end`, `if not x then return end` | `assert(x)` |
-| `if x is T`, type predicates, `match` type patterns | `guard x ~= nil else ...` |
-| a branch ending in `error(...)` | `if self.field ~= nil`, for the field |
+| `if x ~= nil then` | a variable that changes, inside a function that is called later |
+| `if x == nil then return end`, `if not x then return end` | one of two values a call returned, by testing the other |
+| `if x is T`, type predicates, `match` type patterns | |
+| a branch ending in `error(...)` | |
 
-For a field, copy it to a local and test the local. After `guard` or `assert`, use `x!` or an `if` instead.
+After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`).
+
+Up to 0.5.25 copy a field to a local and test the local, and after `guard` or `assert` use `x!` or an `if`.
 
 `a?.b` reads a field of a nullable value, `f?()` calls a nullable function, `a ?? b` replaces only nil, `x!` asserts non-nil without a runtime check.
 
@@ -124,7 +126,8 @@ local quotient, remainder = divide(7, 2)
 print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 ```
 
-- Passing too few arguments is an error. Extra arguments are accepted.
+- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 parameters without a type may be left out (not with `allow_any = false`).
+- A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
@@ -338,7 +341,8 @@ local changes: Partial<Named> = {}
 print(box.value, labels[1], changes.name)
 ```
 
-- Bounds: `extends` names a class, `implements` interfaces.
+- Bounds: `extends` names a class or another type, `implements` interfaces. After 0.5.25 they hold in every call, `new` and annotation (E4022), and in `<T implements A, U>` an unknown name `U` is a further type parameter. Up to then write `<U, T implements A>`.
+- Wildcards: `Box<?>` takes every box, `Box<? extends A>` one of `A` or below, `Box<? super A>` one of `A` or above. Up to 0.5.25 they are not checked.
 - Name a generic class with arguments (`Box<number>`) in annotations. `new Box(1)` infers them. Explicit type arguments on `new` or a call are not part of the grammar.
 - Utility types: `Partial<T> Required<T> Pick<T, K> Omit<T, K>`, plus `keyof T` and `T[K]`. Conditional and mapped types do not exist, and there are no type aliases: use an interface.
 
@@ -354,6 +358,7 @@ print(box.value, labels[1], changes.name)
 | `export local function`, `export local`, `export class`, `export enum`, `export interface`, `export contract`, `export extend` | exports |
 | `export { A } from "./a"` | re-export |
 
+- After 0.5.25 namespace and default imports of a project's own modules are typed: unknown names and wrong arguments are errors. A class reached that way creates objects with `util.Thing.new(...)`; import it by name to use it as a type, with `new` or in `extends`. Up to 0.5.25 both forms are `any`.
 - Paths have no extension and are resolved against the importing file, then the source root.
 - Runtime imports must not form a cycle.
 - A function declared without `local` is a runtime global, up to 0.5.24 also with `export` (verified). Same names in two modules overwrite each other silently, so write `export local function` unless the project requires a later version. A plain global function is not visible to other files without a declaration.
@@ -448,7 +453,7 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | `source_maps`, `minify`, `types_only` | `false` | |
 | `[code] index_base` | `0` | set 1 for Lua semantics |
 | `[code] import_statement`, `import_extension`, `import_path` | `require(%s)`, empty, `root` | host loaders; `import_path = "package"` for a library of several modules, with `name` set to its installed name (versions up to 0.5.25: default `relative`, which breaks imports below the source root under plain `require`) |
-| `[rules] allow_any` | `true` | `false` has no effect up to 0.5.24 |
+| `[rules] allow_any` | `true` | `false` has no effect up to 0.5.24. After 0.5.25 it also covers parameters and results of functions |
 | `[rules] strict_nil`, `immutable_default`, `deep_freeze` | `false` | |
 | `[rules] exhaustive_match` | `none` | `relaxed`, `explicit` |
 | `[stdlib] disabled` | `[]` | such as `["io", "string.dump"]` |
@@ -524,20 +529,26 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E1009 | bitwise operator on 5.1 | arithmetic, a library, or another target |
 | E2001 | type mismatch, often `T \| nil` | narrow through a local, correct the annotation |
 | E2001 mentioning `number[]` | `..` between two numbers built a range | `tostring` or interpolation |
-| E2002 | dynamic key on a struct | annotate a map |
-| E2004 | too few arguments | mark the parameter `T?` or give a default |
+| E2002 | dynamic key on a struct, after 0.5.25 only with `allow_any = false` or a key that is no string | annotate a map |
+| E2004 | too few or too many arguments | mark the parameter `T?` or give a default; remove the argument |
 | E2006 | possibly nil under `strict_nil` | narrow, `?.`, `??` |
 | E2007 | match misses cases | handle each variant |
 | E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
 | E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
 | E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
-| E2011 | unknown method, often `s:upper()` | `string.upper(s)` |
+| E2011 | unknown method, up to 0.5.25 also `s:upper()` | check the name; `string.upper(s)` |
+| E2015 | nothing tells the type under `allow_any = false` | annotate |
+| E2030 | warning: a comparison that is never true, such as a misspelled literal | correct the value, or widen the type |
+| E2031 | `for x in list` over a list, table or enum | `ipairs(list)`, `pairs(table)` |
+| E2033 | instance method called on the class | create an object first |
 | E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
 | E2043 | value of an async function used without `await` | `await` it, or pass a function taking the result |
+| E4022 | type argument does not fit the bound | another type, or a wider bound |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |
-| E403D | field not declared on the type | declare it, or use a map |
+| E403D | field not declared on the type | declare it, assign it in the same file, or use a map |
+| E4052 | member declared twice in an interface or struct type | remove one |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |
 
 One syntax error can cause several follow-up errors. Fix the one naming the actual token first and rebuild.

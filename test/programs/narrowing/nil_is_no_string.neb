@@ -1,0 +1,30 @@
+local function join(name: string?): string
+    match name
+        case text: string then return text + text
+        case _ then return "nothing"
+    end
+end
+
+print(join("a"), join(nil))    --> aa	nothing
+
+local function describe(name: string?): string
+    if name is string then return (name + name):upper() end
+    return "got " .. type(name)
+end
+
+print(describe("b"), describe(nil))    --> BB	got nil
+
+local function pair(): (string, number)
+    return "one", 2
+end
+
+match pair()
+    case "one" then print("first value")    --> first value
+    case _ then print("other")
+end
+print(match pair() case text: string then text:upper() case _ then "none" end)    --> ONE
+
+match nil
+    case text: string then print((text + text):upper())
+    case _ then print("nil")    --> nil
+end

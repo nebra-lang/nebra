@@ -1,0 +1,16 @@
+class Counter
+    count: number = 0
+
+    function step(): number
+        self.count = self.count + 1
+        return self.count
+    end
+
+    static function create(): Counter
+        return new Counter()
+    end
+end
+
+local counter = Counter:create() --!! E2011
+print(Counter.step()) --!! E2033
+print(Counter.create():create()) --!! E2011

@@ -48,7 +48,7 @@ public sealed partial class InferTypesPass
     private bool ResolveFunctionBody(PassContext pc, List<Stmt> body, ReturnStmt? tail = null, TypID? declaredReturn = null)
     {
         _declaredReturn = declaredReturn ?? TypID.Invalid;
-        ResolveStmts(pc, body, tail);
+        InFunction(pc, () => ResolveStmts(pc, body, tail));
         return FollowBody(pc, body, tail).ReachesEnd;
     }
 
@@ -167,8 +167,8 @@ public sealed partial class InferTypesPass
     private static bool ReturnsValue(List<Stmt> body, ReturnStmt? returnStmt) =>
         ReturnedValues(body, returnStmt).Any(returned => returned.Values.Count > 0);
 
-    private List<(TypID typ, TextSpan span)> CollectReturnTypes(PassContext pc, List<Stmt> body, ReturnStmt? tail) =>
-        ReturnedValues(body, tail).Select(returned => (ComputeReturnType(pc, returned.Values), returned.Span)).ToList();
+    private List<TypID> CollectReturnTypes(PassContext pc, List<Stmt> body, ReturnStmt? tail) =>
+        ReturnedValues(body, tail).Select(returned => ComputeReturnType(pc, returned.Values)).ToList();
 
     /// <summary>
     /// The return checks of every function with a declared return type: each returned value has to
@@ -177,19 +177,18 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void CheckReturnFlow(PassContext pc, TypID declared, List<Stmt> body, ReturnStmt? tail, bool reachesEnd, TextSpan reportSpan)
     {
-        var returned = CollectReturnTypes(pc, body, tail);
         if (declared == pc.Types.PrimNever.ID)
         {
-            foreach (var (type, span) in returned)
+            foreach (var (values, span) in ReturnedValues(body, tail))
             {
-                if (type != pc.Types.PrimNever.ID) pc.Diag.Report(span, DiagnosticCode.ErrNeverFunctionReturnsValue);
+                if (ComputeReturnType(pc, values) != pc.Types.PrimNever.ID) pc.Diag.Report(span, DiagnosticCode.ErrNeverFunctionReturnsValue);
             }
 
             if (reachesEnd) pc.Diag.Report(reportSpan, DiagnosticCode.ErrNeverFunctionCompletes);
             return;
         }
 
-        foreach (var (type, span) in returned) EnsureAssignable(pc, span, declared, type);
+        foreach (var (values, span) in ReturnedValues(body, tail)) CheckReturned(pc, declared, values, span);
 
         if (reachesEnd && ReturnTypeRequiresValue(pc, declared))
             pc.Diag.Report(reportSpan, DiagnosticCode.ErrMissingReturn, TypeName(pc, declared));

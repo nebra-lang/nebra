@@ -1,0 +1,16 @@
+local function f(callback: () -> nil): string return "function" end
+local function f(map: { [string]: number }): string return "map" end
+print(f({}), f({ a = 1 }), f(function() end))    --> map	map	function
+local function g(x: number | string): string return "union" end
+local function g(x: number, y: number?): string return "two" end
+local a: any = 1
+print(g(1), g(a), g("x"))    --> two	two	union
+local function h(x: "a" | "b"): string return "literal" end
+local function h(x: string): string return "string" end
+print(h("a"), h("c"))    --> literal	string
+class Animal end
+class Dog extends Animal end
+local function k(x: Animal): string return "animal" end
+local function k(x: Dog): string return "dog" end
+local dog: any = new Dog()
+print(k(new Dog()), k(dog), k(new Animal()))    --> dog	dog	animal

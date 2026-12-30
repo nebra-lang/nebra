@@ -1,0 +1,12 @@
+local config = { debug = false }
+function config.load(path: string): number return #path end
+config.name = "demo"
+print(config.nmae)    --!! E403D
+config.load(1)    --!! E2001
+config.load("a", 1)    --!! E2004
+local size: string = config.load("a")    --!! E2001
+config.debug = "yes"    --!! E2001
+
+local function position(): { x: number, y: number } return { x = 1, y = 2 } end
+local point = position()
+point.z = 3    --!! E403D

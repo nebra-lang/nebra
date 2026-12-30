@@ -1,0 +1,49 @@
+--! preset = "strict"
+local ok, problem: string = pcall(error, "x")
+print(ok, problem)    --> false	x
+local done: boolean, value: number = pcall(function(): number return 5 end)
+print(done, value)    --> true	5
+local handled, message: string = xpcall(function(): never error("y", 0) end, function(reason: string): string return reason .. "!" end)
+print(handled, message)    --> false	y!
+
+local stamp = os.date("!%Y", 0)
+print(#stamp, stamp:sub(1, 2))    --> 4	19
+local parts = os.date("!*t", 86400)
+print(parts.year, parts.day, parts.isdst)    --> 1970	2	false
+
+local count = select("#", 1, 2)
+print(count + 1)    --> 3
+local last = select(-1, "a", "b")
+print(last:upper())    --> B
+
+local ages: { [string]: number } = { a = 1 }
+local key, age = next(ages)
+print(key, age)    --> a	1
+
+local users = { { name = "b", age = 1 }, { name = "a", age = 2 } }
+table.sort(users, function(a, b) return a.name < b.name end)
+print(users[0].name)    --> a
+local names = { "b", "a" }
+table.sort(names)
+print(names[0])    --> a
+local removed = table.remove(names)
+print(removed:upper())    --> B
+
+local missing, reason = io.open("/nonexistent/x")
+print(missing == nil, type(reason))    --> true	string
+local opened = assert(io.open("/dev/null"))
+local text = opened:read("*a")
+print(#text)    --> 0
+local line = opened:read()
+print(line == nil)    --> true
+for each in opened:lines() do print(each:upper()) end
+
+for word in ("a b"):gmatch("%a") do print(word:upper()) end    --> A
+--> B
+for name, digit in ("a=1"):gmatch("(%a)=(%d)") do print(name:upper() .. digit) end    --> A1
+
+local function readable(path: string?): string
+    assert(path, "no path")
+    return path
+end
+print(readable("p"))    --> p

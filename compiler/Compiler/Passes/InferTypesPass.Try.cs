@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Passes;
@@ -32,7 +33,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Checks a try statement. A loop around it is out of reach of its blocks, and the error a
-    /// catch clause binds may be any value <c>error</c> was given.
+    /// catch clause binds may be any value <c>error</c> was given. The body may stop anywhere, so
+    /// what the clauses know about a place it assigns is over.
     /// </summary>
     private void ResolveTry(PassContext pc, TryStmt tryStmt)
     {
@@ -41,21 +43,30 @@ public sealed partial class InferTypesPass
         _tryDepth++;
         try
         {
-            ResolveEnclosed(tryStmt.Body);
+            var entry = _narrowed;
+            var ends = new List<ImmutableDictionary<AccessPath, TypID>>();
+            ResolveEnclosed(tryStmt.Body, ends);
 
             if (tryStmt.Catch != null)
             {
+                _narrowed = entry;
+                ForgetAssignedIn(tryStmt.Body);
                 if (tryStmt.Catch.Name is { } name && name.Sym != SymID.Invalid)
                     pc.Pkg!.Syms.SetType(name.Sym, pc.Types.PrimAny.ID);
-                ResolveEnclosed(tryStmt.Catch.Body);
+                ResolveEnclosed(tryStmt.Catch.Body, ends);
             }
 
             if (tryStmt.Finally != null)
             {
+                _narrowed = entry;
+                ForgetAssignedIn([.. tryStmt.Body, .. tryStmt.Catch?.Body ?? []]);
                 _finallyDepth++;
-                ResolveEnclosed(tryStmt.Finally);
+                ResolveEnclosed(tryStmt.Finally, []);
                 _finallyDepth--;
             }
+
+            ContinueFrom(pc, ends);
+            if (tryStmt.Finally != null) ForgetAssignedIn(tryStmt.Finally);
         }
         finally
         {
@@ -63,10 +74,10 @@ public sealed partial class InferTypesPass
             (_loopDepth, _enclosedLabels) = (enclosingLoops, enclosingLabels);
         }
 
-        void ResolveEnclosed(List<Stmt> block)
+        void ResolveEnclosed(List<Stmt> block, List<ImmutableDictionary<AccessPath, TypID>> ends)
         {
             _enclosedLabels = LabelsIn(block);
-            ResolveStmts(pc, block);
+            ResolveBranch(pc, block, ends);
         }
     }
 }

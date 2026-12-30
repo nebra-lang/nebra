@@ -977,18 +977,26 @@ public sealed class LuaGenerator(Config config)
 
     /// <summary>
     /// A helper telling whether the type arguments recorded for a value under a generic class or
-    /// interface's name match the expected ones. A value nothing was recorded for, such as one
-    /// created in Lua, matches, as does a recorded <c>any</c>.
+    /// interface's name fit the expected ones, given as the names of the types each takes. A value
+    /// nothing was recorded for, such as one created in Lua, fits, as does a recorded <c>any</c>.
     /// </summary>
     public string GetGenericArgumentsHelper()
     {
+        var fits = RequireHelper("fits_any", name =>
+            $"local function {name}(names, accepted) " +
+            $"if type(names) ~= \"table\" then return names == \"any\" or accepted[names] end " +
+            $"for i = 1, #names do if accepted[names[i]] then return true end end " +
+            $"end");
         return RequireHelper("type_args", name =>
             $"local function {name}(v, key, args) " +
             $"local types = _G.__nebra_generic_types " +
             $"local record = types and types[v] " +
             $"local stored = record and record[key] " +
             $"if stored == nil then return true end " +
-            $"for i = 1, #args do if stored[i] ~= args[i] and stored[i] ~= \"any\" then return false end end " +
+            $"for i = 1, #args do if args[i] ~= true then " +
+            $"local members = type(stored[i]) == \"table\" and stored[i] or {{ stored[i] }} " +
+            $"for j = 1, #members do if not {fits}(members[j], args[i]) then return false end end " +
+            $"end end " +
             $"return true " +
             $"end");
     }

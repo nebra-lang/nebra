@@ -1,0 +1,8 @@
+local function smaller<T extends U, U extends T>(value: T, other: U): boolean return true end    --!! E2032
+class Box<T extends T>    --!! E2032
+    value: T
+    constructor(value: T) self.value = value end
+end
+interface Pair<A extends B | string, B extends A> end    --!! E2032
+local function first<T extends U, U extends string>(value: T, other: U): boolean return #value < #other end
+print(smaller(1, 2), new Box(1).value, first("a", "bc"))

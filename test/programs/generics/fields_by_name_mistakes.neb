@@ -1,0 +1,6 @@
+local function get<T, K extends keyof T>(object: T, key: K): T[K]
+    return object[key]
+end
+local item = { count = 1, name = "x" }
+local text: string = get(item, "count")    --!! E2001
+get(item, "nope")    --!! E2001

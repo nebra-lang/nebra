@@ -1,0 +1,34 @@
+interface EntityEvents
+    Spawn: (entity: Entity) -> nil
+end
+
+interface CharacterEvents
+    HealthChange: (who: Character, old: number, new: number) -> nil
+    Fall: (who: Character) -> nil
+end
+
+class Entity
+    name: string = "entity"
+
+    static function Subscribe<K extends keyof EntityEvents>(event: K, callback: EntityEvents[K]): string
+        return "entity " .. event
+    end
+end
+
+class Character extends Entity
+    health: number = 10
+
+    static function Subscribe<K extends keyof CharacterEvents>(event: K, callback: CharacterEvents[K]): string
+        if event == "HealthChange" then (callback as any)(new Character(), 1, 2) end
+        return "character " .. event
+    end
+end
+
+print(Character.Subscribe("HealthChange", function(who, old, now)
+    print(who.health + old + now, who.name:upper())
+end))
+--> 13	ENTITY
+--> character HealthChange
+print(Character.Subscribe("Fall", function(who) print(who.health) end))    --> character Fall
+print(Character.Subscribe("Fall", function() end))    --> character Fall
+print(Entity.Subscribe("Spawn", function(entity) print(entity.name) end))    --> entity Spawn

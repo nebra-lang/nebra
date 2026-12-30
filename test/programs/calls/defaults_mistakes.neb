@@ -1,0 +1,14 @@
+local function g(a: number = 1, b: number): number return a + b end
+g(2)    --!! E2004
+g()    --!! E2004
+class A
+    constructor(b: string = 5) end    --!! E2001
+    function f(a: number = "x"): number return a + 1 end    --!! E2001
+    static function g(a: boolean = 1): nil end    --!! E2001
+end
+extend number
+    function e(a: string = 5): nil end    --!! E2001
+end
+interface I
+    function i(a: string = 5): nil end    --!! E2001
+end

@@ -1,0 +1,21 @@
+class Animal
+    name: string = "a"
+end
+class Dog extends Animal end
+class Puppy extends Dog end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function set(value: T): nil self.value = value end
+end
+local a: Box<? extends Animal> = new Box(1)    --!! E2001
+local b: Box<? super Dog> = new Box("x")    --!! E2001
+local n: number = a.value    --!! E2001
+local c: Box<? super Dog> = new Box(new Animal())
+c:set(new Animal())    --!! E2001
+c:set(new Puppy())
+class Sub extends Box<?>    --!! E4024
+    constructor() super(1) end
+end
+interface Source<T> end
+class Other implements Source<? extends Animal> end    --!! E4024
