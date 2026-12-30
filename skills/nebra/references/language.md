@@ -132,7 +132,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. A function without parameters takes none. After 0.5.25 `...: number` gives `...` that type in the body as well, so `{ ... }` is a `number[]`, and parameters without a type may be left out (not with `allow_any = false`). A default value may only read the parameters in front of it.
 - A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
-- Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
+- Up to 0.5.25 every declared return value must be written: `return true, nil` for `(boolean, string?)`. Later versions let nullable ones at the end be left out. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
 - After 0.5.25 a tuple or `...T` as the type of a variable, parameter, field or element is E2052: only functions have several results. `(A, B)?` as a result means `(A?, B?)`, `(A, nil) | (nil, B)` too.
 - After 0.5.25 a function, getter, extension member or default method without a return type has the type of what its body returns, with `nil` under `strict_nil` when the body can end without a value. A `match` expression without an arm for every value gets `nil` in its type then as well.
