@@ -127,8 +127,7 @@ public sealed class ModuleResolver(Config config)
         if (moduleName.EndsWith(".neb"))
             moduleName = moduleName[..^4];
 
-        var found = FindDeclareModule(moduleName, pkgs);
-        if (found != null) return found;
+        if (!HasOwnSource(moduleName, importerPath) && FindDeclareModule(moduleName, pkgs) is { } declared) return declared;
 
         var inPackage = ResolveInsideInstalledPackage(moduleName, pkgs, diag, nodeAlloc);
         if (inPackage != null) return inPackage;
@@ -262,6 +261,19 @@ public sealed class ModuleResolver(Config config)
         }
 
         return paths;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="moduleName"/> is a source file of the importing project or package. The
+    /// runtime loads that file, so it wins over a library that declares a module of the same name.
+    /// A declaration file next to the source describes it and is found the usual way.
+    /// </summary>
+    private bool HasOwnSource(string moduleName, string? importerPath)
+    {
+        return new[] { ImporterDirectory(importerPath), _sourceRoot }
+            .Where(directory => directory.Length > 0)
+            .SelectMany(directory => new[] { Path.Combine(directory, moduleName), Path.Combine(directory, moduleName, "init") })
+            .Any(module => File.Exists(module + ".neb") && !File.Exists(module + ".d.neb"));
     }
 
     private static ResolvedModule? FindDeclareModule(string moduleName, List<PackageContext> pkgs)
