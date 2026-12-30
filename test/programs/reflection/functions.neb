@@ -1,0 +1,13 @@
+--! [reflection]
+--! mode = "all"
+function ov(a: number): string return "n" end
+function ov(a: string): string return "s" end
+local function helper(): nil end
+local function lov(a: number): string return "ln" end
+local function lov(a: string): string return "ls" end
+export local function shared(): number return 1 end
+print(reflect.get("main::ov").name, reflect.get("main::ov").ref("x"))    --> ov	s
+print(reflect.get("main::helper").name)    --> helper
+print(reflect.get("main::lov").ref(1))    --> ln
+print(reflect.get("main::shared").ref())    --> 1
+print(#reflect.functions())    --> 4

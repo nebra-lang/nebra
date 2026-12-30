@@ -317,7 +317,7 @@ internal sealed partial class ModuleEmitter
             StructType shape => "{ kind = \"struct\", fields = " + LuaList(shape.Fields
                 .Where(field => !field.IsMeta)
                 .Select(field => $"{{ name = {LuaString.Quote(field.Name.Name)}, type = {TypeDescriptor(field.Type)} }}")) + " }",
-            LiteralType literal => $"{{ kind = \"literal\", value = {literal.Value.Text} }}",
+            LiteralType literal => $"{{ kind = \"literal\", literal = {literal.Value.Text} }}",
             _ when NamedTypeName(type) != null => $"{{ kind = \"named\", id = {LuaString.Quote(NamedId(type))} }}",
             _ => $"{{ kind = \"primitive\", name = \"{PrimitiveName(type)}\" }}",
         };

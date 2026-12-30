@@ -1,0 +1,14 @@
+local collected = 0
+class Handle
+    function __gc() collected = collected + 1 end
+end
+class File extends Handle
+end
+local function use(): nil
+    local file = new File()
+    file = nil
+end
+use()
+collectgarbage()
+collectgarbage()
+print(collected == (_VERSION == "Lua 5.1" and 0 or 1))    --> true

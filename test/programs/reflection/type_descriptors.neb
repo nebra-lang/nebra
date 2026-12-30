@@ -1,0 +1,17 @@
+--! [reflection]
+--! mode = "all"
+class A
+    point: { x: number, y: string? } = { x = 1 }
+    mode: "a" | "b" = "a"
+    local secret: number = 1
+    static count: number = 1
+end
+function va(a: number, ...rest: string): nil end
+local info = reflect.get("main::A")
+local point = info.fields[0].type
+print(point.kind, point.fields[0].name, point.fields[0].type.name, point.fields[1].type.kind)    --> struct	x	number	union
+local mode = info.fields[1].type
+print(mode.kind, mode.types[0].kind, mode.types[0].literal, mode.types[1].literal)    --> union	literal	a	b
+print(#info.fields, info.ref.count)    --> 2	1
+local params = reflect.get("main::va").params
+print(#params, params[1].name, params[1].type.kind, params[1].type.element.name)    --> 2	...	variadic	string
