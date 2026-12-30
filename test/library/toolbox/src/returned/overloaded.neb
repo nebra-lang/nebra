@@ -1,0 +1,7 @@
+local function join(value: number): string
+    return "one " .. tostring(value)
+end
+local function join(value: string, other: string): number
+    return #value + #other
+end
+return join

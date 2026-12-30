@@ -16,6 +16,8 @@ import { alias, picked, joined } from "toolbox/util/aliases"
 import Counter from "toolbox/returned/class"
 import tokens from "toolbox/returned/table"
 import scaled from "toolbox/returned/function"
+import join from "toolbox/returned/overloaded"
+import passed from "toolbox/returned/passed"
 import { Counter as Named } from "toolbox/returned/class"
 import * as functions from "toolbox/util/functions"
 import variadic from "toolbox/util/variadic"
@@ -158,6 +160,9 @@ Counter.missing()
 tokens.read(1)
 local wrongToken: number = tokens.read("a", 1)
 scaled(1, { scale = "a" })
+join("a")
+local wrongJoin: number = join(1)
+passed(true)
 functions.clamp("a")
 functions.missing()
 local wrongPick: string = functions.pick(1)

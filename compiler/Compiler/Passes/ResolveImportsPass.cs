@@ -343,6 +343,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         if (import.DeclaredModule is { } module && ReturnedIn(exports.Package, exports.Scope, module) is { } single)
         {
             CopySymbolType(exports.Package, single, import.Package, alias.Sym);
+            if (exports.Package.Syms.GetByID(single, out var described) && TypeOfExport(ctx, exports.Package, described) is FunctionType { Overloads.Count: > 0 } overloaded) symbol.Type = overloaded.ID;
             return;
         }
 

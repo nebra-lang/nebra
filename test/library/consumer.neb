@@ -16,6 +16,9 @@ import tokens from "toolbox/returned/table"
 import scaled from "toolbox/returned/function"
 import type { Options } from "toolbox/returned/function"
 import Direction from "toolbox/returned/again"
+import join from "toolbox/returned/overloaded"
+import * as sameJoin from "toolbox/returned/overloaded"
+import passed from "toolbox/returned/passed"
 import * as functions from "toolbox/util/functions"
 import variadic from "toolbox/util/variadic"
 import "toolbox/util/extensions"
@@ -96,6 +99,9 @@ print(tally:add().count, tally is Counter, new Counter().count)
 print(tokens.read("a", 1, "b").text, tokens.limit + 1)
 local options: Options = { scale = 3 }
 print(scaled(2, options), new Direction(1, 2).x, new Vector(1, 1) is Direction)
+local joinedText: string = join(1)
+local joinedLength: number = join("ab", "c")
+print(joinedText, joinedLength, sameJoin(2), sameJoin("a", "b"), passed(1), passed("a"))
 print(functions.clamp(99), functions.pick("z"), variadic.log("%s", "whole"))
 local counter: Repeat = {
     count = 1,
