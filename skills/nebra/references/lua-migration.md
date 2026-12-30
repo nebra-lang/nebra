@@ -1,6 +1,6 @@
 # Migrating Lua to Nebra
 
-The official documentation calls Nebra a superset of Lua. For real code that is not quite true: renaming `.lua` to `.neb` produces errors, and some constructs change behavior without one. Everything here was tested with Nebra 0.5.24.
+Nebra keeps the syntax of Lua, but most files need changes after renaming `.lua` to `.neb`: some lines are errors, and some constructs change behavior without one. Everything here was tested with Nebra 0.5.24 and the version after 0.5.25.
 
 `nebra migrate` is not for this. It converts old Lux projects.
 
@@ -179,6 +179,8 @@ The compiled class still offers `Animal.new(name)` to Lua callers. Convert calle
 | `__tostring` | `function __tostring(): string` |
 | `__index` function for computed fields | `get name(): T`, which breaks `is` checks on the class up to 0.5.24 (see `language.md`, section 6), or `operator [](key: string): T` |
 | methods added to a class from another file | `extend`, or move them into the class |
+
+The Lua above compiles as it is, so the conversion can wait. Its members are not checked.
 
 Keep the metatable version when code replaces methods at runtime or picks parents dynamically, since a Nebra class does not allow either.
 

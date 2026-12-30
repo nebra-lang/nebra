@@ -1,6 +1,6 @@
 # Nebra language reference for agents
 
-Nebra 0.5.24. Every `nebra` block in this file compiles on its own with `index_base = 1`; after 0.5.24 the two that use `any` also need `allow_any = true` when the strict preset is on. Statements marked "verified" were specifically tested against the compiler where they differ from the official documentation.
+Nebra 0.5.24 and the version after 0.5.25. Every `nebra` block in this file compiles on its own with `index_base = 1`; after 0.5.24 the two that use `any` also need `allow_any = true` when the strict preset is on. Statements marked "verified" were specifically tested against the compiler where they differ from the official documentation.
 
 ## Contents
 
@@ -30,7 +30,7 @@ In addition to Lua's keywords, these cannot name a variable, function or paramet
 
 They are allowed as member names after `.` or `:` and as table keys: `t.new()`, `{ class = 1 }`.
 
-Contextual, usable as names: `contract from get method operator sealed set`.
+Contextual, usable as names: `contract from get method operator sealed set`, after 0.5.25 also `meta`.
 
 Built-in globals such as `type`, `print` and `string` cannot be redeclared at the top level of a file up to 0.5.25. Later versions let locals and functions take their names, but not classes, enums and interfaces.
 
@@ -63,7 +63,7 @@ total = total + count
 - There is one number type. `integer` is no type. `table` takes any table after 0.5.25; up to then lists do not fit it, so use `any`, a map, an array or a struct.
 - A local without annotation takes its type from its value. After 0.5.25 `local x = nil` takes anything, unless `allow_any = false`. Up to then it has type `nil` and accepts nothing else, so write `local x: Thing? = nil`.
 - An empty table without annotation is a `table`, which takes list elements and any keys. Up to 0.5.25 it is an `any[]` and `t.name` or `t["name"]` on it can be an error. Annotate it either way.
-- Extra fields fit structs and interfaces, but reading a field the type does not declare is an error.
+- Extra fields fit structs and interfaces, but reading a field the type does not declare is an error. After 0.5.25 a table with an `__index` field and one given to `setmetatable` are open: any field of them is `any`.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
 - `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
@@ -129,7 +129,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 parameters without a type may be left out (not with `allow_any = false`).
 - A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
-- Every declared return value must be written: `return true, nil` for `(boolean, string?)`.
+- Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
 - `string.match` captures are `string?`, and `tonumber` accepts them.
 - Functions may be overloaded by parameter types, not by return type alone.
@@ -307,7 +307,7 @@ print(new Person():shout(), describe(State.Idle))
 - In interfaces `method` members are called with `:`, `function` members with `.`. Do not write `self` in the signature.
 - A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
-- Enum members without values count from 0. Where the enum type is expected, `Idle` stands for `State.Idle`.
+- Enum members without values count from 0. A value is a constant or an operation on constants, such as `1 << 3`; after 0.5.25 anything else is E4050. Where the enum type is expected, `Idle` stands for `State.Idle`.
 - An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
 - A match arm is `case pattern then`, ends at the next `case`, and the whole match has one `end`.
 
@@ -418,7 +418,7 @@ List files or directories with global declarations under `globals` in `nebra.tom
 
 Versions after 0.5.25 also understand:
 
-- Values of declared enums: `Monday = 1` or a bare `Tuesday` instead of `Monday: number`.
+- Values of declared enums: `Monday = 1` or a bare `Tuesday` instead of `Monday: number`. Give the values wherever they are known: `match` cannot check members without one.
 - `import type { Item } from "other"` and `export { Item } from "other"` inside a `declare module`, and `local class`, `local interface` or `local enum` for a type the module uses but does not export.
 - `export declare class|function|name` in a declaration file beside a Lua file of the same name, for what can be imported from it.
 - `extend string ... end` inside a `declare module`.
@@ -553,6 +553,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |
 | E403D | field not declared on the type | declare it, assign it in the same file, or use a map |
+| E4050 | value of an enum member is no constant | a number, a string or an operation on them |
 | E4052 | member declared twice in an interface or struct type | remove one |
 | E4060 | member clashes with an inherited one of another kind, or is private there | rename it |
 | E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |

@@ -7,7 +7,7 @@ description: Write, review, debug and configure Nebra code (.neb, .d.neb, nebra.
 
 Nebra adds types, classes, modules, pattern matching and async to Lua and compiles to plain Lua 5.1 to 5.4 or LuaJIT. Knowledge of Lua or TypeScript is not enough to write it correctly: several constructs look familiar and mean something else.
 
-Verified against Nebra 0.5.24. Run `nebra version` first. On another version, trust the compiler over this skill.
+Verified against Nebra 0.5.24 and the version after 0.5.25; the text names what differs between them. Run `nebra version` first. On another version, trust the compiler over this skill.
 
 ## Which file to read
 
@@ -52,7 +52,8 @@ These produce no error, so check them deliberately.
 - Declare a local above the functions that use it: nothing written before the declaration sees it. Up to 0.5.25 such a use compiled and read a nil global.
 - Assigning a global needs a declaration. Prefer `export local` and `import`.
 - Keywords such as `match`, `new`, `class`, `is`, `as` and `continue` cannot name variables. They work as members: `t.new`, `string.match(...)`. The full list is in `references/language.md`.
-- Return every declared value: a function returning `(boolean, string?)` needs `return true, nil`.
+- Return every declared value: a function returning `(boolean, string?)` needs `return true, nil`. After 0.5.25 `return f()` may not pass on more values than declared either: write `return (f())` to keep the first.
+- End a line with `;` when the next one starts with `(`. As in Lua, `(` continues the call or value above it.
 - Up to 0.5.25 reassigning does not narrow: after `name = name ?? "x"` the type is still `string?`. Use a default parameter or a new local there.
 
 ## Preferred style

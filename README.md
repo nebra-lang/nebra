@@ -50,15 +50,21 @@ class Counter
     end
 end
 
-async function fetch(url: string): string
-    return await http.get(url)
+function nextFrame(done: (frame: number) -> nil): nil
+    done(1)
+end
+
+async function show(counter: Counter): nil
+    local frame = await nextFrame()
+    print(`frame {frame}: {counter.count}`)
 end
 
 local c = new Counter()
 c:bump()
 c:bump(5)
-print(c.count)              -- 6
-print(clamp(c.count, 0, 5))  -- 5
+show(c)                       -- frame 1: 6
+print(clamp(c.count, 0, 5))   -- 5
+print(sum(1, 2, 3))           -- 6
 ```
 
 Nebra compiles the above into clean Lua - no runtime library, no helpers you can't read.
@@ -123,7 +129,7 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 git clone https://github.com/nebra-lang/nebra.git
 cd nebra
 dotnet build Nebra.sln
-./compiler/bin/Debug/net10.0/Nebra version
+./compiler/bin/Debug/net10.0/nebra version
 ```
 
 ### Editor support
@@ -256,8 +262,10 @@ See the [package manager guide](https://nebra-lang.github.io/docs/toolchain/pack
 │   ├-- Doc/            Doc comment parser + markdown/HTML renderer
 │   └-- stdlib/         Built-in .d.neb declarations + test framework Lua
 ├-- runtime/           Embedded Lua 5.4 runtime (KeraLua wrapper, stdlib bindings)
-├-- examples/          Example projects (nebra-strings, lua-math, zoo-app)
-├-- test/              Runtime test suite (181 tests, all passing)
+├-- examples/          Example projects
+├-- test/              Programs and tests written in Nebra
+├-- tests/             Tests of the compiler, the tools and the language server (xUnit)
+├-- skills/            Skill that teaches coding agents Nebra
 ├-- vscode-nebra/      VS Code extension source
 └-- assets/            Logo & branding
 ```
@@ -275,16 +283,20 @@ CST
     ↓ IRVisitor (visitor over the parse tree)
 HIR (Node tree)
     ↓ Pass pipeline:
-    │   ResolveLibs       Load .d.neb declarations + installed packages
-    │   ResolveAnnotations  Pre-load annotation plugins
+    │   ResolvePackages   Find the installed packages
+    │   ResolveAnnotations  Load the annotation files
     │   ApplyAnnotations  Run compile-time IR rewrites
+    │   ResolveLibs       Load .d.neb declarations
     │   BindDeclare       Build scope graph + declare symbols
     │   ResolveImports    Inject imported module ASTs into the package
     │   ResolveNames      Bind every NameRef to its SymID
     │   ResolveTypeRefs   Resolve type annotations to TypIDs
+    │   CheckSides        Keep client and server code apart
     │   CheckImmutability Enforce const + deep-freeze rules
     │   InferTypes        Propagate types, narrow nilability, check operators
+    │   CheckLabels, CheckLocals, CheckDefinitionOrder, CheckReflection, CheckMemberSides
     │   ValidateGenericConstraints
+    │   RequireTypes      Report what is left as `any` when `allow_any` is off
     │   DetectUnused      Mark unreferenced symbols for stripping
     │   DeclGen           Emit .d.neb declarations for the project (optional)
     │   Mangle            Rename for minification (optional)
@@ -320,11 +332,15 @@ The site is built from [nebra-lang/nebra-lang.github.io](https://github.com/nebr
 
 ## Examples
 
-Three runnable projects in [`examples/`](examples/):
+Runnable projects in [`examples/`](examples/):
 
 - [`nebra-strings/`](examples/nebra-strings/) - a tiny Nebra library exposing string utilities (`trim`, `padLeft`, `startsWith`, `capitalize`).
 - [`lua-math/`](examples/lua-math/) - a pre-built Lua library with typed `.d.neb` declarations (`clamp`, `lerp`, `vec2`, `length2`).
 - [`zoo-app/`](examples/zoo-app/) - an app that consumes both libraries via the package manager. Demonstrates cross-language imports and standalone binary bundling.
+- [`annotation-demo/`](examples/annotation-demo/) - an annotation that rewrites functions while compiling.
+- [`pebble/`](examples/pebble/) - a small scripting language: lexer, parser and interpreter.
+- [`dungeon/`](examples/dungeon/) - a turn based simulation built on entities, components and systems.
+- [`router/`](examples/router/) - an HTTP-like router with middleware, JSON and asynchronous handlers.
 
 ```bash
 (cd examples/nebra-strings && nebra build)   # packages ship their built Lua
@@ -365,13 +381,42 @@ Current status:
 
 Issues and pull requests are welcome at [github.com/nebra-lang/nebra](https://github.com/nebra-lang/nebra). Before opening a PR:
 
-1. Run the test suite - it must stay green.
+1. Run the test suites with the compiler you built - they must stay green.
    ```bash
-   cd test && nebra test
+   dotnet test Nebra.sln
+   cd test && dotnet ../compiler/bin/Debug/net10.0/nebra.dll test
    ```
 2. Keep generated parser files (`compiler/CodeAnalysis/`) out of your diff - regenerate via `cd compiler && ./gen_antlr4.sh` only when you touch the grammar.
 3. Follow the existing style: XML doc comments on public APIs, no comments on obvious code.
 4. New language features should also extend the LSP (`compiler/LPS/`) so editor support stays consistent.
+
+### Tests
+
+| Where | What |
+|-------|------|
+| `test/programs/` | Programs that are compiled and run on every target, also mangled and minified. Add a file for each new behavior. |
+| `test/examples/` | What the larger projects in `examples/` print |
+| `test/library/` | A library with several modules and a project that uses its Lua and its generated declarations |
+| `test/src/` | Tests for `nebra test`, on Lua 5.4 |
+| `tests/Nebra.LPS.Tests/` | Diagnostics, generated code, configuration, command line, packages and the language server |
+
+A program in `test/programs/` says itself what it does:
+
+```lua
+--! code.index_base = 1
+local list = { 10, 20 }
+print(list[1])                  --> 10
+local count: number = "two"     --!! E2001
+```
+
+Lines starting with `--! ` at the top are its `nebra.toml`, `-->` is a line of output and `--!!` a diagnostic with its
+code, `--!!5.1,jit: E1012` one of these targets only. A program with an error is not run. A directory with a `main.neb`
+is one program made of several files.
+
+Lua 5.4 is built in. The other versions run in `lua5.1`, `lua5.2`, `lua5.3` and `luajit` from your `PATH`, or where
+`NEBRA_TEST_LUA51`, `NEBRA_TEST_LUA52`, `NEBRA_TEST_LUA53` and `NEBRA_TEST_LUAJIT` point to; a missing one is skipped.
+
+Random programs are part of the suite too. `NEBRA_TEST_SEEDS=1000-1999` tries others than the usual ones.
 
 For substantial changes, please open an issue first to discuss the design.
 
