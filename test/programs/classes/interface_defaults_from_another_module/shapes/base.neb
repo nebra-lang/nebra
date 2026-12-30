@@ -1,0 +1,24 @@
+local calls = 0
+
+local function count(): number
+    calls = calls + 1
+    return calls
+end
+
+interface Counted
+    method calls(): number
+        return count()
+    end
+end
+
+export interface Shape extends Counted
+    name: string
+    method area(): number
+    method scaled(factor: number = 2): number
+        count()
+        return self:area() * factor
+    end
+    method describe(...: string): string
+        return self.name .. table.concat({ ... }, ",")
+    end
+end
