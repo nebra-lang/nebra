@@ -1,0 +1,8 @@
+--! globals = ["src/host.d.neb"]
+rawset(package.loaded, "host", { Color = { Red = 1, Green = 2 } })
+import { Color as C } from "host"
+
+local function pick(c: C): string
+    return match c case Red then "red" case _ then "none" end
+end
+print(pick(C.Red))    --> red

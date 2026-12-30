@@ -1,0 +1,10 @@
+rawset(_G, "Color", { Red = 1, Green = 2 })
+declare enum Color
+    Red
+    Green
+end
+local function pick(c: Color): string
+    local Color = 5
+    return match c case Red then "red" .. Color case _ then "none" end
+end
+print(pick(Color.Red))    --> red5

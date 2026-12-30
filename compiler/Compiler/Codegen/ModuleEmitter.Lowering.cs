@@ -23,10 +23,14 @@ internal sealed partial class ModuleEmitter
         private Destination(string[] names, string start)
         {
             Names = names;
+            Variables = VariablesOf(names);
             _start = start;
         }
 
         public string[] Names { get; }
+
+        /// <summary>The variables the statement storing the value refers to: <c>t</c> and <c>k</c> for <c>t[k]</c>.</summary>
+        public string[] Variables { get; init; }
 
         /// <summary>Whether the variables are new, so they are declared when the first value is stored.</summary>
         public bool Declares { get; set; }
@@ -51,15 +55,21 @@ internal sealed partial class ModuleEmitter
 
         public static Destination Variable(string name, bool isVisible = false) => new([name], name + " = ") { IsVisible = isVisible };
 
-        public static Destination Variables(List<string> names) => new([.. names], string.Join(", ", names) + " = ");
+        public static Destination List(List<string> names) => new([.. names], string.Join(", ", names) + " = ");
+
+        /// <summary>The field or element written as <paramref name="text"/>, which refers to <paramref name="names"/>.</summary>
+        public static Destination Place(string text, IEnumerable<string> names) => new([text], text + " = ") { IsVisible = true, Variables = VariablesOf(names) };
 
         /// <summary>A <c>return</c> statement opening with <paramref name="start"/>.</summary>
         public static Destination Returning(string start) => new([], start);
 
         /// <summary>The same place for one of several expressions that may store the value.</summary>
-        public Destination ForBranch() => new(Names, _start) { IsVisible = IsVisible, HoldsNil = HoldsNil };
+        public Destination ForBranch() => new(Names, _start) { IsVisible = IsVisible, HoldsNil = HoldsNil, Variables = Variables };
 
         public LuaCode Store(LuaCode value) => LuaCode.Join(Precedence.Or, _start, value);
+
+        /// <summary>The variables <paramref name="names"/> start with, some of which are fields such as <c>Counter.last</c>.</summary>
+        private static string[] VariablesOf(IEnumerable<string> names) => names.Select(name => name.Split('.')[0]).ToArray();
     }
 
     private Destination NewTemporary() => MarkNew(Destination.Variable(_gen.FreshTemp()));
@@ -90,13 +100,11 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>Whether <paramref name="expressions"/> read a variable written as one of <paramref name="names"/>.</summary>
-    private bool Mentions(IEnumerable<Expr> expressions, string[] names)
-    {
-        return expressions
-            .SelectMany(expression => NodeTree.Index(expression).Values)
-            .SelectMany(VariableUsage.NamesUsedBy)
-            .Any(name => names.Contains(EmittedName(name), StringComparer.Ordinal));
-    }
+    private bool Mentions(IEnumerable<Expr> expressions, string[] names) =>
+        expressions.SelectMany(NamesIn).Any(name => names.Contains(name, StringComparer.Ordinal));
+
+    /// <summary>The names the variables <paramref name="expression"/> refers to carry in the generated code.</summary>
+    private IEnumerable<string> NamesIn(Expr expression) => NodeTree.Index(expression).Values.SelectMany(VariableUsage.NamesUsedBy).Select(EmittedName);
 
     /// <summary>Declares the variables of <paramref name="destination"/> where they are new, for branches that store the value.</summary>
     private void Claim(Destination destination)

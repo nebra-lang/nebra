@@ -1,0 +1,6 @@
+declare module "host"
+    enum Color
+        Red
+        Green
+    end
+end

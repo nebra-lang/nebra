@@ -1,0 +1,6 @@
+local x: any = 7
+print(match x case y: number when (match 5 case x: number then x + y case _ then 0 end) == 12 then "ok" case _ then "no" end)    --> ok
+match x
+    case y: number when (match 5 case x: number then x + y case _ then 0 end) == 12 then print("ok")    --> ok
+    case _ then print("no")
+end

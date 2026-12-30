@@ -1,0 +1,11 @@
+local t: { x: number? } = {}
+t.x = t.x ?? match 5 case t: number then t + 1 case _ then 0 end
+print(t.x)    --> 6
+
+local list: { [string]: number } = {}
+local key = "a"
+list[key] = list[key] ?? match 5 case key: number then key + 1 case _ then 0 end
+print(list.a)    --> 6
+
+local function f(a: number? = match 5 case a: number then a + 1 case _ then 0 end) return a end
+print(f(), f(2))    --> 6	2

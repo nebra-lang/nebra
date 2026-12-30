@@ -111,7 +111,7 @@ internal sealed partial class ModuleEmitter
         {
             _isLast = true;
             var branches = match.Arms
-                .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () => EmitStore(destination, arm.Value), arm.Span))
+                .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () => EmitStore(destination, arm.Value), arm.Span, destination.Variables))
                 .ToList();
             if (!isExhaustive && destination is { IsReturn: false, HoldsNil: false })
                 branches.Add(new Branch(null, () => WriteStore(destination, "nil"), match.Span));
@@ -139,9 +139,13 @@ internal sealed partial class ModuleEmitter
         return Spill(code);
     }
 
-    private Branch ArmBranch(MatchPattern pattern, Expr? guard, LuaCode subject, Action writeBody, TextSpan span)
+    /// <summary>
+    /// The branch of a match arm. The name its pattern binds must not hide one of the variables
+    /// <paramref name="stored"/>, which <paramref name="writeBody"/> stores the value of the arm in.
+    /// </summary>
+    private Branch ArmBranch(MatchPattern pattern, Expr? guard, LuaCode subject, Action writeBody, TextSpan span, params string[] stored)
     {
-        if (pattern.Binding is { } bound && bound.Sym != SymID.Invalid && guard != null && KeepsVariable(guard, bound.Sym))
+        if (pattern.Binding is { } bound && bound.Sym != SymID.Invalid && guard != null && KeepsVariable(guard, bound.Sym, subject))
             return ArmBranchWithVariable(pattern, guard, bound, subject, writeBody, span);
 
         Func<LuaCode>? condition = pattern.Kind switch
@@ -154,7 +158,11 @@ internal sealed partial class ModuleEmitter
         return new Branch(condition, () =>
         {
             if (pattern is { Kind: MatchPatternKind.TypeBinding, Binding: { } binding } && _usage.IsUsed(binding))
+            {
+                if (stored.Contains(EmittedName(binding), StringComparer.Ordinal)) _renamed[binding.Sym] = _gen.FreshName(EmittedName(binding) + "_");
                 _gen.WriteStatement($"local {ResolveName(binding)} = {subject}");
+            }
+
             writeBody();
         }, span);
     }
@@ -186,11 +194,15 @@ internal sealed partial class ModuleEmitter
         return variable;
     }
 
-    /// <summary>Whether <paramref name="guard"/> cannot read the subject of the match for the name <paramref name="symbol"/> of its pattern.</summary>
-    private static bool KeepsVariable(Expr guard, SymID symbol)
+    /// <summary>
+    /// Whether <paramref name="guard"/> cannot read the <paramref name="subject"/> of the match for the name
+    /// <paramref name="symbol"/> of its pattern: it changes that name, makes a function using it, or hides the subject.
+    /// </summary>
+    private bool KeepsVariable(Expr guard, SymID symbol, LuaCode subject)
     {
         return NodeTree.Index(guard).Values.Any(node => node is IncDecExpr { Target: NameExpr stepped } && stepped.Name.Sym == symbol
-            || node is FunctionDefExpr function && NodeTree.Index(function).Values.Any(used => used is NameExpr name && name.Name.Sym == symbol));
+            || node is FunctionDefExpr function && NodeTree.Index(function).Values.Any(used => used is NameExpr name && name.Name.Sym == symbol)
+            || node is MatchExpr match && VariableUsage.NamesBoundBy(match).Any(name => EmittedName(name) == subject.ToString()));
     }
 
     /// <summary>

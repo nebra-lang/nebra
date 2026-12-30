@@ -115,7 +115,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode EnumTable(EnumType enumeration, TypeRef? written)
     {
         if (ClassReference(enumeration, written) is { } reference) return reference;
-        if (enumeration.IsDeclared) return enumeration.Name;
+        if (enumeration.IsDeclared) return HostEnumTable(enumeration);
 
         return $"{{ {string.Join(", ", enumeration.Members.Select(member => ConstantText(member.Value)))} }}";
     }

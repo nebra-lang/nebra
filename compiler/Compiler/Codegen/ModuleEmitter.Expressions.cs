@@ -91,7 +91,7 @@ internal sealed partial class ModuleEmitter
         if (name is { Enum: { } enumeration, EnumMember: { } member })
         {
             return enumeration.IsDeclared || member.Value == null
-                ? $"{enumeration.Name}.{member.Name}"
+                ? $"{HostEnumTable(enumeration)}.{member.Name}"
                 : _folder.Write(member.Value);
         }
 

@@ -1,0 +1,62 @@
+local index = 1
+index = match 5 case index: number then index + 1 case _ then 0 end
+print(index)    --> 6
+
+local function add(x: any)
+    x = match x case x: string then x .. "!" case x: number then x + 1 case _ then "none" end
+    return x
+end
+print(add("a"), add(1), add(true))    --> a!	2	none
+
+local x: number? = nil
+x = x ?? match 5 case x: number then x + 1 case _ then 0 end
+print(x)    --> 6
+
+local y: any = 3
+y = match 5 case y: number when y > 4 then y * 2 case _ then 0 end
+print(y)    --> 10
+
+local z = 1
+z = match 2 case a: number then match a + 1 case z: number then z * 2 case _ then 0 end case _ then 0 end
+print(z)    --> 6
+
+class Box
+    value: number? = nil
+    static last: number? = nil
+    function fill(v: any)
+        self.value = self.value ?? match v case value: number then value + 1 case _ then 0 end
+        last = match v case last: number then last + 2 case _ then 0 end
+        return self
+    end
+end
+print(new Box():fill(3).value, Box.last)    --> 4	5
+
+declare shared: number
+shared = 1
+shared = match 4 case shared: number then shared + 1 case _ then 0 end
+print(shared)    --> 5
+
+local a, b = match 4 case a: number then a + 1 case _ then 0 end, 3
+print(a, b)    --> 5	3
+local c, d = match 4 case c: number then c + 1 case _ then 0 end
+print(c, d)    --> 5	nil
+
+local function r(n: any)
+    local s = 1
+    s = match n case s: number then s + 1 case s: string then #s case _ then s end
+    return s
+end
+print(r(1), r("abc"), r(nil))    --> 2	3	1
+
+local s = 1
+local counters: (() -> number)[] = {}
+s = match 4 case s: number then (function() s++ counters[#counters] = function() return s end return s end)() case _ then 0 end
+print(s, counters[0]())    --> 5	5
+s = 9
+print(s, counters[0]())    --> 9	5
+
+local w = 1
+repeat
+    w = match w case w: number when w < 5 then w + 1 case w: number then w * 100 case _ then 0 end
+until (match w case w: number then w > 50 case _ then false end)
+print(w)    --> 500

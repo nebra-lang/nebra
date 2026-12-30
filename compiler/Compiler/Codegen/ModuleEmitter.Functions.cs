@@ -133,11 +133,12 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Writes <c>if target == nil then target = value end</c>, which evaluates the value only
-    /// when it is needed.
+    /// when it is needed. A <paramref name="target"/> that is no variable refers to <paramref name="names"/>.
     /// </summary>
-    private void EmitUnlessSet(LuaCode target, Expr value)
+    private void EmitUnlessSet(LuaCode target, Expr value, IEnumerable<string>? names = null)
     {
-        var destination = Destination.Variable(target.ToString(), isVisible: !target.IsName);
+        var text = target.ToString();
+        var destination = target.IsName ? Destination.Variable(text) : Destination.Place(text, names ?? [text]);
         destination.HoldsNil = true;
         EmitWhen(LuaCode.Join(Precedence.Comparison, target, " == nil"), () => EmitStore(destination, value));
     }
@@ -433,7 +434,7 @@ internal sealed partial class ModuleEmitter
             LuaCode[] values;
             if (declaration.Values is [var value] && !frozen[0] && attributed.SequenceEqual(names))
             {
-                var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.Variables(names);
+                var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.List(names);
                 destination.Declares = !isDeclared;
                 values = [Lower(value, destination, names.Count > 1)];
                 if (destination.IsUsed) return;
@@ -508,7 +509,7 @@ internal sealed partial class ModuleEmitter
             && IsRepeatable(target) && IsSamePlace(target, Unwrap(fallback.Left)))
         {
             var place = Lower(target);
-            _gen.Prerequisite(() => EmitUnlessSet(place, fallback.Right));
+            _gen.Prerequisite(() => EmitUnlessSet(place, fallback.Right, NamesIn(target)));
             return true;
         }
 

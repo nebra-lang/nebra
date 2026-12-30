@@ -37,6 +37,9 @@ public sealed class VariableUsage
     /// <summary>The classes and enums whose tables a type test compares with while running.</summary>
     public List<NameRef> TestedTypes { get; } = [];
 
+    /// <summary>The enums declared for tables of the host that the file reads members of by their name alone.</summary>
+    public HashSet<EnumType> HostEnums { get; } = [];
+
     /// <summary>Whether an expression of the file refers to the variable.</summary>
     public bool IsUsed(NameRef name) => name.Sym == SymID.Invalid || _functions.ContainsKey(name.Sym);
 
@@ -106,6 +109,7 @@ public sealed class VariableUsage
                 break;
             case NameExpr name:
                 NoteUse(name.Name, function);
+                if (name is { Enum: { IsDeclared: true } enumeration, EnumMember: not null }) HostEnums.Add(enumeration);
                 break;
             case AssignStmt assignment:
                 foreach (var target in assignment.Targets.OfType<NameExpr>()) _assigned.Add(target.Name.Sym);

@@ -1,3 +1,4 @@
+using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Codegen;
@@ -11,15 +12,25 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Renames the variables that hide what the generated code refers to where the source does not:
-    /// the class or enum a type test names, which no variable hides in the source, and what the
-    /// default method of an interface uses, which is copied to where a class implementing it stands.
+    /// the class or enum a type test names, which no variable hides in the source, the enum of a
+    /// member written without it, and what the default method of an interface uses, which is copied
+    /// to where a class implementing it stands.
     /// </summary>
     private void RenameHidingVariables()
     {
-        var needed = _usage.TestedTypes.Concat(_usage.Classes.SelectMany(NamesOfDefaults)).ToLookup(EmittedName, name => name.Sym, StringComparer.Ordinal);
+        var needed = _usage.TestedTypes.Concat(_usage.Classes.SelectMany(NamesOfDefaults))
+            .Concat(_usage.HostEnums.Select(enumeration => ImportOf(enumeration) ?? new NameRef(enumeration.Name, TextSpan.Empty)))
+            .ToLookup(EmittedName, name => name.Sym, StringComparer.Ordinal);
         foreach (var hiding in needed.SelectMany(names => DeclaredByName[names.Key].Where(name => !names.Contains(name.Sym))).ToList()) RenameVariable(hiding);
         _declaredByName = null;
     }
+
+    /// <summary>The name the file imports an enum of the host under, if it does.</summary>
+    private NameRef? ImportOf(EnumType enumeration) =>
+        file.Hir.Body.OfType<ImportStmt>().SelectMany(VariableUsage.NamesBoundBy).FirstOrDefault(name => TryResolveType<EnumType>(name, out var type) && type == enumeration);
+
+    /// <summary>The table of an enum of the host, whose values are only known at runtime.</summary>
+    private string HostEnumTable(EnumType enumeration) => ImportOf(enumeration) is { } name ? ResolveName(name) : enumeration.Name;
 
     /// <summary>
     /// Renames the parameters and variables inside of a class that are named like the class or its
