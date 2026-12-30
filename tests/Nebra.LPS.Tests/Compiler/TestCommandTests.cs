@@ -38,6 +38,19 @@ public sealed class TestCommandTests
         Assert.Contains("✓ all 2 test(s) passed", output);
     }
 
+    [Theory]
+    [InlineData("nope", "nebra test: source directory 'nope' not found.\n")]
+    [InlineData("src", "")]
+    public void ASourceDirectoryThatDoesNotExistIsNamed(string source, string expected)
+    {
+        using var project = new CommandLine(("nebra.toml", $"source = \"{source}\"\n"), ("src/main.neb", "print(1)\n"));
+
+        var (exitCode, _, error) = project.Run("test");
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(expected + "nebra test: no test files found. Searched dirs: tests, test; patterns: _test.neb, .test.neb.\n", error);
+    }
+
     [Fact]
     public void DirectoriesWithTheSameBeginningAreBothRun()
     {

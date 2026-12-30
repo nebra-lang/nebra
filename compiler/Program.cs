@@ -721,6 +721,7 @@ internal static class Program
 
         if (testFiles.Count == 0)
         {
+            if (!Directory.Exists(srcDir)) await Console.Error.WriteLineAsync($"nebra test: source directory '{config.Source}' not found.");
             await Console.Error.WriteLineAsync(
                 $"nebra test: no test files found. Searched dirs: {string.Join(", ", config.Test.Dirs)}; " +
                 $"patterns: {string.Join(", ", config.Test.Patterns)}.");
