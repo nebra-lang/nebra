@@ -75,7 +75,7 @@ class CallbackSource
 end
 
 interface CallbackRemote
-    function fetch(key: string, cb: (string) -> nil): nil
+    method fetch(key: string, cb: (string) -> nil): nil
 end
 
 class CallbackMirror implements CallbackRemote

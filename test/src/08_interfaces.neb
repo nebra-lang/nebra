@@ -2,9 +2,10 @@ import { section, expectEq, expect } from "_runner"
 import { Sized } from "08a_interface_defs"
 import { extensionsLoaded, reflectedClassCount } from "08b_extensions"
 import { TypeOnlyMarker } from "08c_typesonly"
+import "generated-shape"
 
 interface Greetable
-    function greet(): string
+    method greet(): string
 end
 
 interface Named
@@ -12,7 +13,7 @@ interface Named
 end
 
 interface Printable extends Greetable
-    function shout(): string
+    method shout(): string
 end
 
 class Robot implements Printable, Named
@@ -36,11 +37,11 @@ local function callGreet(g: Greetable): string
 end
 
 declare interface Damageable
-    function getHealth(): number
+    method getHealth(): number
 end
 
 declare interface Paintable extends Damageable
-    function setColor(color: string): nil
+    method setColor(color: string): nil
 end
 
 declare class Entity
@@ -52,8 +53,8 @@ declare class Character extends Entity implements Paintable
 end
 
 interface Configurable
-    function label(prefix: string = "cfg"): string
-    function describe(suffix: string = "!"): string
+    method label(prefix: string = "cfg"): string
+    method describe(suffix: string = "!"): string
         return "default" .. suffix
     end
 end
@@ -75,11 +76,11 @@ extend number
 end
 
 interface DeepBase
-    function deepA(): string
+    method deepA(): string
 end
 
 interface DeepMid extends DeepBase
-    function deepB(): string
+    method deepB(): string
 end
 
 class DeepImpl implements DeepMid
@@ -151,11 +152,11 @@ local function inspectExternal(c: Character): number
 end
 
 interface LateNamed
-    function label(): string
+    method label(): string
         return "named:" .. self:name()
     end
 
-    function name(): string
+    method name(): string
 end
 
 class LatePerson implements LateNamed

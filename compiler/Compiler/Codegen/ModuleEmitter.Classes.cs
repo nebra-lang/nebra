@@ -633,7 +633,7 @@ internal sealed partial class ModuleEmitter
         var resolved = ResolvedImport(import);
         return used
             .Where(member => !member.IsGlobal && member.DeclaringFile != null
-                && !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal)
+                && (member.DeclaringModule != null || !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal))
                 && Passes.InferTypesPass.ExtensionComesFrom(member, import, resolved)
                 && _boundExtensions.Add(member))
             .OrderBy(member => member.LuaName, StringComparer.Ordinal)

@@ -4,5 +4,5 @@
 
 @reflectable
 export interface Sized
-    function resize(width: number, height: number = 10): string
+    method resize(width: number, height: number = 10): string
 end

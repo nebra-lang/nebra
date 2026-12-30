@@ -2,5 +2,5 @@
 --- such a file is still written and stays requireable.
 
 export interface TypeOnlyMarker
-    function mark(): string
+    method mark(): string
 end
