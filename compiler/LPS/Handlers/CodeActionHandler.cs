@@ -56,7 +56,6 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
     private static void CollectRefactorings(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
     {
         var context = RefactoringContext.Of(result);
-        if (!context.ReadsNamesCorrectly()) return;
 
         CodeAction?[] refactorings =
         [

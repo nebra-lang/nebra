@@ -136,21 +136,6 @@ public sealed class RefactoringContext
         return line;
     }
 
-    /// <summary>
-    /// Whether the names of the file are read the way the program does. They are not when one is
-    /// taken for a local declared further down, where the program sees something else.
-    /// </summary>
-    public bool ReadsNamesCorrectly()
-    {
-        var declaredAt = Nodes.OfType<LocalDecl>()
-            .SelectMany(local => local.Variables.Select(variable => (variable.Name, End: End(local))))
-            .Where(variable => variable.Name.Sym != SymID.Invalid)
-            .DistinctBy(variable => variable.Name.Sym)
-            .ToDictionary(variable => variable.Name.Sym, variable => (Start: Start(variable.Name.Span), variable.End));
-        return Names.Where(name => name.IsReference)
-            .All(name => !declaredAt.TryGetValue(name.Symbol, out var place) || name.Token.Start == place.Start || name.Token.Start >= place.End);
-    }
-
     /// <summary>Whether a local can appear in or disappear from <paramref name="block"/> without the program seeing it as a declaration.</summary>
     public bool CanChangeLocalsOf(List<Stmt> block) => block != Blocks[0] || !ReflectionUse.ListsDeclarations(Result);
 

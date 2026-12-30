@@ -28,6 +28,8 @@ public sealed class MissingMemberTests
     [InlineData("interface Base\n    method first(): number\nend\ninterface More extends Base\n    method second(): number\nend\nclass {|cursor|}Both implements More\n    function second(): number return 2 end\nend\n",
         "interface Base\n    method first(): number\nend\ninterface More extends Base\n    method second(): number\nend\nclass Both implements More\n    function second(): number return 2 end\n\n    function first(): number\n        error(\"first is not implemented\")\n    end\nend\n")]
     [InlineData("interface Sized\n    method size(unit: string = \"m\"): number\nend\nclass {|cursor|}Sizes implements Sized\nend\nlocal sized: Sized = new Sizes()\nprint(sized ~= nil)\n", null)]
+    [InlineData(Named + "do\n    class {|cursor|}Person implements Named\n    end\nend\n",
+        Named + "do\n    class Person implements Named\n        function name(): string\n            error(\"name is not implemented\")\n        end\n    end\nend\n")]
     public async Task TheMembersAreWrittenIntoTheClass(string source, string? expected)
     {
         var changed = await Implemented(source);
