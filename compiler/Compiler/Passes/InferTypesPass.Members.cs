@@ -1,3 +1,4 @@
+using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -30,6 +31,10 @@ public sealed partial class InferTypesPass
         if (callMethod != null && cd.Methods.Any(method => method is { IsOperator: true, Name.Name: "__op_call" }))
             pc.Diag.Report(callMethod.Name.Span, DiagnosticCode.ErrReservedMemberName, "__call",
                 "the class declares 'operator ()', which already supplies '__call'");
+
+        if (pc.Config.Target is not (LuaVersion.Lua51 or LuaVersion.LuaJIT)) return;
+        foreach (var finalizer in cd.Methods.Where(method => method is { IsStatic: false, Name.Name: "__gc" }))
+            pc.Diag.Report(finalizer.Name.Span, DiagnosticCode.WarnFinalizerNeverRuns);
     }
 
     /// <summary>The interface version of <see cref="ReportReservedMemberNames(PassContext, ClassDecl)"/>.</summary>

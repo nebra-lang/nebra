@@ -55,11 +55,6 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
-    [Format("Invalid literal '{0}', expected {1}")]
-    ErrInvalidLiteral = 0x0004,
-
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Syntax)]
     [Format("this {0} is not closed")]
     ErrUnclosedText = 0x0007,
 
@@ -249,20 +244,10 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Unknown type '{0}'")]
-    ErrUnknownType = 0x2003,
-    
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Type)]
     [Format("this function takes {0} argument(s), but {1} were supplied")]
     [Help("pass {0} argument(s), or make trailing parameters optional with '?' or a default value")]
     ErrFuncParamMismatch = 0x2004,
     
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Type)]
-    [Format("Type inference failed for expression of type '{0}'")]
-    ErrTypeInferenceFailed = 0x2005,
-
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Expression of type '{0}' is possibly nil. Use '?.' to access fields safely or check for nil first.")]
@@ -647,6 +632,12 @@ public enum DiagnosticCode
     [Format("Annotation '@{0}' is given the argument '{1}' twice")]
     ErrAnnotationArgRepeated = 0x4066,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("Lua 5.1 and LuaJIT do not call '__gc' of a table, so this method never runs by itself")]
+    [Help("release what the object holds with a `<close>` local, with `defer`, or with a method the caller runs")]
+    WarnFinalizerNeverRuns = 0x4067,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]
@@ -784,11 +775,6 @@ public enum DiagnosticCode
     [Category(DiagnosticCategory.Type)]
     [Format("Type argument '{0}' does not satisfy the constraint '{1}' of type parameter '{2}'")]
     ErrTypeParamBoundViolation = 0x4022,
-
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Semantic)]
-    [Format("Type parameter '{0}' is not in scope")]
-    ErrTypeParamOutOfScope = 0x4023,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]

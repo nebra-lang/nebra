@@ -3510,9 +3510,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         objTyp = MemberTypeOf(pc, objTyp);
         if (mc.IsSuper)
         {
-            if (_currentClass?.BaseClass is not { } baseClass)
+            var hasInstance = mc.Object is not NameExpr { Name.Sym: var self } || self != SymID.Invalid;
+            if (!hasInstance || _currentClass?.BaseClass is not { } baseClass)
             {
-                pc.Diag.Report(mc.Span, DiagnosticCode.ErrSuperMethodWithoutBase, mc.MethodName.Name);
+                if (hasInstance) pc.Diag.Report(mc.Span, DiagnosticCode.ErrSuperMethodWithoutBase, mc.MethodName.Name);
                 foreach (var arg in mc.Arguments) SynthesizeExpr(pc, arg);
                 return pc.Types.PrimAny.ID;
             }

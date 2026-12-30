@@ -1,6 +1,6 @@
 local collected = 0
 class Handle
-    function __gc() collected = collected + 1 end
+    function __gc() collected = collected + 1 end    --!!5.1,jit: W4067
 end
 class File extends Handle
 end

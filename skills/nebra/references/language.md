@@ -236,11 +236,13 @@ print(box:describe(), box.square, Rectangle.unit():area())
 ```
 
 - Fields are declared as `name: type` without `local`. A `local` member is private, `protected` reaches subclasses.
-- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version.
+- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version. `super` is no value, so accessors and fields are read through `self`, and a static function calls `Base.f()`.
+- One name per class stands for one kind of member, private and inherited ones included; after 0.5.25 anything else is an error. A method the base constructor calls is the overridden one, and runs before the fields of the subclass are set.
 - `override` is required to avoid a warning, and an error if the base has no method of that name. Up to 0.5.24 the types are not compared (verified): other parameter types add an overload next to the base method, and another return type breaks callers at runtime. Later versions report both, and `async` on only one of the two. If a subclass needs another signature, use another method name or composition.
 - Constructors may be overloaded. `sealed class` cannot be extended. `local constructor` allows creation only inside the class.
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
-- Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods.
+- Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods. An operator belongs to its left operand, takes no `override`, and `>`, `>=` and `~=` follow from `<`, `<=` and `==`.
+- After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, and nothing before 5.3 has `//` and bitwise metamethods. `__gc` never runs on 5.1 and LuaJIT.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 
@@ -300,7 +302,7 @@ print(new Person():shout(), describe(State.Idle))
 - In interfaces `method` members are called with `:`, `function` members with `.`. Do not write `self` in the signature.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
 - Enum members without values count from 0. Where the enum type is expected, `Idle` stands for `State.Idle`.
-- String enums also map values back to names, so `pairs` can yield additional entries.
+- An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
 - A match arm is `case pattern then`, ends at the next `case`, and the whole match has one `end`.
 
 ## 8. Generics and utility types

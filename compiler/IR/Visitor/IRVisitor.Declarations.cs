@@ -874,7 +874,7 @@ internal partial class IRVisitor
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
         var rejected = RejectTypeParams(typeParams, "a getter");
-        if (ResolveAccessorKind(kind.GetText(), kind) == AccessorKind.Setter)
+        if (ResolveAccessorKind(kind.GetText(), kind, getter.Parameters) == AccessorKind.Setter)
         {
             diag.Report(SpanFromTerm(kind), Diagnostics.DiagnosticCode.ErrExtensionSetter, name.GetText());
             return null;

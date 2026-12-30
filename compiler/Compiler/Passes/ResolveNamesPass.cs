@@ -62,6 +62,12 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
             case NameExpr use:
                 ResolveValue(use);
                 break;
+            case MethodCallExpr { IsSuper: true, Object: NameExpr receiver } call when Lookup(receiver.Name, call.ID).Count == 0:
+                _context.Diag.ReportWithHelp(call.Span, DiagnosticCode.ErrSuperMethodWithoutBase,
+                    _selfUnavailableIn == null ? null : $"there is no instance in {_selfUnavailableIn}; call a function of the base class by its name, such as `Base.{call.MethodName.Name}()`",
+                    null, call.MethodName.Name);
+                foreach (var argument in call.Arguments) Resolve(argument);
+                return;
             case NewExpr creation:
                 ResolveName(creation.ClassName, creation.ID);
                 RejectTypeImport(creation.ClassName);

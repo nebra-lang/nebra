@@ -1,0 +1,9 @@
+enum Direction
+    Up = "up"
+    Down = "down"
+end
+local names: { [string]: string } = {}
+for name, value in pairs(Direction) do
+    names[value] = name
+end
+print(names["up"], names["down"])    --> Up	Down
