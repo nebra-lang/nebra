@@ -1,0 +1,20 @@
+interface Sized size: number end
+local function own<T implements T>(value: T): nil    --!! E2032
+    local x: number = value    --!! E2001
+end
+local function both<T implements U, U implements T>(value: T): T return value end    --!! E2032
+local function mixed<T extends U, U implements T>(value: T): T return value end    --!! E2032
+class Box<T implements T>    --!! E2032
+    value: T
+    constructor(value: T) self.value = value end
+end
+interface Shown<T implements T>    --!! E2032
+    value: T
+    method show(): T return self.value end
+end
+extend string
+    function first<T implements T>(value: T): T return value end    --!! E2032
+end
+local function largest<T implements T<T>>(first: T, second: T): T return first ?? second end    --!! E4027
+local function through<T implements Sized, U implements T>(value: U): number return value.size end
+print(own, both(1), mixed(1), new Box(1), ("a"):first(1), largest(1, 2), through({ size = 3 }))

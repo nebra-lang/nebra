@@ -402,7 +402,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
             foreach (var ib in def.ImplementsBounds)
             {
-                if (ib.ResolvedType == TypID.Invalid) continue;
+                if (ib.ResolvedType == TypID.Invalid || IsOwnBound(tt, tpType, ib)) continue;
                 if (!tpType.ImplementsBounds.Contains(ib.ResolvedType))
                     tpType.ImplementsBounds.Add(ib.ResolvedType);
             }
@@ -414,18 +414,18 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// Whether <paramref name="bound"/> leads back to <paramref name="typeParameter"/>, as in
-    /// <c>&lt;T extends U, U extends T&gt;</c>, which is reported: it says nothing about either.
+    /// <c>&lt;T extends U, U implements T&gt;</c>, which is reported: it says nothing about either.
     /// </summary>
     private bool IsOwnBound(TypeTable tt, TypeParameterType typeParameter, TypeRef bound)
     {
         if (!LeadsBack(bound.ResolvedType)) return false;
 
-        if (_cyclicBounds.Add(bound)) _ctx.Diag.Report(bound.Span, DiagnosticCode.ErrCyclicBound, typeParameter.Name);
+        if (_cyclicBounds.Add(bound) && bound is not GenericTypeRef) _ctx.Diag.Report(bound.Span, DiagnosticCode.ErrCyclicBound, typeParameter.Name);
         return true;
 
         bool LeadsBack(TypID id) => tt.GetByID(id, out var type) && type switch
         {
-            TypeParameterType next => next == typeParameter || next.ExtendsBound is { } further && LeadsBack(further),
+            TypeParameterType next => next == typeParameter || next.ImplementsBounds.Prepend(next.ExtendsBound ?? TypID.Invalid).Any(LeadsBack),
             UnionType union => union.Types.Any(member => LeadsBack(member.ID)),
             _ => false,
         };
