@@ -13,6 +13,17 @@ internal enum LuaExcessKind
 
     /// <summary>Variables of its own and arguments that wait for a call together.</summary>
     Values,
+
+    /// <summary>Blocks, brackets and operators inside of each other.</summary>
+    Levels,
+}
+
+internal enum LuaTokenKind { Name, Keyword, Value, Symbol, End }
+
+internal readonly record struct LuaToken(LuaTokenKind Kind, string Text, int Line)
+{
+    /// <summary>Whether a value may end with the token, so one behind it does not belong to that value unless it is an operator.</summary>
+    public bool EndsValue => Kind is LuaTokenKind.Name or LuaTokenKind.Value || Text is ")" or "]" or "}" or "end" or "...";
 }
 
 /// <summary>The place where generated Lua holds more variables than Lua allows, by its line counted from 0.</summary>
@@ -33,10 +44,6 @@ internal sealed class LuaLimits
     private const string Environment = LuaEnvironment.Variable;
     private const string Hidden = "(hidden)";
 
-    private readonly record struct Token(TokenKind Kind, string Text, int Line);
-
-    private enum TokenKind { Name, Keyword, Value, Symbol, End }
-
     private sealed class Variable(string name, bool isOfFile, bool isConstant = false)
     {
         /// <summary>Whether the variable is a <c>&lt;const&gt;</c>, of which Lua keeps none that holds a plain number or text.</summary>
@@ -55,7 +62,7 @@ internal sealed class LuaLimits
         public Stack<int> Blocks { get; } = [];
         public Stack<string> Brackets { get; } = [];
 
-        /// <summary>The values every open bracket holds so far: the function a call is for and its arguments.</summary>
+        /// <summary>The values every open bracket holds so far: the function a call is for with its arguments, or the table being filled.</summary>
         public Stack<int> Waiting { get; } = [];
         public int AllWaiting { get; set; }
         public List<string> Declared { get; set; } = [];
@@ -78,7 +85,7 @@ internal sealed class LuaLimits
 
     private static readonly string[] LongSymbols = ["...", "..", "==", "~=", "<=", ">=", "//", "::", "<<", ">>"];
 
-    private readonly List<Token> _tokens;
+    private readonly List<LuaToken> _tokens;
     private readonly LuaFeatureSet _features;
     private Function _function = new(null);
     private int _position;
@@ -92,19 +99,21 @@ internal sealed class LuaLimits
         _function = new Function(_function);
     }
 
-    /// <summary>The first place where <paramref name="lua"/> has more variables than <paramref name="features"/> allow, if any.</summary>
+    /// <summary>The first place where <paramref name="lua"/> has more variables or is nested deeper than <paramref name="features"/> allow, if any.</summary>
     public static LuaExcess? Find(string lua, LuaFeatureSet features)
     {
         var limits = new LuaLimits(lua, features);
-        while (limits._excess == null && limits.Current.Kind != TokenKind.End) limits.Read();
-        return limits._excess;
+        while (limits._excess == null && limits.Current.Kind != LuaTokenKind.End) limits.Read();
+
+        var excess = limits._excess;
+        return LuaNesting.Find(limits._tokens, features.MostLevels) is { } line && line <= (excess?.Line ?? line) ? new LuaExcess(line, "", LuaExcessKind.Levels, false) : excess;
     }
 
-    private Token Current => _tokens[_position];
+    private LuaToken Current => _tokens[_position];
 
-    private Token Previous => _position == 0 ? default : _tokens[_position - 1];
+    private LuaToken Previous => _position == 0 ? default : _tokens[_position - 1];
 
-    private Token Next => _tokens[Math.Min(_position + 1, _tokens.Count - 1)];
+    private LuaToken Next => _tokens[Math.Min(_position + 1, _tokens.Count - 1)];
 
     private void Read()
     {
@@ -113,23 +122,24 @@ internal sealed class LuaLimits
         var token = Current;
         switch (token.Kind)
         {
-            case TokenKind.Keyword:
+            case LuaTokenKind.Keyword:
                 ReadKeyword(token.Text);
                 return;
-            case TokenKind.Name when IsVariable():
+            case LuaTokenKind.Name when IsVariable():
                 Use(token.Text);
                 break;
-            case TokenKind.Symbol when token.Text is "(" or "[" or "{":
-                var isCall = token.Text == "(" && EndsValue(Previous);
+            case LuaTokenKind.Symbol when token.Text is "(" or "[" or "{":
                 _function.Brackets.Push(token.Text);
-                _function.Waiting.Push(isCall ? 1 : 0);
-                _function.AllWaiting += isCall ? 1 : 0;
+                _function.Waiting.Push(0);
+                if (token.Text == "(" && Previous.EndsValue) AddWaiting(_features.ValuesPerCall + (IsMethodCall() ? 1 : 0));
+                else if (token.Text == "{") AddWaiting(1);
                 break;
-            case TokenKind.Symbol when token.Text == "," && _function.Waiting.TryPeek(out var waiting) && waiting > 0:
-                AddWaiting();
+            case LuaTokenKind.Symbol when token.Text == "," && IsInCall():
+                AddWaiting(1);
                 break;
-            case TokenKind.Symbol when token.Text is ")" or "]" or "}" && _function.Brackets.TryPop(out _):
-                if (_function.Waiting.Peek() > 0 && Previous.Text != "(") AddWaiting();
+            case LuaTokenKind.Symbol when token.Text is ")" or "]" or "}" && _function.Brackets.Count > 0:
+                if (IsInCall() && Previous.Text != "(") AddWaiting(1);
+                _function.Brackets.Pop();
                 _function.AllWaiting -= _function.Waiting.Pop();
                 break;
         }
@@ -137,10 +147,15 @@ internal sealed class LuaLimits
         _position++;
     }
 
-    private void AddWaiting()
+    private bool IsInCall() => _function.Brackets.TryPeek(out var bracket) && bracket == "(" && _function.Waiting.Peek() > 0;
+
+    /// <summary>Whether the bracket at the current position starts the arguments of <c>object:method</c>, which waits together with the object.</summary>
+    private bool IsMethodCall() => _position > 1 && _tokens[_position - 2].Text == ":";
+
+    private void AddWaiting(int count)
     {
-        _function.Waiting.Push(_function.Waiting.Pop() + 1);
-        _function.AllWaiting++;
+        _function.Waiting.Push(_function.Waiting.Pop() + count);
+        _function.AllWaiting += count;
         if (_function.AllWaiting <= _features.MostValues - MostLocals) return;
         if (_function.AllWaiting + _function.Locals.Count(variable => !variable.IsConstant) > _features.MostValues)
             _excess ??= new LuaExcess(Current.Line, "", LuaExcessKind.Values, _function.IsFile);
@@ -219,9 +234,9 @@ internal sealed class LuaLimits
     private void ReadLoop()
     {
         var names = new List<string>();
-        for (_position++; Current.Text is not ("=" or "in") && Current.Kind != TokenKind.End; _position++)
+        for (_position++; Current.Text is not ("=" or "in") && Current.Kind != LuaTokenKind.End; _position++)
         {
-            if (Current.Kind == TokenKind.Name) names.Add(Current.Text);
+            if (Current.Kind == LuaTokenKind.Name) names.Add(Current.Text);
         }
 
         var hidden = Current.Text == "in" && _features.HasCloseLocal ? 4 : 3;
@@ -233,19 +248,19 @@ internal sealed class LuaLimits
     {
         var isLocal = Previous.Text == "local";
         var hasReceiver = false;
-        for (_position++; Current.Text != "(" && Current.Kind != TokenKind.End; _position++)
+        for (_position++; Current.Text != "(" && Current.Kind != LuaTokenKind.End; _position++)
         {
             hasReceiver |= Current.Text == ":";
-            if (Current.Kind != TokenKind.Name) continue;
+            if (Current.Kind != LuaTokenKind.Name) continue;
             if (isLocal) Add(Current.Text);
             else if (IsVariable()) Use(Current.Text);
         }
 
         _function = new Function(_function);
         if (hasReceiver) Add("self");
-        for (_position++; Current.Text != ")" && Current.Kind != TokenKind.End; _position++)
+        for (_position++; Current.Text != ")" && Current.Kind != LuaTokenKind.End; _position++)
         {
-            if (Current.Kind == TokenKind.Name) Add(Current.Text);
+            if (Current.Kind == LuaTokenKind.Name) Add(Current.Text);
         }
 
         _position++;
@@ -255,12 +270,9 @@ internal sealed class LuaLimits
     private bool EndsDeclaration()
     {
         if (_function.Declared.Count == 0 || _function.Brackets.Count > _function.DeclaredDepth) return false;
-        if (Current.Kind == TokenKind.Keyword) return Current.Text is not ("and" or "or" or "not" or "function") || Current.Text == "function" && EndsValue(Previous);
-        return Current.Text is ";" or "::" || Current.Kind is TokenKind.Name && EndsValue(Previous);
+        if (Current.Kind == LuaTokenKind.Keyword) return Current.Text is not ("and" or "or" or "not" or "function") || Current.Text == "function" && Previous.EndsValue;
+        return Current.Text is ";" or "::" || Current.Kind is LuaTokenKind.Name && Previous.EndsValue;
     }
-
-    private static bool EndsValue(Token token) =>
-        token.Kind is TokenKind.Name or TokenKind.Value || token.Text is ")" or "]" or "}" or "end" or "...";
 
     private void Declare()
     {
@@ -301,9 +313,9 @@ internal sealed class LuaLimits
         }
     }
 
-    private static List<Token> Tokens(string lua)
+    private static List<LuaToken> Tokens(string lua)
     {
-        var tokens = new List<Token>();
+        var tokens = new List<LuaToken>();
         var line = 0;
         for (var index = 0; index < lua.Length;)
         {
@@ -316,7 +328,7 @@ internal sealed class LuaLimits
             }
 
             var start = index;
-            var kind = TokenKind.Symbol;
+            var kind = LuaTokenKind.Symbol;
             var level = character == '[' ? TextScanner.LongBracketLevel(lua, index) : -1;
             if (character == '-' && lua.AsSpan(index).StartsWith("--"))
             {
@@ -329,22 +341,22 @@ internal sealed class LuaLimits
             if (char.IsAsciiLetter(character) || character == '_')
             {
                 while (index < lua.Length && (char.IsAsciiLetterOrDigit(lua[index]) || lua[index] == '_')) index++;
-                kind = TokenKind.Name;
+                kind = LuaTokenKind.Name;
             }
             else if (char.IsAsciiDigit(character) || character == '.' && index + 1 < lua.Length && char.IsAsciiDigit(lua[index + 1]))
             {
                 index = EndOfNumber(lua, index);
-                kind = TokenKind.Value;
+                kind = LuaTokenKind.Value;
             }
             else if (character is '"' or '\'')
             {
                 index = TextScanner.EndOfString(lua, index + 1, character, out _);
-                kind = TokenKind.Value;
+                kind = LuaTokenKind.Value;
             }
             else if (level >= 0)
             {
                 index = TextScanner.EndOfLongBracket(lua, index + level + 2, level, out _);
-                kind = TokenKind.Value;
+                kind = LuaTokenKind.Value;
             }
             else
             {
@@ -352,14 +364,14 @@ internal sealed class LuaLimits
             }
 
 
-            var text = kind == TokenKind.Value ? "" : lua[start..index];
-            if (kind == TokenKind.Name && Keywords.Contains(text)) kind = TokenKind.Keyword;
-            if (kind == TokenKind.Name && text is "nil" or "true" or "false") kind = TokenKind.Value;
-            tokens.Add(new Token(kind, text, line));
+            var text = kind == LuaTokenKind.Value ? "" : lua[start..index];
+            if (kind == LuaTokenKind.Name && Keywords.Contains(text)) kind = LuaTokenKind.Keyword;
+            if (kind == LuaTokenKind.Name && text is "nil" or "true" or "false") kind = LuaTokenKind.Value;
+            tokens.Add(new LuaToken(kind, text, line));
             line += lua.AsSpan(start, index - start).Count('\n');
         }
 
-        tokens.Add(new Token(TokenKind.End, "", line));
+        tokens.Add(new LuaToken(LuaTokenKind.End, "", line));
         return tokens;
     }
 

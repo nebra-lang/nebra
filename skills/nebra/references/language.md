@@ -593,6 +593,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4069 | name of an interface, contract or type parameter used as a value | a class or table, or `is` for a test |
 | E4059, E4068 | more local variables, or variables of the code around it, than a function of Lua can hold | split the function, or keep the values in a table |
 | E4090 | a call with more values than a function of Lua can hold | pass them in a table |
+| E40B0 (versions after 0.5.25) | about 200 blocks, brackets and operators inside of each other, the most Lua reads; a `try` with a `return` takes four, each `..` one | move a part into a function, or store an intermediate value |
 | E406A | assignment to an enum or a member of it | a table for values that change |
 | E406B | interface extending a class, an enum or a contract | extend an interface |
 | E406C | `declare type` with a name of your own; there are no type aliases | `declare interface`, or write the type out |

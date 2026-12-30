@@ -22,14 +22,14 @@ internal sealed partial class ModuleEmitter
 
         if (binary.Op == BinaryOp.FloorDiv && !_gen.Features.HasFloorDiv)
         {
-            var quotient = LowerInOrder(new Operand(left, Precedence.Multiplicative), new Operand(right, Precedence.Unary));
+            var quotient = LowerInOrder(Nested(left, Precedence.Multiplicative), new Operand(right, Precedence.Unary));
             return Call(_gen.Global("math") + ".floor", LuaCode.Join(Precedence.Multiplicative, quotient[0], " / ", quotient[1]));
         }
 
         if (_gen.IsBitwiseOp(binary.Op) && _gen.Features.BitwiseStyle != BitwiseStyle.Operator)
         {
             if (_gen.Features.BitwiseStyle == BitwiseStyle.None) return new LuaCode("nil", Precedence.Literal);
-            return Call(BitFunction(_gen.BinaryOpToLua(binary.Op)), LowerInOrder(new Operand(left), new Operand(right)));
+            return Call(BitFunction(_gen.BinaryOpToLua(binary.Op)), LowerInOrder(Nested(left), new Operand(right)));
         }
 
         var precedence = PrecedenceOf(binary.Op);
@@ -218,7 +218,7 @@ internal sealed partial class ModuleEmitter
         return isAlone ? texts[0] : JoinInGroups(texts);
     }
 
-    /// <summary>How many operands of <c>..</c> stand in one group. Lua reads each as nested in the one before and allows about 200 levels.</summary>
+    /// <summary>How many operands of <c>..</c> or calls of a chain stand in one group. Lua reads each as nested in the one before and allows about 200 levels.</summary>
     private const int LongestChain = 50;
 
     /// <summary>Joins texts with <c>..</c>, in groups in parentheses if there are many.</summary>
@@ -327,7 +327,7 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private LuaCode LowerOperatorCall(BinaryExpr binary, string function)
     {
-        var codes = LowerInOrder(new Operand(binary.Left), new Operand(binary.Right));
+        var codes = LowerInOrder(Nested(binary.Left), new Operand(binary.Right));
         if (binary.Op is not (BinaryOp.Gt or BinaryOp.Gte))
         {
             var call = Call(function, codes);

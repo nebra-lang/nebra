@@ -51,7 +51,7 @@ internal sealed partial class ModuleEmitter
             case DotAccessExpr access:
                 return LowerAccess(access, destination);
             case IndexAccessExpr { Extension: { } extension } access:
-                return Call(ResolveExtension(extension), LowerInOrder(new Operand(access.Object), new Operand(access.Index)));
+                return Call(ResolveExtension(extension), LowerInOrder(Nested(access.Object), new Operand(access.Index)));
             case IndexAccessExpr access:
             {
                 var place = PlaceOf(access);
@@ -161,7 +161,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerAccess(DotAccessExpr access, Destination? destination)
     {
         if (access.IsOptional) return LowerOptionalAccess(access, destination);
-        if (access.Extension != null) return Call(ResolveExtension(access.Extension), LowerInOrder(new Operand(access.Object)));
+        if (access.Extension != null) return Call(ResolveExtension(access.Extension), LowerInOrder(Nested(access.Object)));
         if (UnpackMissingHere(access) is { } unpack) return unpack;
 
         var place = PlaceOf(access);
@@ -293,7 +293,7 @@ internal sealed partial class ModuleEmitter
         if (LowerReflectOf(call) is { } reflected) return reflected;
         if (call.IsOptional) return LowerOptionalCall(call, call, destination, isOpen);
         if (call.Extension != null)
-            return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
+            return Call(ResolveExtension(call.Extension), LowerInOrder([Nested(call.Callee), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
 
         if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
             && !_gen.Features.HasPairsMetamethod && IsExternal(name) && !_replaced.Contains(ReplacedFunctions.Pairs) && DeclaresOperator(iterated, "__pairs"))
@@ -386,7 +386,7 @@ internal sealed partial class ModuleEmitter
     {
         if (call.Extension == null && !call.IsSuper && TypeOf(call.Object) is not (ClassType or ClassTableType or { Kind: TypeKind.PrimitiveString })) return LowerCallOfField(call);
 
-        var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]);
+        var codes = LowerInOrder([call.Extension != null ? Nested(call.Object) : new Operand(call.Object, Precedence.Prefix), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]);
         if (call.Extension != null) return Call(ResolveExtension(call.Extension), codes);
         if (call.IsSuper && !CallsHostMethod(call)) return Call($"{_superClassName}.{CalledMethod(call)}", codes);
 

@@ -821,6 +821,12 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
+    [Format("the generated code is nested too deeply here: Lua reads about 200 blocks, brackets and operators inside of each other")]
+    [Help("move a part of it into a function, or store an intermediate value in a variable")]
+    ErrTooManyLevels = 0x40B0,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
     [Format("'{0}' is {1}, which only exists as a type and has no value")]
     [Help("a type is written where one is expected, such as after ':' or 'is'; use a class or a table for something that exists while the program runs")]
     ErrTypeUsedAsValue = 0x4069,

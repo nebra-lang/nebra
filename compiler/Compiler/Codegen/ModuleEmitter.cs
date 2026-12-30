@@ -106,7 +106,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     }
 
     /// <summary>
-    /// Reports Lua that would not load because of too many variables. <see cref="Passes.CheckLocalsPass"/>
+    /// Reports Lua that would not load because of too many variables or levels. <see cref="Passes.CheckLocalsPass"/>
     /// has reported the variables of the author by now, so what is one too many here is often one the compiler added.
     /// </summary>
     private void Report(LuaExcess excess)
@@ -116,6 +116,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         var span = new TextSpan(file.Filename, line, text.Length - text.TrimStart().Length + 1, line, text.Length + 1);
         if (excess.Kind == LuaExcessKind.Upvalues) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyUpvalues, _gen.Features.MostUpvalues);
         else if (excess.Kind == LuaExcessKind.Values) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyValues, _gen.Features.MostValues);
+        else if (excess.Kind == LuaExcessKind.Levels) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyLevels);
         else ctx.Diag.Report(span, DiagnosticCode.ErrTooManyLocals, _usage.Declared.FirstOrDefault(name => EmittedName(name) == excess.Name) is { } name ? $"'{name.Name}'" : "a variable the compiler needs here");
     }
 
