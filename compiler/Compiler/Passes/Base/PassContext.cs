@@ -57,8 +57,7 @@ public sealed class PassContext(DiagnosticsBag diag, List<PackageContext> pkgs, 
     public IDAlloc<NodeID> NodeAlloc { get; } = nodeAlloc;
 
     /// <summary>
-    /// The name map of the current build. This is used to map symbol IDs to their original names and to their mangled
-    /// names during the pass execution, such as for name resolution and name mangling.
+    /// The names mangling gave the variables of the current build.
     /// </summary>
     public NameMap Names { get; } = names;
 

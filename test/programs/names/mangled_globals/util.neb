@@ -1,0 +1,10 @@
+function helper(value: number): number
+    return value + 1
+end
+
+_G["Host"] = { size = 3 }
+_G["Level"] = { Low = 1, High = 2 }
+
+export function twice(value: number): number
+    return value * 2
+end

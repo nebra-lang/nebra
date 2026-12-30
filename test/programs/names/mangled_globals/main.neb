@@ -1,0 +1,17 @@
+--! globals = ["src/host.d.neb"]
+--! [mangle]
+--! enabled = true
+--! mangle_top_level = true
+--! keep_function_names = false
+import { twice } from "util"
+
+print(helper(1), twice(4), Host.size, Level.High)    --> 2	8	3	2
+
+class Own extends Host
+    name: string = "own"
+end
+
+local a = 1
+local b = 2
+_G["c"] = 5
+print(a + b, _G.c)    --> 3	5

@@ -82,15 +82,16 @@ public enum SymbolFlags
     /// </summary>
     Local = 1 << 10,
     /// <summary>
-    /// The symbol comes with the block it is known in: a parameter, a loop variable, the name of a
-    /// caught error or <c>self</c>. The block may declare the name again.
+    /// The symbol comes with the block it is known in: a parameter or <c>self</c>, and together with
+    /// <see cref="Local"/> a loop variable, the name of a caught error or that of a matched value.
+    /// The block may declare the name again.
     /// </summary>
     Parameter = 1 << 11,
     /// <summary>
-    /// The symbol is used above its declaration, by code that runs later, so the variable it lives
-    /// in has to exist before its value is set.
+    /// The symbol is a function written without <c>local</c> or <c>export</c>, which every file can
+    /// call by its name at runtime.
     /// </summary>
-    UsedAbove = 1 << 12,
+    Global = 1 << 12,
 }
 
 /// <summary>

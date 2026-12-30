@@ -31,7 +31,7 @@ public sealed class PassManager
         ValidateGenericConstraintsPass.PassName,
         DetectUnusedPass.PassName,
         DeclGenPass.PassName,
-        ManglePase.PassName,
+        ManglePass.PassName,
         CodegenPass.PassName
     ];
     /// <summary>
@@ -143,7 +143,7 @@ public sealed class PassManager
         Register(new ValidateGenericConstraintsPass());
         Register(new DetectUnusedPass());
         Register(new DeclGenPass());
-        Register(new ManglePase());
+        Register(new ManglePass());
         Register(new CodegenPass());
     }
 

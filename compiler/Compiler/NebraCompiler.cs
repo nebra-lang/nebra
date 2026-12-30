@@ -44,7 +44,7 @@ public class NebraCompiler
     public TypeTable TypeUniverse { get; } = new(new IDAlloc<TypID>());
 
     /// <summary>
-    /// The name map containing the compilers mangle and original names for all symbols in the whole project.
+    /// The names mangling gave the variables of the whole project.
     /// </summary>
     public NameMap Names { get; } = new();
 

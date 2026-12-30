@@ -522,7 +522,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (_renamed.TryGetValue(name.Sym, out var renamed)) return renamed;
         if (StaticMemberTable(name.Sym) is { } table) return $"{table}.{name.Name}";
 
-        var emitted = ctx.Names.GetMangled(name.Sym, out var mangled) ? mangled : name.Name;
+        var emitted = ctx.Names.MangledName(name.Sym) ?? name.Name;
         if (_fieldDefaultNames == null || !_fieldDefaultNames.TryGetValue(emitted, out var used) || used == name.Sym) return emitted;
 
         return _renamed[name.Sym] = _gen.FreshTemp(emitted + "_");

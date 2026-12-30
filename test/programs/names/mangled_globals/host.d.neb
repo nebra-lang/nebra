@@ -1,0 +1,9 @@
+declare function helper(value: number): number
+declare class Host
+    static size: number
+    constructor(size: number)
+end
+declare enum Level
+    Low = 1
+    High = 2
+end
