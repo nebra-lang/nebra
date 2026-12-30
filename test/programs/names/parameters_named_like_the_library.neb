@@ -1,0 +1,36 @@
+local function describe(type: string, value: any): string
+    match value
+    case n: number then return type .. n
+    case _ then return type
+    end
+end
+print(describe("t", 1))
+local function shadowed(table: number, tostring: number, pcall: number, setmetatable: number, coroutine: number, error: number, select: number): number
+    defer print(`d{table}`)
+    try
+        return table
+    catch (e)
+        print(e)
+    end
+    return 0
+end
+print(shadowed(1, 2, 3, 4, 5, 6, 7))
+class A
+    n: number
+    constructor(setmetatable: number)
+        self.n = setmetatable
+    end
+end
+print(new A(3).n)
+async function waits(coroutine: number, pcall: number): number
+    return coroutine + pcall
+end
+async function main(): nil
+    print(await waits(1, 2))
+end
+main()
+--> t1
+--> d1
+--> 1
+--> 3
+--> 3

@@ -1,0 +1,9 @@
+local function f(): nil
+    defer do
+        print("outer")
+        defer print("inner")
+    end
+end
+f()
+--> outer
+--> inner

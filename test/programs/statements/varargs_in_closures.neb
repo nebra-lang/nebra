@@ -1,0 +1,26 @@
+local function deferred(...): nil
+    defer do print("n", select("#", ...)) end
+end
+deferred(1, 2)
+local function caught(...): number
+    try
+        if select("#", ...) == 0 then error("none", 0) end
+        return select("#", ...)
+    catch (e)
+        print(e, select("#", ...))
+    finally
+        print("finally", ...)
+    end
+    return 0
+end
+print(caught(), caught(7, 8, 9))
+local function matched(...): any
+    return match select("#", ...) case 0 then "zero" case _ then select(1, ...) end
+end
+print(matched(), matched(4))
+--> n	2
+--> none	0
+--> finally
+--> finally	7	8	9
+--> 0	3
+--> zero	4
