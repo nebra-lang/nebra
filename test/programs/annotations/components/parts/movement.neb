@@ -1,0 +1,35 @@
+import { Behaviour, registry } from "core/registry"
+import { Property } from "core/signal"
+
+@component("spin", priority = 5)
+export class Spin extends Behaviour
+    angle: Property<number>
+
+    constructor()
+        super("spin")
+        self.angle = new Property(0)
+        self.angle:connect(function(value) print("angle", value) end)
+    end
+
+    protected override function tick(elapsed: number): nil
+        self.angle.value = elapsed * 90
+    end
+end
+
+@component("jump")
+export class Jump extends Spin
+    @logged(prefix = "jump:", levels = { 1, 2, 3 })
+    protected override function tick(elapsed: number): nil
+        super:tick(elapsed * 2)
+    end
+
+    override function describe(): string
+        return "jumping " .. string.upper(self.name)
+    end
+end
+
+@logged
+export function reset(spin: Spin): number
+    spin.angle.value = 0
+    return Property.total()
+end

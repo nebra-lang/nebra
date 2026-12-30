@@ -1,0 +1,82 @@
+export interface Component
+    name: string
+    static_: boolean?
+    method update(delta: number): nil
+    method describe(): string
+        return `{self.name}!`
+    end
+end
+
+export abstract class Behaviour implements Component
+    protected static alive: number = 0
+    name: string
+    local elapsed: number = 0
+
+    constructor(name: string)
+        self.name = name
+        Behaviour.alive = Behaviour.alive + 1
+        self:start()
+    end
+
+    static function count(): number
+        return Behaviour.alive
+    end
+
+    protected function start(): nil
+    end
+
+    function update(delta: number): nil
+        self.elapsed = self.elapsed + delta
+        self:tick(self.elapsed)
+    end
+
+    protected abstract function tick(elapsed: number): nil
+
+    get age(): number
+        return self.elapsed
+    end
+end
+
+class Entry
+    id: string
+    priority: number
+    create: () -> Component
+
+    constructor(id: string, priority: number, create: () -> Component)
+        self.id = id
+        self.priority = priority
+        self.create = create
+    end
+
+    operator <(other: Entry): boolean
+        if self.priority ~= other.priority then return self.priority > other.priority end
+        return self.id < other.id
+    end
+end
+
+export class Registry
+    local entries: Entry[] = {}
+
+    function add(id: string, priority: number, create: () -> Component): nil
+        table.insert(self.entries, new Entry(id, priority, create))
+        table.sort(self.entries, function(a, b) return a < b end)
+    end
+
+    function build(): Component[]
+        local result: Component[] = {}
+        for _, entry in ipairs(self.entries) do table.insert(result, entry.create()) end
+        return result
+    end
+
+    function __pairs(): any
+        local mut index = -1
+        return function()
+            index = index + 1
+            local entry = self.entries[index]
+            if entry == nil then return nil end
+            return entry.id, entry.priority
+        end
+    end
+end
+
+export local registry = new Registry()

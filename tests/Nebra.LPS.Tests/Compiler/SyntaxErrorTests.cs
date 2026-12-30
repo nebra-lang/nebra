@@ -57,6 +57,10 @@ public sealed class SyntaxErrorTests
     [InlineData("class B\n    override operator <(o: B): boolean return true end\nend\n", 2, "an operator takes no `override`", "declaring the operator again is enough to override the one of the base class")]
     [InlineData("class B\n    static operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `static`", "an operator always belongs to the instances of its class and is public")]
     [InlineData("class B\n    local operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `local`", "an operator always belongs to the instances of its class and is public")]
+    [InlineData("class B\n    static get x(): number return 1 end\nend\n", 2, "a getter or setter takes no `static`", "a property always belongs to the instances of its class and is public; write a method instead")]
+    [InlineData("class B\n    protected set x(v: number) end\nend\n", 2, "a getter or setter takes no `protected`", "a property always belongs to the instances of its class and is public; write a method instead")]
+    [InlineData("abstract class B\n    abstract get x(): number\nend\n", 2, "a getter or setter takes no `abstract`", "declare an abstract method, or a getter with a body that subclasses override")]
+    [InlineData("local x = new Box<number>(1)\n", 1, "`new` takes no type arguments", "they follow from the arguments, or from the type the object is written for: `local value: Box<...> = new Box()`")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

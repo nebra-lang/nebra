@@ -71,7 +71,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void NoteGenericTypeCheck(PassContext pc, TypeRef? target, TextSpan span)
     {
-        if (target == null || !pc.Types.GetByID(target.ResolvedType, out var type)) return;
+        if (target is not GenericTypeRef || !pc.Types.GetByID(target.ResolvedType, out var type)) return;
 
         List<Nebra.IR.Type>? arguments = type switch
         {

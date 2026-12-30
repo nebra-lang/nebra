@@ -1,0 +1,10 @@
+class Bundle<T>
+    parts: T[] = {}
+end
+local function test(value: any): string
+    if value is Bundle then return "is" end
+    if not (value instanceof Bundle) then return "other" end
+    return "never"
+end
+local bundle: Bundle<number> = new Bundle()
+print(test(bundle), test({}), match bundle as any case b: Bundle then "bundle" case _ then "" end)    --> is	other	bundle

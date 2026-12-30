@@ -80,6 +80,7 @@ internal partial class IRVisitor
     private bool IsOperatorKeyword(NebraParser.OperatorKeywordContext keyword)
     {
         if (keyword.NAME().GetText() == "operator") return true;
+        if (HasSyntaxError((Antlr4.Runtime.ParserRuleContext)keyword.Parent)) return false;
 
         diag.Report(SpanFromTerm(keyword.NAME()), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
             $"unexpected `{keyword.NAME().GetText()}`; an operator is declared with `operator`");

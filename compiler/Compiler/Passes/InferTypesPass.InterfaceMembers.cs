@@ -303,11 +303,15 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Compares a field, or a getter and a setter, with the interface field it implements. Fields are
-    /// read and written through the interface, so the types have to match in both directions.
+    /// read and written through the interface, so the types have to match in both directions. One
+    /// that may be <c>nil</c> may be left out, as in a table.
     /// </summary>
     private void CheckImplementedField(PassContext pc, ClassDecl cd, ClassType classType, InterfaceType contract, string name, Type expected)
     {
-        var members = classType.MembersNamed(name).Where(member => member is { Owner: ClassType, Kind: not MemberKind.Method }).ToList();
+        var named = classType.MembersNamed(name).Where(member => member.Owner is ClassType).ToList();
+        if (named.Count == 0 && IsNullable(pc, expected.ID)) return;
+
+        var members = named.FindAll(member => member.Kind != MemberKind.Method);
         var read = members.Find(member => member.Kind != MemberKind.Setter);
         var written = members.Find(member => member.Kind != MemberKind.Getter);
         if (read == null || written == null)

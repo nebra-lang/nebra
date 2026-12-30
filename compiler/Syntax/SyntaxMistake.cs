@@ -76,7 +76,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
     {
         var previous = PreviousToken(parser, token);
-        if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? OperatorModifier(parser, token)) is { } mistake) return mistake;
+        if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
+            ?? OperatorModifier(parser, token) ?? AccessorModifier(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -152,6 +153,32 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>A getter or setter declared with a word that belongs to methods, such as <c>static get count()</c>.</summary>
+    private static SyntaxMistake? AccessorModifier(Parser parser, IToken token)
+    {
+        for (var keyword = token; keyword?.Line == token.Line; keyword = PreviousToken(parser, keyword))
+        {
+            if (keyword.Text is not ("get" or "set") || !Regex.IsMatch(TextBehind(keyword), @"^[ \t]+[A-Za-z_]\w*[ \t]*\(")) continue;
+            if (PreviousToken(parser, keyword) is not { Type: NebraParser.STATIC or NebraParser.LOCAL or NebraParser.PROTECTED or NebraParser.ABSTRACT } modifier) return null;
+
+            var help = modifier.Type == NebraParser.ABSTRACT
+                ? "declare an abstract method, or a getter with a body that subclasses override"
+                : "a property always belongs to the instances of its class and is public; write a method instead";
+            return Unexpected($"a getter or setter takes no `{modifier.Text}`", help) with { Token = modifier };
+        }
+
+        return null;
+    }
+
+    /// <summary>Type arguments written behind the class of a <c>new</c>, as in other languages.</summary>
+    private static SyntaxMistake? TypeArgumentsOfNew(Parser parser, IToken token, IToken? previous)
+    {
+        if (token.Type != NebraParser.LT || previous == null || PreviousToken(parser, previous)?.Type != NebraParser.NEW) return null;
+
+        return Unexpected("`new` takes no type arguments",
+            $"they follow from the arguments, or from the type the object is written for: `local value: {previous.Text}<...> = new {previous.Text}()`");
     }
 
     /// <summary>

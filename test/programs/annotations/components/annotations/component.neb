@@ -1,0 +1,13 @@
+export local annotation = {
+    target = "Class",
+    params = { id = { type = "string" }, priority = { type = "number", default = 0 } }
+}
+
+export function apply(target, args)
+    local name = target.name.name
+    local factory = ir.functionDef({}, {}, ir.returnStmt({ ir.newExpr(name, {}) }))
+    return {
+        target,
+        ir.exprStmt(ir.methodCall(ir.nameExpr("registry"), "add", { ir.stringLiteral(args.id), ir.numberLiteral(args.priority), factory }))
+    }
+end

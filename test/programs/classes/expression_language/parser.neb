@@ -1,0 +1,69 @@
+import { Kind, Lexer, SyntaxError, Token } from "source"
+import { AssignNode, BinaryNode, BlockNode, NameNode, NumberNode, Tree, UnaryNode } from "tree"
+
+export class Parser
+    protected lexer: Lexer
+    protected token: Token
+
+    constructor(text: string)
+        self.lexer = new Lexer(text)
+        self.token = self.lexer:next()
+    end
+
+    protected function advance(): Token
+        local token = self.token
+        self.token = self.lexer:next()
+        return token
+    end
+
+    protected function accepts(symbol: string): boolean
+        if self.token.kind ~= Symbol or self.token.text ~= symbol then return false end
+        self:advance()
+        return true
+    end
+
+    protected function primary(): Tree
+        local token = self:advance()
+        match token.kind
+        case Number then return new NumberNode(token.at, tonumber(token.text)!)
+        case Name then return new NameNode(token.at, token.text)
+        case Symbol when token.text == "-" then return new UnaryNode(token.at, self:expression(3))
+        case Symbol when token.text == "(" then
+            local inner = self:expression(0)
+            if not self:accepts(")") then SyntaxError.raise("missing ')'", self.token.at) end
+            return inner
+        case _ then SyntaxError.raise(token.kind == End and "unexpected end" or `unexpected '{token.text}'`, token.at)
+        end
+    end
+
+    function expression(level: number): Tree
+        local mut left = self:primary()
+        while self.token.kind == Symbol do
+            local own = BinaryNode.levels[self.token.text]
+            if own == nil or own <= level then break end
+            local operator = self:advance()
+            left = new BinaryNode(operator.at, operator.text, left, self:expression(operator.text == "^" and own - 1 or own))
+        end
+        return left
+    end
+
+    function statement(): Tree
+        local start = self:expression(0)
+        if start is NameNode and self:accepts("=") then
+            return new AssignNode(start.at, start.name, self:expression(0))
+        end
+        return start
+    end
+
+    function block(): BlockNode
+        local at = self.token.at
+        local statements: Tree[] = {}
+        while self.token.kind ~= End do
+            table.insert(statements, self:statement())
+            if not self:accepts(",") and self.token.kind ~= End then
+                SyntaxError.raise(`expected ',' but found '{self.token.text}'`, self.token.at)
+            end
+        end
+        return new BlockNode(at, statements)
+    end
+end
