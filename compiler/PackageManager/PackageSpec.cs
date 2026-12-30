@@ -56,6 +56,21 @@ public sealed record PackageSpec
         };
     }
 
+    /// <summary>
+    /// Whether <paramref name="other"/> names the same package, whatever version it asks for. The address
+    /// of a repository can be written in several ways: <c>github:owner/repo</c>, <c>https://github.com/owner/repo.git</c>
+    /// and <c>git@github.com:owner/repo</c> are the same one.
+    /// </summary>
+    internal bool IsSamePackageAs(PackageSpec other)
+    {
+        if (Kind != SpecKind.Git || other.Kind != SpecKind.Git) return Identity() == other.Identity();
+
+        return string.Equals(RepositoryPath, other.RepositoryPath, StringComparison.OrdinalIgnoreCase)
+            && NebraHome.NormalizeSubdir(Subdir) == NebraHome.NormalizeSubdir(other.Subdir);
+    }
+
+    private string RepositoryPath => $"{HostNameOf(Host!)}/{Owner}/{Repo}";
+
     /// <summary>The shortest specifier of the repository, without ref and subdirectory.</summary>
     internal string RepositoryAddress => IsKnownHostShortcut(Host!) ? $"{Host}:{Owner}/{Repo}" : CloneUrl!;
 
@@ -191,6 +206,16 @@ public sealed record PackageSpec
     private static bool IsKnownHostShortcut(string scheme) =>
         scheme is "github" or "gh" or "gitlab" or "bitbucket" or "sr.ht" or "codeberg";
 
+    private static string HostNameOf(string host) => host switch
+    {
+        "github" => "github.com",
+        "gitlab" => "gitlab.com",
+        "bitbucket" => "bitbucket.org",
+        "sr.ht" => "git.sr.ht",
+        "codeberg" => "codeberg.org",
+        _ => host,
+    };
+
     private static PackageSpec ParseHostShortcut(string raw, string scheme, string rest)
     {
         if (scheme == "gh") scheme = "github";
@@ -211,19 +236,7 @@ public sealed record PackageSpec
         var repo = parts[1];
         string? subdir = parts.Length > 2 ? parts[2] : null;
 
-        var host = scheme switch
-        {
-            "github" => "github.com",
-            "gitlab" => "gitlab.com",
-            "bitbucket" => "bitbucket.org",
-            "sr.ht" => "git.sr.ht",
-            "codeberg" => "codeberg.org",
-            _ => scheme
-        };
-
-        var cloneUrl = scheme == "sr.ht"
-            ? $"https://git.sr.ht/{owner}/{repo}"
-            : $"https://{host}/{owner}/{repo}.git";
+        var cloneUrl = $"https://{HostNameOf(scheme)}/{owner}/{repo}{(scheme == "sr.ht" ? "" : ".git")}";
 
         return new PackageSpec
         {

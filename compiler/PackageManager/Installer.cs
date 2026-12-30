@@ -223,7 +223,7 @@ public sealed class Installer
     private static bool AreOfSamePackage(PackageSpec declared, PackageSpec wanted)
     {
         var hasOtherRef = (wanted.Ref ?? wanted.AliasRange) is { } reference && reference != (declared.Ref ?? declared.AliasRange);
-        return !hasOtherRef && declared.Identity() == wanted.Identity() && NebraHome.NormalizeSubdir(declared.Subdir) == NebraHome.NormalizeSubdir(wanted.Subdir);
+        return !hasOtherRef && declared.IsSamePackageAs(wanted);
     }
 
     private static PackageSpec? SpecOf(object value)

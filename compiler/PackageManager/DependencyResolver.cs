@@ -108,7 +108,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
         {
             if (byName.TryGetValue(request.Name, out var present))
             {
-                WarnAboutConflict(request, present, declared.Contains(request.Name));
+                await WarnAboutConflictAsync(request, present, declared.Contains(request.Name));
                 continue;
             }
 
@@ -129,9 +129,9 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     /// Says which of two specifiers of a package is used. The one of the project always is, so then
     /// the advice is about the version it asks for.
     /// </summary>
-    private static void WarnAboutConflict(DependencyRequest request, ResolvedPackage present, bool isDeclaredByProject)
+    private async Task WarnAboutConflictAsync(DependencyRequest request, ResolvedPackage present, bool isDeclaredByProject)
     {
-        if (request.Spec.Raw == present.Entry.Spec || IsSatisfiedBy(request, present)) return;
+        if (request.Spec.Raw == present.Entry.Spec || await IsSatisfiedByAsync(request, present)) return;
 
         var advice = isDeclaredByProject
             ? $"The one your project declares is used. Change it in your nebra.toml if that does not work."
@@ -141,13 +141,50 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     }
 
     /// <summary>Whether the package that was picked for another request is one <paramref name="request"/> accepts as well.</summary>
-    private static bool IsSatisfiedBy(DependencyRequest request, ResolvedPackage present)
+    private async Task<bool> IsSatisfiedByAsync(DependencyRequest request, ResolvedPackage present)
     {
-        if (request.Spec.Identity() != present.Spec.Identity()) return false;
+        if (request.Spec.Kind == SpecKind.File) return IsSameDirectory(request, present);
 
-        return SemVerRange.TryParse(request.Spec.Ref ?? request.Spec.AliasRange ?? "", out var range)
-               && SemVer.TryParse(present.Entry.Version ?? "", out var version)
-               && range!.Satisfies(version!);
+        var wanted = request.Spec.Ref ?? request.Spec.AliasRange ?? "";
+        var isAccepted = wanted.Length == 0 || wanted == (present.Spec.Ref ?? present.Spec.AliasRange)
+                         || SemVerRange.TryParse(wanted, out var range) && SemVer.TryParse(present.Entry.Version ?? "", out var version) && range!.Satisfies(version!);
+        return isAccepted && await IsSamePackageAsync(request.Spec, present);
+    }
+
+    private static bool IsSameDirectory(DependencyRequest request, ResolvedPackage present)
+    {
+        if (request.Origin.Repository is { } repository)
+            return present.Entry.Commit == request.Origin.Commit && present.Origin.Repository?.IsSamePackageAs(repository with { Subdir = SubdirOf(request.Spec, repository) }) == true;
+
+        return present.Origin.Repository == null && SourcePaths.IsSame(Path.GetFullPath(Path.Combine(request.Origin.Directory, request.Spec.Path!)), present.Directory);
+    }
+
+    private async Task<bool> IsSamePackageAsync(PackageSpec wanted, ResolvedPackage present)
+    {
+        if (present.Origin.Repository is not { } repository) return false;
+        if (wanted.IsSamePackageAs(present.Spec)) return true;
+
+        return (wanted.Kind == SpecKind.Alias ? await RegisteredRepositoryAsync(wanted) : wanted)?.IsSamePackageAs(repository) == true;
+    }
+
+    /// <summary>
+    /// The repository of a name in the registry, or <c>null</c> where that is not known. The cached
+    /// index is asked first, however old it is, as a project that is locked needs the network for nothing else.
+    /// </summary>
+    private async Task<PackageSpec?> RegisteredRepositoryAsync(PackageSpec alias)
+    {
+        foreach (var isOffline in options.Offline ? new[] { true } : [true, false])
+        {
+            try
+            {
+                return await Registry.FindAsync(alias, false, isOffline);
+            }
+            catch (PackageManagerException)
+            {
+            }
+        }
+
+        return null;
     }
 
     private async Task<ResolvedPackage> ResolveOneAsync(DependencyRequest request)

@@ -188,6 +188,53 @@ public sealed class InstallTests : IDisposable
         Assert.Equal("v1.0.0", _workspace.Read("app/nebra_modules/core/version.txt"));
     }
 
+    [Theory]
+    [InlineData("{ git = \"https://github.com/own/core.git\", tag = \"v1.0.0\" }", "github:own/core@^1", true)]
+    [InlineData("github:own/core@^1", "https://github.com/Own/core#1.0.0", true)]
+    [InlineData("github:own/core@^1", "gh:own/core", true)]
+    [InlineData("github:own/core@^1", "git@github.com:own/core.git#^1.0", true)]
+    [InlineData("github:own/core@^1", "core@^1", true)]
+    [InlineData("core@^1", "github:own/core@1.0.0", true)]
+    [InlineData("core@^1", "same@^1", true)]
+    [InlineData("github:own/core@main", "https://github.com/own/core.git#main", true)]
+    [InlineData("github:own/core", "https://github.com/own/core.git", true)]
+    [InlineData("file:../packages/core", "file:../core", true)]
+    [InlineData("github:own/core@^1", "https://github.com/own/core.git#^2", false)]
+    [InlineData("github:own/core@^1", "https://gitlab.com/own/core.git#^1", false)]
+    [InlineData("github:own/core@^1", "github:own/core/packages/core@1.0.0", false)]
+    [InlineData("github:own/core@^1", "other@^1", false)]
+    [InlineData("github:own/core@^1", "unknown@^1", false)]
+    [InlineData("github:own/core@main", "github:own/core@^1", false)]
+    [InlineData("file:../packages/core", "file:../other", false)]
+    [InlineData("file:../packages/core", "core@^1", false)]
+    public void TheAddressesOfOneRepositoryAreNoConflict(string declared, string needed, bool isSame)
+    {
+        Commit("own/core", "v1.0.0", "name = \"core\"\n");
+        _workspace.WriteRegistry("""{ "core": "https://github.com/own/core.git", "same": "github:own/core", "other": "github:own/other" }""");
+        _workspace.Write("packages/core/nebra.toml", "name = \"core\"\n");
+        _workspace.Write("packages/plugin/nebra.toml", $"name = \"plugin\"\n[dependencies]\ncore = \"{needed}\"\n");
+        WriteManifest($"[dependencies]\ncore = {(declared.StartsWith('{') ? declared : $"\"{declared}\"")}\nplugin = \"file:../packages/plugin\"\n");
+
+        foreach (var arguments in new[] { ["install"], new[] { "install", "--frozen" } })
+        {
+            var errors = _workspace.Succeed("app", arguments).Errors;
+            if (isSame) Assert.DoesNotContain("warning", errors);
+            else Assert.Contains("'core' requested twice", errors);
+        }
+    }
+
+    [Fact]
+    public void AnAddressWrittenInAnotherWayRemovesThePackage()
+    {
+        Commit("own/lib", "v1.0.0", "name = \"library\"\n");
+        WriteManifest("name = \"app\"\n");
+        _workspace.Succeed("app", "add", "github:own/lib@^1");
+
+        _workspace.Succeed("app", "remove", "https://github.com/own/lib.git");
+
+        Assert.False(_workspace.Exists("app/nebra_modules/library"));
+    }
+
     [Fact]
     public void AConflictBetweenPackagesIsDecidedInTheManifest()
     {
