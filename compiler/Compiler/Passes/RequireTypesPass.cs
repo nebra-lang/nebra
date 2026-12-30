@@ -39,6 +39,20 @@ public sealed class RequireTypesPass() : Pass(PassName, PassScope.PerFile, noErr
                 foreach (var field in declaration.Fields.Where(field => field.TypeAnnotation == null && Type.FieldTypeOf(classType, field.Name.Name) is { } known && IsAny(context, known.ID)))
                     Report(context, field.Name, field.Name.Name, $"write its type, as in '{field.Name.Name}: string', or set [rules] allow_any = true");
                 foreach (var method in declaration.Methods.Where(method => method is { ReturnType: null, IsAbstract: false })) CheckMethod(context, classType, declaration, method);
+                foreach (var getter in declaration.Accessors.Where(accessor => accessor is { Kind: AccessorKind.Getter, ReturnType: null }))
+                    if (classType.Getters.GetValueOrDefault(getter.Name.Name) is { } function) CheckGetter(context, getter.Name, function);
+                break;
+            case InterfaceDecl declaration when context.Types.GetByID(TypeOf(context, declaration.Name), out var type) && type is InterfaceType contract:
+                foreach (var (name, nodes) in contract.MethodOverloadNodes)
+                    foreach (var (method, function) in nodes.Zip(contract.MethodOverloads[name]).Where(pair => pair.First is { ReturnType: null, IsDefault: true })) CheckResult(context, method.Name, function.ID);
+                break;
+            case ExtendDecl { IsDeclare: false } block:
+                foreach (var member in block.Methods.Where(member => member is { ReturnType: null, Signature: not null }))
+                {
+                    if (member.Kind == ExtensionMemberKind.Getter) CheckGetter(context, member.Name, member.Signature!);
+                    else CheckResult(context, member.Name, member.Signature!.ID);
+                }
+
                 break;
         }
 
@@ -54,8 +68,17 @@ public sealed class RequireTypesPass() : Pass(PassName, PassScope.PerFile, noErr
 
     private static void CheckResult(PassContext context, NameRef name, TypID type)
     {
-        if (context.Types.GetByID(type, out var declared) && declared is FunctionType { Overloads.Count: 0 } function && IsAny(context, function.ReturnType.ID))
-            Report(context, name, name.Name + "()", $"declare what it returns, as in 'function {name.Name}(): string', or set [rules] allow_any = true");
+        if (!context.Types.GetByID(type, out var declared) || declared is not FunctionType { Overloads.Count: 0 } function || !IsAny(context, function.ReturnType.ID)) return;
+
+        var symbol = InferTypesPass.OperatorSymbol(name.Name);
+        var (shown, head) = symbol == name.Name ? (name.Name + "()", "function " + name.Name + "()") : ("operator " + symbol, $"operator {symbol}(...)");
+        Report(context, name, shown, $"declare what it returns, as in '{head}: string', or set [rules] allow_any = true");
+    }
+
+    private static void CheckGetter(PassContext context, NameRef name, FunctionType function)
+    {
+        if (IsAny(context, function.ReturnType.ID))
+            Report(context, name, name.Name, $"write its type, as in 'get {name.Name}(): string', or set [rules] allow_any = true");
     }
 
     private static void Report(PassContext context, NameRef name, string shown, string? help)

@@ -1,0 +1,24 @@
+interface Named
+    function label() return "x" end
+    function both(): number return 1 end
+end
+class A implements Named end
+local t: number = A.label()    --!! E2001
+print(t)
+interface Box<T>
+    value: T
+    method get()
+        return self.value
+    end
+end
+class NumberBox implements Box<number>
+    value: number = 1
+end
+local n: string = new NumberBox():get()    --!! E2001
+class B implements Box<string>
+    value: string = "1"
+    function get() return "b" end
+end
+class C extends NumberBox end
+local u: number = new B():get()    --!! E2001
+local v: string = new C():get()    --!! E2001

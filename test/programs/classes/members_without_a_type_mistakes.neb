@@ -1,0 +1,35 @@
+--! preset = "strict"
+class A
+    function m() return 5 end
+    function text(x: boolean) if x then return 1 end return "a" end    --!! E2015
+    get y() return 5 end
+    get z() if self.y > 4 then return 1 end return "a" end    --!! E2015
+    get maybe() if self.y > 4 then return 1 end return nil end
+    operator +(other: A) if self.y > 4 then return 1 end return "a" end    --!! E2015
+end
+class B extends A
+    override function m() return 6 end
+    override get y() return 7 end
+end
+class C extends B
+    override function m() return "x" end    --!! E2001
+    override get y() return "x" end    --!! E2001
+end
+print(new B():m() + new B().y)
+local s: number = new A().maybe    --!! E2001
+extend number
+    function dbl() return self * 2 end
+    get half() return self / 2 end
+    get odd() if self > 4 then return 1 end return "a" end    --!! E2015
+    function odds() if self > 4 then return 1 end return "a" end    --!! E2015
+    operator +(other: A) return other.y + self end
+end
+local t: string = (5):dbl()    --!! E2001
+local h: string = (5).half    --!! E2001
+local p: string = 5 + new A()    --!! E2001
+interface I
+    method go() return "x" end
+    method odd(x: number) if x > 4 then return 1 end return "a" end    --!! E2015
+end
+class D implements I end
+local g: number = new D():go()    --!! E2001

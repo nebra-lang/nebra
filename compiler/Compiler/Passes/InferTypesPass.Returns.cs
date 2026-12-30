@@ -70,8 +70,14 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>Resolves the body of a getter, which has to return a value like any function, or of a setter.</summary>
-    private void ResolveAccessorBody(PassContext pc, ClassAccessorNode accessor)
+    private void ResolveAccessorBody(PassContext pc, ClassType classType, ClassAccessorNode accessor)
     {
+        if (accessor is { Kind: AccessorKind.Getter, ReturnType: null })
+        {
+            ResolveGetterInferringType(pc, classType, accessor);
+            return;
+        }
+
         using var function = EnterFunction(isAsync: false);
         var reachesEnd = ResolveFunctionBody(pc, accessor.Parameters, accessor.Body, accessor.ReturnStmt, accessor.ReturnType?.ResolvedType);
         if (accessor is { Kind: AccessorKind.Getter, ReturnType: { } returnType } && returnType.ResolvedType != TypID.Invalid)

@@ -1,0 +1,23 @@
+class Shape
+    size: number = 2
+    get area() return self.size * self.size end
+    function describe() return "area " .. self.area end
+end
+class Square extends Shape
+    override get area() return self.size end
+    override function describe() return "square " .. self.area end
+end
+extend string
+    get first() return self:sub(1, 1) end
+    function twice() return self .. self end
+end
+interface Named
+    method label() return "x" .. self:id() end
+    method id(): number
+end
+class Item implements Named
+    function id(): number return 4 end
+end
+local shape = new Square()
+print(new Shape().area + 1, shape.area + 1, shape:describe())    --> 5	3	square 2
+print(("ab").first .. "!", ("ab"):twice():upper(), new Item():label():len())    --> a!	ABAB	2

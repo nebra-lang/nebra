@@ -886,13 +886,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             Type retType;
             if (method.ReturnType != null && method.ReturnType.ResolvedType != TypID.Invalid)
                 retType = GetType(pc, method.ReturnType.ResolvedType);
-            else if (!method.IsStatic && TryGetInheritedReturnType(classType, method.Name.Name, out var inheritedRet))
-                // A method that omits its return type inherits the signature of the
-                // method it overrides (base class or implemented interface), rather than
-                // silently defaulting to `nil`.
-                retType = inheritedRet;
             else
-                retType = pc.Types.PrimNil;
+                retType = InheritedReturnType(classType, method) ?? pc.Types.PrimNil;
 
             if (InfersReturnType(pc, cd, method, retType))
             {
@@ -953,7 +948,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 accParams.Add(new Tuple<string, Type>(p.Name.Name, t));
             }
             var accRetType = accessor.ReturnType != null && accessor.ReturnType.ResolvedType != TypID.Invalid
-                ? GetType(pc, accessor.ReturnType.ResolvedType) : pc.Types.PrimNil;
+                ? GetType(pc, accessor.ReturnType.ResolvedType) : UnannotatedGetterType(pc, cd, classType, accessor);
             var accFuncTyp = (FunctionType)GetType(pc, pc.Types.FuncOf(accParams, accRetType));
             if (accessor.Kind == AccessorKind.Getter)
                 classType.Getters[accessor.Name.Name] = accFuncTyp;
@@ -1014,7 +1009,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         foreach (var accessor in cd.Accessors.Where(_ => !cd.IsDeclare))
-            ResolveAccessorBody(pc, accessor);
+            ResolveAccessorBody(pc, classType, accessor);
 
         _currentConstructor = enclosingConstructor;
         ReportUninitializedFields(pc, cd, classType);
@@ -1340,7 +1335,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         foreach (var (method, returnType) in defaultBodies)
         {
             using (FixTypeParams(method.TypeParams))
-                ResolveMethodBody(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
+            {
+                if (method.ReturnType == null && ReturnsValue(method.Body!, method.ReturnStmt))
+                    AdoptReturnType(pc, id, method, ResolveBodyForResult(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync));
+                else
+                    ResolveMethodBody(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
+            }
         }
     }
 
@@ -1428,76 +1428,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// after every member of the owning type has been registered, so the body may call members
     /// declared after it.
     /// </summary>
-    /// <summary>
-    /// Whether a method written without a return type takes it from its body: it returns a value,
-    /// and what it overrides, if anything, does not promise a value of its own.
-    /// </summary>
-    private static bool InfersReturnType(PassContext pc, ClassDecl cd, ClassMethodNode method, Type inherited)
-    {
-        if (cd.IsDeclare || method.IsAbstract || method.ReturnType != null) return false;
-
-        return inherited.ID == pc.Types.PrimNil.ID && ReturnsValue(method.Body, method.ReturnStmt);
-    }
-
-    /// <summary>The return type of a signature written without one, whose body may return a value.</summary>
-    private static Type UnannotatedReturnType(PassContext pc, List<Stmt>? body, ReturnStmt? returnStmt)
-    {
-        return ReturnsValue(body ?? [], returnStmt) ? pc.Types.PrimAny : pc.Types.PrimNil;
-    }
-
-    /// <summary>Resolves the body of a method without a return type and gives its signature the type the body returns.</summary>
-    private void ResolveMethodInferringReturn(PassContext pc, ClassDecl cd, ClassType classType, ClassMethodNode method)
-    {
-        using var function = EnterFunction(method.IsAsync);
-        ResolveFunctionBody(pc, method.Parameters, method.Body, method.ReturnStmt);
-        AdoptReturnType(pc, cd, classType, method, InferReturnType(pc, CollectReturnTypes(pc, method.Body, method.ReturnStmt)));
-    }
-
-    private void AdoptReturnType(PassContext pc, ClassDecl cd, ClassType classType, ClassMethodNode method, Type returnType)
-    {
-        var name = method.Name.Name;
-        var primary = method.IsStatic ? classType.StaticMethods : classType.Methods;
-        var overloads = (method.IsStatic ? classType.StaticMethodOverloads : classType.MethodOverloads)[name];
-        var index = cd.Methods.Where(candidate => candidate.IsStatic == method.IsStatic && candidate.Name.Name == name).ToList().IndexOf(method);
-
-        var updated = WithReturnType(pc, overloads[index], returnType);
-        overloads[index] = updated;
-        if (index == overloads.Count - 1)
-        {
-            primary[name] = updated;
-        }
-
-        if (method.IsStatic)
-        {
-            SetStaticMemberType(pc, cd, name, index, updated);
-        }
-    }
-
-    private FunctionType WithReturnType(PassContext pc, FunctionType function, Type returnType)
-    {
-        return (FunctionType)pc.Types.DeclareType(function.With(function.ParamTypes, function.ParamNames, returnType, function.VarargType, function.DefaultParams, function.Predicate));
-    }
-
-    /// <summary>
-    /// The type shared by everything a body returns: the widest of them, or <c>any</c> when they have
-    /// nothing in common or one of them is unknown.
-    /// </summary>
-    private Type InferReturnType(PassContext pc, List<TypID> collected)
-    {
-        if (collected.Count == 0) return pc.Types.PrimNil;
-        if (collected.Contains(pc.Types.PrimAny.ID)) return pc.Types.PrimAny;
-
-        var inferred = collected[0];
-        foreach (var returned in collected.Skip(1))
-        {
-            if (WiderType(pc, inferred, returned) is not { } wider) return pc.Types.PrimAny;
-
-            inferred = wider;
-        }
-
-        return GetType(pc, inferred);
-    }
-
     private void ResolveMethodBody(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
         Diagnostics.TextSpan returnSpan)
     {
@@ -1532,6 +1462,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             using var extensionTypeParams = FixTypeParams(method.TypeParams);
             CheckDefaultValues(pc, method.Parameters);
+            if (method.ReturnType == null && ReturnsValue(method.Body, method.ReturnStmt))
+            {
+                var inferred = ResolveBodyForResult(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync);
+                if (method is { Kind: ExtensionMemberKind.Operator, Name.Name: not "__op_call" }) inferred = GetType(pc, FirstValue(pc, inferred.ID));
+                if (method.Signature != null) method.Signature = WithReturnType(pc, method.Signature, inferred);
+                continue;
+            }
+
             ResolveMethodBody(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
         }
     }
@@ -1619,7 +1557,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
         else
         {
-            returnType = InferReturnType(pc, CollectReturnTypes(pc, body, returnStmt));
+            returnType = InferReturnType(pc, body, returnStmt, reachesEnd);
         }
 
         var function = types.Returning(pc, returnType, typeParams, isAsync, BuildPredicate(pc, returnTypeRef, parameters));
@@ -2405,7 +2343,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
         else
         {
-            returnType = InferReturnType(pc, CollectReturnTypes(pc, fde.Body, fde.ReturnStmt));
+            returnType = InferReturnType(pc, fde.Body, fde.ReturnStmt, reachesEnd);
         }
 
         return parameters.Returning(pc, returnType, fde.TypeParams, fde.IsAsync, BuildPredicate(pc, fde.ReturnType, fde.Parameters)).ID;
@@ -3316,35 +3254,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         // A variadic `...T` return may yield zero values, so a fall-through is legal.
         if (pc.Pkg!.Types.GetByID(retId, out var t) && t.Kind == TypeKind.Variadic) return false;
         return t is TupleType values ? values.Fields.Exists(field => ReturnTypeRequiresValue(pc, field.Type.ID)) : !IsNullable(pc, retId);
-    }
-
-    /// <summary>
-    /// Finds the return type of the method named <paramref name="name"/> as declared by a
-    /// base class or an implemented interface, so an override that omits its own return
-    /// annotation inherits the overridden signature instead of defaulting to nil.
-    /// </summary>
-    private static bool TryGetInheritedReturnType(ClassType classType, string name, out Type retType)
-    {
-        for (var cur = classType.BaseClass; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.Methods.TryGetValue(name, out var baseFt))
-            {
-                retType = baseFt.ReturnType;
-                return true;
-            }
-        }
-
-        foreach (var iface in Type.ImplementedInterfaces(classType))
-        {
-            if (iface.Methods.TryGetValue(name, out var ifaceFt))
-            {
-                retType = ifaceFt.ReturnType;
-                return true;
-            }
-        }
-
-        retType = null!;
-        return false;
     }
 
     /// <summary>

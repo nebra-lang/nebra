@@ -1,0 +1,24 @@
+--! [rules]
+--! strict_nil = true
+local function a(x: boolean) if x then return 1 end return nil end
+local function b(x: boolean) if x then return 1 end return end
+local function c(x: boolean) if x then return 1, "a" end end
+local function d(x: boolean) if x then return 1, "a" end return nil end
+local function e(x: boolean) if x then return 1 else return 2 end end
+local function f(x: boolean) if x then return 1 end error("no") end
+local function g(x: boolean) while true do if x then return 1 end end end
+local function h(x: boolean) end
+local k = function(x: boolean) if x then return 1 end end
+local va: number = a(true)    --!! E2001
+local vb: number = b(true)    --!! E2001
+local vc: number, vc2: string = c(true)    --!! E2001 E2001
+local vd: number?, vd2: string? = d(true)
+local ve: number = e(true)
+local vf: number = f(true)
+local vg: number = g(true)
+local vk: number = k(true)    --!! E2001
+print(a(false) ?? 5, (b(true) ?? 0) + 1)
+local function find(list: string[], wanted: string)
+    for i, v in ipairs(list) do if v == wanted then return i end end
+end
+local at: number = find({ "a" }, "b")    --!! E2001
