@@ -1,0 +1,15 @@
+local function f(x: number): string return "n" end
+local function f(x: string): string return "s" end
+local g = f
+print(g(1), g("a"))    --> n	s
+class A
+    function m(x: number): string return "n" end
+    function m(x: string): string return "s" end
+end
+local m = new A().m
+print(m(new A(), 1), m(new A(), "a"))    --> n	s
+local function apply(callback: (string) -> string): string return callback("x") end
+print(apply(f))    --> s
+local typed: (number) -> string = f
+print(typed(1))    --> n
+g(true)    --!! E4046

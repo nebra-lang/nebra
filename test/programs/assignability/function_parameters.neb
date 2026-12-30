@@ -1,0 +1,12 @@
+local function optional(a: number, b: number?): number return a + (b ?? 1) end
+local function default(a: number, b: number = 5): number return a + b end
+local x: (number) -> number = optional
+local y: (number) -> number = default
+print(x(1), y(1))    --> 2	6
+local function apply(f: (number) -> number): number return f(2) end
+print(apply(optional), apply(default), apply(function(a) return a end), apply(function() return 0 end))    --> 3	7	2	0
+local function untyped(a, b) return a end
+print(apply(untyped))    --> 2
+local callback: function = print
+local typed: (number) -> nil = callback
+typed(3)    --> 3

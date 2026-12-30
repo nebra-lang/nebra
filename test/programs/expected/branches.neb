@@ -1,0 +1,26 @@
+enum Color Red Green end
+local fast = tonumber("1") == 1
+local mode: "fast" | "slow" = fast and "fast" or "slow"
+local paren: "a" | "b" = ("a")
+local given: ("x" | "y")? = nil
+local picked: "x" | "y" = given ?? "y"
+local other: "x" | "y" = given or "x"
+local word: "one" | "two" = match 1 case 1 then "one" case _ then "two" end
+print(mode, paren, picked, other, word)    --> fast	a	y	x	one
+local color: Color = fast and Red or Green
+local matched: Color = match 1 case 1 then Green case _ then Red end
+print(color == Color.Red, matched == Color.Green)    --> true	true
+local function getMap(): { [string]: number }? return nil end
+local map: { [string]: number } = getMap() ?? {}
+local inferred = getMap() ?? {}
+inferred["a"] = 1
+print(next(map), inferred["a"])    --> nil	1
+local function f(options: { x: number? }?): number
+    local read: { x: number? } = options ?? {}
+    return read.x ?? 7
+end
+print(f(), f({ x = 1 }), f({}))    --> 7	1	7
+local function say(mode: "loud" | "quiet"): string return mode end
+print(say(fast and "loud" or "quiet"))    --> loud
+local function choose(): "loud" | "quiet" return fast and "quiet" or "loud" end
+print(choose())    --> quiet

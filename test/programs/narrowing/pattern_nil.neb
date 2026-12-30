@@ -1,0 +1,28 @@
+--! [rules]
+--! strict_nil = true
+local function f(x: number?): string
+    match x
+    case nil then return "nil"
+    case _ then return "n" .. x
+    end
+end
+print(f(nil), f(2))    --> nil	n2
+local function g(x: number?): number
+    return match x
+        case nil then 0
+        case _ then x + 1
+    end
+end
+print(g(nil), g(2))    --> 0	3
+local function h(x: "a" | "b" | nil): string
+    match x
+    case "a" then return "first"
+    case "b" then
+        local b: "b" = x
+        return b
+    case _ then
+        local rest: nil = x
+        return "none"
+    end
+end
+print(h("a"), h("b"), h(nil))    --> first	b	none

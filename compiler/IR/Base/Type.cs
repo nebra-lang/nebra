@@ -97,6 +97,12 @@ public class Type(TypeKind kind)
     public Dictionary<string, List<ExtensionMethodNode>> ExtensionOperators { get; } = new();
 
     /// <summary>
+    /// The library whose functions every value of this type has as methods, as strings have those of
+    /// <c>string</c>; <c>null</c> for all other types. A function takes the value as its first argument.
+    /// </summary>
+    public Type? MethodLibrary { get; set; }
+
+    /// <summary>
     /// The stable reflection id (<c>package::Name</c>) for a named type (class/interface/enum),
     /// assigned once at type creation using its defining package's namespace. Both the metadata
     /// emission and cross-references read this so ids stay consistent across files and packages.
@@ -334,6 +340,20 @@ public class Type(TypeKind kind)
         return names?.Distinct().ToList();
     }
 
+    /// <summary>
+    /// The functions values of <paramref name="type"/> have as methods because a library declares
+    /// them, by name; see <see cref="MethodLibrary"/>.
+    /// </summary>
+    public static IEnumerable<KeyValuePair<string, FunctionType>> LibraryMethodsOf(Type type) => type switch
+    {
+        LiteralType literal => LibraryMethodsOf(literal.BaseType),
+        EnumType enumeration => LibraryMethodsOf(enumeration.BaseType),
+        { MethodLibrary: InterfaceType library } => library.Methods,
+        { MethodLibrary: StructType library } => library.Fields.Where(field => field.Type is FunctionType)
+            .Select(field => KeyValuePair.Create(field.Name.Name, (FunctionType)field.Type)),
+        _ => [],
+    };
+
     /// <summary>The type of the field <paramref name="name"/> of a struct, class or interface, inherited ones included.</summary>
     public static Type? FieldTypeOf(Type shape, string name)
     {
@@ -454,6 +474,9 @@ public sealed class TableMapType(Type keyType, Type valueType) : Type(TypeKind.T
     /// The value type of the table map type. This is the type of the values that are mapped by the keys in the table map type.
     /// </summary>
     public Type ValueType { get; } = valueType;
+
+    /// <summary>Whether this is <c>table</c>, a table of which nothing else is known.</summary>
+    public bool IsTable => KeyType.Kind == TypeKind.PrimitiveAny && ValueType.Kind == TypeKind.PrimitiveAny;
 
     protected override TypeKey GenerateNewKey()
     {
@@ -606,7 +629,14 @@ public sealed class FunctionType : Type
     /// </summary>
     public TypePredicate? Predicate { get; set; }
 
-    public int MinParamCount => ParamTypes.Count - DefaultParams.Count;
+    /// <summary>
+    /// The functions this one stands for, when it is the value of an overloaded name: it takes the
+    /// arguments of any of them. Its own signature is that of the first. Empty for a single function.
+    /// </summary>
+    public IReadOnlyList<FunctionType> Overloads { get; private init; } = [];
+
+    /// <summary>The number of arguments a call passes at least: those up to the last parameter that cannot be left out.</summary>
+    public int MinParamCount => Enumerable.Range(0, ParamTypes.Count).LastOrDefault(index => !DefaultParams.Contains(index), -1) + 1;
 
     public FunctionType(IEnumerable<Tuple<string, Type>> paramTypes, Type returnType, bool isVararg = false, Type? varargType = null, List<int>? defaultParams = null, bool isAsync = false) : base(TypeKind.Function)
     {
@@ -646,22 +676,33 @@ public sealed class FunctionType : Type
         IsAsync = isAsync;
     }
 
+    /// <summary>The function the overloaded name of <paramref name="overloads"/> stands for as a value.</summary>
+    public static FunctionType Overloaded(IReadOnlyList<FunctionType> overloads)
+    {
+        var first = overloads[0];
+        return new FunctionType(first.ParamTypes, first.ParamNames, first.ReturnType, first.IsVararg, first.VarargType, first.DefaultParams, first.IsAsync)
+        {
+            Overloads = overloads,
+        };
+    }
+
     /// <summary>
     /// Auto-extends the explicit <paramref name="defaults"/> list with the
     /// indices of every <em>trailing</em> nullable parameter so callers can
     /// elide them at the call site. With this, a signature like
     /// <c>(a: number, b: number?, c: number?)</c> accepts 1, 2, or 3 args
     /// without requiring the author to spell out <c>= nil</c>. Stops at the
-    /// first non-nullable param walking from the end, matching how
-    /// TypeScript's <c>?</c> works.
+    /// first param walking from the end that is neither nullable nor has a
+    /// default, matching how TypeScript's <c>?</c> works.
     /// </summary>
     private static List<int> AddImplicitTrailingNullableDefaults(List<Type> paramTypes, List<int>? defaults)
     {
         var result = defaults != null ? new List<int>(defaults) : [];
         for (var i = paramTypes.Count - 1; i >= 0; i--)
         {
+            if (result.Contains(i)) continue;
             if (!IsNullableParamType(paramTypes[i])) break;
-            if (!result.Contains(i)) result.Add(i);
+            result.Add(i);
         }
         return result;
     }
@@ -679,6 +720,8 @@ public sealed class FunctionType : Type
 
     protected override TypeKey GenerateNewKey()
     {
+        if (Overloads.Count > 0) return string.Join(" & ", Overloads.Select(GroupedKey));
+
         var prefix = IsAsync ? "async " : "";
         var parameters = new List<string>();
         for (var i = 0; i < ParamTypes.Count; i++)
@@ -1542,6 +1585,11 @@ public sealed partial class TypeTable
                 return ReferenceEquals(target, indexed.Target) && ReferenceEquals(index, indexed.Index)
                     ? t : DeclareType(new IndexedAccessType(target, index));
             }
+            case FunctionType { Overloads.Count: > 0 } overloaded:
+            {
+                var overloads = overloaded.Overloads.Select(overload => (FunctionType)Substitute(overload, subst)).ToList();
+                return overloads.SequenceEqual(overloaded.Overloads) ? t : DeclareType(FunctionType.Overloaded(overloads));
+            }
             case FunctionType fn:
             {
                 var changed = false;
@@ -1556,8 +1604,13 @@ public sealed partial class TypeTable
                 if (!ReferenceEquals(newVararg, fn.VarargType)) changed = true;
                 var newRet = Substitute(fn.ReturnType, subst);
                 if (!ReferenceEquals(newRet, fn.ReturnType)) changed = true;
+                var newTarget = fn.Predicate == null ? null : Substitute(fn.Predicate.TargetType, subst);
+                if (!ReferenceEquals(newTarget, fn.Predicate?.TargetType)) changed = true;
                 return changed
-                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync))
+                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync)
+                    {
+                        Predicate = newTarget == null ? null : new TypePredicate(fn.Predicate!.ParamName, newTarget),
+                    })
                     : t;
             }
             default:

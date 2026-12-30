@@ -1,0 +1,18 @@
+class A
+    v: number = 1
+end
+local g: any = new A()
+match g
+case a: A then
+    print(a.w)    --!! E2012
+    a:nope()    --!! E2011
+case n: number then
+    local s: string = n    --!! E2001
+end
+local function name(x: number | string): string
+    return match x
+        case n: number then n    --!! E2001
+        case s: string then s
+    end
+end
+name(1)

@@ -1,0 +1,9 @@
+contract P
+    @range(0, 10)
+    age: number
+end
+local list: P[] = { { age = 50 } }    --!! E404A
+local map: { [string]: P } = { a = { age = 50 } }    --!! E404A
+local mut p: P = { age = 1 }
+p = { age = 13 }    --!! E404A
+local q: P? = p ?? { age = 14 }    --!! E404A

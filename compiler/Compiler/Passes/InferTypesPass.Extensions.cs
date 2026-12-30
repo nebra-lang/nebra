@@ -107,32 +107,10 @@ public sealed partial class InferTypesPass
     /// <summary>The signature of an extension member, with the extended type as its first parameter <c>self</c>.</summary>
     private FunctionType ExtensionSignature(PassContext pc, Type target, ExtensionMethodNode member)
     {
-        var parameters = new List<Tuple<string, Type>> { new("self", target) };
-        var isVararg = false;
-        Type? varargType = null;
-        var defaultIndices = new List<int>();
-        for (var i = 0; i < member.Parameters.Count; i++)
-        {
-            var parameter = member.Parameters[i];
-            var type = ResolveParamType(pc, parameter);
-            if (parameter.IsVararg)
-            {
-                isVararg = true;
-                varargType = type.Kind == TypeKind.PrimitiveAny ? null : type;
-            }
-            else
-            {
-                parameters.Add(new Tuple<string, Type>(parameter.Name.Name, type));
-            }
-
-            if (parameter.DefaultValue != null) defaultIndices.Add(i + 1);
-        }
-
         var returnType = member.ReturnType != null && member.ReturnType.ResolvedType != TypID.Invalid
             ? GetType(pc, member.ReturnType.ResolvedType)
             : UnannotatedReturnType(pc, member.Body, member.ReturnStmt);
-        return (FunctionType)GetType(pc, pc.Types.FuncOf(parameters, returnType, isVararg, varargType,
-            defaultIndices.Count > 0 ? defaultIndices : null, member.IsAsync));
+        return TypeParameters(pc, member.Parameters).Returning(pc, returnType, member.IsAsync, self: target);
     }
 
     /// <summary>

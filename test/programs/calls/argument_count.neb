@@ -1,0 +1,10 @@
+local function named(a: number): number return a end
+named(1, 2)    --!! E2004
+math.abs(-1, 5)    --!! E2004
+class A
+    function m(a: number): nil end
+end
+new A():m(1, 2)    --!! E2004
+new A():m()    --!! E2004
+local function untyped(a) return a end
+print(untyped(1, 2))

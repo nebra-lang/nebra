@@ -1,0 +1,9 @@
+--! [rules]
+--! strict_nil = true
+local function f(a: number = 1, b: string = "x"): nil print(a, b) end
+f(nil, "y")    --> 1	y
+f(2)    --> 2	x
+local given: number? = nil
+f(given, "z")    --> 1	z
+local function g(a: number = 1, b: number): number return a + b end
+print(g(nil, 2))    --> 3

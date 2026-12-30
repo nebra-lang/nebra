@@ -265,7 +265,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Expression of type '{0}' is possibly nil. Use '?.' to access fields safely or check for nil first.")]
+    [Format("Expression of type '{0}' is possibly nil")]
+    [Help("check for nil first, or give a value to use instead with '??'")]
     ErrPossiblyNil = 0x2006,
 
     [Level(DiagnosticLevel.Error)]
@@ -347,6 +348,12 @@ public enum DiagnosticCode
     [Format("'{0}' can be read by index but not assigned to")]
     [Help("declare 'operator []=(key, value)' to support assignments by index")]
     ErrIndexWithoutAssignment = 0x2024,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("this comparison is always {2}: a value of type '{0}' never equals one of type '{1}'")]
+    [Help("check the spelling of the value, or widen the type it is compared with")]
+    WrnNeverEqual = 0x2030,
 
     #endregion
 

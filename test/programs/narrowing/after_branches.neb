@@ -1,0 +1,42 @@
+--! [rules]
+--! strict_nil = true
+local function a(x: string?, y: string?): number
+    if x == nil then
+        return 0
+    elseif y == nil then
+        return 1
+    end
+    return #x + #y
+end
+local function b(x: string?): number
+    if x ~= nil then
+        print("some")
+    else
+        return 0
+    end
+    return #x
+end
+local function c(get: () -> string?): number
+    local x = get()
+    while x == nil do x = get() end
+    return #x
+end
+local function d(get: () -> string?): number
+    local mut x: string? = nil
+    repeat x = get() until x ~= nil
+    return #x
+end
+local function e(x: string?): number
+    if ((x ~= nil)) then return #x end
+    return 0
+end
+local calls = 0
+local function get(): string?
+    calls = calls + 1
+    return calls % 2 == 0 and "ab" or nil
+end
+print(a("a", "bc"), a("a", nil), b(nil))    --> 3	1	0
+print(b("abcd"))
+--> some
+--> 4
+print(c(get), d(get), e("abc"), e(nil))    --> 2	2	3	0

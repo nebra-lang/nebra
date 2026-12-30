@@ -1,0 +1,129 @@
+using Nebra.Configuration;
+using Nebra.Diagnostics;
+using Nebra.IR;
+using Type = Nebra.IR.Type;
+
+namespace Nebra.Compiler.Passes;
+
+public sealed partial class InferTypesPass
+{
+    /// <summary>
+    /// An overload a call takes. It is certain when the call can be bound to it while compiling, and
+    /// not when an argument has no type, so only the dispatcher sees at runtime which one fits.
+    /// </summary>
+    private readonly record struct PickedOverload(FunctionType Function, int Index, bool IsCertain);
+
+    /// <summary>
+    /// Picks the overload that takes the arguments: the first that does in the order the dispatcher
+    /// tries them too, see <see cref="OverloadOrder"/>. Overloads the side of the file cannot reach,
+    /// given by <paramref name="sides"/>, are left out. <c>null</c> when none fits.
+    /// </summary>
+    private PickedOverload? PickOverload(PassContext pc, IReadOnlyList<FunctionType> overloads, IReadOnlyList<Side> sides, CallArguments arguments)
+    {
+        var mask = ResolveFileSideMask(pc);
+        var fitting = Enumerable.Range(0, overloads.Count)
+            .Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask))
+            .Where(index => Takes(pc, overloads[index], arguments))
+            .ToList();
+        var takingAll = fitting.Where(index => overloads[index].IsVararg || arguments.Types.Count <= overloads[index].ParamTypes.Count).ToList();
+        if (takingAll.Count > 0) fitting = takingAll;
+        if (fitting.Count == 0) return null;
+
+        var picked = OverloadOrder.Sort(fitting, index => overloads[index], _ => arguments.Receivers > 0)[0];
+        return new PickedOverload(overloads[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments));
+    }
+
+    private bool HoldsUntypedValue(PassContext pc, CallArguments arguments)
+    {
+        if (arguments.Rest != null) return true;
+
+        return Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
+            .Any(position => arguments.WrittenAt(position) is not (TableConstructorExpr or FunctionDefExpr)
+                && pc.Pkg!.Types.GetByID(TypeAlone(pc, arguments, position), out var type)
+                && (type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction || IsAnyTable(type)));
+    }
+
+    /// <summary>The type of the argument at <paramref name="position"/>, by itself while it waits for that of its parameter.</summary>
+    private TypID TypeAlone(PassContext pc, CallArguments arguments, int position) =>
+        arguments.WrittenAt(position) is { } written && _waiting.Contains(written) ? Probe(pc, written) : arguments.Types[position];
+
+    /// <summary>Whether a call with <paramref name="arguments"/> fits <paramref name="function"/>, by their number and their types.</summary>
+    private bool Takes(PassContext pc, FunctionType function, CallArguments arguments)
+    {
+        if (!TakesCount(function, arguments)) return false;
+
+        _openTypeParamDepth++;
+        try
+        {
+            for (var position = arguments.Receivers; position < arguments.Types.Count; position++)
+            {
+                if (ParameterAt(function, position) is not { } parameter) continue;
+
+                var expected = TakingDefault(pc, function, position, parameter.ID);
+                var fits = arguments.WrittenAt(position) is { } written && _waiting.Contains(written)
+                    ? CouldFit(pc, written, expected)
+                    : IsTypeAssignable(pc, expected, arguments.Types[position]);
+                if (!fits) return false;
+            }
+
+            return true;
+        }
+        finally
+        {
+            _openTypeParamDepth--;
+        }
+    }
+
+    /// <summary>
+    /// Picks among the overloads of a function called by its name, given by their symbols, and
+    /// reports arguments none of them takes.
+    /// </summary>
+    private (SymID Symbol, PickedOverload Overload)? ResolveOverload(PassContext pc, List<SymID> symbols, CallArguments arguments)
+    {
+        var functions = OverloadsOf(pc, symbols);
+        if (PickOverload(pc, functions.Select(entry => entry.Function).ToList(), [], arguments) is { } picked)
+            return (functions[picked.Index].Symbol, picked);
+
+        var name = pc.Pkg!.Syms.GetByID(symbols[0], out var first) ? first.Name : "function";
+        ReportNoMatchingOverload(pc, name, functions.Select(entry => entry.Function), arguments, skipSelf: false);
+        return null;
+    }
+
+    /// <summary>
+    /// The type of the name of several functions where it is no call: a value taking the arguments of
+    /// any of them. <c>null</c> when <paramref name="functions"/> is a single one.
+    /// </summary>
+    private static TypID? ValueOfOverloads(PassContext pc, IEnumerable<FunctionType> functions)
+    {
+        var overloads = functions.DistinctBy(function => function.ID).ToList();
+        return overloads.Count > 1 ? pc.Pkg!.Types.DeclareType(FunctionType.Overloaded(overloads)).ID : null;
+    }
+
+    private static List<(SymID Symbol, FunctionType Function)> OverloadsOf(PassContext pc, List<SymID> symbols)
+    {
+        return symbols
+            .Select(symbol => (Symbol: symbol, Function: pc.Pkg!.Syms.GetByID(symbol, out var overload) && pc.Types.GetByID(overload.Type, out var type) ? type as FunctionType : null))
+            .Where(entry => entry.Function != null)
+            .Select(entry => (entry.Symbol, entry.Function!))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Reports a call no overload of <paramref name="name"/> takes, listing the parameter types of
+    /// every overload, without the <c>self</c> of a method.
+    /// </summary>
+    private void ReportNoMatchingOverload(PassContext pc, string name, IEnumerable<FunctionType> overloads, CallArguments arguments, bool skipSelf) =>
+        pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingOverload, name, ArgumentTypes(pc, arguments), Signatures(pc, overloads, skipSelf));
+
+    private string Signatures(PassContext pc, IEnumerable<FunctionType> overloads, bool skipSelf) =>
+        string.Join(", ", overloads.Select(overload => $"({ParameterList(pc, overload, skipSelf)})").Distinct());
+
+    /// <summary>The types of the arguments of a call as a message lists them.</summary>
+    private string ArgumentTypes(PassContext pc, CallArguments arguments)
+    {
+        var types = Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
+            .Select(position => TypeAlone(pc, arguments, position))
+            .Select(type => TypeName(pc, WithoutLiterals(pc, type)));
+        return string.Join(", ", arguments.Rest != null ? types.Append("...") : types);
+    }
+}

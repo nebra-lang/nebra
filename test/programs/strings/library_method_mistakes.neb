@@ -1,0 +1,6 @@
+local s = "Hello"
+print(s:uper())    --!! E2011
+print(s:rep("x"))    --!! E2001
+print(s:rep())    --!! E2004
+local n: number = s:upper()    --!! E2001
+print(s:char())    --!! E2001

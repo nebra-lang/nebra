@@ -1,0 +1,27 @@
+interface Circle
+    kind: "circle"
+    radius: number
+end
+interface Square
+    kind: "square"
+    size: number
+end
+interface Dot
+    kind: "dot"
+end
+local function area(s: Circle | Square | Dot): number
+    if s.kind == "circle" then
+        local c: Circle = s
+        return c.radius * s.radius
+    elseif s.kind == "square" then
+        return s.size * s.size
+    end
+    local dot: Dot = s
+    return 0
+end
+print(area({ kind = "circle", radius = 2 }), area({ kind = "square", size = 3 }), area({ kind = "dot" }))    --> 4	9	0
+local function other(s: { ok: true, value: string } | { ok: false, message: string }): string
+    if s.ok then return s.value end
+    return s.message
+end
+print(other({ ok = true, value = "v" }), other({ ok = false, message = "m" }))    --> v	m

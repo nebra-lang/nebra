@@ -1,0 +1,13 @@
+local s = "Hello"
+print(s:upper(), s:len(), s:sub(1, 2), ("ab"):rep(3))    --> HELLO	5	He	ababab
+print(("%d-%s"):format(5, "x"))    --> 5-x
+print((s:gsub("l", "L")))    --> HeLLo
+local start, stop = s:find("ll")
+print(start, stop)    --> 3	4
+for word in ("a b"):gmatch("%a") do print(word) end
+--> a
+--> b
+local mode: "fast" | "slow" = "fast"
+print(mode:upper(), s:lower():reverse())    --> FAST	olleh
+local id: string | number = "x"
+if id is string then print(id:byte()) end    --> 120

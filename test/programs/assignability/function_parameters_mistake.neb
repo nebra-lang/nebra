@@ -1,0 +1,2 @@
+local function two(a: number, b: number): number return a + b end
+local x: (number) -> number = two    --!! E2001

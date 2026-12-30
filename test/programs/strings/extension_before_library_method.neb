@@ -1,0 +1,9 @@
+extend string
+    function upper(): string
+        return "mine"
+    end
+    function shout(): string
+        return string.upper(self) .. "!"
+    end
+end
+print(("a"):upper(), ("a"):shout(), ("A"):lower())    --> mine	A!	a

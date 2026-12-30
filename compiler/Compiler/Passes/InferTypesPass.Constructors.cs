@@ -56,28 +56,25 @@ public sealed partial class InferTypesPass
     /// function when the call can be bound to it at compile time, such as <c>new__string</c>.
     /// Reports arguments no constructor takes and returns <c>null</c> for them.
     /// </summary>
-    private FunctionType? PickConstructor(PassContext pc, TextSpan span, string className, ClassType owner, List<FunctionType> overloads,
-        List<Expr> arguments, List<TypID> argTypes, out string? overloadName)
+    private FunctionType? PickConstructor(PassContext pc, string className, ClassType owner, List<FunctionType> overloads,
+        CallArguments arguments, out string? overloadName)
     {
         overloadName = null;
         if (overloads.Count == 1) return overloads[0];
 
-        var picked = PickOverload(pc, overloads, [], WithLiteralTypes(pc, arguments, argTypes), false, out var certain);
-        if (picked == null)
+        if (PickOverload(pc, overloads, [], arguments) is not { } picked)
         {
-            var signatures = overloads.Select(overload => "(" + string.Join(", ", overload.ParamTypes.Select(type => TypeName(pc, type.ID))) + ")");
-            pc.Diag.Report(span, DiagnosticCode.ErrNoMatchingConstructor, className,
-                string.Join(", ", argTypes.Select(type => TypeName(pc, type))), string.Join(", ", signatures));
+            pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingConstructor, className, ArgumentTypes(pc, arguments), Signatures(pc, overloads, false));
             return null;
         }
 
         var definition = owner.Definition;
-        var index = overloads.IndexOf(picked);
-        if (certain && definition.IsCompiledFromSource && index >= 0 && index < definition.ConstructorOverloads.Count
+        var index = picked.Index;
+        if (picked.IsCertain && definition.IsCompiledFromSource && index < definition.ConstructorOverloads.Count
             && OverloadSignature.AreDistinct(definition.ConstructorOverloads, false))
             overloadName = OverloadSignature.VariantName("new", definition.ConstructorOverloads[index], false);
 
-        return picked;
+        return picked.Function;
     }
 
     /// <summary>Whether the base class of a class with its own constructor can be created without arguments.</summary>

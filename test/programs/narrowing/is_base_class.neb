@@ -1,0 +1,32 @@
+class Animal
+    name: string = "a"
+end
+class Dog extends Animal
+    function bark(): string return "wuff" end
+end
+local d = new Dog()
+if d is Animal then print(d:bark()) end    --> wuff
+if d instanceof Animal then print(d:bark()) end    --> wuff
+local function f(x: Dog | string): string
+    if x is Animal then return x:bark() end
+    return string.upper(x)
+end
+print(f(d), f("x"))    --> wuff	X
+local function g(x: "a" | "b" | number): number
+    if x is string then
+        local kept: "a" | "b" = x
+        return #kept
+    end
+    return x + 1
+end
+print(g("a"), g(4))    --> 1	5
+local function h(x: (() -> number) | number): number
+    if x is function then return x() end
+    return x
+end
+print(h(function() return 3 end), h(4))    --> 3	4
+local function k(x: Animal): string
+    if x is Dog then return x:bark() end
+    return x.name
+end
+print(k(d), k(new Animal()))    --> wuff	a

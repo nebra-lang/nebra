@@ -1,0 +1,23 @@
+class C
+    n: number = 1
+end
+interface Named
+    name: string
+end
+local function dump(t: table): string return type(t) end
+local list: number[] = { 1, 2 }
+local map: { [string]: number } = { a = 1 }
+local named: Named = { name = "x" }
+print(dump({ 1, 2 }), dump(list), dump(map), dump(new C()), dump(named), dump({}))    --> table	table	table	table	table	table
+local loose: table = { a = 1 }
+local words: string[] = loose
+local fields: { a: number } = loose
+print(#words, fields.a)    --> 0	1
+local names: { [number]: string } = { [0] = "a", [1] = "b" }
+local strings: string[] = { "a" }
+local other: { [number]: string } = strings
+print(names[1], other[0])    --> b	a
+local flag: boolean = true
+local either: true | false = flag
+local handle: userdata = io.stdout
+print(either, type(handle))    --> true	userdata

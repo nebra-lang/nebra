@@ -1,0 +1,22 @@
+class User
+    name: string = "n"
+    age: number = 1
+    function greet(): string return "hi " .. self.name end
+end
+local function show(user: Pick<User, "name">): string return user.name end
+print(show(new User()))    --> n
+interface Named
+    name: string
+end
+local named: Named = { name = "x" }
+local copy: { name: string } = named
+print(copy.name)    --> x
+local function update(user: User, patch: Partial<User>): string return patch.name or "none" end
+print(update(new User(), new User()), update(new User(), {}))    --> n	none
+interface Person
+    name: string
+    age: number
+end
+local function change(person: Person, patch: Partial<Person>): number return patch.age or 0 end
+local person: Person = { name = "a", age = 4 }
+print(change(person, person), change(person, { name = "b" }))    --> 4	0

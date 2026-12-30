@@ -1,0 +1,17 @@
+interface Circle
+    kind: "circle"
+    radius: number
+end
+interface Square
+    kind: "square"
+    size: number
+end
+local shape: Circle | Square = { kind = "circle", radius = 1 }
+print(shape.kind)    --> circle
+local shapes: (Circle | Square)[] = { { kind = "square", size = 2 }, { kind = "circle", radius = 1 } }
+print(shapes[0].kind)    --> square
+local value: string | { text: string } = { text = "a" }
+print(type(value))    --> table
+local list: number[] | { [string]: number } = { 1, 2 }
+local map: number[] | { [string]: number } = { a = 1 }
+print(type(list), type(map))    --> table	table

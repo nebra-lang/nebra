@@ -551,8 +551,10 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         return type switch
         {
+            FunctionType { Overloads.Count: > 0 } => "function",
             FunctionType function => FormatFunction(function),
             TableArrayType array => Type.Grouped(array.ElementType, Format(array.ElementType)) + "[]",
+            TableMapType { IsTable: true } => "table",
             TableMapType map => $"{{ [{Format(map.KeyType)}]: {Format(map.ValueType)} }}",
             UnionType union => string.Join(" | ", union.Types.Select(member => Type.Grouped(member, Format(member)))),
             StructType { Fields.Count: 0 } => "{}",

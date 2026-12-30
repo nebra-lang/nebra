@@ -753,9 +753,12 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             case EnumType et: return et.Name;
             case ClassType ct: return IR.Type.WithTypeArguments(ct.Name, ct.ShownArguments, t => FormatType(types, t));
             case InterfaceType it: return IR.Type.WithTypeArguments(it.Name, it.ShownArguments, t => FormatType(types, t));
+            case FunctionType { Overloads.Count: > 0 } overloaded:
+                return string.Join(" & ", overloaded.Overloads.Select(overload => IR.Type.Grouped(overload, FormatType(types, overload))));
             case FunctionType ft: return FormatFunctionType(types, ft);
             case UnionType ut: return string.Join(" | ", ut.Types.Select(t => IR.Type.Grouped(t, FormatType(types, t))));
             case TableArrayType ta: return IR.Type.Grouped(ta.ElementType, FormatType(types, ta.ElementType)) + "[]";
+            case TableMapType { IsTable: true }: return "table";
             case TableMapType tm: return $"{{ [{FormatType(types, tm.KeyType)}]: {FormatType(types, tm.ValueType)} }}";
             case TupleType tt: return "(" + string.Join(", ", tt.Fields.Select(f =>
                 f.Name == null ? FormatType(types, f.Type) : $"{f.Name.Name}: {FormatType(types, f.Type)}")) + ")";

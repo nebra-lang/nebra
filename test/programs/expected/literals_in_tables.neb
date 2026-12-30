@@ -1,0 +1,22 @@
+enum Color Red Green end
+interface Shape
+    mode: "fill" | "line"
+end
+local function draw(shape: Shape): string return shape.mode end
+print(draw({ mode = "fill" }), draw({ ["mode"] = "line" }))    --> fill	line
+local mut shape: Shape = { mode = "fill" }
+shape = { mode = "line" }
+local list: Shape[] = { { mode = "fill" }, { mode = "line" } }
+local map: { [string]: Shape } = { a = { mode = "fill" }, ["b"] = { mode = "line" } }
+print(shape.mode, list[1].mode, map.a.mode, map["b"].mode)    --> line	line	fill	line
+local modes: ("a" | "b")[] = { "a", "b" }
+local keyed: { ["a" | "b"]: number } = { a = 1, b = 2 }
+print(modes[0], keyed.a + keyed["b"])    --> a	3
+local function pair(): (Shape, number) return { mode = "line" }, 1 end
+print(pair().mode)    --> line
+local colors: Color[] = { Red, Green }
+local byName: { [string]: Color } = { a = Red }
+print(#colors, byName.a == Color.Red)    --> 2	true
+local handlers: { [string]: (string) -> number } = { a = function(text) return #text end }
+local steps: ((string) -> number)[] = { function(text) return #text + 1 end }
+print(handlers.a("xyz"), steps[0]("xyz"))    --> 3	4

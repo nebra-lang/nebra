@@ -1,0 +1,120 @@
+using Nebra.Diagnostics;
+using Nebra.IR;
+using Type = Nebra.IR.Type;
+
+namespace Nebra.Compiler.Passes;
+
+public sealed partial class InferTypesPass
+{
+    /// <summary>
+    /// The <c>..</c> expressions that are an operand of another <c>..</c>. Three values in a row are
+    /// joined as text, so <c>"x" .. n .. m</c> holds no range although <c>n .. m</c> is one alone.
+    /// </summary>
+    private readonly HashSet<Expr> _chainedConcats = new(ReferenceEqualityComparer.Instance);
+
+    private static bool HoldsConcat(BinaryExpr concat) =>
+        concat.Left is BinaryExpr { Op: BinaryOp.Concat } || concat.Right is BinaryExpr { Op: BinaryOp.Concat };
+
+    /// <summary>The types an operand of <paramref name="type"/> has, with those of literals and enums as what they are made of and without <c>nil</c>.</summary>
+    private List<Type> OperandsOf(PassContext pc, TypID type)
+    {
+        return MembersOf(pc, ApparentType(pc, StripNil(pc, type)))
+            .Select(member => member switch
+            {
+                LiteralType literal => literal.BaseType,
+                EnumType enumeration => enumeration.BaseType,
+                _ => member,
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// The type of an arithmetic operation, a <c>number</c>. Next to a value of unknown type the
+    /// other operand may be anything, since the operator may be one that value defines.
+    /// </summary>
+    private TypID InferArithmetic(PassContext pc, BinaryExpr bin, TypID left, TypID right)
+    {
+        var number = pc.Types.PrimNumber.ID;
+        var any = pc.Types.PrimAny.ID;
+        if (left == any && !IsTypeAssignable(pc, number, StripNil(pc, right)) || right == any && !IsTypeAssignable(pc, number, StripNil(pc, left))) return any;
+
+        EnsureAssignable(pc, bin.Left.Span, number, left);
+        EnsureAssignable(pc, bin.Right.Span, number, right);
+        return number;
+    }
+
+    /// <summary>Checks the operands of <c>&lt;</c> and the like: two numbers or two strings, which Lua cannot compare with each other.</summary>
+    private void CheckOrdered(PassContext pc, BinaryExpr bin, TypID left, TypID right)
+    {
+        EnsureNotNil(pc, bin.Left.Span, left);
+        EnsureNotNil(pc, bin.Right.Span, right);
+        if (!IsOrdered(left, bin.Left.Span) | !IsOrdered(right, bin.Right.Span)) return;
+
+        var kinds = OperandsOf(pc, left).Select(operand => operand.Kind).Where(kind => kind != TypeKind.PrimitiveAny).Distinct().ToList();
+        var others = OperandsOf(pc, right).Select(operand => operand.Kind).Where(kind => kind != TypeKind.PrimitiveAny).Distinct().ToList();
+        if (kinds.Count == 1 && others.Count == 1 && kinds[0] != others[0])
+            pc.Diag.Report(bin.Right.Span, DiagnosticCode.ErrTypeMismatch, kinds[0] == TypeKind.PrimitiveNumber ? "number" : "string", TypeName(pc, right));
+
+        bool IsOrdered(TypID type, TextSpan span)
+        {
+            var operands = OperandsOf(pc, type);
+            var isOrdered = operands.All(operand => operand.Kind is TypeKind.PrimitiveNumber or TypeKind.PrimitiveAny)
+                || operands.All(operand => operand.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveAny);
+            if (!isOrdered) pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, "number or string", TypeName(pc, type));
+            return isOrdered;
+        }
+    }
+
+    /// <summary>
+    /// Warns about <c>==</c> between values that are never equal: a literal the other side cannot be,
+    /// such as a misspelled member of a union, or members of two enums.
+    /// </summary>
+    private void CheckComparable(PassContext pc, BinaryExpr bin)
+    {
+        if (LiteralValue.Of(Unparen(bin.Left)) != null && LiteralValue.Of(Unparen(bin.Right)) != null) return;
+
+        var (left, right) = (ComparedTypes(pc, bin.Left), ComparedTypes(pc, bin.Right));
+        if (left == null || right == null) return;
+        if (left.Any(one => right.Any(other => IsTypeAssignable(pc, one.ID, other.ID) || IsTypeAssignable(pc, other.ID, one.ID)))) return;
+
+        pc.Diag.Report(bin.Span, DiagnosticCode.WrnNeverEqual, NameOf(left), NameOf(right), bin.Op == BinaryOp.Eq ? "false" : "true");
+
+        string NameOf(List<Type> types) => string.Join(" | ", types.Select(FormatTypeName));
+    }
+
+    /// <summary>
+    /// The types an operand of <c>==</c> is declared with, regardless of what conditions told about
+    /// it since; <c>null</c> when one of them is no plain value such as a literal, so equal values
+    /// cannot be ruled out.
+    /// </summary>
+    private List<Type>? ComparedTypes(PassContext pc, Expr operand)
+    {
+        operand = Unparen(operand);
+        if (LiteralValue.Of(operand) is { } literal) return [pc.Types.LiteralOf(literal)];
+
+        var type = GetAccessPath(operand) is { } path ? Knowing(_narrowed.Clear(), () => ResolveAccessPathType(pc, path)) : FirstValue(pc, operand.Type);
+        var members = MembersOf(pc, Evaluate(pc, type)).Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
+        return members.Count > 0 && members.All(IsPlain) ? members : null;
+
+        static bool IsPlain(Type member) => member is LiteralType or EnumType
+            || member.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool;
+    }
+
+    /// <summary>
+    /// What <paramref name="value"/> may be when it is neither <c>nil</c> nor <c>false</c>, as the
+    /// left side of <c>or</c> is when it gives the result: <c>cond and a</c> is <c>a</c> then,
+    /// whatever <c>cond</c> is.
+    /// </summary>
+    private TypID TruthyPartOf(PassContext pc, Expr value)
+    {
+        switch (Unparen(value))
+        {
+            case BinaryExpr { Op: BinaryOp.And } both:
+                return TruthyPartOf(pc, both.Right);
+            case BinaryExpr { Op: BinaryOp.Or } either:
+                return JoinTypes(pc, [GetType(pc, TruthyPartOf(pc, either.Left)), GetType(pc, TruthyPartOf(pc, either.Right))]);
+            default:
+                return Split(pc, FirstValue(pc, value.Type), Truthiness(pc)).Passing ?? pc.Types.PrimAny.ID;
+        }
+    }
+}

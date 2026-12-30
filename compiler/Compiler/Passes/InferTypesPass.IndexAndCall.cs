@@ -16,13 +16,13 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryIndexOperator(PassContext pc, IndexAccessExpr idx, Type objectType, TypID key, out TypID result)
     {
-        if (TryClassOperator(pc, objectType, IndexOperator, [key], idx.Index.Span, out result))
+        if (TryClassOperator(pc, objectType, IndexOperator, new CallArguments(idx.Index.Span, [idx.Index], [key]), out result))
         {
             idx.UsesIndexOperator = true;
             return true;
         }
 
-        if (!TryExtensionCallOperator(pc, objectType, IndexOperator, [key], idx.Span, out var extension, out result)) return false;
+        if (!TryExtensionCallOperator(pc, objectType, IndexOperator, new CallArguments(idx.Span, [idx.Index], [key]), out var extension, out result)) return false;
 
         idx.Extension = extension;
         idx.UsesIndexOperator = true;
@@ -39,19 +39,19 @@ public sealed partial class InferTypesPass
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
         var key = SynthesizeExpr(pc, target.Index);
-        if (TryClassOperator(pc, type, NewIndexOperator, [key, value], target.Span, out _))
+        if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
         {
             target.UsesIndexOperator = true;
             return true;
         }
 
-        if (type is ClassType && TryClassOperator(pc, type, IndexOperator, [key], target.Index.Span, out _))
+        if (type is ClassType && TryClassOperator(pc, type, IndexOperator, new CallArguments(target.Index.Span, [target.Index], [key]), out _))
         {
             pc.Diag.Report(target.Span, DiagnosticCode.ErrIndexWithoutAssignment, TypeName(pc, objectType));
             return true;
         }
 
-        if (!TryExtensionCallOperator(pc, type, NewIndexOperator, [key, value], target.Span, out var extension, out _)) return false;
+        if (!TryExtensionCallOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out var extension, out _)) return false;
 
         target.Extension = extension;
         target.UsesIndexOperator = true;
@@ -62,7 +62,7 @@ public sealed partial class InferTypesPass
     /// Types calling a value through <c>operator ()</c>, declared by its class or by an extension
     /// of its type. Calling a class itself stays an error; instances are created with <c>new</c>.
     /// </summary>
-    private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, List<TypID> arguments, out TypID result)
+    private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, CallArguments arguments, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
         var isClassReference = call.Callee is NameExpr name
@@ -70,8 +70,8 @@ public sealed partial class InferTypesPass
             && symbol.Kind == SymbolKind.Class;
         if (isClassReference) return false;
 
-        if (TryClassOperator(pc, calleeType, CallOperator, arguments, call.Span, out result)) return true;
-        if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, call.Span, out var extension, out result)) return false;
+        if (TryClassOperator(pc, calleeType, CallOperator, arguments, out result)) return true;
+        if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;
 
         call.Extension = extension;
         return true;
@@ -82,7 +82,7 @@ public sealed partial class InferTypesPass
     /// <paramref name="arguments"/>, reporting the use when none of its overloads takes them.
     /// Returns <c>false</c> when the class declares no such operator.
     /// </summary>
-    private bool TryClassOperator(PassContext pc, Type type, string name, List<TypID> arguments, TextSpan span, out TypID result)
+    private bool TryClassOperator(PassContext pc, Type type, string name, CallArguments arguments, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
         if (type is not ClassType classType) return false;
@@ -90,16 +90,13 @@ public sealed partial class InferTypesPass
         var (overloads, sides) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
         if (overloads.Count == 0) return false;
 
-        var picked = PickOverload(pc, overloads, sides, arguments, prefixSelf: true);
-        if (picked == null)
-        {
-            pc.Diag.Report(span, DiagnosticCode.ErrFuncParamMismatch, $"operator {OperatorSymbol(name)}", arguments.Count);
-            return true;
-        }
-
-        var withSelf = new List<TypID>(arguments.Count + 1) { classType.ID };
-        withSelf.AddRange(arguments);
-        result = SpecializedReturn(pc, picked, withSelf);
+        var passed = arguments.WithReceiver(classType.ID);
+        if (overloads.Count == 1)
+            result = CompleteCall(pc, overloads[0], passed);
+        else if (PickOverload(pc, overloads, sides, passed) is { } picked)
+            result = CompleteCall(pc, picked.Function, passed);
+        else
+            ReportNoMatchingOverload(pc, $"operator {OperatorSymbol(name)}", overloads, passed, skipSelf: true);
         return true;
     }
 
@@ -107,21 +104,20 @@ public sealed partial class InferTypesPass
     /// Types applying the extension operator <paramref name="name"/> of <paramref name="type"/> to
     /// <paramref name="arguments"/>: the first of its overloads that takes them.
     /// </summary>
-    private bool TryExtensionCallOperator(PassContext pc, Type type, string name, List<TypID> arguments, TextSpan span,
+    private bool TryExtensionCallOperator(PassContext pc, Type type, string name, CallArguments arguments,
         out ExtensionMethodNode? extension, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
         extension = null;
         if (type.Kind == TypeKind.PrimitiveAny) return false;
 
-        var withSelf = new List<TypID>(arguments.Count + 1) { type.ID };
-        withSelf.AddRange(arguments);
+        var passed = arguments.WithReceiver(type.ID);
         extension = Type.ResolveExtensionOperators(type, name, pc.Types.PrimFunction)
-            .FirstOrDefault(candidate => ScoreOverload(pc, candidate.Signature!, withSelf) >= 0);
+            .FirstOrDefault(candidate => Takes(pc, candidate.Signature!, passed));
         if (extension == null) return false;
 
-        UseExtension(pc, extension, span, type);
-        result = SpecializedReturn(pc, extension.Signature!, withSelf);
+        UseExtension(pc, extension, arguments.Span, type);
+        result = CompleteCall(pc, extension.Signature!, passed);
         return true;
     }
 }

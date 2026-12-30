@@ -1,0 +1,25 @@
+local function pair(): (number, string) return 1, "a" end
+local function join(a: number, b: string): string return a .. b end
+print(join(pair()))    --> 1a
+local function over(a: number): string return "one" end
+local function over(a: number, b: string): string return "two" end
+print(over(pair()), over((pair())))    --> two	one
+local function numbers(): (number, number) return 4, 9 end
+print(math.max(numbers()), math.max(5, numbers()))    --> 9	9
+local function show(first: any, second: any): nil print(first, second) end
+show(numbers())    --> 4	9
+show(pcall(numbers))    --> true	4
+show(table.unpack({ 1, 2 }))    --> 1	2
+local function pass(...: any): nil show(...) end
+pass(5, 6)    --> 5	6
+class P
+    text: string
+    constructor(ok: any, value: any) self.text = tostring(ok) .. tostring(value) end
+    function add(a: number, b: number): number return a + b end
+end
+local p = new P(pcall(numbers))
+print(p.text, p:add(numbers()))    --> true4	13
+print(string.rep(string.gsub("aa", "a", "b")))    --> bbbb
+local function three(): (number, number, number) return 1, 2, 3 end
+local function two(a: number, b: number): number return a + b end
+print(two(three()))    --> 3

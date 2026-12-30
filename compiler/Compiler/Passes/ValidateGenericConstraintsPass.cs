@@ -425,25 +425,6 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
         }
     }
 
-    private static string TypeName(PackageContext pkg, TypID id)
-    {
-        if (!pkg.Types.GetByID(id, out var t)) return "<unknown>";
-        return t switch
-        {
-            ClassType c => c.Name,
-            InterfaceType i => i.Name,
-            EnumType e => e.Name,
-            TypeParameterType p => p.Name,
-            _ => t.Kind switch
-            {
-                TypeKind.PrimitiveString => "string",
-                TypeKind.PrimitiveNumber => "number",
-                TypeKind.PrimitiveBool => "boolean",
-                TypeKind.PrimitiveNil => "nil",
-                TypeKind.PrimitiveAny => "any",
-                TypeKind.PrimitiveNever => "never",
-                _ => t.Kind.ToString()
-            }
-        };
-    }
+    private static string TypeName(PackageContext pkg, TypID id) =>
+        pkg.Types.GetByID(id, out var type) ? InferTypesPass.FormatTypeName(type) : "<unknown>";
 }

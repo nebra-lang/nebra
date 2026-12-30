@@ -1,0 +1,12 @@
+interface Circle
+    kind: "circle"
+    radius: number
+end
+interface Square
+    kind: "square"
+    size: number
+end
+local shape: Circle | Square = {
+    kind = "circle",
+    radius = "1"    --!! E2001
+}

@@ -1,0 +1,24 @@
+--! [rules]
+--! strict_nil = true
+local function get(): string? return "abc" end
+local mut y = get()
+if y == nil then return end
+for i = 1, 2 do
+    print(#y)    --!! E2006
+    y = nil
+end
+local mut z = get()
+if z ~= nil then
+    while #z > 0 do    --!! E2006
+        z = get()
+    end
+end
+local mut w = get()
+if w == nil then return end
+if w is string then w = nil end
+print(#w)    --!! E2006
+local mut v = get()
+if v == nil then return end
+local function f(): number return #v end    --!! E2006
+v = nil
+f()

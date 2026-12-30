@@ -1,0 +1,12 @@
+--! [rules]
+--! strict_nil = true
+local function length(x: string?): number
+    guard x ~= nil else 0
+    return #x
+end
+print(length(nil), length("abc"))    --> 0	3
+local function add(x: string | number, y: number?): number
+    guard type(x) == "number" and y ~= nil else -1
+    return x + y
+end
+print(add("a", 1), add(1, nil), add(1, 2))    --> -1	-1	3

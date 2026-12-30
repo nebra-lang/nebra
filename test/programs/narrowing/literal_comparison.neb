@@ -1,0 +1,18 @@
+local function f(mode: "a" | "b" | "c"): string
+    if mode == "a" then
+        local first: "a" = mode
+        return first
+    end
+    if mode ~= "b" then
+        local rest: "c" = mode
+        return rest .. "!"
+    end
+    local second: "b" = mode
+    return second
+end
+print(f("a"), f("b"), f("c"))    --> a	b	c!
+local function g(flag: true | "x"): string
+    if flag == true then return "flag" end
+    return flag:upper()
+end
+print(g(true), g("x"))    --> flag	X
