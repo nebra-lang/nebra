@@ -28,8 +28,9 @@ internal static class Program
         Upgrader.CleanupStaleBackup();
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "help";
+        if (command == "--version") command = "version";
 
-        var exit = command switch
+        var exit = CommandHelp.TryAnswer(command, args.Skip(1).ToArray()) ?? command switch
         {
             "build" => await RunBuildAsync(args.Skip(1).ToArray()),
             "watch" => await RunWatchAsync(args.Skip(1).ToArray()),
@@ -59,12 +60,10 @@ internal static class Program
             "use" => Trampoline.RunUse(args.Skip(1).ToArray()),
             "unuse" => Trampoline.RunUnuse(),
             "version" => RunVersion(),
-            "help" or "--help" or "-h" => RunHelp(),
             _ => RunUnknown(command)
         };
 
-        if (command is "version" or "help" or "--help" or "-h")
-            await Upgrader.MaybeShowUpdateNoticeAsync();
+        if (command is "version" or "help") await Upgrader.MaybeShowUpdateNoticeAsync();
 
         return exit;
     }
@@ -883,59 +882,6 @@ internal static class Program
             return plus >= 0 ? informational[..plus] : informational;
         }
         return asm.GetName().Version?.ToString(3) ?? "0.0.0";
-    }
-
-    private static int RunHelp()
-    {
-        Console.WriteLine("Usage: nebra <command> [args]");
-        Console.WriteLine();
-        Console.WriteLine("Commands:");
-        Console.WriteLine("  build              Compile the project (reads nebra.toml)");
-        Console.WriteLine("                     Flags: --no-clean (keep files from earlier builds)");
-        Console.WriteLine("  build <files...>   Compile specific .neb files (optional nebra.toml)");
-        Console.WriteLine("  watch              Recompile the project whenever a *.neb file changes");
-        Console.WriteLine("                     Flags: --debounce <ms> (default 300)");
-        Console.WriteLine("  run                Compile and execute the project via embedded Lua");
-        Console.WriteLine("  run <files...>     Compile and execute specific .neb files");
-        Console.WriteLine("  init               Create a new Nebra project in the current directory");
-        Console.WriteLine("  migrate [dir]      Convert a project from the old 'lux' toolchain to Nebra");
-        Console.WriteLine("                     Flags: --dry-run, --no-backup");
-        Console.WriteLine("  create <spec>      Scaffold a new project from a template (git spec, setup URL, local setup script or directory)");
-        Console.WriteLine("                     Flags: [dir], --skip-setup, --offline, --no-cache");
-        Console.WriteLine("  install            Install declared dependencies into nebra_modules/");
-        Console.WriteLine("  add <spec>         Add a dependency (e.g. github:owner/repo@v1)");
-        Console.WriteLine("                     Monorepo: github:owner/repo/path/to/pkg@v1 picks one package");
-        Console.WriteLine("                     Flags: --dev, --peer");
-        Console.WriteLine("  remove <name>      Remove a declared dependency");
-        Console.WriteLine("  pm prune [spec]    Wipe cached bare clones / snapshots so next install re-fetches");
-        Console.WriteLine("  pm update [name]   Re-resolve every (or one named) dependency against origin");
-        Console.WriteLine("  pm refresh-registry  Refresh the cached alias registry index");
-        Console.WriteLine("  docs               Generate documentation site (Markdown + HTML)");
-        Console.WriteLine("                     Flags: --out <dir>, --no-html, --no-md");
-        Console.WriteLine("  test [filter]      Discover and run unit/integration tests");
-        Console.WriteLine("                     Flags: --quiet (suppress per-test ticks)");
-        Console.WriteLine("  compile            Bundle the project into a standalone native binary");
-        Console.WriteLine("                     Flags: --out <path>, --name <appname>, --target <rid>,");
-        Console.WriteLine("                            --aot (experimental), --keep-build");
-        Console.WriteLine("  repl               Start an interactive Nebra session (Ctrl+D or :quit to exit)");
-        Console.WriteLine("  lps                Start the language server (LSP via stdio)");
-        Console.WriteLine("  check              Check whether a newer Nebra release is available");
-        Console.WriteLine("  upgrade            Download and install the latest Nebra release");
-        Console.WriteLine("                     Flags: --force (reinstall even if already up to date)");
-        Console.WriteLine("  login              Log in to GitHub to publish packages (device flow in the browser)");
-        Console.WriteLine("  logout             Forget the GitHub login");
-        Console.WriteLine("  whoami             Show the GitHub account you are logged in as");
-        Console.WriteLine("  publish            Publish the project to the package registry as @scope/name");
-        Console.WriteLine("                     Flags: --scope <scope> (default: your GitHub account), --description <text>");
-        Console.WriteLine("  unpublish [pkg]    Remove a package from the registry (default: the current project)");
-        Console.WriteLine("  scope add-owner <scope> <user>     Let another GitHub account publish to a scope");
-        Console.WriteLine("  scope remove-owner <scope> <user>  Take that right away again");
-        Console.WriteLine("  use [path]         Forward every nebra call to another build, such as a local");
-        Console.WriteLine("                     nebra executable, nebra.dll or its directory; shows the current one");
-        Console.WriteLine("  unuse              Go back to the installed version");
-        Console.WriteLine("  version            Print the Nebra version");
-        Console.WriteLine("  help               Show this help message");
-        return 0;
     }
 
     private static async Task<int> RunDocsAsync(string[] args)

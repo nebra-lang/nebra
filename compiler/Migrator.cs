@@ -63,9 +63,6 @@ public static class Migrator
                 case "--no-backup":
                     noBackup = true;
                     break;
-                case "--help" or "-h":
-                    PrintUsage();
-                    return 0;
                 default:
                     if (arg.StartsWith('-') || target != null)
                     {
@@ -171,19 +168,6 @@ public static class Migrator
         if (needsBackup && Path.Exists(Path.Combine(root, BackupDirName)))
             obstacles.Add($"{BackupDirName}/ already exists. Remove it or pass --no-backup.");
         return obstacles;
-    }
-
-    private static void PrintUsage()
-    {
-        Console.WriteLine("Usage: nebra migrate [dir] [flags]");
-        Console.WriteLine();
-        Console.WriteLine("Converts a project built for the old 'lux' toolchain to Nebra:");
-        Console.WriteLine("renames *.lux to *.neb, lux.toml to nebra.toml, lux.lock to nebra.lock,");
-        Console.WriteLine("and rewrites the matching names inside text files.");
-        Console.WriteLine();
-        Console.WriteLine("Flags:");
-        Console.WriteLine("  -n, --dry-run    Report what would change without writing anything");
-        Console.WriteLine("      --no-backup  Skip the .nebra-migrate-backup/ copy");
     }
 
     private static void PrintModulesNote()
