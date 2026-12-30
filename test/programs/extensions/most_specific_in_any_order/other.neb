@@ -1,0 +1,5 @@
+import "second"
+import "first"
+export function other(letter: "x" | "y", text: string | number): (string, string, string, string, string)
+    return letter:wideFirst(), letter:narrowFirst(), text:wideFirst(), text:narrowFirst(), ({ a = 1, b = 2 }):alone()
+end

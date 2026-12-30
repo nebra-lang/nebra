@@ -1,0 +1,15 @@
+local flag = tostring(1) == "1"
+local value = flag and 1 or 2
+local matched = match value
+    case 1 then { a = 1 }
+    case 3 then { a = 3, more = true }
+    case _ then { a = 0 }
+end
+print(matched.a)    --> 1
+print(matched.moer)    --!! E403D
+matched.more = false
+print(matched.more)    --> false
+local matched2: { a: number, more: boolean? } = match value
+    case 1 then { a = 1 }
+    case _ then { a = 0, more = true }
+end

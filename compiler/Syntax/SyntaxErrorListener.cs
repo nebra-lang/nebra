@@ -22,8 +22,8 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     /// <summary>Whether every character of the text belongs to a token.</summary>
     public bool IsReadable { get; private set; } = true;
 
-    /// <summary>The first keyword of Nebra found in the place of a name.</summary>
-    public IToken? MistakenKeyword { get; private set; }
+    /// <summary>The first mistake that can be corrected, and the token it was found at.</summary>
+    public (Action<IList<IToken>> Correction, IToken Token)? Correctable { get; private set; }
 
     /// <summary>What the errors are reported to.</summary>
     public DiagnosticsBag? Diagnostics => diagnostics;
@@ -54,7 +54,7 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         if (isConsequence && _settledLines.Count == 0) return;
 
         var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
-        if (isConsequence && !mistake.IsKeywordAsName) return;
+        if (isConsequence && mistake.Correction == null) return;
 
         _lastImport = import;
         _lastLine = line;
@@ -66,20 +66,20 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
         string[]? notes = OpeningLine < token.Line ? [$"the `{{` in line {OpeningLine} opens this code; a brace that belongs to the text is written `\\{{`"] : null;
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, notes, mistake.Message);
-        if (mistake.IsKeywordAsName && MistakenKeywords.CanBeName(token, SyntaxMistake.PreviousToken((Parser)recognizer, token))) MistakenKeyword ??= token;
+        if (mistake.Correction != null) Correctable ??= (mistake.Correction, token);
     }
 
     /// <summary>
-    /// A listener for the same text with <paramref name="keyword"/> read as a name. It has reported
-    /// that mistake already, and what only follows from it stays left out.
+    /// A listener for the same text with the mistake at <paramref name="token"/> corrected. It has
+    /// reported that one already, and what only follows from it stays left out.
     /// </summary>
-    public SyntaxErrorListener Behind(IToken keyword)
+    public SyntaxErrorListener Behind(IToken token)
     {
         var next = new SyntaxErrorListener(new DiagnosticsBag(), filename);
         next._settled.AddRange(_settled);
-        next._settled.AddRange(diagnostics?.Diagnostics.Where(diagnostic => diagnostic.Span.StartLn == keyword.Line && diagnostic.Span.StartCol == keyword.Column + 1) ?? []);
+        next._settled.AddRange(diagnostics?.Diagnostics.Where(diagnostic => diagnostic.Span.StartLn == token.Line && diagnostic.Span.StartCol == token.Column + 1) ?? []);
         next._settledLines.UnionWith(_settledLines);
-        next._settledLines.Add(keyword.Line);
+        next._settledLines.Add(token.Line);
         foreach (var diagnostic in next._settled) next.Diagnostics?.Add(diagnostic);
         return next;
     }

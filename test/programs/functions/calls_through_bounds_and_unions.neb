@@ -1,0 +1,16 @@
+class Adder
+    operator ()(n: number): number return n + 1 end
+end
+local function use<T extends Adder>(value: T): number return value(3) end
+print(use(new Adder()))
+local function run<F extends (number) -> string>(f: F): string return f(1) end
+print(run(function(n: number): string return "x" end))
+local either: ((number) -> string) | ((number) -> number) = function(n: number): string return "a" end
+print(either(1))
+local mixed: Adder | ((number) -> number) = new Adder()
+print(mixed(1))
+mixed("x")    --!! E2001
+either("x")    --!! E2001
+local wrong: number = either(1)    --!! E2001
+local either_or: number | ((number) -> number) = 5
+print(either_or(1))    --!! E2001

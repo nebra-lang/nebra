@@ -1,0 +1,42 @@
+local stack = { top = 0 }
+stack[1] = "a"
+print(stack[1], stack.top, stack["top"])    --> a	0	0
+print(stack.tpo)    --!! E403D
+function stack.push(value: string)
+    stack[stack.top] = value
+    stack.top = stack.top + 1
+end
+function stack:pop(): any
+    self.top = self.top - 1
+    local value = self[self.top]
+    self[self.top] = nil
+    return value
+end
+stack.push("x")
+stack.push("y")
+print(stack:pop(), stack.top)    --> y	1
+local queue = { name = "q" }
+for i in 1..3 do queue[#queue] = i * 2 end
+for index, value in ipairs(queue) do print(index, value) end    --> 0	2	1	4	2	6
+table.insert(queue, 8)
+print(#queue, queue[3], table.remove(queue), table.concat(queue, ","))    --> 4	8	8	2,4,6
+for key in pairs(queue) do assert(key == "name" or type(key) == "number") end
+local seen = { count = 0 }
+local object = {}
+seen[object] = true
+print(seen[object], seen.count)    --> true	0
+local typed: { top: number } = { top = 0 }
+typed[1] = "a"    --!! E2002
+local function sum(values: number[]): number
+    local total = 0
+    for _, value in ipairs(values) do total = total + value end
+    return total
+end
+print(sum(queue))    --> 12
+queue = { name = "other" }
+queue = { name = "more", 1, 2 }
+queue = { name = "last", 5 }
+print(queue.name, queue[0])    --> last	5
+local M = { items = { size = 0 } }
+M.items[1] = "deep"
+print(M.items[1], M.items.size)    --> deep	0

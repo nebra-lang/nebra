@@ -163,6 +163,56 @@ public sealed partial class TypeTable
     }
 
     /// <summary>
+    /// The map replacing each of <paramref name="typeParams"/> with a type parameter of its own, told
+    /// apart by <paramref name="suffix"/>: what a call fills in, where the type parameters themselves
+    /// stand for the types of the body the call is written in. The bounds are those of the originals
+    /// after <paramref name="replaced"/>.
+    /// </summary>
+    public Dictionary<TypID, Type> CopiesOf(IReadOnlyList<TypeParameterType> typeParams, string suffix, Dictionary<TypID, Type>? replaced = null)
+    {
+        var copies = replaced == null ? [] : new Dictionary<TypID, Type>(replaced);
+        foreach (var typeParam in typeParams) copies[typeParam.ID] = TypeParamOf(typeParam.Name, typeParam.OwnerKey + suffix, typeParam.Index);
+
+        foreach (var typeParam in typeParams)
+        {
+            var copy = (TypeParameterType)copies[typeParam.ID];
+            if (typeParam.ExtendsBound is { } extended) copy.ExtendsBound ??= Substitute(TypeOf(extended), copies).ID;
+            if (copy.ImplementsBounds.Count == 0) copy.ImplementsBounds.AddRange(typeParam.ImplementsBounds.Select(bound => Substitute(TypeOf(bound), copies).ID).ToList());
+        }
+
+        return copies;
+    }
+
+    /// <summary>
+    /// The type parameters <paramref name="declared"/> of a function whose signature is substituted. One
+    /// whose bound names what is replaced, as <c>K extends keyof T</c> of a method does with the <c>T</c>
+    /// of its class, gives way to another with the bound substituted, which is added to
+    /// <paramref name="substitution"/> for the rest of the signature.
+    /// </summary>
+    private IReadOnlyList<TypeParameterType> SubstituteTypeParams(IReadOnlyList<TypeParameterType> declared, ref Dictionary<TypID, Type> substitution)
+    {
+        if (declared.Count == 0) return declared;
+
+        var replaced = substitution;
+        var bounds = declared.SelectMany(BoundsOf).ToList();
+        var substituted = bounds.Select(bound => Substitute(bound, replaced)).ToList();
+        if (!bounds.SequenceEqual(substituted, ReferenceEqualityComparer.Instance))
+        {
+            var kept = declared.Where(typeParam => !replaced.ContainsKey(typeParam.ID)).ToList();
+            substitution = CopiesOf(kept, $"<{string.Join(",", substituted.Select(bound => bound.ID))}>", replaced);
+        }
+
+        var result = substitution;
+        var typeParams = declared.Select(typeParam => result.GetValueOrDefault(typeParam.ID, typeParam)).OfType<TypeParameterType>().ToList();
+        return typeParams.SequenceEqual(declared) ? declared : typeParams;
+    }
+
+    private IEnumerable<Type> BoundsOf(TypeParameterType typeParam) =>
+        typeParam.ImplementsBounds.Append(typeParam.ExtendsBound ?? TypID.Invalid).Where(bound => bound != TypID.Invalid).Select(TypeOf);
+
+    private Type TypeOf(TypID id) => GetByID(id, out var type) ? type : PrimAny;
+
+    /// <summary>
     /// The map replacing the type parameters of a generic definition with the arguments of one of
     /// its instantiations, and the definition itself, as the type of <c>self</c>, with the instantiation.
     /// </summary>
@@ -217,10 +267,11 @@ public sealed partial class TypeTable
             }
             case StructType structType:
             {
-                var fields = structType.Fields.Select(field => new StructType.Field(field.Name, Substitute(field.Type, subst), field.IsMeta)).ToList();
-                if (fields.Zip(structType.Fields).All(pair => ReferenceEquals(pair.First.Type, pair.Second.Type))) return t;
+                var fields = structType.Fields.Select(field => field.With(Substitute(field.Type, subst))).ToList();
+                var elementType = structType.ElementType == null ? null : Substitute(structType.ElementType, subst);
+                if (ReferenceEquals(elementType, structType.ElementType) && fields.Zip(structType.Fields).All(pair => ReferenceEquals(pair.First.Type, pair.Second.Type))) return t;
 
-                var substituted = DeclareType(new StructType(fields));
+                var substituted = DeclareType(new StructType(fields, elementType));
                 NoteSharedShape(substituted, structType);
                 return substituted;
             }

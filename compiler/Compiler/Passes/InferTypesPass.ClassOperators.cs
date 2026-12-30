@@ -75,7 +75,7 @@ public sealed partial class InferTypesPass
     private bool IsMissingOperator(PassContext pc, TypID receiver, TypID argument, string metamethod, out ClassType classType)
     {
         classType = OperatorsOf(pc, receiver, metamethod)?.Class!;
-        return classType != null && TryGetMetamethodReturn(pc, receiver, metamethod) == null && TryGetMetamethodReturn(pc, argument, metamethod) == null;
+        return classType != null && MetamethodOf(pc, receiver, metamethod) == null && MetamethodOf(pc, argument, metamethod) == null;
     }
 
     private static bool IsOrder(BinaryOp op) => op is BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte;

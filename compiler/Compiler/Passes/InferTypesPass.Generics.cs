@@ -14,17 +14,10 @@ public sealed partial class InferTypesPass
     private readonly HashSet<TypID> _fixedTypeParams = [];
 
     /// <summary>
-    /// Raised while call arguments are checked against a signature. A call fills in the callee's
-    /// type parameters from its arguments, so there they stay open even inside the callee's own
-    /// body, as a recursive call is.
-    /// </summary>
-    private int _openTypeParamDepth;
-
-    /// <summary>
     /// Marks <paramref name="typeParams"/> as fixed until the returned scope is disposed, for the
     /// body of the declaration that declares them.
     /// </summary>
-    private FixedTypeParamScope FixTypeParams(IEnumerable<TypeParamDef> typeParams)
+    internal IDisposable FixTypeParams(IEnumerable<TypeParamDef> typeParams)
     {
         var added = typeParams
             .Select(typeParam => typeParam.ResolvedType)
@@ -33,75 +26,88 @@ public sealed partial class InferTypesPass
         return new FixedTypeParamScope(_fixedTypeParams, added);
     }
 
-    private bool IsFixed(TypeParameterType typeParam) => _openTypeParamDepth == 0 && _fixedTypeParams.Contains(typeParam.ID);
+    private bool IsFixed(TypeParameterType typeParam) => _fixedTypeParams.Contains(typeParam.ID);
 
     /// <summary>
-    /// Assignability to a fixed type parameter: only a value of that type parameter fits it, and
-    /// <c>nil</c> while nil is not strict. Returns <c>null</c> for a union source, which is
-    /// checked member by member.
+    /// <paramref name="function"/> as a call sees it. Its type parameters are filled in by each call,
+    /// also in its own body, where they stand for one type: a function may call itself with another.
     /// </summary>
-    private bool? AssignableToFixedTypeParam(PassContext pc, TypID src)
+    private FunctionType Opened(PassContext pc, FunctionType function) =>
+        function.TypeParams.Any(IsFixed) ? (FunctionType)pc.Types.Substitute(function, pc.Types.CopiesOf(function.TypeParams, ".call")) : function;
+
+    /// <summary>
+    /// What replaces the type parameters of the generic class <paramref name="classType"/>, and the
+    /// class itself, in a constructor or static member reached through its name: a call fills them in
+    /// as it does those of a function. <c>null</c> for a class without any.
+    /// </summary>
+    private static Dictionary<TypID, Type>? OpenedClass(PassContext pc, ClassType classType)
+    {
+        if (classType.TypeParams.Count == 0) return null;
+
+        var copies = pc.Types.CopiesOf(classType.TypeParams, ".new");
+        copies[classType.ID] = pc.Types.Instantiate(classType, classType.TypeParams.Select(typeParam => copies[typeParam.ID]).ToList());
+        return copies;
+    }
+
+    /// <summary>
+    /// A static function or constructor of <paramref name="classType"/> as it is reached through the name
+    /// of the class, whose type parameters it declares then like a function its own.
+    /// </summary>
+    private static FunctionType ThroughClass(PassContext pc, ClassType classType, FunctionType function)
+    {
+        if (OpenedClass(pc, classType) is not { } opened) return function;
+
+        var reached = (FunctionType)pc.Types.Substitute(function, opened);
+        return (FunctionType)pc.Types.DeclareType(reached.Declaring(reached.TypeParams.Concat(classType.TypeParams.Select(typeParam => (TypeParameterType)opened[typeParam.ID]))));
+    }
+
+    /// <summary>
+    /// The generic <paramref name="function"/> as it is called where <paramref name="expected"/> is
+    /// wanted: <c>identity</c> given for a <c>(string) -> R</c> takes and returns a <c>string</c>.
+    /// </summary>
+    private FunctionType CalledAs(PassContext pc, FunctionType function, FunctionType expected)
+    {
+        if (function.TypeParams.Count == 0) return function;
+
+        function = Opened(pc, function);
+        var bindings = new Dictionary<TypID, Type>();
+        foreach (var (own, given) in function.ParamTypes.Zip(expected.ParamTypes)) Bind(pc, own, given, bindings);
+        if (bindings.Count == 0) return function;
+
+        return (FunctionType)pc.Types.DeclareType(new FunctionType(function.ParamTypes.Select(type => pc.Types.Substitute(type, bindings)), function.ParamNames,
+            pc.Types.Substitute(function.ReturnType, bindings), function.IsVararg,
+            function.VarargType == null ? null : pc.Types.Substitute(function.VarargType, bindings), function.DefaultParams, function.IsAsync));
+    }
+
+    /// <summary>
+    /// Assignability to a fixed type parameter: only a value of that type parameter fits it, or of
+    /// another one bounded by it, and <c>nil</c> while nil is not strict. Returns <c>null</c> for a
+    /// union source, which is checked member by member.
+    /// </summary>
+    private bool? AssignableToFixedTypeParam(PassContext pc, TypID dst, TypID src)
     {
         if (!pc.Config.Rules.StrictNil && src == pc.Types.PrimNil.ID) return true;
-        if (pc.Pkg!.Types.GetByID(src, out var source) && source is UnionType) return null;
-        return false;
+        return GetType(pc, src) switch
+        {
+            UnionType => null,
+            TypeParameterType source => BoundsOf(source).Any(bound => IsTypeAssignable(pc, dst, bound)),
+            _ => false,
+        };
     }
 
     /// <summary>
     /// Assignability of a fixed type parameter to another type: it fits what one of its bounds
-    /// fits. Returns <c>null</c> for a union destination, which is checked member by member.
+    /// fits. Returns <c>null</c> for a union destination none of them fits, which may still have the
+    /// type parameter itself as a member.
     /// </summary>
     private bool? AssignableFromFixedTypeParam(PassContext pc, TypeParameterType typeParam, TypID dst)
     {
-        if (pc.Pkg!.Types.GetByID(dst, out var destination) && destination is UnionType) return null;
-        if (typeParam.ExtendsBound is { } extendsBound && IsTypeAssignable(pc, dst, extendsBound)) return true;
-        return typeParam.ImplementsBounds.Any(bound => IsTypeAssignable(pc, dst, bound));
-    }
-
-    /// <summary>The types every type <paramref name="typeParam"/> stands for fits: what it extends, then what it implements.</summary>
-    private static List<TypID> BoundsOf(TypeParameterType typeParam) =>
-        typeParam.ExtendsBound is { } extended ? [extended, .. typeParam.ImplementsBounds] : typeParam.ImplementsBounds;
-
-    /// <summary>
-    /// The first bound of <paramref name="typeParam"/> the type <paramref name="argument"/> does not
-    /// fit, or <c>null</c> if it may stand for it. A bound naming other type parameters is not
-    /// known without what these stand for.
-    /// </summary>
-    internal TypID? ViolatedBound(PassContext pc, TypeParameterType typeParam, TypID argument)
-    {
-        foreach (var bound in BoundsOf(typeParam))
-        {
-            if (!ContainsTypeParameter(GetType(pc, bound)) && !IsTypeAssignable(pc, bound, argument)) return bound;
-        }
-
-        return null;
+        if (BoundsOf(typeParam).Any(bound => IsTypeAssignable(pc, dst, bound))) return true;
+        return GetType(pc, dst) is UnionType ? null : false;
     }
 
     /// <summary>Whether a value of type <paramref name="source"/> fits <paramref name="destination"/>, for the passes after this one.</summary>
     internal bool Fits(PassContext pc, TypID destination, TypID source) => IsTypeAssignable(pc, destination, source);
-
-    /// <summary>
-    /// Reports an argument that cannot be passed since a type parameter would stand for a type that
-    /// violates its bound. A bound listing the names or literals it takes is reported as the type
-    /// expected instead.
-    /// </summary>
-    private bool ReportsBoundViolation(PassContext pc, Type parameter, TypID argument, TextSpan span)
-    {
-        if (!ContainsTypeParameter(parameter)) return false;
-
-        var bindings = new Dictionary<TypID, Type>();
-        Bind(pc, parameter, GetType(pc, argument), bindings);
-        foreach (var typeParam in TypeParametersIn(parameter))
-        {
-            if (!bindings.TryGetValue(typeParam.ID, out var bound)) continue;
-            if (ViolatedBound(pc, typeParam, bound.ID) is not { } violated || WantsLiteral(pc, violated)) continue;
-
-            pc.Diag.Report(span, DiagnosticCode.ErrTypeParamBoundViolation, TypeName(pc, WithoutLiterals(pc, bound.ID)), TypeName(pc, violated), typeParam.Name);
-            return true;
-        }
-
-        return false;
-    }
 
     /// <summary>Whether <paramref name="key"/> names a field of <paramref name="target"/>, as <c>keyof T</c> does and a type parameter bounded by it.</summary>
     private bool NamesFieldOf(PassContext pc, Type target, TypID key)

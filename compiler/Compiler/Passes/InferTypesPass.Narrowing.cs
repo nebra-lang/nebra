@@ -49,15 +49,13 @@ public sealed partial class InferTypesPass
             case DotAccessExpr { IsOptional: false } access:
                 return GetAccessPath(access.Object) is { } owner ? new FieldPath(owner, access.FieldName.Name) : null;
             case IndexAccessExpr access when GetAccessPath(access.Object) is { } container:
-                if (access.Index is StringLiteralExpr text && IsFieldName(text.Value)) return new FieldPath(container, text.Value);
+                if (Unparen(access.Index) is StringLiteralExpr text) return new FieldPath(container, text.Value);
                 object? key = LiteralValue.Of(access.Index) is { } literal ? literal.Text : GetAccessPath(access.Index);
                 return key == null ? null : new IndexPath(container, key);
             default:
                 return null;
         }
     }
-
-    private static bool IsFieldName(string text) => Type.FieldLabel(text) == text;
 
     /// <summary>What is known about the type of the place <paramref name="path"/>, at least what it is declared with.</summary>
     private TypID ResolveAccessPathType(PassContext pc, AccessPath path)
@@ -91,12 +89,7 @@ public sealed partial class InferTypesPass
     private Type? ElementOf(PassContext pc, TypID container)
     {
         if (!pc.Pkg!.Types.GetByID(Evaluate(pc, StripNil(pc, container)), out var type)) return null;
-        return type switch
-        {
-            TableArrayType list => list.ElementType,
-            TableMapType map => map.ValueType,
-            _ => null,
-        };
+        return type is TableMapType map ? map.ValueType : Type.ElementTypeOf(type);
     }
 
     /// <summary>
@@ -132,7 +125,7 @@ public sealed partial class InferTypesPass
             {
                 var left = AnalyzeCondition(pc, both.Left);
                 var right = Knowing(left.True, () => AnalyzeCondition(pc, both.Right));
-                return new Outcome(right.True, Meet(pc, left.False, right.False));
+                return new Outcome(right.True, CanBeFalsy(pc, FirstValue(pc, both.Right.Type)) ? Meet(pc, left.False, right.False) : left.False);
             }
             case BinaryExpr { Op: BinaryOp.Or } either:
             {
@@ -630,7 +623,8 @@ public sealed partial class InferTypesPass
         var given = values.Where(value => value.Kind != TypeKind.PrimitiveNever).DistinctBy(value => value.ID).ToList();
         if (given.Count == 0) return values.Count > 0 ? pc.Types.PrimNever.ID : pc.Types.PrimAny.ID;
         if (given.Any(value => value.Kind == TypeKind.PrimitiveAny)) return pc.Types.PrimAny.ID;
-        return given.Count == 1 ? given[0].ID : pc.Types.UnionOf(given);
+        var joined = given.Skip(1).Aggregate((Type?)given[0], (known, value) => known == null ? null : JoinedTables(pc, known, value));
+        return joined?.ID ?? pc.Types.UnionOf(given);
     }
 
     /// <summary>

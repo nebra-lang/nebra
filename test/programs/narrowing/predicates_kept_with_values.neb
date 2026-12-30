@@ -1,0 +1,40 @@
+local isNumber = function(x: any): x is number return type(x) == "number" end
+local isText = function(x: any): x is string return type(x) == "string" end
+local flag = tostring(1) == "1"
+local either = flag and isNumber or isText
+print(either(1), either("a"))    --> true	false
+local tests = { isNumber, isText }
+print(#tests, tests[0](1), tests[1](1))    --> 2	true	false
+tests[2] = function(x: any): boolean return x ~= nil end
+local byName = { number = isNumber, text = isText }
+for name, test in pairs(byName) do assert(type(test(name)) == "boolean") end
+local current = isNumber
+current = isText
+current = function(x: any): boolean return false end
+print(current(1))    --> false
+local function pick(name: string) if name == "a" then return isNumber end return isText end
+print(pick("a")(1), pick("b")(1))    --> true	false
+local map: { [string]: (x: any) -> boolean } = { a = isNumber, b = isText }
+print(map.a(1), map["b"](1))    --> true	false
+local wrong = function(x: any): y is number return true end    --!! E2010
+class Checks
+    test = isNumber
+    function has(v: string | number): number
+        if self.test(v) then return v end
+        return #v
+    end
+end
+print(new Checks():has("abc"), new Checks():has(8))    --> 3	8
+interface Guard
+    test: (x: any) -> boolean
+end
+local guard2: Guard = { test = isNumber }
+print(guard2.test(4))    --> true
+local function count(v: string | number, items: (string | number)[]): number
+    local total = 0
+    for _, item in ipairs(items) do
+        if isNumber(item) then total = total + item else total = total + #item end
+    end
+    return total
+end
+print(count(1, { 1, "ab", 3 }))    --> 6

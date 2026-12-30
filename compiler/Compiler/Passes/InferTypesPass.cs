@@ -169,7 +169,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 var fileCtx = MakeFileContext(context, pkg, file);
                 _narrowed = _narrowed.Clear();
-                ResolveFunctionBody(fileCtx, file.Hir.Body, file.Hir.Return);
+                ResolveFunctionBody(fileCtx, [], file.Hir.Body, file.Hir.Return);
             }
 
             ResolveImportsPass.PropagateImportTypes(context, graph.TakenFrom(pkg));
@@ -361,11 +361,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 foreach (var member in dmd.Members) ResolveSignature(pc, member);
                 break;
             case FunctionDecl fd:
-                ResolveAnnotatedSignature(pc, fd.Parameters, fd.ReturnType,
+                ResolveAnnotatedSignature(pc, fd.TypeParams, fd.Parameters, fd.ReturnType,
                     fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync);
                 break;
             case LocalFunctionDecl lfd:
-                ResolveAnnotatedSignature(pc, lfd.Parameters, lfd.ReturnType, lfd.Name, lfd.IsAsync);
+                ResolveAnnotatedSignature(pc, lfd.TypeParams, lfd.Parameters, lfd.ReturnType, lfd.Name, lfd.IsAsync);
                 break;
         }
     }
@@ -375,14 +375,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// function symbol. Mirrors the signature half of <see cref="ResolveFunctionLike"/>; functions
     /// without a declared return type are skipped because theirs is inferred from the body.
     /// </summary>
-    private void ResolveAnnotatedSignature(PassContext pc, List<Parameter> parameters, TypeRef? returnTypeRef,
+    private void ResolveAnnotatedSignature(PassContext pc, List<TypeParamDef> typeParams, List<Parameter> parameters, TypeRef? returnTypeRef,
         NameRef? funcName, bool isAsync)
     {
         if (returnTypeRef == null || returnTypeRef.ResolvedType == TypID.Invalid) return;
         if (funcName is not { Sym: var funcSym } || funcSym == SymID.Invalid) return;
 
         var signature = TypeParameters(pc, parameters)
-            .Returning(pc, GetType(pc, returnTypeRef.ResolvedType), isAsync, BuildPredicate(pc, returnTypeRef, parameters));
+            .Returning(pc, GetType(pc, returnTypeRef.ResolvedType), typeParams, isAsync, BuildPredicate(pc, returnTypeRef, parameters));
         pc.Pkg!.Syms.SetType(funcSym, signature.ID);
     }
 
@@ -667,7 +667,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 using (EnterFunction(fd.IsAsync))
                 using (FixTypeParams(fd.TypeParams))
                 {
-                    var function = ResolveFunctionLike(pc, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
+                    var function = ResolveFunctionLike(pc, fd.TypeParams, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
                         fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync, ExpectedSignatureOfField(pc, fd));
                     TypeAddedField(pc, FieldOf(fd), null, (fd.MethodName != null ? WithSelfParam(pc, pc.Types.PrimAny, function) : function).ID);
                 }
@@ -677,7 +677,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case LocalFunctionDecl lfd:
                 using (EnterFunction(lfd.IsAsync))
                 using (FixTypeParams(lfd.TypeParams))
-                    ResolveFunctionLike(pc, lfd.Parameters, lfd.ReturnType, lfd.Body, lfd.ReturnStmt, lfd.Name, lfd.IsAsync);
+                    ResolveFunctionLike(pc, lfd.TypeParams, lfd.Parameters, lfd.ReturnType, lfd.Body, lfd.ReturnStmt, lfd.Name, lfd.IsAsync);
                 ReportIndistinguishableFunction(pc, lfd.Name);
                 break;
             case LocalDecl ld:
@@ -688,7 +688,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var ret = dfd.ReturnType != null && dfd.ReturnType.ResolvedType != TypID.Invalid
                     ? GetType(pc, dfd.ReturnType.ResolvedType)
                     : pc.Types.PrimNil;
-                var funcTyp = TypeParameters(pc, dfd.Parameters).Returning(pc, ret, dfd.IsAsync, BuildPredicate(pc, dfd.ReturnType, dfd.Parameters)).ID;
+                var funcTyp = TypeParameters(pc, dfd.Parameters).Returning(pc, ret, dfd.TypeParams, dfd.IsAsync, BuildPredicate(pc, dfd.ReturnType, dfd.Parameters)).ID;
                 if (dfd.NamePath.Count == 1 && dfd.MethodName == null)
                 {
                     pc.Pkg!.Syms.SetType(dfd.NamePath[0].Sym, funcTyp);
@@ -919,7 +919,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
 
             if (method.IsOperator && !cd.IsDeclare) ReportOperatorReturns(pc, method.Name.Name, method.ReturnType, retType);
-            var ft = parameters.Returning(pc, retType, method.IsAsync, BuildPredicate(pc, method.ReturnType, method.Parameters), method.IsStatic ? null : classType);
+            var ft = parameters.Returning(pc, retType, method.TypeParams, method.IsAsync, BuildPredicate(pc, method.ReturnType, method.Parameters), method.IsStatic ? null : classType);
             var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations);
             if (method.IsStatic)
             {
@@ -1005,7 +1005,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             _currentConstructor = constructor;
             CheckDefaultValues(pc, constructor.Parameters);
             _isConstructor = true;
-            ResolveFunctionBody(pc, constructor.Body, constructor.ReturnStmt);
+            ResolveFunctionBody(pc, constructor.Parameters, constructor.Body, constructor.ReturnStmt);
             _isConstructor = false;
             _currentConstructor = null;
         }
@@ -1025,7 +1025,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     continue;
                 }
 
-                ResolveMethodBody(pc, method.Body, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
+                ResolveMethodBody(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
             }
         }
 
@@ -1035,19 +1035,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         _currentConstructor = enclosingConstructor;
         ReportUninitializedFields(pc, cd, classType);
 
-        _openTypeParamDepth++;
-        try
-        {
-            CheckInterfaceImplementation(pc, cd, classType);
-            CheckAbstractImplementation(pc, cd, classType);
-            CheckInheritedMembers(pc, cd, classType);
-            CheckHostInheritedMembers(pc, cd, classType);
-        }
-        finally
-        {
-            _openTypeParamDepth--;
-        }
-
+        CheckInterfaceImplementation(pc, cd, classType);
+        CheckAbstractImplementation(pc, cd, classType);
+        CheckInheritedMembers(pc, cd, classType);
+        CheckHostInheritedMembers(pc, cd, classType);
         pc.Types.CompleteMembers(classType);
     }
 
@@ -1126,7 +1117,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private FunctionType ConstructorTypeOf(PassContext pc, ClassConstructorNode ctor, ClassType classType)
     {
-        return TypeParameters(pc, ctor.Parameters).Returning(pc, classType);
+        return TypeParameters(pc, ctor.Parameters).Returning(pc, classType, ctor.TypeParams);
     }
 
     /// <summary>
@@ -1361,7 +1352,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         foreach (var (method, returnType) in defaultBodies)
         {
             using (FixTypeParams(method.TypeParams))
-                ResolveMethodBody(pc, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
+                ResolveMethodBody(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
         }
     }
 
@@ -1419,7 +1410,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var parameters = TypeParameters(pc, method.Parameters);
             var retType = method.ReturnType != null && method.ReturnType.ResolvedType != TypID.Invalid
                 ? GetType(pc, method.ReturnType.ResolvedType) : UnannotatedReturnType(pc, method.Body, method.ReturnStmt);
-            var ifaceFt = parameters.Returning(pc, retType, method.IsAsync, BuildPredicate(pc, method.ReturnType, method.Parameters));
+            var ifaceFt = parameters.Returning(pc, retType, method.TypeParams, method.IsAsync, BuildPredicate(pc, method.ReturnType, method.Parameters));
             var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations);
             AppendOverload(ifaceType.Methods, ifaceType.MethodOverloads,
                 ifaceType.MethodOverloadSides, method.Name.Name, ifaceFt, methodSide);
@@ -1469,7 +1460,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void ResolveMethodInferringReturn(PassContext pc, ClassDecl cd, ClassType classType, ClassMethodNode method)
     {
         using var function = EnterFunction(method.IsAsync);
-        ResolveFunctionBody(pc, method.Body, method.ReturnStmt);
+        ResolveFunctionBody(pc, method.Parameters, method.Body, method.ReturnStmt);
         AdoptReturnType(pc, cd, classType, method, InferReturnType(pc, CollectReturnTypes(pc, method.Body, method.ReturnStmt)));
     }
 
@@ -1495,9 +1486,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private FunctionType WithReturnType(PassContext pc, FunctionType function, Type returnType)
     {
-        var parameters = function.ParamNames.Zip(function.ParamTypes, (name, type) => new Tuple<string, Type>(name, type)).ToList();
-        var defaults = function.DefaultParams.Count > 0 ? function.DefaultParams : null;
-        return (FunctionType)GetType(pc, pc.Types.FuncOf(parameters, returnType, function.IsVararg, function.VarargType, defaults, function.IsAsync, function.Predicate));
+        return (FunctionType)pc.Types.DeclareType(function.With(function.ParamTypes, function.ParamNames, returnType, function.VarargType, function.DefaultParams, function.Predicate));
     }
 
     /// <summary>
@@ -1512,20 +1501,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var inferred = collected[0];
         foreach (var returned in collected.Skip(1))
         {
-            if (returned == inferred || IsTypeAssignable(pc, inferred, returned)) continue;
-            if (!IsTypeAssignable(pc, returned, inferred)) return pc.Types.PrimAny;
+            if (WiderType(pc, inferred, returned) is not { } wider) return pc.Types.PrimAny;
 
-            inferred = returned;
+            inferred = wider;
         }
 
         return GetType(pc, inferred);
     }
 
-    private void ResolveMethodBody(PassContext pc, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
+    private void ResolveMethodBody(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
         Diagnostics.TextSpan returnSpan)
     {
         using var function = EnterFunction(isAsync);
-        var reachesEnd = ResolveFunctionBody(pc, body, returnStmt, returnType.ID);
+        var reachesEnd = ResolveFunctionBody(pc, parameters, body, returnStmt, returnType.ID);
         CheckReturnFlow(pc, returnType.ID, body, returnStmt, reachesEnd, returnSpan);
     }
 
@@ -1555,7 +1543,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             using var extensionTypeParams = FixTypeParams(method.TypeParams);
             CheckDefaultValues(pc, method.Parameters);
-            ResolveMethodBody(pc, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
+            ResolveMethodBody(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
         }
     }
 
@@ -1627,12 +1615,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return new TypePredicate(pname, target);
     }
 
-    private FunctionType ResolveFunctionLike(PassContext pc, List<Parameter> parameters, TypeRef? returnTypeRef,
+    private FunctionType ResolveFunctionLike(PassContext pc, List<TypeParamDef> typeParams, List<Parameter> parameters, TypeRef? returnTypeRef,
         List<Stmt> body, ReturnStmt? returnStmt, NameRef? funcName, bool isAsync = false, FunctionType? expected = null)
     {
         var types = TypeParameters(pc, parameters, expected);
         CheckDefaultValues(pc, parameters);
-        var reachesEnd = ResolveFunctionBody(pc, body, returnStmt, returnTypeRef?.ResolvedType);
+        var reachesEnd = ResolveFunctionBody(pc, parameters, body, returnStmt, returnTypeRef?.ResolvedType);
 
         Type returnType;
         if (returnTypeRef != null && returnTypeRef.ResolvedType != TypID.Invalid)
@@ -1645,7 +1633,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             returnType = InferReturnType(pc, CollectReturnTypes(pc, body, returnStmt));
         }
 
-        var function = types.Returning(pc, returnType, isAsync, BuildPredicate(pc, returnTypeRef, parameters));
+        var function = types.Returning(pc, returnType, typeParams, isAsync, BuildPredicate(pc, returnTypeRef, parameters));
         if (funcName is { Sym: { } funcSym } && funcSym != SymID.Invalid)
         {
             pc.Pkg!.Syms.SetType(funcSym, function.ID);
@@ -1926,15 +1914,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             switch (firstIterType)
             {
-                case FunctionType ft:
+                case not null when (firstIterType as FunctionType ?? MetaFieldOf(firstIterType, "__call") as FunctionType) is { } ft:
                 {
                     for (var i = 0; i < varCount; i++) inferred[i] = ReturnedAt(pc, ft.ReturnType.ID, i) is var value && value != TypID.Invalid ? value : tt.PrimAny.ID;
                     if (varCount >= 1) inferred[0] = StripNil(pc, inferred[0]);
                     break;
                 }
-                case TableArrayType arr:
+                case not null when Type.ElementTypeOf(firstIterType) is { } element:
                     if (varCount >= 1) inferred[0] = tt.PrimNumber.ID;
-                    if (varCount >= 2) inferred[1] = arr.ElementType.ID;
+                    if (varCount >= 2) inferred[1] = element.ID;
                     break;
                 case TableMapType map:
                     if (varCount >= 1) inferred[0] = map.KeyType.ID;
@@ -1966,8 +1954,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (!pc.Pkg!.Syms.GetByID(callee.Name.Sym, out var symbol) || !symbol.Flags.HasFlag(SymbolFlags.External)) return false;
 
         table = StripNil(pc, argument.Type);
-        var isList = pc.Types.GetByID(table, out var type) && type is TableArrayType;
-        return callee.Name.Name == "pairs" ? isList || type is TableMapType or EnumType : isList;
+        var isList = pc.Types.GetByID(table, out var type) && Type.ElementTypeOf(type) != null;
+        return callee.Name.Name == "pairs" ? type is TableArrayType or TableMapType or EnumType : isList;
     }
 
     /// <summary>
@@ -2029,7 +2017,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = tt.PrimString.ID;
                 break;
             case VarargExpr:
-                result = tt.PrimAny.ID;
+                result = _varargType == null ? tt.PrimAny.ID : tt.DeclareType(new VariadicType(_varargType)).ID;
                 break;
             case NameExpr { IsUnresolved: true } unresolved:
                 result = EnumMemberFor(pc, unresolved, ExpectedTypeOf(unresolved)) ?? SynthesizeUnresolvedName(pc, unresolved);
@@ -2172,18 +2160,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (TryClassBinaryOperator(pc, bin, l, r, out var classResult)) return classResult;
 
+        if (TryMetaBinaryOperator(pc, bin, l, r, out var metaResult)) return metaResult;
+
         if (bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, l) || IsText(pc, r)))
         {
             bin.JoinsText = bin.Op != BinaryOp.Concat;
             EnsureConcatable(pc, bin.Left.Span, l);
             EnsureConcatable(pc, bin.Right.Span, r);
             return tt.PrimString.ID;
-        }
-
-        if (BinaryOpToMetamethod(bin.Op) is { } metaName)
-        {
-            var metaReturn = TryGetMetamethodReturn(pc, l, metaName) ?? TryGetMetamethodReturn(pc, r, metaName);
-            if (metaReturn != null) return metaReturn.Value;
         }
 
         switch (bin.Op)
@@ -2232,6 +2216,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var stripped = StripNil(pc, l);
                 if (stripped == r) return stripped;
                 if (l == tt.PrimAny.ID || r == tt.PrimAny.ID) return tt.PrimAny.ID;
+                if (JoinedTables(pc, GetType(pc, stripped), GetType(pc, r)) is { } joined) return joined.ID;
                 if (IsTypeAssignable(pc, stripped, r)) return stripped;
                 return pc.Types.UnionOf([GetType(pc, stripped), GetType(pc, r)]);
             }
@@ -2267,6 +2252,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         var truthy = TruthyPartOf(pc, bin.Left);
         if (truthy == pc.Types.PrimAny.ID || truthy == r) return r == pc.Types.PrimAny.ID ? truthy : r;
+        if (JoinedTables(pc, GetType(pc, truthy), GetType(pc, r)) is { } joined) return joined.ID;
         if (IsTypeAssignable(pc, truthy, r)) return truthy;
         return pc.Types.UnionOf([GetType(pc, truthy), GetType(pc, r)]);
     }
@@ -2306,11 +2292,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (TryExtensionOperator(pc, un, t, out var extensionResult)) return extensionResult;
 
         if (TryClassUnaryOperator(pc, un, t, out var classResult)) return classResult;
-        if (UnaryOpToMetamethod(un.Op) is { } metaName)
-        {
-            var metaReturn = TryGetMetamethodReturn(pc, t, metaName);
-            if (metaReturn != null) return metaReturn.Value;
-        }
+        if (TryMetaUnaryOperator(pc, un, t, out var metaResult)) return metaResult;
 
         switch (un.Op)
         {
@@ -2414,12 +2396,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return InferredInstantiation(pc, classType, null, arguments).ID;
         }
 
-        var (owner, overloads) = constructors.Value;
+        var (owner, declared) = constructors.Value;
+        var overloads = declared.Select(constructor => ThroughClass(pc, classType, constructor)).ToList();
         var ctorType = PickConstructor(pc, newExpr.ClassName.Name, owner, overloads, arguments, out var overloadName);
         if (ctorType == null) return InferredInstantiation(pc, classType, null, arguments).ID;
 
         if (owner.Definition == classType.Definition) newExpr.OverloadName = overloadName;
-        if (owner.LocalConstructors.Contains(ctorType) && _currentClass?.Definition != owner.Definition)
+        if (owner.LocalConstructors.Contains(declared[overloads.IndexOf(ctorType)]) && _currentClass?.Definition != owner.Definition)
             pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrLocalConstructor, owner.Name);
 
         CheckConstructorArguments(pc, newExpr.ClassName.Name, ctorType, arguments);
@@ -2432,10 +2415,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private ClassType InferredInstantiation(PassContext pc, ClassType classType, FunctionType? constructor, CallArguments arguments)
     {
-        if (classType.TypeParams.Count == 0) return classType;
+        if (OpenedClass(pc, classType) is not { } opened) return classType;
 
         var bindings = constructor == null ? [] : BindingsOf(pc, constructor, arguments);
-        var typeArguments = classType.TypeParams.Select(typeParam => bindings.GetValueOrDefault(typeParam.ID) ?? pc.Types.PrimAny).ToList();
+        var typeArguments = classType.TypeParams.Select(typeParam => bindings.GetValueOrDefault(opened[typeParam.ID].ID) ?? pc.Types.PrimAny).ToList();
         return pc.Types.Instantiate(classType, typeArguments);
     }
 
@@ -2447,7 +2430,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         CheckDefaultValues(pc, fde.Parameters);
 
         var declaredReturn = fde.ReturnType?.ResolvedType ?? signature?.ReturnType.ID ?? TypID.Invalid;
-        var reachesEnd = ResolveFunctionBody(pc, fde.Body, fde.ReturnStmt, declaredReturn);
+        var reachesEnd = ResolveFunctionBody(pc, fde.Parameters, fde.Body, fde.ReturnStmt, declaredReturn);
 
         Type returnType;
         if (fde.ReturnType != null && fde.ReturnType.ResolvedType != TypID.Invalid)
@@ -2460,7 +2443,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             returnType = InferReturnType(pc, CollectReturnTypes(pc, fde.Body, fde.ReturnStmt));
         }
 
-        return parameters.Returning(pc, returnType, fde.IsAsync).ID;
+        return parameters.Returning(pc, returnType, fde.TypeParams, fde.IsAsync, BuildPredicate(pc, fde.ReturnType, fde.Parameters)).ID;
     }
 
     /// <summary>
@@ -2521,6 +2504,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 baseTyp = StripNil(pc, baseTyp);
             }
         }
+        var written = GetType(pc, ApparentType(pc, baseTyp));
         baseTyp = MemberTypeOf(pc, baseTyp, dot.FieldName.Name);
 
         if (!pc.Pkg!.Types.GetByID(baseTyp, out var baseType))
@@ -2528,7 +2512,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return dot.IsOptional ? MakeNullable(pc, pc.Types.PrimAny.ID) : pc.Types.PrimAny.ID;
         }
 
-        if (TryExtensionGetter(pc, dot, baseType, out var getterType))
+        if (TryExtensionGetter(pc, dot, baseType, written, out var getterType))
         {
             return dot.IsOptional ? MakeNullable(pc, getterType) : getterType;
         }
@@ -2542,7 +2526,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (field == null)
                 {
                     if (ReportsMissingExport(pc, dot)) return pc.Types.PrimAny.ID;
-                    if (FieldBehindIndex(pc, st) is { } inherited) return inherited;
+                    var name = pc.Types.LiteralOf(LiteralValue.Of(dot.FieldName.Name)).ID;
+                    if ((MetaEntryOf(pc, st, name, dot.FieldName.Span, ReferenceEquals(dot, _assignmentTarget)) ?? FieldBehindIndex(pc, st)) is { } inherited)
+                    {
+                        resultType = inherited;
+                        break;
+                    }
 
                     pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseTyp), $"'{dot.FieldName.Name}'",
                         string.Join(", ", st.Fields.Where(candidate => !candidate.IsMeta).Select(candidate => $"'{candidate.Name.Name}'")));
@@ -2553,15 +2542,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             }
             case TableMapType mt:
-                if (!IsTypeAssignable(pc, mt.KeyType.ID, pc.Types.LiteralOf(LiteralValue.Of(dot.FieldName.Name)).ID)) return ReportNoSuchField(pc, dot, baseType);
+                if (!IsTypeAssignable(pc, mt.KeyType.ID, pc.Types.LiteralOf(LiteralValue.Of(dot.FieldName.Name)).ID)) return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
                 resultType = mt.ValueType.ID;
                 break;
+            case TableArrayType:
+                return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
             case UnionType union:
-                if (MemberOfUnion(pc, union, dot.FieldName.Name) is not { } memberType) return ReportNoSuchField(pc, dot, baseType);
+                if (MemberOfUnion(pc, union, dot.FieldName.Name) is not { } memberType) return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
                 resultType = memberType;
                 break;
             case { Kind: TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool or TypeKind.PrimitiveThread or TypeKind.PrimitiveFunction or TypeKind.Function or TypeKind.Literal }:
-                if (MemberOf(pc, baseType, dot.FieldName.Name) is not { } libraryMember) return ReportNoSuchField(pc, dot, baseType);
+                if (MemberOf(pc, baseType, dot.FieldName.Name) is not { } libraryMember) return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
                 resultType = libraryMember.ID;
                 break;
             case EnumType et:
@@ -2660,15 +2651,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         switch (baseType)
         {
-            case TableArrayType when idx.Index is StringLiteralExpr:
-                return pc.Types.PrimAny.ID;
-            case TableArrayType at:
-                if (!IsTypeAssignable(pc, pc.Types.PrimNumber.ID, indexTyp) && indexTyp != pc.Types.PrimAny.ID)
+            case TableArrayType when idx.Index is StringLiteralExpr name:
+                return ReportNoSuchField(pc, name.Span, name.Value, baseType);
+            case TableArrayType or StructType { ElementType: not null }:
+                var element = Type.ElementTypeOf(baseType)!;
+                var takesAnyKey = baseType is StructType && element.Kind == TypeKind.PrimitiveAny;
+                if (!takesAnyKey && !IsTypeAssignable(pc, pc.Types.PrimNumber.ID, indexTyp) && indexTyp != pc.Types.PrimAny.ID)
                 {
                     pc.Diag.Report(idx.Index.Span, DiagnosticCode.ErrTypeMismatch, "number", TypeName(pc, indexTyp));
                 }
 
-                return at.ElementType.ID;
+                return element.ID;
             case TableMapType mt:
                 if (!IsTypeAssignable(pc, mt.KeyType.ID, indexTyp) && indexTyp != pc.Types.PrimAny.ID)
                 {
@@ -2683,12 +2676,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return pc.Types.PrimString.ID;
             case UnionType union when union.Types.All(member => member is TableArrayType or TableMapType || Type.FieldNamesOf(member) != null):
                 return EntryOfUnion(pc, union);
+            case StructType table when (Type.FieldNamesOf(table)!.Count == 0 || !TakesUnknownKey(pc, indexTyp))
+                    && MetaEntryOf(pc, table, indexTyp, idx.Index.Span, ReferenceEquals(idx, _assignmentTarget)) is { } entry:
+                return entry;
             case not null when Type.FieldNamesOf(baseType) != null && TakesUnknownKey(pc, indexTyp):
                 return pc.Types.PrimAny.ID;
             case StructType table when FieldBehindIndex(pc, table) is { } inherited:
                 return inherited;
             default:
-                pc.Diag.Report(idx.Object.Span, DiagnosticCode.ErrTypeNotIndexable, TypeName(pc, baseTyp));
+                var help = baseType is StructType && IsTypeAssignable(pc, pc.Types.PrimNumber.ID, indexTyp)
+                    ? "a table type with fields has no list elements: keep them in a field, as in 'items: string[]', or leave out the type of the variable that creates the table"
+                    : null;
+                pc.Diag.ReportWithHelp(idx.Object.Span, DiagnosticCode.ErrTypeNotIndexable, help, null, TypeName(pc, baseTyp));
                 return pc.Types.PrimAny.ID;
         }
     }
@@ -2782,9 +2781,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var fname = dotForOverload.FieldName.Name;
             var isClassRef = IsClassName(pc, dotForOverload.Object);
-            var (ovFns, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
-            if (ovFns.Count > 1)
+            var (declared, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
+            if (declared.Count > 1)
             {
+                var ovFns = isClassRef && receiverTyp is ClassType reached ? declared.Select(overload => ThroughClass(pc, reached, overload)).ToList() : declared;
                 if (PickOverload(pc, ovFns, ovSides, arguments, isAwaited) is not { } picked)
                 {
                     ReportNoMatchingOverload(pc, fname, ovFns, arguments, skipSelf: false);
@@ -2793,7 +2793,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 if (receiverTyp is ClassType receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
                 if (picked.IsCertain && isClassRef && receiverTyp is ClassType staticOwner)
-                    dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, picked.Function);
+                    dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, declared[picked.Index]);
                 return CompleteCall(pc, picked.Function, arguments, isAwaited, out called);
             }
         }
@@ -2811,7 +2811,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (ReportsMissingInstance(pc, call.Callee, arguments)) return pc.Types.PrimAny.ID;
         if (!call.IsOptional) EnsureNotNil(pc, call.Callee.Span, calleeTyp, "call it with '?()', or check for nil first");
         calleeTyp = ApparentType(pc, StripNil(pc, calleeTyp));
-        if (!pc.Pkg!.Types.GetByID(calleeTyp, out var calleeType)) return pc.Types.PrimAny.ID;
+        if (!pc.Pkg!.Types.GetByID(MemberTypeOf(pc, calleeTyp), out var calleeType)) return pc.Types.PrimAny.ID;
 
         if (calleeType is FunctionType { Overloads.Count: > 0 } overloaded)
         {
@@ -2826,12 +2826,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (calleeType is FunctionType function)
         {
-            return CompleteCall(pc, function, arguments, isAwaited, out called);
+            return CompleteCall(pc, LibrarySignature(pc, call, function), arguments, isAwaited, out called);
         }
 
         // `any` and the `function` category are callable with an unknown signature and give any result.
         if (calleeType.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) return pc.Types.PrimAny.ID;
-        if (TryCallOperator(pc, call, calleeType, arguments, out var callResult)) return callResult;
+        if (TryCallOperator(pc, call, calleeType, arguments, out var callResult) || TryCallEveryMember(pc, calleeType, arguments, out callResult)) return callResult;
 
         pc.Diag.Report(call.Callee.Span, DiagnosticCode.ErrTypeMismatch, "function", TypeName(pc, calleeTyp));
         return pc.Types.PrimAny.ID;
@@ -2842,6 +2842,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID CompleteCall(PassContext pc, FunctionType function, CallArguments arguments, bool isAwaited, out CheckedCall? called)
     {
+        function = Opened(pc, function);
         called = new CheckedCall(function, arguments);
         AdoptArguments(pc, function, arguments);
         CheckArguments(pc, isAwaited ? WithoutCallback(pc, function) : function, arguments);
@@ -2882,6 +2883,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             objTyp = StripNil(pc, objTyp);
         }
+        var receiver = mc.IsSuper ? TypID.Invalid : ApparentType(pc, objTyp);
         objTyp = MemberTypeOf(pc, objTyp, mc.MethodName.Name);
         if (mc.IsSuper)
         {
@@ -2892,7 +2894,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 foreach (var arg in mc.Arguments) SynthesizeExpr(pc, arg);
                 return pc.Types.PrimAny.ID;
             }
-            objTyp = baseClass.ID;
+            objTyp = receiver = baseClass.ID;
         }
 
         var arguments = SynthesizeArguments(pc, mc.Span, mc.Arguments);
@@ -2931,8 +2933,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var methodFn = ResolveMethodOnType(pc, objType, mc.MethodName.Name);
         if (methodFn == null)
         {
-            if (FindExtension(pc, objType, ExtensionMemberKind.Method, mc.MethodName.Name) is { } extension)
-                return InferExtensionCall(pc, mc, extension, objTyp, arguments, isAwaited, out called);
+            var hasField = objType is StructType && Type.FieldTypeOf(objType, mc.MethodName.Name) != null;
+            if (!hasField && FindExtension(pc, GetType(pc, receiver), ExtensionMemberKind.Method, mc.MethodName.Name) is { } extension)
+                return InferExtensionCall(pc, mc, extension, receiver, arguments, isAwaited, out called);
 
             if (LibraryMethodOf(objType, mc.MethodName.Name) is { } libraryMethod)
             {
@@ -2943,14 +2946,20 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (objType is UnionType union && MethodsOfEveryMember(pc, union, mc.MethodName.Name) is { } memberMethods)
                 return CallMemberMethods(pc, memberMethods, arguments);
 
-            if (objType is StructType table && FieldBehindIndex(pc, table) != null) return pc.Types.PrimAny.ID;
-
-            if (objType.Kind != TypeKind.PrimitiveAny && MemberOf(pc, objType, mc.MethodName.Name)?.Kind != TypeKind.PrimitiveAny)
+            var held = objType is StructType table && (MetaEntryOf(pc, table, pc.Types.LiteralOf(LiteralValue.Of(mc.MethodName.Name)).ID, mc.MethodName.Span, false) ?? FieldBehindIndex(pc, table)) is { } inherited
+                ? GetType(pc, inherited)
+                : MemberOf(pc, objType, mc.MethodName.Name);
+            if (held is not FunctionType heldFunction)
             {
+                if (objType.Kind == TypeKind.PrimitiveAny || held?.Kind == TypeKind.PrimitiveAny) return pc.Types.PrimAny.ID;
+                if (held != null && TryCallHeld(pc, held, arguments.WithReceiver(objTyp), out var result)) return result;
+
                 pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, ConstructorHelp(pc, mc.Object, mc.MethodName.Name), null,
                     TypeName(pc, objTyp), mc.MethodName.Name);
+                return pc.Types.PrimAny.ID;
             }
-            return pc.Types.PrimAny.ID;
+
+            methodFn = heldFunction;
         }
 
         var prefixSelf = objType is ClassType || StartsWithSelfParam(methodFn);
@@ -3019,18 +3028,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private FunctionType WithSelfParam(PassContext pc, Type receiver, FunctionType ft)
     {
-        var parameters = new List<Tuple<string, Type>> { new("self", receiver) };
-        for (var i = 0; i < ft.ParamTypes.Count; i++)
-        {
-            parameters.Add(new Tuple<string, Type>(ft.ParamNames[i], ft.ParamTypes[i]));
-        }
-
-        var defaults = ft.DefaultParams.Count > 0
-            ? ft.DefaultParams.Select(index => index + 1).ToList()
-            : null;
-
-        return (FunctionType)GetType(pc, pc.Types.FuncOf(parameters, ft.ReturnType, ft.IsVararg,
-            ft.VarargType, defaults, ft.IsAsync, ft.Predicate));
+        return (FunctionType)pc.Types.DeclareType(ft.With(ft.ParamTypes.Prepend(receiver), ft.ParamNames.Prepend("self"), ft.ReturnType, ft.VarargType,
+            ft.DefaultParams.Select(index => index + 1), ft.Predicate));
     }
 
     /// <summary>
@@ -3188,8 +3187,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     Bind(pc, generic[0], rest.Count == 1 ? rest[0] : GetType(pc, pc.Types.UnionOf(rest)), bindings);
                 break;
             }
-            case TableArrayType list when argument is TableArrayType argumentList:
-                Bind(pc, list.ElementType, argumentList.ElementType, bindings);
+            case TableArrayType list when Type.ElementTypeOf(argument) is { } argumentElement:
+                Bind(pc, list.ElementType, argumentElement, bindings);
                 break;
             case TableMapType map when argument is TableMapType argumentMap:
                 Bind(pc, map.KeyType, argumentMap.KeyType, bindings);
@@ -3200,6 +3199,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     Bind(pc, field.Type, argumentField.Type, bindings);
                 break;
             case FunctionType function when argument is FunctionType argumentFunction:
+                if (argumentFunction.TypeParams.Count > 0) argumentFunction = CalledAs(pc, argumentFunction, (FunctionType)pc.Types.Substitute(function, bindings));
                 foreach (var (functionParameter, argumentParameter) in function.ParamTypes.Zip(argumentFunction.ParamTypes))
                     Bind(pc, functionParameter, argumentParameter, bindings);
                 Bind(pc, function.ReturnType, argumentFunction.ReturnType, bindings);
@@ -3249,7 +3249,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void Widen(PassContext pc, Dictionary<TypID, Type> bindings, TypeParameterType typeParameter, Type argument)
     {
-        if (argument is TypeParameterType) return;
+        if (IsFixed(typeParameter) || argument is TypeParameterType open && !IsFixed(open)) return;
         if (!bindings.TryGetValue(typeParameter.ID, out var bound))
         {
             bindings[typeParameter.ID] = argument;
@@ -3422,6 +3422,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private static Expr Unparen(Expr expr) => expr is ParenExpr p ? Unparen(p.Inner) : expr;
 
+    private readonly NestedResults<bool> _fittingInside = new();
+
     /// <summary>
     /// Whether a value of type <paramref name="src"/> may be assigned to a location of type
     /// <paramref name="dst"/>. <c>never</c> is the bottom type: it fits every destination, and
@@ -3448,6 +3450,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (UnevaluatedAccessFits(pc, dst, src) is { } accessFits) return accessFits;
 
         if (FitsCategory(pc, dst, src)) return true;
+        return _fittingInside.Within((dst, src), () => FitsByParts(pc, dst, src));
+    }
+
+    private bool FitsByParts(PassContext pc, TypID dst, TypID src)
+    {
+        var tt = pc.Types;
 
         // Variadic `...T` target: every returned value must be assignable to T. Zero values
         // (a bare `return` → nil source) are allowed. A tuple source checks each element; a
@@ -3472,7 +3480,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             if (!IsFixed(dstTp)) return FitsBounds(pc, dstTp, src);
 
-            if (AssignableToFixedTypeParam(pc, src) is { } fitsTypeParam) return fitsTypeParam;
+            if (GetType(pc, src) is not TypeParameterType open || IsFixed(open))
+            {
+                if (AssignableToFixedTypeParam(pc, dst, src) is { } fitsTypeParam) return fitsTypeParam;
+            }
         }
         if (pc.Pkg.Types.GetByID(src, out var srcTpCheck) && srcTpCheck is TypeParameterType srcTp)
         {
@@ -3555,9 +3566,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             // Covariant array element compatibility for ergonomics — Lua tables are
             // mutable so this is not strictly sound, but matches user expectations.
-            if (dstTypeNode is TableArrayType dstArr && srcTypeNode is TableArrayType srcArr)
+            if (dstTypeNode is TableArrayType dstArr && Type.ElementTypeOf(srcTypeNode) is { } srcElement)
             {
-                if (IsTypeAssignable(pc, dstArr.ElementType.ID, srcArr.ElementType.ID)) return true;
+                if (IsTypeAssignable(pc, dstArr.ElementType.ID, srcElement.ID)) return true;
+            }
+
+            if (dstTypeNode is StructType { ElementType: { } dstElement } dstMixed && srcTypeNode is TableArrayType srcElements
+                && dstMixed.Fields.All(field => field.IsAdded || IsNullable(pc, field.Type.ID)) && IsTypeAssignable(pc, dstElement.ID, srcElements.ElementType.ID))
+            {
+                return true;
             }
 
             // A table keyed by numbers, such as `{ [1] = a, [2] = b }`, is an array to Lua.
@@ -3613,7 +3630,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
 
             if (dstTypeNode is StructType dstShape && srcTypeNode is StructType srcShape
-                && dstShape.Fields.Where(field => !field.IsMeta).All(field => HasFittingField(pc, srcShape, field.Name.Name, field.Type)))
+                && dstShape.Fields.Where(field => !field.IsMeta).All(field => HasFittingField(pc, srcShape, field.Name.Name, field.Type, field.IsAdded))
+                && dstShape.Fields.Where(field => field.IsMeta).All(field => MetaFieldOf(srcShape, field.Name.Name) is not { } held || IsTypeAssignable(pc, field.Type.ID, held.ID))
+                && (dstShape.ElementType == null || srcShape.ElementType == null || IsTypeAssignable(pc, dstShape.ElementType.ID, srcShape.ElementType.ID)))
             {
                 tt.NoteSharedShape(srcShape, dstShape);
                 return true;
@@ -3638,12 +3657,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Whether the table <paramref name="table"/> holds a field <paramref name="name"/> that fits
     /// <paramref name="expected"/>, or leaves it out where <paramref name="expected"/> allows
-    /// <c>nil</c>. Fields the table holds beyond the expected ones do not matter.
+    /// <c>nil</c> or it <paramref name="mayBeMissing"/>. Fields the table holds beyond the expected ones do not matter.
     /// </summary>
-    private bool HasFittingField(PassContext pc, StructType table, string name, Type expected)
+    private bool HasFittingField(PassContext pc, StructType table, string name, Type expected, bool mayBeMissing = false)
     {
         var field = table.Fields.FirstOrDefault(candidate => !candidate.IsMeta && candidate.Name.Name == name);
-        return field == null ? IsNullable(pc, expected.ID) : IsTypeAssignable(pc, expected.ID, field.Type.ID);
+        return field == null ? mayBeMissing || IsNullable(pc, expected.ID) : IsTypeAssignable(pc, expected.ID, field.Type.ID);
     }
 
     /// <summary>Whether <paramref name="type"/> has members <paramref name="contract"/> does not have, which a contract does not accept.</summary>
@@ -3699,6 +3718,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (dst.IsAsync && !src.IsAsync) return false;
         if (dst.Overloads.Count > 0) return dst.Overloads.All(overload => IsFunctionAssignable(pc, overload, src));
         if (src.Overloads.Count > 0) return src.Overloads.Any(overload => IsFunctionAssignable(pc, dst, overload));
+        src = CalledAs(pc, src, dst);
         if (!dst.IsVararg && Enumerable.Range(0, src.ParamTypes.Count).Skip(dst.ParamTypes.Count).Any(index => !MayBeLeftOut(index))) return false;
 
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
@@ -3810,7 +3830,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return af.ReturnType.ID == bf.ReturnType.ID;
             case StructType sa when tb is StructType sb:
-                if (sa.Fields.Count != sb.Fields.Count) return false;
+                if (sa.Fields.Count != sb.Fields.Count || sa.ElementType?.ID != sb.ElementType?.ID) return false;
                 foreach (var fa in sa.Fields)
                 {
                     var fb = sb.Fields.FirstOrDefault(f => f.Name.Name == fa.Name.Name);
@@ -3899,15 +3919,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (!pc.Pkg!.Types.GetByID(t, out var type)) return false;
         return type.Kind is TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct;
-    }
-
-    /// <summary>What an operator gives for a table whose type declares the metamethod it calls.</summary>
-    private TypID? TryGetMetamethodReturn(PassContext pc, TypID operandType, string metamethodName)
-    {
-        if (!pc.Pkg!.Types.GetByID(operandType, out var t)) return null;
-        return t is StructType shape && shape.Fields.FirstOrDefault(field => field.IsMeta && field.Name.Name == metamethodName)?.Type is FunctionType metamethod
-            ? metamethod.ReturnType.ID
-            : null;
     }
 
     private static string? BinaryOpToMetamethod(BinaryOp op) => op switch
@@ -4019,11 +4030,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Renders a type as source-like text for diagnostics (e.g. <c>string</c>, <c>number[]</c>,
     /// <c>(number) -&gt; string</c>, <c>Foo</c>) instead of the internal type key.
     /// </summary>
-    internal static string FormatTypeName(Type t) => FormatNested(t, 0);
+    internal static string FormatTypeName(Type t) => Type.Shown(depth => FormatNested(t, depth));
 
     private static string FormatNested(Type t, int depth)
     {
-        if (depth > Type.MaxShownDepth) return "...";
+        if (depth < 0) return "...";
 
         switch (t)
         {
@@ -4050,7 +4061,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case TypeParameterType tp: return tp.Name;
             case LiteralType or SupertypeOf or KeyOfType or IndexedAccessType or UtilityType: return Type.FormatComputed(t, Part)!;
             case StructType { Fields.Count: 0 }: return "{}";
-            case StructType s: return "{ " + string.Join(", ", s.Fields.Select(f => $"{Type.FieldLabel(f.Name.Name)}: {Part(f.Type)}")) + " }";
+            case StructType s: return "{ " + string.Join(", ", Type.EntriesOf(s, Part)) + " }";
             case ParameterizedType pt: return $"{Part(pt.Definition)}<{string.Join(", ", pt.Args.Select(a => a.ToString()))}>";
             default:
                 return t.Kind switch
@@ -4068,6 +4079,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 };
         }
 
-        string Part(Type part) => FormatNested(part, depth + 1);
+        string Part(Type part) => FormatNested(part, depth - 1);
     }
 }

@@ -68,13 +68,16 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (IsClassName(pc, call.Callee)) return false;
 
-        if (TryClassOperator(pc, calleeType, CallOperator, arguments, out result)) return true;
-        if (TryClassOperator(pc, calleeType, "__call", arguments, out result)) return true;
+        if (TryCallHeld(pc, calleeType, arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;
 
         call.Extension = extension;
         return true;
     }
+
+    /// <summary>Types calling an object or a table of <paramref name="type"/> whose own type says how to call it.</summary>
+    private bool TryCallHeld(PassContext pc, Type type, CallArguments arguments, out TypID result) =>
+        TryClassOperator(pc, type, CallOperator, arguments, out result) || TryClassOperator(pc, type, "__call", arguments, out result) || TryMetaCall(pc, type, arguments, out result);
 
     /// <summary>
     /// Types applying the class operator <paramref name="name"/> of <paramref name="type"/> to
@@ -108,7 +111,7 @@ public sealed partial class InferTypesPass
     {
         result = pc.Types.PrimAny.ID;
         extension = null;
-        if (type.Kind == TypeKind.PrimitiveAny) return false;
+        if (type.Kind == TypeKind.PrimitiveAny || pc.Types.ExtendedTypes.Count == 0 || HasOwnOperator(pc, type, name, null)) return false;
 
         var passed = arguments.WithReceiver(type.ID);
         extension = FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => Takes(pc, candidate.Signature!, passed));

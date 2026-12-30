@@ -242,6 +242,24 @@ public class Type(TypeKind kind)
         };
     }
 
+    /// <summary>
+    /// What a table holds, as it is shown to people, with <paramref name="format"/> for the types inside:
+    /// <c>top: number</c> for a field and <c>[number]: string</c> for list elements beside its fields.
+    /// </summary>
+    public static IEnumerable<string> EntriesOf(StructType table, Func<Type, string> format)
+    {
+        var fields = table.Fields.Select(field => $"{(field.IsMeta ? "meta " : "")}{FieldLabel(field.Name.Name)}: {format(field.Type)}");
+        return table.ElementType == null ? fields : fields.Append($"[{(table.ElementType.Kind == TypeKind.PrimitiveAny ? "any" : "number")}]: {format(table.ElementType)}");
+    }
+
+    /// <summary>The type of the elements of a list, or of those a table holds beside its fields; <c>null</c> for any other type.</summary>
+    public static Type? ElementTypeOf(Type type) => type switch
+    {
+        TableArrayType list => list.ElementType,
+        StructType table => table.ElementType,
+        _ => null,
+    };
+
     /// <summary><paramref name="classType"/> and the classes it extends, nearest first.</summary>
     public static IEnumerable<ClassType> ClassChainOf(ClassType classType) => ClassChain(classType);
 
@@ -288,6 +306,48 @@ public class Type(TypeKind kind)
     /// <summary>How deep types inside of types are written out in messages and in the editor; <c>...</c> stands for deeper ones.</summary>
     public const int MaxShownDepth = 8;
 
+    /// <summary>The length a type written out in messages and in the editor has at most, unless a single level of it is longer.</summary>
+    private const int MaxShownLength = 1000;
+
+    /// <summary>
+    /// A type written by <paramref name="write"/>, which is given how deep types inside of types are written out:
+    /// as deep as it stays readable, since a type made of the same parts over and over doubles in length with every level.
+    /// </summary>
+    public static string Shown(Func<int, string> write)
+    {
+        var shown = write(1);
+        for (var depth = 2; depth <= MaxShownDepth && shown.Contains("..."); depth++)
+        {
+            var deeper = write(depth);
+            if (deeper.Length > MaxShownLength) break;
+            shown = deeper;
+        }
+
+        return shown;
+    }
+
+    /// <summary>
+    /// How many types are written to spell this one out, each as often as it occurs, up to
+    /// <see cref="int.MaxValue"/>. It is known once per type, as types share their parts.
+    /// </summary>
+    public int WrittenParts => _writtenParts ??= (int)Math.Min(int.MaxValue, 1 + PartsOf(this).Sum(part => (long)part.WrittenParts));
+
+    private int? _writtenParts;
+
+    private static IEnumerable<Type> PartsOf(Type type) => type switch
+    {
+        UnionType union => union.Types,
+        TableArrayType list => [list.ElementType],
+        TableMapType map => [map.KeyType, map.ValueType],
+        TupleType tuple => tuple.Fields.Select(entry => entry.Type),
+        VariadicType variadic => [variadic.ElementType],
+        StructType structure => structure.Fields.Select(entry => entry.Type).Append(structure.ElementType).OfType<Type>(),
+        FunctionType function => function.ParamTypes.Append(function.VarargType).Append(function.ReturnType).OfType<Type>(),
+        ClassType classType => classType.TypeArguments,
+        InterfaceType interfaceType => interfaceType.TypeArguments,
+        _ => [],
+    };
+
     /// <summary>Whether a type parameter is part of this type. It is known once per type, as types share their parts.</summary>
     public bool ContainsTypeParameter => _containsTypeParameter ??= this switch
     {
@@ -297,7 +357,7 @@ public class Type(TypeKind kind)
         TableMapType map => map.KeyType.ContainsTypeParameter || map.ValueType.ContainsTypeParameter,
         TupleType tuple => tuple.Fields.Any(entry => entry.Type.ContainsTypeParameter),
         VariadicType variadic => variadic.ElementType.ContainsTypeParameter,
-        StructType structure => structure.Fields.Any(entry => entry.Type.ContainsTypeParameter),
+        StructType structure => structure.ElementType is { ContainsTypeParameter: true } || structure.Fields.Any(entry => entry.Type.ContainsTypeParameter),
         SupertypeOf wildcard => wildcard.Bound.ContainsTypeParameter,
         FunctionType function => function.ParamTypes.Any(parameter => parameter.ContainsTypeParameter)
             || function.VarargType is { ContainsTypeParameter: true } || function.ReturnType.ContainsTypeParameter,
@@ -498,25 +558,42 @@ public sealed class UnionType(IEnumerable<Type> types) : Type(TypeKind.Union)
     }
 }
 
-public sealed class StructType(IEnumerable<StructType.Field> fields) : Type(TypeKind.Struct)
+public sealed class StructType(IEnumerable<StructType.Field> fields, Type? elementType = null) : Type(TypeKind.Struct)
 {
     public List<Field> Fields { get; } = fields.ToList();
+
+    /// <summary>
+    /// The type of the list elements a table holds beside its fields, as <c>local stack = { top = 0 }</c>
+    /// does with <c>stack[1] = "a"</c> further down; <c>null</c> for one with fields only.
+    /// </summary>
+    public Type? ElementType { get; } = elementType;
+
+    /// <summary>This type with <paramref name="fields"/> as its fields.</summary>
+    public StructType With(IEnumerable<Field> fields) => new(fields, ElementType);
 
     protected override TypeKey GenerateNewKey()
     {
         var fieldKeys = Fields.Select(f => f.ToString());
-        return $"struct<{string.Join(",", fieldKeys)}>";
+        return $"struct<{string.Join(",", ElementType == null ? fieldKeys : fieldKeys.Append($"[]:{ElementType.Key.Value}"))}>";
     }
     
-    public sealed class Field(NameRef name, Type type, bool isMeta = false)
+    /// <summary>
+    /// A field of a table. One that <paramref name="isAdded"/> later by the file that creates the table is
+    /// missing in the tables that replace it.
+    /// </summary>
+    public sealed class Field(NameRef name, Type type, bool isMeta = false, bool isAdded = false)
     {
         public NameRef Name { get; } = name;
         public Type Type { get; } = type;
         public bool IsMeta { get; } = isMeta;
+        public bool IsAdded { get; } = isAdded;
+
+        /// <summary>This field with a value of <paramref name="type"/>.</summary>
+        public Field With(Type type) => new(Name, type, IsMeta, IsAdded);
 
         public override string ToString()
         {
-            return $"{(IsMeta ? "meta " : "")}{Name.Name}:{Type.Key.Value}";
+            return $"{(IsMeta ? "meta " : IsAdded ? "added " : "")}{Name.Name}:{Type.Key.Value}";
         }
     }
 }
@@ -544,6 +621,12 @@ public sealed class FunctionType : Type
     /// arguments of any of them. Its own signature is that of the first. Empty for a single function.
     /// </summary>
     public IReadOnlyList<FunctionType> Overloads { get; private init; } = [];
+
+    /// <summary>
+    /// The type parameters the function declares itself, such as <c>T</c> of <c>function first&lt;T&gt;(items: T[]): T</c>.
+    /// Every call fills them in anew. One of the class or function around it is not among them.
+    /// </summary>
+    public IReadOnlyList<TypeParameterType> TypeParams { get; init; } = [];
 
     /// <summary>The number of arguments a call passes at least: those up to the last parameter that cannot be left out.</summary>
     public int MinParamCount => Enumerable.Range(0, ParamTypes.Count).LastOrDefault(index => !DefaultParams.Contains(index), -1) + 1;
@@ -587,8 +670,23 @@ public sealed class FunctionType : Type
     }
 
     /// <summary>This function as a method whose receiver is passed as the first argument, which a call does not write.</summary>
-    public FunctionType WithoutReceiver() => new(ParamTypes.Skip(1), ParamNames.Skip(1).ToList(), ReturnType, IsVararg, VarargType,
-        DefaultParams.Where(index => index > 0).Select(index => index - 1).ToList(), IsAsync);
+    public FunctionType WithoutReceiver() => With(ParamTypes.Skip(1), ParamNames.Skip(1), ReturnType, VarargType,
+        DefaultParams.Where(index => index > 0).Select(index => index - 1), Predicate);
+
+    /// <summary>This function with other parameters and another result, and the same otherwise.</summary>
+    public FunctionType With(IEnumerable<Type> paramTypes, IEnumerable<string> paramNames, Type returnType, Type? varargType, IEnumerable<int> defaultParams, TypePredicate? predicate) =>
+        new(paramTypes, paramNames.ToList(), returnType, IsVararg, varargType, defaultParams.ToList(), IsAsync)
+        {
+            Predicate = predicate,
+            TypeParams = TypeParams,
+        };
+
+    /// <summary>This function as one declaring <paramref name="typeParams"/>, which its signature names.</summary>
+    public FunctionType Declaring(IEnumerable<TypeParameterType> typeParams) => new(ParamTypes, ParamNames, ReturnType, IsVararg, VarargType, DefaultParams, IsAsync)
+    {
+        Predicate = Predicate,
+        TypeParams = typeParams.ToList(),
+    };
 
     /// <summary>The function the overloaded name of <paramref name="overloads"/> stands for as a value.</summary>
     public static FunctionType Overloaded(IReadOnlyList<FunctionType> overloads)
@@ -597,6 +695,8 @@ public sealed class FunctionType : Type
         return new FunctionType(first.ParamTypes, first.ParamNames, first.ReturnType, first.IsVararg, first.VarargType, first.DefaultParams, first.IsAsync)
         {
             Overloads = overloads,
+            Predicate = first.Predicate,
+            TypeParams = first.TypeParams,
         };
     }
 
@@ -637,6 +737,7 @@ public sealed class FunctionType : Type
         if (Overloads.Count > 0) return string.Join(" & ", Overloads.Select(GroupedKey));
 
         var prefix = IsAsync ? "async " : "";
+        if (TypeParams.Count > 0) prefix += $"<{string.Join(", ", TypeParams.Select(typeParam => typeParam.Key.Value))}>";
         var parameters = new List<string>();
         for (var i = 0; i < ParamTypes.Count; i++)
         {
@@ -1397,11 +1498,12 @@ public sealed partial class TypeTable
         return DeclareType(funcType);
     }
 
-    public TypID FuncOf(IEnumerable<Tuple<string, Type>> paramTypes, Type returnType, bool isVararg = false, Type? varargType = null, List<int>? defaultParams = null, bool isAsync = false, TypePredicate? predicate = null)
+    public TypID FuncOf(IEnumerable<Tuple<string, Type>> paramTypes, Type returnType, bool isVararg = false, Type? varargType = null, List<int>? defaultParams = null, bool isAsync = false, TypePredicate? predicate = null, IReadOnlyList<TypeParameterType>? typeParams = null)
     {
         var funcType = new FunctionType(paramTypes, returnType, isVararg, varargType, defaultParams, isAsync)
         {
-            Predicate = predicate
+            Predicate = predicate,
+            TypeParams = typeParams ?? [],
         };
         return DeclareType(funcType);
     }
@@ -1420,9 +1522,9 @@ public sealed partial class TypeTable
     /// Creates a new struct type containing the specified fields, declares the new type in the type table,
     /// and returns the type ID of the new type.
     /// </summary>
-    public TypID StructOf(IEnumerable<StructType.Field> fields)
+    public TypID StructOf(IEnumerable<StructType.Field> fields, Type? elementType = null)
     {
-        var structType = new StructType(fields);
+        var structType = new StructType(fields, elementType);
         return DeclareType(structType);
     }
 
@@ -1559,6 +1661,8 @@ public sealed partial class TypeTable
             case FunctionType fn:
             {
                 var changed = false;
+                var typeParams = SubstituteTypeParams(fn.TypeParams, ref subst);
+                if (!ReferenceEquals(typeParams, fn.TypeParams)) changed = true;
                 var newParams = new List<Type>();
                 foreach (var pt2 in fn.ParamTypes)
                 {
@@ -1576,6 +1680,7 @@ public sealed partial class TypeTable
                     ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync)
                     {
                         Predicate = newTarget == null ? null : new TypePredicate(fn.Predicate!.ParamName, newTarget),
+                        TypeParams = typeParams,
                     })
                     : t;
             }

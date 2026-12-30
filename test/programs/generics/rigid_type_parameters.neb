@@ -1,0 +1,56 @@
+local function map<T, R>(items: T[], transform: (T) -> R): R[]
+    local result: R[] = {}
+    for index, _ in ipairs(items) do result[index] = transform(index) end    --!! E2001
+    return result
+end
+local function identity<T>(value: T): T return value end
+local function same<U>(a: U, b: U): U return a end
+
+local function give<T>(items: T[], value: T, take: (T) -> nil)
+    take(5)    --!! E2001
+    take(value)
+    take(nil)
+    take(items)    --!! E2001
+    local a: T = same(value, 5)    --!! E2001
+    local b: T = same(value, value)
+    local c: T[] = { 5 }    --!! E2001
+    local d: string = identity(value)    --!! E2001
+    local e: T = identity("x")    --!! E2001
+end
+
+local function bounded<T extends number>(value: T, take: (T) -> nil)
+    take(5)    --!! E2001
+    take(value)
+    print(value + 1)
+end
+
+interface Visitor<T>
+    method visit(value: T): nil
+end
+
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function set(value: T) self.value = value end
+    function fill(take: (T) -> nil, visitor: Visitor<T>, other: Box<T>)
+        take(5)    --!! E2001
+        visitor:visit(5)    --!! E2001
+        visitor:visit(self.value)
+        self:set(5)    --!! E2001
+        other:set("x")    --!! E2001
+        other:set(self.value)
+        new Box(5):set(6)
+        new Box(5):set("x")    --!! E2001
+        new Box(self.value):set(5)    --!! E2001
+    end
+    function both<U>(own: T, other: U, take: (T, U) -> nil)
+        take(own, other)
+        take(other, own)    --!! E2001 E2001
+    end
+end
+
+local function choose<A, B extends A>(a: A, b: B, swap: boolean): A
+    if swap then return b end
+    return a
+end
+print(choose(1, 2, true))

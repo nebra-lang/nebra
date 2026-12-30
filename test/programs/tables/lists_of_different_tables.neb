@@ -1,0 +1,40 @@
+local tests = { { input = "a" }, { input = "b", skip = true }, { input = "c", only = 1 } }
+for _, test in ipairs(tests) do
+    if not test.skip then print(test.input, test.only) end    --> a	nil	c	1
+end
+print(#tests)    --> 3
+local flag = tostring(1) == "1"
+local choice = flag and { a = 1 } or { a = 2, c = 5 }
+print(choice.a, choice.c)    --> 1	nil
+local other = not flag and { a = 1, b = "x" } or { a = 2 }
+print(other.a, other.b)    --> 2	nil
+local function make(big: boolean)
+    if big then return { size = 10, label = "big" } end
+    return { size = 1 }
+end
+print(make(true).label, make(false).label, make(false).size)    --> big	nil	1
+local function turned(big: boolean)
+    if big then return { size = 1 } else return { size = 10, label = "small" } end
+end
+print(turned(true).label, turned(false).label)    --> nil	small
+local matched = match #tests
+    case 1 then { a = 1 }
+    case 3 then { a = 3, more = true }
+    case _ then { a = 0 }
+end
+print(matched.a, matched.more)    --> 3	true
+local rows = { { { id = 1 } }, { { id = 2, name = "x" }, { id = 3 } } }
+print(rows[1][0].name, rows[0][0].name, rows[1][1].id)    --> x	nil	3
+local nested = { { at = { x = 1 } }, { at = { x = 2, y = 3 } } }
+print(nested[0].at.y, nested[1].at.y)    --> nil	3
+local mixed = { { a = 1 }, { a = "x", b = 2 } }
+print(mixed[1].b, mixed[0].a)    --> 2	1
+local typed: { a: number }[] = { { a = 1 }, { a = 2, b = 3 } }
+print(#typed)    --> 2
+local handlers = { { run = function(x: number): number return x end }, { run = function(x: number): number return x * 2 end, name = "double" } }
+print(handlers[1].run(4), handlers[1].name, handlers[0].name)    --> 8	double	nil
+print(tests[0].inptu)    --!! E403D
+local empty = { {}, { x = 1 } }
+print(empty[1].x)    --> 1
+local fallback = nil ?? { a = 1 }
+print(fallback.a)    --> 1

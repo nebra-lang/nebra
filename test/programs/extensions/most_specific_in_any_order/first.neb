@@ -1,0 +1,9 @@
+export extend string | number
+    function wideFirst(): string return "string or number" end
+end
+export extend string?
+    function narrowFirst(): string return "string?" end
+end
+export extend { b: number }
+    function alone(): string return "b" end
+end

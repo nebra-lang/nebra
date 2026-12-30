@@ -12,8 +12,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     /// <summary>The token to underline, if the mistake is not at the one the parser stopped at.</summary>
     public IToken? Token { get; private init; }
 
-    /// <summary>Whether a keyword stands where only a name can.</summary>
-    public bool IsKeywordAsName { get; private init; }
+    /// <summary>What to change about the tokens to read on as if the mistake was not there, if it is clear what was meant.</summary>
+    public Action<IList<IToken>>? Correction { get; private init; }
 
     private const int LongestList = 5;
 
@@ -123,8 +123,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             return Unexpected($"missing `{keyword}`", $"insert `{keyword}` before {found}");
         if (FollowsReturn(parser.Context))
             return Unexpected($"unexpected {found}", "`return` has to be the last statement of its block; write `do return end` to leave earlier");
-        if (IsMistakenForName(parser.Context, token, previous, expected)) return KeywordAsName(token);
-        if (previous?.Type == NebraParser.MUT && (token.Type is NebraParser.ASSIGN or NebraParser.COMMA)) return KeywordAsName(previous);
+        if (IsMistakenForName(parser.Context, token, previous, expected)) return KeywordAsName(token, previous);
+        if (previous?.Type == NebraParser.MUT && (token.Type is NebraParser.ASSIGN or NebraParser.COMMA)) return KeywordAsName(previous, PreviousToken(parser, previous));
         if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
 
         if (previous != null && error is NoViableAltException && OperatorsInFrontOfValue.Contains(previous.Type))
@@ -139,8 +139,11 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             : Unexpected($"unexpected {found}", $"expected {description} here");
     }
 
-    private static SyntaxMistake KeywordAsName(IToken token) =>
-        Unexpected($"unexpected `{token.Text}`", $"`{token.Text}` is a keyword and cannot be used as a name here") with { Token = token, IsKeywordAsName = true };
+    private static SyntaxMistake KeywordAsName(IToken token, IToken? previous) =>
+        Unexpected($"unexpected `{token.Text}`", $"`{token.Text}` is a keyword and cannot be used as a name here") with
+        {
+            Token = token, Correction = SyntaxCorrections.ReadAsName(token, previous),
+        };
 
     private static SyntaxMistake Unexpected(string message, string? help) => new(DiagnosticCode.ErrUnexpectedToken, message, help);
 
@@ -316,7 +319,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (token.Type != NebraParser.LT || previous == null || PreviousToken(parser, previous)?.Type != NebraParser.NEW) return null;
 
         return Unexpected("`new` takes no type arguments",
-            $"they follow from the arguments, or from the type the object is written for: `local value: {previous.Text}<...> = new {previous.Text}()`");
+            $"they follow from the arguments, or from the type the object is written for: `local value: {previous.Text}<...> = new {previous.Text}()`") with { Correction = tokens => SyntaxCorrections.HideTypeArguments(tokens, token) };
     }
 
     /// <summary>

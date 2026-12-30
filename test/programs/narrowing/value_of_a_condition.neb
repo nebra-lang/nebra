@@ -1,0 +1,19 @@
+local function size(a: string | number): number return a is number and 1 or #a end
+local function sizeOf(b: string | number): number return b is string and #b or b end
+local function half(b: string | number): string return b is number and (b / 2) .. "" or b end
+local function wrong(b: string | number): string return b is string and #b or b end    --!! E2001
+local function both(a: string | number, b: string | number): number
+    return a is number and b is number and a + b or a is string and #a or a
+end
+local function chain(a: string | number | boolean): number
+    return a is string and #a or a is number and a or 0
+end
+local function kept(a: string | number, flag: boolean): number
+    return a is number and flag or #a    --!! E2001 E2001
+end
+if false then print(1) end
+local function stmt(a: string | number)
+    if a is number and 1 then return a + 1 else return #a end
+end
+print(size("abc"), size(4), sizeOf("ab"), sizeOf(7), half("x"), stmt("abcd"))    --> 3	1	2	7	x	4
+print(both(1, 2), both("abc", 1), both(4, "x"), chain("ab"), chain(3), chain(true))    --> 3	3	4	2	3	0

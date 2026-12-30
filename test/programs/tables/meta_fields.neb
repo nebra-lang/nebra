@@ -1,0 +1,69 @@
+local function with(meta: any, value: any?): any return setmetatable(value ?? {}, meta) end
+local c: { meta __call: (any, number) -> string } = with({ __call = function(self, n: number): string return tostring(n) end })
+print(c(5), #c(12))    --> 5	2
+c("x")    --!! E2001
+c()    --!! E2004
+c(1, 2)    --!! E2004
+local n: number = c(5)    --!! E2001
+local holder = { run = c, size = 1 }
+local named: { meta __call: (self: any, count: number, label: string) -> (number, string) } = with({ __call = function(self, count, label) return count, label end })
+local count, label = named(3, "x")
+print(count + 1, label:upper(), holder.run(7))    --> 4	X	7
+local loose: { meta __call: () -> number } = with({ __call = function() return 9 end })
+print(loose() + 1)    --> 10
+interface Vector
+    x: number
+end
+local meta = {
+    __add = function(a, b) return { x = a.x + b.x } end,
+    __mul = function(a, b) return { x = (type(a) == "number" and a or a.x) * (type(b) == "number" and b or b.x) } end,
+    __unm = function(a) return { x = -a.x } end,
+    __len = function(a) return a.x end,
+    __concat = function(a, b) return (type(a) == "table" and a.x or a) .. "|" .. (type(b) == "table" and b.x or b) end,
+    __eq = function(a, b) return a.x == b.x end,
+    __lt = function(a, b) return a.x < b.x end,
+    __le = function(a, b) return a.x <= b.x end,
+    __index = function(_, key) return #key end,
+    __newindex = function(self, key, value) rawset(self, key, value * 2) end,
+}
+local a: { x: number, meta __add: (Vector, Vector) -> Vector, meta __mul: (Vector | number, Vector | number) -> Vector, meta __unm: (Vector) -> Vector, meta __concat: (any, any) -> string,
+    meta __eq: (Vector, Vector) -> boolean, meta __lt: (Vector, Vector) -> boolean, meta __le: (Vector, Vector) -> boolean, meta __index: (any, string) -> number,
+    meta __newindex: (any, string, number) -> nil } = with(meta, { x = 3 })
+local b = a
+local v: Vector = a + b
+print(v.x, (a * 2).x, (2 * a).x, (-a).x, a .. "s", "s" .. a, a .. 1)    --> 6	6	6	-3	3|s	s|3	3|1
+print(a == b, a ~= b, a < b, a > b, a <= b, a >= b)    --> true	false	false	false	true	true
+print(a + 5)    --!! E2001
+print("x" + a)    --!! E2001
+print(a < 5)    --!! E2001
+print(5 > a)    --!! E2001
+print(a * "x")    --!! E2001
+print(a == nil)    --> false
+local sum: string = a + b    --!! E2001
+print(a.other + 1, a["size"] + 1)    --> 6	5
+local text: string = a.other    --!! E2001
+a.count = 5
+a["total"] = 6
+print(a.count, a.total)    --> 10	12
+a.count = "x"    --!! E2001
+a.x = 4
+a.x = "x"    --!! E2001
+local list: { meta __index: (any, number) -> string } = with({ __index = function(_, key) return "at " .. key end })
+print(list[3]:upper())    --> AT 4
+print(list["x"])    --!! E2001
+print(list.x)    --!! E2001
+local base: { meta __index: { size: number, speak: (self: any, loud: boolean) -> string } } = with({ __index = { size = 4, speak = function(self, loud) return loud and "HI" or "hi" end } })
+print(base.size + 1, base:speak(true), base["size"])    --> 5	HI	4
+print(base.sise)    --!! E403D
+base:speak(1)    --!! E2001
+base:shout()    --!! E2011
+local function iterator(limit: number): { meta __call: (any, any, number?) -> number? }
+    return with({ __call = function(_, _, last) local next = (last or 0) + 1 return next <= limit and next or nil end })
+end
+local total = 0
+for value in iterator(3) do total = total + value end
+print(total)    --> 6
+class Machine
+    run: { meta __call: (any, any, number) -> string } = c
+    function go(): string return self:run(5) end
+end

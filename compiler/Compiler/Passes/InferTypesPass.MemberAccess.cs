@@ -30,11 +30,14 @@ public sealed partial class InferTypesPass
         if (throughClass && classType.IsCompiledFromSource && member is { IsStatic: false, Kind: not MemberKind.Method })
             pc.Diag.Report(span, DiagnosticCode.ErrInstanceMemberOfClass, name, member.Kind == MemberKind.Field ? "field" : "property", member.OwnerName);
 
-        if (member.Kind == MemberKind.Method && ValueOfOverloads(pc, OverloadsOf(pc, classType, member)) is { } overloaded) return GetType(pc, overloaded);
+        if (member.Kind == MemberKind.Method && ValueOfOverloads(pc, OverloadsOf(pc, classType, member).Select(Reached)) is { } overloaded) return GetType(pc, overloaded);
+        if (member is { Kind: MemberKind.Method, IsStatic: true, Type: FunctionType function }) return Reached(function);
 
         return member is { Owner: InterfaceType, Kind: MemberKind.Method, IsStatic: false }
             ? WithReceiver(pc, classType, (FunctionType)member.Type)
             : member.ValueType;
+
+        FunctionType Reached(FunctionType function) => throughClass && member.IsStatic ? ThroughClass(pc, classType, function) : function;
     }
 
     /// <summary>The signatures of the method <paramref name="member"/> an object of <paramref name="classType"/> has, one for each overload.</summary>

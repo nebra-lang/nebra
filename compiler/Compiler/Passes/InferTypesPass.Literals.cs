@@ -62,9 +62,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private Type EvaluateUtility(PassContext pc, UtilityType utility)
     {
-        var target = Evaluate(pc, utility.Target);
-        if (target is TypeParameterType { ExtendsBound: { } bound } && pc.Pkg!.Types.GetByID(bound, out var boundType))
-            target = Evaluate(pc, boundType);
+        var target = FieldsOfBound(pc, Evaluate(pc, utility.Target));
         var names = Type.FieldNamesOf(target);
         if (names == null) return ContainsTypeParameter(target) ? utility : pc.Types.PrimAny;
 
@@ -109,12 +107,17 @@ public sealed partial class InferTypesPass
             };
         }
 
-        var fields = keys.Select(key => Type.FieldTypeOf(target, key)).ToList();
+        var shape = FieldsOfBound(pc, target);
+        var fields = keys.Select(key => Type.FieldTypeOf(shape, key)).ToList();
         if (fields.Any(field => field == null)) return pc.Types.PrimAny;
 
         var distinct = fields.DistinctBy(field => field!.ID).Select(field => field!).ToList();
         return distinct.Count == 1 ? distinct[0] : GetType(pc, pc.Types.UnionOf(distinct));
     }
+
+    /// <summary>The type <paramref name="target"/> has its known fields from: for a type parameter such as <c>T extends User</c> its bound.</summary>
+    private Type FieldsOfBound(PassContext pc, Type target) =>
+        target is TypeParameterType { ExtendsBound: { } bound } ? FieldsOfBound(pc, Evaluate(pc, GetType(pc, bound))) : target;
 
     /// <summary>The field names a string literal type or a union of them stands for; <c>null</c> for any other type.</summary>
     private static List<string>? LiteralKeys(Type index)
@@ -217,15 +220,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private FunctionType WithTypeParametersOf(PassContext pc, FunctionType method, FunctionType declared)
     {
-        var own = TypeParametersIn(method).ToList();
-        var theirs = TypeParametersIn(declared).ToList();
-        var bindings = new Dictionary<TypID, Type>();
-        foreach (var typeParameter in own.Where(candidate => theirs.All(other => other.ID != candidate.ID)))
-        {
-            var match = theirs.Where(other => other.Index == typeParameter.Index && own.All(mine => mine.ID != other.ID)).ToList();
-            if (match.Count == 1) bindings[typeParameter.ID] = match[0];
-        }
-
+        var bindings = method.TypeParams.Zip(declared.TypeParams).ToDictionary(pair => pair.First.ID, Type (pair) => pair.Second);
         return bindings.Count == 0 ? method : (FunctionType)pc.Pkg!.Types.Substitute(method, bindings);
     }
 
@@ -239,7 +234,7 @@ public sealed partial class InferTypesPass
             TableArrayType list => [list.ElementType],
             TableMapType map => [map.KeyType, map.ValueType],
             TupleType tuple => tuple.Fields.Select(field => field.Type),
-            StructType structure => structure.Fields.Select(field => field.Type),
+            StructType structure => structure.Fields.Select(field => field.Type).Concat(structure.ElementType == null ? [] : [structure.ElementType]),
             VariadicType variadic => [variadic.ElementType],
             SupertypeOf wildcard => [wildcard.Bound],
             ClassType classType => classType.TypeArguments,
@@ -309,8 +304,8 @@ public sealed partial class InferTypesPass
         var bindings = BindingsOf(pc, fnType, arguments, position => position < fnType.ParamTypes.Count && !IsDependent(fnType.ParamTypes[position]));
         if (bindings.Count == 0) return fnType;
 
-        return (FunctionType)pc.Pkg!.Types.DeclareType(new FunctionType(fnType.ParamTypes.Select(FilledIn), fnType.ParamNames, fnType.ReturnType,
-            fnType.IsVararg, fnType.VarargType == null ? null : FilledIn(fnType.VarargType), fnType.DefaultParams, fnType.IsAsync));
+        return (FunctionType)pc.Pkg!.Types.DeclareType(fnType.With(fnType.ParamTypes.Select(FilledIn), fnType.ParamNames, fnType.ReturnType,
+            fnType.VarargType == null ? null : FilledIn(fnType.VarargType), fnType.DefaultParams, fnType.Predicate));
 
         Type FilledIn(Type parameter) => (DependentBound(pc, parameter) ?? (IsDependent(parameter) ? parameter : null)) is { } dependent
             ? Evaluate(pc, pc.Pkg!.Types.Substitute(dependent, bindings))
@@ -350,7 +345,9 @@ public sealed partial class InferTypesPass
         var missing = keys.FirstOrDefault(key => !names.Contains(key));
         if (missing != null)
         {
-            if (baseType is StructType table && FieldBehindIndex(pc, table) is { } inherited) return inherited;
+            if (baseType is StructType table && (MetaEntryOf(pc, table, pc.Types.LiteralOf(LiteralValue.Of(missing)).ID, idx.Index.Span, ReferenceEquals(idx, _assignmentTarget))
+                    ?? FieldBehindIndex(pc, table)) is { } inherited)
+                return inherited;
 
             pc.Diag.Report(idx.Index.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseType.ID), LiteralValue.Of(missing).Text,
                 string.Join(", ", names.Select(name => LiteralValue.Of(name).Text)));
@@ -371,6 +368,8 @@ public sealed partial class InferTypesPass
     private bool? LiteralAssignable(PassContext pc, Type destination, Type source)
     {
         if (destination is UnionType || source is UnionType) return null;
+        if (destination is KeyOfType { Target: TypeParameterType } keyOf && source is LiteralType { Value.StringValue: { } key })
+            return Type.FieldNamesOf(FieldsOfBound(pc, keyOf.Target))?.Contains(key) == true;
         if (source is LiteralType sourceLiteral)
             return destination is LiteralType ? destination.ID == source.ID : IsTypeAssignable(pc, destination.ID, sourceLiteral.BaseType.ID);
         if (destination is LiteralType) return false;

@@ -1,0 +1,21 @@
+--! [rules]
+--! strict_nil = true
+local mt = { __call = function(self, n) return self.name .. n end }
+local c: { meta __call: (any, number) -> string, name: string } = setmetatable({ name = "c" }, mt) as any
+local maybe: { meta __call: (any, number) -> string, name: string }? = c
+print(maybe?.name, c(1))    --> c	c1
+maybe(1)    --!! E2006
+if maybe ~= nil then print(maybe(2)) end    --> c2
+local function use<T extends { meta __call: (any, number) -> string, name: string }>(value: T): string return value(3) end
+print(use(c))    --> c3
+local either: { meta __call: (any, number) -> string, name: string } | ((number) -> string) = c
+print(either(4))    --> c4
+print(pcall(c, 5))    --> true	c5
+local plain = setmetatable({ name = "p" }, { __call = function(self, n) return n end })
+print(plain(6))    --> 6
+local list: { meta __call: (any, number) -> string, name: string }[] = { c, c }
+print(list[0](7), list[1](8))    --> c7	c8
+print(({ inner = c }).inner(9))    --> c9
+local generic: { meta __call: (any, string[]) -> string[] } = setmetatable({}, { __call = function(_, list) return list end }) as any
+print(generic({ "a" })[0]:upper())    --> A
+generic({ 1 })    --!! E2001

@@ -172,7 +172,7 @@ public sealed partial class InferTypesPass
         var returnType = member.ReturnType != null && member.ReturnType.ResolvedType != TypID.Invalid
             ? GetType(pc, member.ReturnType.ResolvedType)
             : UnannotatedReturnType(pc, member.Body, member.ReturnStmt);
-        return TypeParameters(pc, member.Parameters).Returning(pc, returnType, member.IsAsync, self: target);
+        return TypeParameters(pc, member.Parameters).Returning(pc, returnType, member.TypeParams, member.IsAsync, self: target);
     }
 
     /// <summary>
@@ -328,13 +328,14 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types <paramref name="dot"/> as a read of an extension getter when the object's type does
-    /// not have a member of that name itself.
+    /// not have a member of that name itself. <paramref name="written"/> is that type as it is
+    /// written: the literals or the type parameter whose members are those of <paramref name="baseType"/>.
     /// </summary>
-    private bool TryExtensionGetter(PassContext pc, DotAccessExpr dot, Type baseType, out TypID result)
+    private bool TryExtensionGetter(PassContext pc, DotAccessExpr dot, Type baseType, Type written, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
         if (pc.Types.ExtendedTypes.Count == 0 || HasOwnMember(baseType, dot.FieldName.Name)) return false;
-        if (FindExtension(pc, baseType, ExtensionMemberKind.Getter, dot.FieldName.Name) is not { } getter) return false;
+        if (FindExtension(pc, written, ExtensionMemberKind.Getter, dot.FieldName.Name) is not { } getter) return false;
 
         result = UseGetter(pc, dot, getter, baseType);
         return true;
@@ -382,6 +383,20 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
+    /// Whether a value of <paramref name="type"/> has the operator <paramref name="metamethod"/> for
+    /// <paramref name="operand"/> without an extension: from Lua as a table or function, or from its
+    /// class or metatable. An extension of a type it fits does not take that over.
+    /// </summary>
+    private bool HasOwnOperator(PassContext pc, Type type, string metamethod, Type? operand)
+    {
+        if (type is StructType or TableArrayType or TableMapType or FunctionType && ReplacesBuiltInOperator(type, metamethod, operand)) return true;
+
+        var declared = OperatorsOf(pc, type.ID, metamethod)?.Overloads ?? [];
+        if (MetamethodOf(pc, type.ID, metamethod) is { } held) declared = [held];
+        return declared.Exists(function => operand == null || ParameterAt(function, 1) is not { } parameter || IsTypeAssignable(pc, parameter.ID, operand.ID));
+    }
+
+    /// <summary>
     /// Types <paramref name="bin"/> as a call of an extension operator of the left operand's type
     /// whose operand takes the right one. <c>a &gt; b</c> is <c>b &lt; a</c>, so there the operands
     /// change places.
@@ -392,6 +407,7 @@ public sealed partial class InferTypesPass
         if (bin.Op is BinaryOp.Gt or BinaryOp.Gte) (left, right) = (right, left);
         var metamethod = BinaryOpToMetamethod(bin.Op);
         if (metamethod == null || !pc.Types.GetByID(left, out var leftType) || leftType.Kind == TypeKind.PrimitiveAny) return false;
+        if (pc.Types.ExtendedTypes.Count == 0 || HasOwnOperator(pc, leftType, metamethod, GetType(pc, right))) return false;
 
         var extension = FindExtension(pc, leftType, ExtensionMemberKind.Operator, metamethod,
             candidate => candidate.Signature!.ParamTypes.Count == 2 && IsTypeAssignable(pc, candidate.Signature.ParamTypes[1].ID, right));
@@ -409,6 +425,7 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         var metamethod = UnaryOpToMetamethod(un.Op);
         if (metamethod == null || !pc.Types.GetByID(operand, out var operandType) || operandType.Kind == TypeKind.PrimitiveAny) return false;
+        if (pc.Types.ExtendedTypes.Count == 0 || HasOwnOperator(pc, operandType, metamethod, null)) return false;
 
         var extension = FindExtension(pc, operandType, ExtensionMemberKind.Operator, metamethod, candidate => candidate.Signature!.ParamTypes.Count == 1);
         if (extension == null) return false;

@@ -12,26 +12,32 @@ public sealed partial class InferTypesPass
     /// <summary>The <c>match</c> statements and <c>if</c> chains with a branch for every value they may see.</summary>
     private readonly HashSet<Stmt> _handlingEveryCase = [];
 
+    /// <summary>The type of the values in <c>...</c> of the function being resolved, <c>null</c> when nothing is known about them.</summary>
+    private Type? _varargType;
+
+    /// <summary>What the parameters written with <c>...</c> take, for those with a type.</summary>
+    private readonly Dictionary<Parameter, Type> _varargTypes = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>What the statements being resolved may do, which is up to the function around them.</summary>
     private readonly struct FunctionScope : IDisposable
     {
         private readonly InferTypesPass _pass;
-        private readonly (bool, int, TypID, int, int, int, bool, bool, HashSet<string>?) _enclosing;
+        private readonly (bool, int, TypID, int, int, int, bool, bool, HashSet<string>?, Type?) _enclosing;
 
         public FunctionScope(InferTypesPass pass, bool isAsync, bool isDeferred)
         {
             _pass = pass;
-            _enclosing = (pass._isAsync, pass._loopDepth, pass._declaredReturn, pass._tryDepth, pass._finallyDepth, pass._closeDepth, pass._isDeferred, pass._isConstructor, pass._enclosedLabels);
+            _enclosing = (pass._isAsync, pass._loopDepth, pass._declaredReturn, pass._tryDepth, pass._finallyDepth, pass._closeDepth, pass._isDeferred, pass._isConstructor, pass._enclosedLabels, pass._varargType);
             pass._isAsync = isAsync;
             pass._isDeferred = isDeferred;
             pass._isConstructor = false;
             pass._declaredReturn = TypID.Invalid;
-            (pass._loopDepth, pass._tryDepth, pass._finallyDepth, pass._closeDepth, pass._enclosedLabels) = (0, 0, 0, 0, null);
+            (pass._loopDepth, pass._tryDepth, pass._finallyDepth, pass._closeDepth, pass._enclosedLabels, pass._varargType) = (0, 0, 0, 0, null, null);
         }
 
         public void Dispose()
         {
-            (_pass._isAsync, _pass._loopDepth, _pass._declaredReturn, _pass._tryDepth, _pass._finallyDepth, _pass._closeDepth, _pass._isDeferred, _pass._isConstructor, _pass._enclosedLabels) = _enclosing;
+            (_pass._isAsync, _pass._loopDepth, _pass._declaredReturn, _pass._tryDepth, _pass._finallyDepth, _pass._closeDepth, _pass._isDeferred, _pass._isConstructor, _pass._enclosedLabels, _pass._varargType) = _enclosing;
         }
     }
 
@@ -42,11 +48,12 @@ public sealed partial class InferTypesPass
     private FunctionScope EnterFunction(bool isAsync) => new(this, isAsync, isDeferred: false);
 
     /// <summary>
-    /// Resolves a function body and reports the statements in it that cannot run. Returns whether
-    /// it can be left at its end, without a <c>return</c>.
+    /// Resolves the body of a function with <paramref name="parameters"/> and reports the statements in it
+    /// that cannot run. Returns whether it can be left at its end, without a <c>return</c>.
     /// </summary>
-    private bool ResolveFunctionBody(PassContext pc, List<Stmt> body, ReturnStmt? tail = null, TypID? declaredReturn = null)
+    private bool ResolveFunctionBody(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? tail = null, TypID? declaredReturn = null)
     {
+        _varargType = parameters.Find(parameter => parameter.IsVararg) is { } rest ? _varargTypes.GetValueOrDefault(rest) : null;
         _declaredReturn = declaredReturn ?? TypID.Invalid;
         InFunction(pc, () => ResolveStmts(pc, body, tail));
         return FollowBody(pc, body, tail).ReachesEnd;
@@ -59,14 +66,14 @@ public sealed partial class InferTypesPass
     private void ResolveDeferredBlock(PassContext pc, List<Stmt> block)
     {
         using var function = new FunctionScope(this, _isAsync, isDeferred: true);
-        ResolveFunctionBody(pc, block);
+        ResolveFunctionBody(pc, [], block);
     }
 
     /// <summary>Resolves the body of a getter, which has to return a value like any function, or of a setter.</summary>
     private void ResolveAccessorBody(PassContext pc, ClassAccessorNode accessor)
     {
         using var function = EnterFunction(isAsync: false);
-        var reachesEnd = ResolveFunctionBody(pc, accessor.Body, accessor.ReturnStmt, accessor.ReturnType?.ResolvedType);
+        var reachesEnd = ResolveFunctionBody(pc, accessor.Parameters, accessor.Body, accessor.ReturnStmt, accessor.ReturnType?.ResolvedType);
         if (accessor is { Kind: AccessorKind.Getter, ReturnType: { } returnType } && returnType.ResolvedType != TypID.Invalid)
             CheckReturnFlow(pc, returnType.ResolvedType, accessor.Body, accessor.ReturnStmt, reachesEnd, returnType.Span);
     }

@@ -1,0 +1,73 @@
+extend (number) -> number
+    function twice(value: number): number return self(self(value)) end
+end
+extend function
+    function twice(value: any): string return "any function" end
+    function describe(): string return "function" end
+end
+local increase = function(amount: number): number return amount + 1 end
+print(increase:twice(1), increase:describe())    --> 3	function
+local shout = function(text: string): string return text:upper() end
+print(shout:twice("a"))    --> any function
+local maybe = function(amount: number, extra: string?): (number, string) return amount * 2, "x" end
+print(maybe:twice(1))    --> 4
+local constant = function(): number return 5 end
+print(constant:twice(1))    --> 5
+local greedy = function(amount: number, extra: string): number return amount end
+print(greedy:twice(1))    --> any function
+extend { x: number }
+    function kind(): string return "x" end
+    function double(): number return self.x * 2 end
+    get half(): number return self.x / 2 end
+end
+extend { x: number, y: number }
+    function kind(): string return "x and y" end
+end
+extend { x: number, z: string? }
+    function kind(): string return "x and maybe z" end
+end
+extend table
+    function kind(): string return "table" end
+    function count(): number
+        local total = 0
+        for _ in pairs(self) do total = total + 1 end
+        return total
+    end
+end
+extend any
+    function kind(): string return "any" end
+end
+local point = { x = 1, y = 2 }
+print(point:double(), point.half == 0.5, point:kind(), point:count())    --> 2	true	x and y	2
+print(({ x = 1, z = "a" }):kind(), ({ x = "1" }):kind(), ({ 1, 2 }):kind(), ({ 1, 2 }):count(), (5):kind())    --> x and maybe z	table	table	2	any
+class Point
+    x: number = 4
+    y: number = 5
+end
+class Hidden
+    local x: number = 4
+    y: number = 5
+end
+print(new Point():double(), new Point():kind(), new Hidden():kind())    --> 8	x and y	table
+print(new Hidden():double())    --!! E2011
+local named = { kind = "field", x = 1 }
+print(named.kind, named:double())    --> field	2
+interface Named
+    name: string
+    method greet(): string
+end
+extend Named
+    function hello(): string return "hello " .. self.name end
+end
+local person = { name = "a", greet = function(self): string return "hi" end, age = 5 }
+print(person:hello())    --> hello a
+print(({ name = "x" }):hello())    --!! E2011
+extend { [string]: number }
+    function total(): number
+        local sum = 0
+        for _, value in pairs(self) do sum = sum + value end
+        return sum
+    end
+end
+print(({ a = 1, b = 2 }):total())    --> 3
+print(({ a = 1, b = "2" }):total())    --!! E2011

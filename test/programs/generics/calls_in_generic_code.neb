@@ -1,0 +1,67 @@
+class User
+    name: string = "n"
+    age: number = 4
+end
+local function get<T, K extends keyof T>(value: T, key: K): T[K] return value[key] end
+local function nameOf<T extends User>(user: T): string return get(user, "name") end
+local function ageOf<T extends User>(user: T): number return get(user, "age") end
+local function via<T, K extends keyof T>(value: T, key: K): T[K] return get(value, key) end
+local function patch<T>(value: T, changes: Partial<T>): T return value end
+local function patchUser<T extends User>(user: T): T return patch(user, { name = "x" }) end
+local function keyFor<T extends User>(user: T): keyof T
+    local key: keyof T = "name"
+    return key
+end
+print(nameOf(new User()), ageOf(new User()) + 1, via(new User(), "age") + 1, patchUser(new User()).age, keyFor(new User()))    --> n	5	5	4	name
+
+local function each<T>(items: T[], visit: (T, number) -> nil)
+    for i, item in ipairs(items) do visit(item, i) end
+end
+local function collect<T>(...: T): T[]
+    local out: T[] = {}
+    each({ ... }, function(item, i) out[i] = item end)
+    return out
+end
+local function again<T>(...: T): T[] return collect(...) end
+print(#again(1, 2, 3), collect("a", "b")[1]:upper())    --> 3	B
+
+class List<T>
+    items: T[] = {}
+    function add(item: T): List<T>
+        self.items[#self.items] = item
+        return self
+    end
+    function find(test: (T) -> boolean): T?
+        for _, item in ipairs(self.items) do if test(item) then return item end end
+        return nil
+    end
+    function addAll(other: List<T>): List<T>
+        for _, item in ipairs(other.items) do self:add(item) end
+        return self
+    end
+    function fold<A>(start: A, step: (A, T) -> A): A
+        local result = start
+        for _, item in ipairs(self.items) do result = step(result, item) end
+        return result
+    end
+    function copy(): List<T>
+        return self:fold(new List(), function(list, item) return list:add(item) end)
+    end
+    function mapped<R>(f: (T) -> R): List<R>
+        local out: List<R> = new List()
+        for _, item in ipairs(self.items) do out:add(f(item)) end
+        return out
+    end
+    function flat<R>(f: (T) -> List<R>): List<R>
+        local out: List<R> = new List()
+        self:mapped(f):fold(out, function(all, part) return all:addAll(part) end)
+        return out
+    end
+end
+local list = new List()
+list:add(1):add(2)
+print(#list:copy().items, list:mapped(function(x) return x .. "!" end).items[1])    --> 2	2!
+local numbers: List<number> = new List()
+numbers:add(3)
+print(numbers:flat(function(x) return new List():add(x):add(x) end):fold(0, function(a, b) return a + b end))    --> 6
+print(numbers:find(function(x) return x > 2 end) ?? 0)    --> 3

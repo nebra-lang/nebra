@@ -1,0 +1,55 @@
+local out: number[] = { 1 }
+table.insert(out, 2)
+table.insert(out, "x")    --!! E2001
+table.insert(out, 1, 5)
+table.insert(out, 1, "y")    --!! E2001
+print(#out)    --> 5
+local open = { 1, 2 }
+table.insert(open, "text")
+print(#open)    --> 3
+class Bag<T>
+    items: T[] = {}
+    function add(item: T) table.insert(self.items, item) end
+    function wrong() table.insert(self.items, 5) end    --!! E2001
+    function local_(item: T)
+        local items = self.items
+        table.insert(items, item)
+        table.insert(items, "x")    --!! E2001
+    end
+end
+local bag: Bag<string> = new Bag()
+bag:add("a")
+print(#bag.items)    --> 1
+local function collect<T>(items: T[], more: T): T[]
+    table.insert(items, more)
+    table.insert(items, 5)    --!! E2001
+    return items
+end
+print(#collect({ 1 }, 2))    --> 3
+local modes: ("on" | "off")[] = {}
+table.insert(modes, "on")
+table.insert(modes, "of")    --!! E2001
+interface Shape
+    kind: "circle" | "square"
+    size: number?
+end
+local shapes: Shape[] = {}
+table.insert(shapes, { kind = "circle" })
+table.insert(shapes, 1, { kind = "square", size = 4 })
+table.insert(shapes, { kind = "line" })    --!! E2001
+local handlers: ((x: number) -> number)[] = {}
+table.insert(handlers, function(x) return x + 1 end)
+print(handlers[0](1), #shapes)    --> 2	3
+local any: any[] = {}
+table.insert(any, 1)
+table.insert(any, "x")
+local rows: number[][] = { {} }
+table.insert(rows[0], 4)
+table.insert(rows[0], "x")    --!! E2001
+local insert = table.insert
+insert(out, "unchecked")
+local function pair(): (number, number) return 1, 9 end
+table.insert(out, pair())
+table.insert(out, "a" .. "b")    --!! E2001
+local optional: (number | nil)[] = {}
+table.insert(optional, nil)

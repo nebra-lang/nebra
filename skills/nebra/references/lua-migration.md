@@ -73,7 +73,9 @@ These compile. Search for each one.
 | `local x = 1` twice in one scope | redeclaration | rename or assign |
 | `local x = nil`, later `x = 5` | the type is `nil` up to 0.5.25; untyped later | `local x: number? = nil` |
 | `local x = 5`, later `x = "a"` | the type is `number` | `local x: number \| string = 5` |
-| `local t = { a = 1 }`, later `t.b = 2` | field not declared, up to 0.5.25 or through another variable | annotate, or build the table in one step |
+| `local t = { a = 1 }`, later `t.b = 2` | field not declared, up to 0.5.25 or for a table a function returned | annotate, or build the table in one step |
+| `local t = { top = 0 }`, later `t[1] = "a"` | cannot be indexed up to 0.5.25; elements are `any` later | keep the list in a field of its own |
+| `{ { a = 1 }, { a = 2, b = 3 } }` | up to 0.5.25 the type of the first table; later `b` is optional | annotate the list |
 | `t[key]` on a table with named fields | struct without dynamic keys, up to 0.5.25 | `{ [string]: T }` |
 | `name = name or "x"`, then use | still nullable, up to 0.5.25 | default parameter, or a new local |
 | `"text\z"` over several lines | not read up to 0.5.25 | concatenate, or `[[...]]` |

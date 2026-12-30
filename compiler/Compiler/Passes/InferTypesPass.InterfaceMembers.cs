@@ -50,16 +50,8 @@ public sealed partial class InferTypesPass
         if (classType.BaseClass != null) TakeOverDefaults(pc, classType.BaseClass.Definition);
         if (classType.Interfaces.Count == 0) return;
 
-        _openTypeParamDepth++;
-        try
-        {
-            foreach (var method in ContractsOf(classType).SelectMany(MethodsOf).Where(method => method.HasDefault).ToList())
-                TakeOverDefault(pc, classType, method);
-        }
-        finally
-        {
-            _openTypeParamDepth--;
-        }
+        foreach (var method in ContractsOf(classType).SelectMany(MethodsOf).Where(method => method.HasDefault).ToList())
+            TakeOverDefault(pc, classType, method);
 
         if (classType.InheritedDefaults.Count > 0) pc.Types.CompleteMembers(classType);
     }

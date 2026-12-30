@@ -1,0 +1,13 @@
+export extend string | number
+    function narrowFirst(): string return "string or number" end
+end
+export extend "x" | "y"
+    function wideFirst(): string return "x or y" end
+    function narrowFirst(): string return "x or y" end
+end
+export extend { a: number }
+    function alone(): string return "a" end
+end
+export extend string | number | boolean | nil
+    function wideFirst(): string return "nearly all" end
+end

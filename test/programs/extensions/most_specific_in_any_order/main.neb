@@ -1,0 +1,9 @@
+import "first"
+import "second"
+import { other } from "other"
+local function show(letter: "x" | "y", text: string | number)
+    print(letter:wideFirst(), letter:narrowFirst(), text:wideFirst(), text:narrowFirst())    --> x or y	x or y	string or number	string or number
+    print((true):wideFirst(), ({ a = 1, b = 2 }):alone())    --> nearly all	a
+end
+show("x", 5)
+print(other("x", 5))    --> x or y	x or y	string or number	string or number	a

@@ -536,13 +536,14 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
 
     private static IEnumerable<TypeParameterType> TypeParametersIn(Type type) => type switch
     {
+        { ContainsTypeParameter: false } => [],
         TypeParameterType parameter => [parameter],
         FunctionType function => function.ParamTypes.Append(function.VarargType).Append(function.ReturnType).OfType<Type>().SelectMany(TypeParametersIn),
         TableArrayType array => TypeParametersIn(array.ElementType),
         TableMapType map => TypeParametersIn(map.KeyType).Concat(TypeParametersIn(map.ValueType)),
         UnionType union => union.Types.SelectMany(TypeParametersIn),
         TupleType tuple => tuple.Fields.SelectMany(field => TypeParametersIn(field.Type)),
-        StructType table => table.Fields.SelectMany(field => TypeParametersIn(field.Type)),
+        StructType { ElementType: null } table => table.Fields.SelectMany(field => TypeParametersIn(field.Type)),
         VariadicType variadic => TypeParametersIn(variadic.ElementType),
         KeyOfType keyOf => TypeParametersIn(keyOf.Target),
         IndexedAccessType indexed => TypeParametersIn(indexed.Target).Concat(TypeParametersIn(indexed.Index)),
@@ -558,6 +559,12 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
 
     private string Format(TypeRef written) => context.Types.GetByID(written.ResolvedType, out var type) ? Format(type) : "any";
 
+    /// <summary>
+    /// How many types a table type is written with at most. Larger ones only come from tables that hold others
+    /// many times over, which would fill the file with the same fields again and again.
+    /// </summary>
+    private const int MaxWrittenParts = 20_000;
+
     /// <summary>A type as it is written in this block.</summary>
     private string Format(Type type)
     {
@@ -569,6 +576,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             TableMapType { IsTable: true } => "table",
             TableMapType map => $"{{ [{Format(map.KeyType)}]: {Format(map.ValueType)} }}",
             UnionType union => string.Join(" | ", union.Types.Select(member => Type.Grouped(member, Format(member)))),
+            StructType { ElementType: not null } or StructType { WrittenParts: > MaxWrittenParts } => "table",
             StructType { Fields.Count: 0 } => "{}",
             StructType table => $"{{ {string.Join(", ", table.Fields.Select(field => $"{(field.IsMeta ? "meta " : "")}{Type.FieldLabel(field.Name.Name)}: {Format(field.Type)}"))} }}",
             TupleType tuple => $"({string.Join(", ", tuple.Fields.Select(field => Format(field.Type)))})",

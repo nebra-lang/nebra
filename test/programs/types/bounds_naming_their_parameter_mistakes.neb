@@ -12,6 +12,6 @@ class Plain end
 local function largest<T extends Comparable<T>>(first: T, second: T): T
     return first:compare(second) > 0 and first or second
 end
-print(largest(new Plain(), new Plain()))    --!! E2001 E2001
-print(largest(new Other(), new Other()))    --!! E2001 E2001
-print(largest(1, 2))    --!! E2001 E2001
+print(largest(new Plain(), new Plain()))    --!! E4022
+print(largest(new Other(), new Other()))    --!! E4022
+print(largest(1, 2))    --!! E4022

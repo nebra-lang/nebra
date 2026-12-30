@@ -239,8 +239,8 @@ public sealed partial class InferTypesPass
             if (type == pc.Types.PrimAny.ID) return type;
             if (type == pc.Types.PrimNil.ID)
                 holdsNil = true;
-            else if (common == null || !IsTypeAssignable(pc, common.Value, type))
-                common = common == null || IsTypeAssignable(pc, type, common.Value) ? type : pc.Types.PrimAny.ID;
+            else
+                common = common == null ? type : WiderType(pc, common.Value, type) ?? pc.Types.PrimAny.ID;
         }
 
         if (common == null) return holdsNil ? pc.Types.PrimNil.ID : pc.Types.PrimAny.ID;

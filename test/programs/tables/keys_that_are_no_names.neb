@@ -1,0 +1,14 @@
+local rule = { outputs = 1 }
+rule["primary-output"] = 5
+print(rule["primary-output"])    --> 5
+rule["1"] = "text"
+rule[""] = true
+print(rule["1"], rule[""], rule.outputs)    --> text	true	1
+print(rule["other-output"])    --!! E403D
+function rule.run() return rule["primary-output"] + 1 end
+print(rule.run())    --> 6
+if rule["1"] == "text" then print(#rule["1"]) end    --> 4
+rule[1] = "number"
+print(rule[1], rule["1"])    --> number	text
+rule["end"] = "word"
+print(rule["end"])    --> word

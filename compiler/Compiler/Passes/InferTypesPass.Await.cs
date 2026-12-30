@@ -24,8 +24,8 @@ public sealed partial class InferTypesPass
         if (CallbackOf(pc, function) == null) return function;
 
         var count = function.ParamTypes.Count - 1;
-        return new FunctionType(function.ParamTypes.Take(count), function.ParamNames.Take(count).ToList(), function.ReturnType,
-            function.IsVararg, function.VarargType, function.DefaultParams.Where(index => index < count).ToList());
+        return function.With(function.ParamTypes.Take(count), function.ParamNames.Take(count), function.ReturnType, function.VarargType,
+            function.DefaultParams.Where(index => index < count), function.Predicate);
     }
 
     /// <summary>

@@ -112,8 +112,7 @@ public sealed partial class InferTypesPass
 
         if (classType.IsAbstract) pc.Diag.Report(access.Span, DiagnosticCode.ErrInstantiateAbstract, classType.Name);
 
-        var typeParameters = classType.TypeParams.ToDictionary(own => own.ID, own => (Type)pc.Types.TypeParamOf(own.Name, own.OwnerKey + ".new", own.Index, own.ExtendsBound, own.ImplementsBounds));
-        var created = pc.Types.Instantiate(classType, typeParameters.Values.ToList());
+        var created = OpenedClass(pc, classType)?[classType.ID] ?? classType;
         var constructors = ResolveConstructorOverloads(classType);
         if (constructors == null) return pc.Types.DeclareType(new FunctionType([], [], created, false, null, null)).ID;
 
@@ -126,8 +125,8 @@ public sealed partial class InferTypesPass
         else if (callable.Count > 0) CheckConstructorSide(pc, owner, callable[0], access.FieldName.Span);
 
         var values = callable.Select(index => overloads[index])
-            .Select(constructor => (FunctionType)pc.Types.Substitute(constructor, typeParameters))
-            .Select(constructor => (FunctionType)pc.Types.DeclareType(new FunctionType(constructor.ParamTypes, constructor.ParamNames, created, constructor.IsVararg, constructor.VarargType, constructor.DefaultParams)))
+            .Select(constructor => ThroughClass(pc, classType, constructor))
+            .Select(constructor => WithReturnType(pc, constructor, created))
             .ToList();
         return ValueOfOverloads(pc, values) ?? values.FirstOrDefault()?.ID ?? pc.Types.PrimAny.ID;
     }

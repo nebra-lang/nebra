@@ -132,6 +132,15 @@ public sealed class SyntaxErrorTests
     }
 
     [Fact]
+    public void TypeArgumentsBehindNewAreReportedOnce()
+    {
+        var errors = ProjectBuild.Run(null, ("src/main.neb", "class Box<T> end\nlocal box = new Box<{ id: number, inner: Box<string> }>()\nprint(box)\nprint(box)\nlocal other = = new Box<number>()\nlocal last = new Box<number>()\n")).Errors;
+
+        Assert.Equal([2, 5, 6], errors.Select(error => error.Span.StartLn));
+        Assert.Equal("`new` takes no type arguments", errors[0].Message);
+    }
+
+    [Fact]
     public void AnImportedNameThatIsAKeywordNeedsAnother()
     {
         var error = Assert.Single(ProjectBuild.Run(null,

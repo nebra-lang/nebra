@@ -96,10 +96,7 @@ public sealed partial class InferTypesPass
         if (_probed.TryGetValue(value, out var known)) return known;
 
         var isWaiting = _waiting.Contains(value);
-        var enclosingDepth = _openTypeParamDepth;
-        _openTypeParamDepth = 0;
         var type = SynthesizeFor(WithoutDiagnostics(pc), value, TypID.Invalid);
-        _openTypeParamDepth = enclosingDepth;
         if (isWaiting) _waiting.Add(value);
         _probed[value] = type;
         return type;
@@ -113,8 +110,11 @@ public sealed partial class InferTypesPass
     private bool CouldFit(PassContext pc, Expr value, TypID expected)
     {
         if (!pc.Pkg!.Types.GetByID(Evaluate(pc, expected), out var type) || type.Kind == TypeKind.PrimitiveAny) return true;
-        if (type is TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 }) return true;
-        if (type is TypeParameterType { ExtendsBound: { } bound }) return CouldFit(pc, value, bound);
+        if (type is TypeParameterType open && !IsFixed(open))
+        {
+            if (open.ExtendsBound is { } bound) return CouldFit(pc, value, bound);
+            if (open.ImplementsBounds.Count == 0) return true;
+        }
 
         switch (value)
         {

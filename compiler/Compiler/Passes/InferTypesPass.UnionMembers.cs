@@ -42,13 +42,39 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
+    /// Types calling a value of a union, each type of which can be called: with what any of them returns, and
+    /// with the first one that does not take <paramref name="arguments"/> reported. An operator of an extension
+    /// is left out, since which function runs is decided while compiling.
+    /// </summary>
+    private bool TryCallEveryMember(PassContext pc, Type type, CallArguments arguments, out TypID result)
+    {
+        result = pc.Types.PrimAny.ID;
+        if (type is not UnionType union) return false;
+
+        var results = new List<Type>();
+        var reported = pc.Diag.Diagnostics.Count;
+        foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID))))
+        {
+            if (member.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) results.Add(pc.Types.PrimAny);
+            else if (member is FunctionType { Overloads.Count: 0 } function) results.Add(GetType(pc, CompleteCall(pc, function, arguments)));
+            else if (TryCallHeld(pc, member, arguments, out var held)) results.Add(GetType(pc, held));
+            else return false;
+
+            if (pc.Diag.Diagnostics.Count > reported) return true;
+        }
+
+        result = JoinTypes(pc, results);
+        return true;
+    }
+
+    /// <summary>
     /// The type of the member <paramref name="name"/> read from a value of <paramref name="union"/>:
     /// of each type that has it, and <c>nil</c> for those that do not. <c>null</c> when none has.
     /// </summary>
     private TypID? MemberOfUnion(PassContext pc, UnionType union, string name)
     {
         var members = union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID, name))).ToList();
-        if (members.Any(member => member.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter or TypeKind.PrimitiveUserdata or TypeKind.TableArray)) return pc.Types.PrimAny.ID;
+        if (members.Any(member => member.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter or TypeKind.PrimitiveUserdata)) return pc.Types.PrimAny.ID;
 
         var found = members.Select(member => MemberOf(pc, member, name)).ToList();
         return found.All(type => type == null) ? null : JoinTypes(pc, found.Select(type => type ?? pc.Types.PrimNil));
@@ -84,12 +110,17 @@ public sealed partial class InferTypesPass
         pc.Config.Rules.AllowAny && IsTypeAssignable(pc, pc.Types.PrimString.ID, key);
 
     /// <summary>Reports reading a field no value of <paramref name="type"/> has, whose type is <c>any</c> then.</summary>
-    private TypID ReportNoSuchField(PassContext pc, DotAccessExpr dot, Type type)
+    private TypID ReportNoSuchField(PassContext pc, Diagnostics.TextSpan span, string name, Type type)
     {
-        var name = dot.FieldName.Name;
-        var asksLength = type.Kind == TypeKind.PrimitiveString && name is ("length" or "size" or "count");
-        var help = asksLength ? "write '#' in front of the string for its length" : "check the name for a typo";
-        pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, help, null, TypeName(pc, type.ID), name);
+        var help = (type, name) switch
+        {
+            ({ Kind: TypeKind.PrimitiveString }, "length" or "size" or "count") => "write '#' in front of the string for its length",
+            (TableArrayType, "length" or "size" or "count" or "n") => "write '#' in front of the list for its length",
+            (TableArrayType, "push" or "add" or "append" or "insert") => "add an element with 'table.insert(list, value)'",
+            (TableArrayType, _) => "a list has elements under numbers only; for one with fields leave out the type of the variable that creates it",
+            _ => "check the name for a typo",
+        };
+        pc.Diag.ReportWithHelp(span, DiagnosticCode.ErrNoSuchField, help, null, TypeName(pc, type.ID), name);
         return pc.Types.PrimAny.ID;
     }
 

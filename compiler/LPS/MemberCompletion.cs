@@ -98,8 +98,8 @@ public sealed class MemberCompletion
     {
         return type switch
         {
-            UnionType union => MembersOfAll(union),
-            LiteralType literal => MembersOf(literal.BaseType),
+            UnionType union => WithExtensionsOf(union, MembersOfAll(union)),
+            LiteralType literal => WithExtensionsOf(literal, MembersOf(literal.BaseType)),
             KeyOfType => MembersOf(_result.Types.PrimString),
             ParameterizedType parameterized => MembersOf(parameterized.Definition),
             TypeParameterType parameter when BoundOf(parameter) is { } bound => MembersOf(bound),
@@ -111,6 +111,9 @@ public sealed class MemberCompletion
             _ => Extensions(type),
         };
     }
+
+    /// <summary><paramref name="members"/> and what extensions add that name <paramref name="type"/> itself, such as <c>extend "left" | "right"</c>.</summary>
+    private IEnumerable<CompletionItem> WithExtensionsOf(NebraType type, IEnumerable<CompletionItem> members) => Extensions(type).Concat(members).DistinctBy(item => item.Label);
 
     /// <summary>What every type of the union has, <c>nil</c> aside.</summary>
     private IEnumerable<CompletionItem> MembersOfAll(UnionType union)

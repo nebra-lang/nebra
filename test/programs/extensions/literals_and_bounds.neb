@@ -1,0 +1,69 @@
+extend "left" | "right"
+    function turned(): "left" | "right" return self == "left" and "right" or "left" end
+    get mark(): string return self == "left" and "<" or ">" end
+    function label(): string return "side" end
+end
+extend string
+    function label(): string return "text" end
+    function loud(): string return self:upper() .. "!" end
+    operator *(count: number): string return self:rep(count) end
+end
+extend string | number
+    function label(): string return "text or number" end
+    function shown(): string return "<" .. self .. ">" end
+end
+local side: "left" | "right" = "left"
+print(side:turned(), side.mark, side:label(), side:loud())    --> right	<	side	LEFT!
+local one: "left" = "left"
+print(one:turned():turned(), one:label(), side:shown())    --> left	side	<left>
+print(("left"):loud(), side * 2)    --> LEFT!	leftleft
+local function check(text: string, other: "left" | "up")
+    print(text:label(), (5):label(), other:label())    --> text	text or number	text
+    text:turned()    --!! E2011
+    other:turned()    --!! E2011
+end
+check("left", "up")
+enum Color
+    Red = "red"
+    Blue = "blue"
+end
+extend Color
+    function mixed(): string return self .. "ish" end
+end
+print(Color.Red:mixed(), Color.Blue:loud(), Color.Red:label())    --> redish	BLUE!	text
+local function read<S extends "left" | "right">(value: S): string return value:turned() .. value.mark end
+print(read("right"))    --> left>
+class Vector
+    x: number = 5
+    y: number = 1
+    operator -(): string return "own" end
+    operator *(factor: number): number return self.x * factor end
+end
+extend Vector
+    operator -(amount: number): number return self.x - amount end
+    operator #(): number return self.x end
+    operator [](key: number): number return self.x + key end
+    operator ()(value: number): number return self.x * value end
+end
+interface Sized
+    size: number
+end
+extend Sized
+    operator +(more: number): number return self.size + more end
+    operator *(factor: number): string return "extension" end
+    operator #(): number return 99 end
+    operator [](key: number): string return "extension" end
+end
+class Box implements Sized
+    size: number = 7
+    operator *(factor: number): number return self.size * factor end
+end
+local function subtract<T extends Vector>(value: T): number return value - 1 end
+local function measure<T extends Vector>(value: T): number return #value + value[2] + value(3) end
+local function add<T implements Sized>(value: T): number return value + 1 end
+print(subtract(new Vector()), measure(new Vector()), add(new Box()))    --> 4	27	8
+print(new Box() * 2, new Box() + 1)    --> 14	8
+local plain: { size: number, name: string } = { size = 3, name = "a" }
+print(plain + 1, plain["size"])    --> 4	3
+local list = { 1, 2, 3 }
+print(#list, list[1])    --> 3	2

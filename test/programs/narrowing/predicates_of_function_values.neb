@@ -1,0 +1,41 @@
+local isNumber = function(x: any): x is number return type(x) == "number" end
+local M = { version = 1 }
+M.isText = function(x: any): x is string return type(x) == "string" end
+function M.isList(x: any): x is string[] return type(x) == "table" end
+local N = { isNumber = function(x: any): x is number return type(x) == "number" end }
+class Box<T>
+    value: any = 5
+    check = function(x: any): x is number return type(x) == "number" end
+    static verify = function(x: any): x is number return type(x) == "number" end
+    function isFull(x: any): x is number return type(x) == "number" end
+end
+local function a(v: string | number): number
+    if isNumber(v) then return v + 1 end
+    return #v
+end
+local function b(v: string | number): number
+    if M.isText(v) then return #v end
+    return v + 1
+end
+local function c(v: string | number): number
+    if N.isNumber(v) then return v + 1 end
+    return #v
+end
+local function d(v: string | string[] | number, box: Box<number>): number
+    if M.isList(v) then return #v end
+    if box.check(v) then return v end
+    return #v
+end
+local function e(v: string | number): number
+    if Box.verify(v) then return v end
+    return #v
+end
+local same = isNumber
+local function f(v: string | number): number
+    if not same(v) then return #v end
+    return v
+end
+local function filtered<T, S extends T>(items: T[], test: (item: T) -> boolean): T[] return items end
+print(#filtered({ 1, 2 }, isNumber))    --> 2
+print(a(1), a("ab"), b("abc"), b(1), c(1), c("a"), d("abcd", new Box()), d(5, new Box()), d({ "a" }, new Box()))    --> 2	2	3	2	2	1	4	5	1
+print(e(4), e("abc"), f(9), f("ab"))    --> 4	3	9	2

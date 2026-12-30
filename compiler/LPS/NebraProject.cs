@@ -831,11 +831,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     /// <see cref="TypeKey"/> (<c>interface&lt;Vec2&gt;</c>). Falls back to
     /// <see cref="PrettifyTypeKey"/> for primitive and unrecognised types.
     /// </summary>
-    public static string FormatType(TypeTable types, IR.Type typ) => FormatType(typ, 0);
+    public static string FormatType(TypeTable types, IR.Type typ) => IR.Type.Shown(depth => FormatType(typ, depth));
 
     private static string FormatType(IR.Type typ, int depth)
     {
-        if (depth > IR.Type.MaxShownDepth) return "...";
+        if (depth < 0) return "...";
 
         switch (typ)
         {
@@ -851,15 +851,14 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             case TableMapType tm: return $"{{ [{Part(tm.KeyType)}]: {Part(tm.ValueType)} }}";
             case TupleType tt: return "(" + string.Join(", ", tt.Fields.Select(f =>
                 f.Name == null ? Part(f.Type) : $"{f.Name.Name}: {Part(f.Type)}")) + ")";
-            case StructType st: return "{ " + string.Join(", ", st.Fields.Select(f =>
-                $"{IR.Type.FieldLabel(f.Name.Name)}: {Part(f.Type)}")) + " }";
+            case StructType st: return "{ " + string.Join(", ", IR.Type.EntriesOf(st, Part)) + " }";
             case TypeParameterType typeParameter: return typeParameter.Name;
             case LiteralType or SupertypeOf or KeyOfType or IndexedAccessType or UtilityType: return IR.Type.FormatComputed(typ, Part)!;
             case VariadicType variadic: return "..." + IR.Type.Grouped(variadic.ElementType, Part(variadic.ElementType));
             default: return PrettifyTypeKey(typ.Key);
         }
 
-        string Part(IR.Type part) => FormatType(part, depth + 1);
+        string Part(IR.Type part) => FormatType(part, depth - 1);
     }
 
     private static string FormatFunctionType(FunctionType ft, Func<IR.Type, string> format)
@@ -1063,6 +1062,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                 break;
             case StructType st:
                 foreach (var f in st.Fields) CollectTypeReferences(result, f.Type, seen, refs);
+                if (st.ElementType != null) CollectTypeReferences(result, st.ElementType, seen, refs);
                 break;
             case TupleType tt:
                 foreach (var f in tt.Fields) CollectTypeReferences(result, f.Type, seen, refs);

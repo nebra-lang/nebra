@@ -33,6 +33,19 @@ public static class WrittenTypes
         return types.OfType<TypeRef>();
     }
 
+    /// <summary>The type parameters the types written at <paramref name="node"/> and beneath it may name because it declares them.</summary>
+    public static IEnumerable<TypeParamDef> TypeParamsOf(Node node) => node switch
+    {
+        FunctionDecl function => function.TypeParams,
+        LocalFunctionDecl function => function.TypeParams,
+        DeclareFunctionDecl function => function.TypeParams,
+        FunctionDefExpr function => function.TypeParams,
+        ClassDecl declaration => declaration.Methods.SelectMany(method => method.TypeParams).Concat(declaration.TypeParams),
+        InterfaceDecl declaration => declaration.Methods.SelectMany(method => method.TypeParams).Concat(declaration.TypeParams),
+        ExtendDecl extend => extend.Methods.SelectMany(method => method.TypeParams),
+        _ => [],
+    };
+
     /// <summary>The types <paramref name="type"/> is made of, such as the element type of a list.</summary>
     public static IEnumerable<TypeRef> PartsOf(TypeRef type)
     {

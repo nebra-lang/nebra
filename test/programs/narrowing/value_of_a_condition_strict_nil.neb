@@ -1,0 +1,10 @@
+--! [rules]
+--! strict_nil = true
+local function count(a: string[]?): number return a == nil and 0 or #a end
+local function name(a: string?): string return a ~= nil and a or "none" end
+local function first(a: string[]?): string return a == nil and "none" or a[0] end
+local function maybe(a: string?, b: string?): number return a == nil and b or #a end    --!! E2001 E2006
+local function deep(a: { list: number[]? }): number return not a.list and 0 or #a.list end
+local function truthy(a: string[]?): number return not a and 0 or #a end
+local function pick(a: number?): number return (a == nil and (1 + 1)) or a end
+print(count(nil), count({ "a" }), name(nil), first({ "z" }), deep({}), truthy({ "a" }), pick(4))    --> 0	1	none	z	0	1	4

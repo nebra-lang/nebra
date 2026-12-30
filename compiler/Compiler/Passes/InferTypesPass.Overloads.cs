@@ -80,27 +80,19 @@ public sealed partial class InferTypesPass
     {
         if (!TakesCount(function, arguments)) return false;
 
-        function = WithDependentParameters(pc, function, arguments);
-        _openTypeParamDepth++;
-        try
+        function = WithDependentParameters(pc, Opened(pc, function), arguments);
+        for (var position = arguments.Receivers; position < arguments.Types.Count; position++)
         {
-            for (var position = arguments.Receivers; position < arguments.Types.Count; position++)
-            {
-                if (ParameterAt(function, position) is not { } parameter) continue;
+            if (ParameterAt(function, position) is not { } parameter) continue;
 
-                var expected = TakingDefault(pc, function, position, parameter.ID);
-                var fits = arguments.WrittenAt(position) is { } written && _waiting.Contains(written)
-                    ? CouldFit(pc, written, expected)
-                    : IsTypeAssignable(pc, expected, arguments.Types[position]);
-                if (!fits) return false;
-            }
+            var expected = TakingDefault(pc, function, position, parameter.ID);
+            var fits = arguments.WrittenAt(position) is { } written && _waiting.Contains(written)
+                ? CouldFit(pc, written, expected)
+                : IsTypeAssignable(pc, expected, arguments.Types[position]);
+            if (!fits) return false;
+        }
 
-            return true;
-        }
-        finally
-        {
-            _openTypeParamDepth--;
-        }
+        return true;
     }
 
     /// <summary>

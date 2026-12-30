@@ -33,6 +33,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
 
     private void Visit(Node node)
     {
+        using var typeParams = _inference.FixTypeParams(WrittenTypes.TypeParamsOf(node));
         if (node is ClassDecl or InterfaceDecl) ValidateHeritage((Decl)node);
         if (node is InterfaceDecl declaration) ValidateMembers(declaration);
         foreach (var type in WrittenTypes.Of(node)) VisitType(type);
@@ -111,10 +112,14 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
             InterfaceType interfaceType => (interfaceType.GenericDefinition ?? interfaceType).TypeParams,
             _ => [],
         };
-        foreach (var (argument, typeParam) in written.Zip(typeParams))
+        var arguments = written.Zip(typeParams, (argument, typeParam) => (Reference: WrittenTypes.OfArguments([argument]).FirstOrDefault(), TypeParam: typeParam))
+            .Where(argument => argument.Reference != null && argument.Reference.ResolvedType != TypID.Invalid).ToList();
+        var bindings = written.Zip(typeParams).ToDictionary(pair => pair.Second.ID, pair =>
+            pair.First is ConcreteTypeArgRef concrete && _context.Types.GetByID(concrete.Type.ResolvedType, out var given) ? given : _context.Types.PrimAny);
+
+        foreach (var (reference, typeParam) in arguments)
         {
-            if (WrittenTypes.OfArguments([argument]).FirstOrDefault() is not { } reference || reference.ResolvedType == TypID.Invalid) continue;
-            if (_inference.ViolatedBound(_context, typeParam, reference.ResolvedType) is { } bound)
+            if (_inference.ViolatedByWritten(_context, typeParam, reference!.ResolvedType, bindings) is { } bound)
                 _context.Diag.Report(reference.Span, DiagnosticCode.ErrTypeParamBoundViolation, TypeName(reference.ResolvedType), TypeName(bound), typeParam.Name);
         }
     }

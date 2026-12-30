@@ -1,0 +1,19 @@
+export function identity<T>(value: T): T return value end
+export function map<T, U>(items: T[], change: (T) -> U): U[]
+    local result: U[] = {}
+    for _, item in ipairs(items) do table.insert(result, change(item)) end
+    return result
+end
+export interface Comparable<T>
+    method compare(other: T): number
+end
+export function largest<T implements Comparable<T>>(first: T, second: T): T
+    return first:compare(second) >= 0 and first or second
+end
+export class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    static function of<U>(value: U): Box<U> return new Box(value) end
+    function map<U>(change: (T) -> U): Box<U> return new Box(change(self.value)) end
+    function has(other: T): boolean return self.value == other end
+end

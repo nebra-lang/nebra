@@ -1,0 +1,39 @@
+class Animal
+    name: string = "a"
+end
+class Cage<T extends Animal>
+    x: T?
+end
+class Holder<U>
+    cage: Cage<U>?    --!! E4022
+end
+class Good<U extends Animal>
+    cage: Cage<U>?
+    function take<V extends U>(cage: Cage<V>): Cage<V> return cage end
+    function bad<V>(cage: Cage<V>) end    --!! E4022
+end
+class Derived<U> extends Cage<U> end    --!! E4022
+class Fine<U extends Animal> extends Cage<U> end
+local function f<T>(cage: Cage<T>) end    --!! E4022
+local g = function<T>(cage: Cage<T>) end    --!! E4022
+interface I<T>
+    c: Cage<T>?    --!! E4022
+    method m<U extends Animal>(c: Cage<U>): nil
+end
+class Two<A, B extends A> end
+class Dog extends Animal end
+local a: Two<Animal, Dog>
+local b: Two<? extends Dog, Animal>
+local c: Two<Dog, Animal>    --!! E4022
+interface Cmp<T>
+    method cmp(other: T): number
+end
+class Version implements Cmp<Version>
+    function cmp(other: Version): number return 0 end
+end
+class Beta extends Version end
+class Sorted<T implements Cmp<T>>
+    function other(): Sorted<Beta>? return nil end
+    function same(): Sorted<T>? return nil end
+end
+local d: Sorted<Beta>

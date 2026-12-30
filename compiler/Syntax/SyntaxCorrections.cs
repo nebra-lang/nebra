@@ -3,11 +3,11 @@ using Antlr4.Runtime;
 namespace Nebra.Syntax;
 
 /// <summary>
-/// Keywords of Nebra a file uses as names, as Lua code does. They are reported once and then read as
-/// the names they were meant to be, which keeps the rest of the file free of errors that only follow
-/// from them.
+/// Changes to the tokens of a file that undo a mistake whose intention is clear. The mistake is
+/// reported once and the file read again without it, which keeps the rest of it free of errors that
+/// only follow from this one.
 /// </summary>
-internal static class MistakenKeywords
+internal static class SyntaxCorrections
 {
     /// <summary>What can stand behind a name, but not behind a keyword that begins something.</summary>
     private static readonly HashSet<int> BehindNames =
@@ -31,15 +31,37 @@ internal static class MistakenKeywords
     /// Whether <paramref name="token"/> is a word that is a keyword in Nebra but not in Lua, and not the
     /// start of the next statement behind an unfinished one.
     /// </summary>
-    public static bool CanBeName(IToken token, IToken? previous) =>
+    private static bool CanBeName(IToken token, IToken? previous) =>
         token.Type is >= NebraParser.AS and <= NebraParser.CONTINUE
         && (previous?.Line == token.Line || previous?.Type is NebraParser.LPAREN or NebraParser.COMMA);
+
+    /// <summary>
+    /// Reads a keyword of Nebra used as a name, as in Lua code, as that name, or <c>null</c> if
+    /// <paramref name="keyword"/> is none.
+    /// </summary>
+    public static Action<IList<IToken>>? ReadAsName(IToken keyword, IToken? previous) =>
+        CanBeName(keyword, previous) ? tokens => Rename(tokens, keyword) : null;
+
+    /// <summary>Leaves out the type arguments that begin at <paramref name="opening"/>, if arguments in parentheses follow.</summary>
+    public static void HideTypeArguments(IList<IToken> tokens, IToken opening)
+    {
+        var depth = 0;
+        for (var index = opening.TokenIndex; index < tokens.Count; index++)
+        {
+            if (tokens[index].Type == NebraParser.LT) depth++;
+            if (tokens[index].Type != NebraParser.GT || --depth > 0) continue;
+
+            if (index + 1 < tokens.Count && tokens[index + 1].Type != NebraParser.LPAREN) return;
+            foreach (var token in tokens.Skip(opening.TokenIndex).Take(index + 1 - opening.TokenIndex)) ((IWritableToken)token).Channel = TokenConstants.HiddenChannel;
+            return;
+        }
+    }
 
     /// <summary>
     /// Makes <paramref name="keyword"/> a name, and so are the later uses of the same word that cannot
     /// be the keyword.
     /// </summary>
-    public static void Rename(IList<IToken> tokens, IToken keyword)
+    private static void Rename(IList<IToken> tokens, IToken keyword)
     {
         var type = keyword.Type;
         var visible = tokens.Where(token => token.Channel == TokenConstants.DefaultChannel && token.TokenIndex >= keyword.TokenIndex).ToList();

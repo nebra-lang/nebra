@@ -1,0 +1,44 @@
+local a = { x = 1 }
+local b = a
+b.extra = 1
+print(a.extra, b.extra, a.x)    --> 1	1	1
+print(a.other)    --!! E403D
+b[1] = "first"
+print(a[1], b[1])    --> first	first
+local c = b
+c.third = "c"
+print(a.third, #c.third)    --> c	1
+local M = { config = { debug = false } }
+local config = M.config
+config.path = "x"
+function config.load(path: string): number return #path end
+print(M.config.path, config.load("abc"), M.config.load("a"))    --> x	3	1
+config.load(5)    --!! E2001
+local list = { 1, 2 }
+local same = list
+same.n = 2
+print(list.n + 1, #same)    --> 3	2
+local typed: { x: number } = { x = 1 }
+local other = typed
+other.extra = 1    --!! E403D
+local Animal = { sound = "" }
+local proto = Animal
+proto.__index = proto
+function proto:speak() return self.sound .. self.name end
+local cat = setmetatable({ sound = "meow", name = " Tom" }, Animal)
+print(cat:speak())    --> meow Tom
+local function split(text: string): string[] return { text } end
+local parts = split("a")
+parts.count = 1
+print(parts.count, parts[0], #parts)    --> 1	a	1
+local node = { value = 1 }
+node.next = { value = 2 }
+local current: any = node
+while current do current.seen = true current = current.next end
+print(node.next.value)    --> 2
+local walker = node
+while walker do
+    walker.visited = true
+    walker = walker.next
+end
+print(node.visited)    --> true

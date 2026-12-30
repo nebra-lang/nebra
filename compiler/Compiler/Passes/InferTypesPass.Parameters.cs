@@ -11,12 +11,16 @@ public sealed partial class InferTypesPass
     /// </summary>
     private sealed record ParameterTypes(List<Tuple<string, Type>> Named, List<int> Defaults, bool IsVararg, Type? VarargType)
     {
-        /// <summary>The type of a function with these parameters, passed <paramref name="self"/> first if it is a method.</summary>
-        public FunctionType Returning(PassContext pc, Type returnType, bool isAsync = false, TypePredicate? predicate = null, Type? self = null)
+        /// <summary>
+        /// The type of a function with these parameters that declares <paramref name="typeParams"/>, passed
+        /// <paramref name="self"/> first if it is a method.
+        /// </summary>
+        public FunctionType Returning(PassContext pc, Type returnType, IEnumerable<TypeParamDef> typeParams, bool isAsync = false, TypePredicate? predicate = null, Type? self = null)
         {
             var named = self == null ? Named : [new Tuple<string, Type>("self", self), .. Named];
             var defaults = Defaults.Count == 0 ? null : self == null ? Defaults : Defaults.Select(index => index + 1).ToList();
-            pc.Types.GetByID(pc.Types.FuncOf(named, returnType, IsVararg, VarargType, defaults, isAsync, predicate), out var type);
+            var declared = typeParams.Select(typeParam => pc.Types.GetByID(typeParam.ResolvedType, out var resolved) ? resolved : null).OfType<TypeParameterType>().ToList();
+            pc.Types.GetByID(pc.Types.FuncOf(named, returnType, IsVararg, VarargType, defaults, isAsync, predicate, declared), out var type);
             return (FunctionType)type!;
         }
     }
@@ -44,6 +48,7 @@ public sealed partial class InferTypesPass
             {
                 isVararg = true;
                 varargType = type.Kind == TypeKind.PrimitiveAny ? null : type;
+                if (varargType != null) _varargTypes[parameter] = varargType;
                 continue;
             }
 

@@ -238,7 +238,7 @@ internal sealed partial class ModuleEmitter
             BinaryExpr { Extension: null, IsRange: false } binary when binary.Op == BinaryOp.Concat || IsConcatenation(binary) => TypeOf(binary)?.Kind == TypeKind.PrimitiveString,
             BinaryExpr { Extension: null, Op: BinaryOp.Add or BinaryOp.Sub or BinaryOp.Mul or BinaryOp.Div or BinaryOp.Mod or BinaryOp.Pow or BinaryOp.FloorDiv } binary =>
                 !onlyStrings && TypeOf(binary)?.Kind == TypeKind.PrimitiveNumber && !HasClassOperand(binary),
-            UnaryExpr { Extension: null, Op: UnaryOp.Length } length => !onlyStrings && TypeOf(length.Operand) is not (null or ClassType),
+            UnaryExpr { Extension: null, Op: UnaryOp.Length } length => !onlyStrings && TypeOf(length)?.Kind == TypeKind.PrimitiveNumber && TypeOf(length.Operand) is not (null or ClassType),
             _ => false,
         };
 
@@ -282,6 +282,7 @@ internal sealed partial class ModuleEmitter
         {
             UnionType union => union.Types.Any(Declares),
             ClassType classType => HasClassOperator(classType, metamethod),
+            StructType structure => structure.Fields.Exists(field => field.IsMeta && field.Name.Name == metamethod),
             TypeParameterType { ExtendsBound: { } bound } => ctx.Types.GetByID(bound, out var boundType) && Declares(boundType),
             _ => false,
         };

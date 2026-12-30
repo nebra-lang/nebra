@@ -64,6 +64,7 @@ total = total + count
 - A local without annotation takes its type from its value. After 0.5.25 `local x = nil` takes anything, unless `allow_any = false`. Up to then it has type `nil` and accepts nothing else, so write `local x: Thing? = nil`.
 - An empty table without annotation is a `table`, which takes list elements and any keys. Up to 0.5.25 it is an `any[]` and `t.name` or `t["name"]` on it can be an error. Annotate it either way.
 - Extra fields fit structs and interfaces, but reading a field the type does not declare is an error. After 0.5.25 a table with an `__index` field and one given to `setmetatable` are open: any field of them is `any`.
+- `{ meta __call: (any, number) -> string }` types what a table has through its metatable. After 0.5.25 such a table can be called, and `meta __index`, `__newindex` and the operators (`__add`, `__len`, `__eq`, ...) check their operands. The first parameter is the table itself.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
 - `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
@@ -93,7 +94,7 @@ print(lengthOf(nil), label(nil))
 | `if x is T`, type predicates, `match` type patterns | |
 | a branch ending in `error(...)` | |
 
-After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`).
+After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`). So do predicates of function values (`local isText = function(x: any): x is string ... end`), and in `a is number and 1 or #a` the last part knows that `a` is no number.
 
 Up to 0.5.25 copy a field to a local and test the local, and after `guard` or `assert` use `x!` or an `if`.
 
@@ -126,7 +127,7 @@ local quotient, remainder = divide(7, 2)
 print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 ```
 
-- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 parameters without a type may be left out (not with `allow_any = false`), and a default value may only read the parameters in front of it.
+- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 `...: number` gives `...` that type in the body as well, so `{ ... }` is a `number[]`, and parameters without a type may be left out (not with `allow_any = false`). A default value may only read the parameters in front of it.
 - A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
@@ -250,6 +251,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, and nothing before 5.3 has `//` and bitwise metamethods. `__gc` never runs on 5.1 and LuaJIT.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
+- After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports.
 
 ## 7. Interfaces, contracts, enums, match
 
@@ -345,7 +347,10 @@ print(box.value, labels[1], changes.name)
 ```
 
 - Bounds: `extends` names a class or another type, `implements` interfaces. After 0.5.25 they hold in every call, `new` and annotation (E4022), and in `<T implements A, U>` an unknown name `U` is a further type parameter. Up to then write `<U, T implements A>`.
+- Inside a generic body its type parameter is one fixed type: only a `T` fits a `T`, also in calls, so `f(5)` for `f: (T) -> nil` is an error in versions after 0.5.25. Calls of other generic functions, of `new Box(value)` and recursive ones fill in a `T` of the body like any type. Up to 0.5.25 they are not inferred there ("expected 'T', but got 'T'"): annotate with `any` or cast.
+- A bound may name the type parameter itself (`T implements Comparable<T>`) or one next to it or of the class (`K extends keyof T`), checked per call in versions after 0.5.25.
 - Wildcards: `Box<?>` takes every box, `Box<? extends A>` one of `A` or below, `Box<? super A>` one of `A` or above. Up to 0.5.25 they are not checked.
+- `value is Box<string>` compares the type arguments `new` recorded. An object created inside a generic function (`function wrap<T>(value: T): Box<T> return new Box(value) end`) has none, so it passes for any argument.
 - Name a generic class with arguments (`Box<number>`) in annotations. `new Box(1)` infers them. Explicit type arguments on `new` or a call are not part of the grammar.
 - Utility types: `Partial<T> Required<T> Pick<T, K> Omit<T, K>`, plus `keyof T` and `T[K]`. Conditional and mapped types do not exist, and there are no type aliases: use an interface.
 
@@ -544,6 +549,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
 | E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
 | E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
+| E2012 | unknown field of a string or union, after 0.5.25 also of a list: `list.push`, `list.length` | `table.insert(list, value)`, `#list` |
 | E2011 | unknown method, up to 0.5.25 also `s:upper()` | check the name; `string.upper(s)` |
 | E2015 | nothing tells the type under `allow_any = false` | annotate |
 | E2030 | warning: a comparison that is never true, such as a misspelled literal | correct the value, or widen the type |

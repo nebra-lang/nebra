@@ -1,0 +1,63 @@
+interface Cmp<T>
+    method cmp(other: T): number
+end
+class Version implements Cmp<Version>
+    number: number
+    constructor(number: number) self.number = number end
+    function cmp(other: Version): number return self.number - other.number end
+end
+class Beta extends Version
+    label: string = "beta"
+end
+class Named
+    name: string = "n"
+    power: number = 3
+end
+
+local function max<T implements Cmp<T>>(a: T, b: T): T
+    if a:cmp(b) > 0 then return a end
+    return b
+end
+print(max(new Version(1), new Version(3)).number, max(new Beta(4), new Version(3)).number, max(new Beta(4), new Beta(5)).number)    --> 3	4	5
+
+class Record<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function get<K extends keyof T>(key: K): T[K] return self.value[key] end
+    function set<K extends keyof T>(key: K, value: T[K]) self.value[key] = value end
+    function put<V extends T>(value: V): V
+        self.value = value
+        return value
+    end
+    function matches<C implements Cmp<T>>(other: C): number return other:cmp(self.value) end
+    function all<L extends T[]>(list: L): number return #list end
+    function twice<K extends keyof T>(key: K): T[K]
+        self:set(key, self:get(key))
+        return self:get(key)
+    end
+end
+
+local record = new Record(new Named())
+record:set("power", 7)
+print(record:get("power") + 1, record:get("name"):upper(), record:twice("power") + 1)    --> 8	N	8
+print(record:put(new Named()).power + 1, record:all({ new Named() }))    --> 4	1
+print(new Record(new Version(2)):matches(new Version(5)))    --> 3
+local shape: Record<{ x: number, label: string }> = new Record({ x = 1, label = "l" })
+print(shape:get("x") + 1, shape:get("label"):upper())    --> 2	L
+
+interface Container<T>
+    items: T[]
+end
+class Numbers implements Container<number>
+    items: number[] = { 4, 5 }
+end
+local function firstOf<T, C extends Container<T>>(container: C): T? return container.items[0] end
+local function add<T, C extends Container<T>>(container: C, item: T): C
+    container.items[#container.items] = item
+    return container
+end
+local function read<T, K extends keyof T, V extends T[K]>(value: T, key: K, other: V): V return other end
+local function up<A, B extends A>(a: A, b: B): A return b end
+
+print((firstOf(new Numbers()) ?? 0) + 1, #add(new Numbers(), 6).items)    --> 5	3
+print(read(new Named(), "power", 5) + 1, up(new Version(1), new Beta(2)).number)    --> 6	2

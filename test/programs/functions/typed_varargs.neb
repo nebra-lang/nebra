@@ -1,0 +1,52 @@
+local function pass(...: number): ...number return ... end
+local function first(...: number): number return ... end
+local function second(...: number): number
+    local a, b = ...
+    return b
+end
+local function text(...: number): string return ... end    --!! E2001
+local function list(...: number): number[] return { ... } end
+local function wrong(...: number): string[] return { ... } end    --!! E2001
+local function count(...: number): number return select("#", ...) end
+local function rest(...: number)
+    local x: string = select(2, ...)    --!! E2001
+    local y: number = (...)
+    return y
+end
+local function join(a: string, b: string): string return a .. b end
+local function call(...: number): string return join(...) end    --!! E2001
+local function sum(...: number): number
+    local total = 0
+    for _, value in ipairs({ ... }) do total = total + value end
+    return total
+end
+local function forward(...: number): number return sum(...) + sum(1, ...) end
+local function free(...) return join(...) end
+local function named(...parts: string): string
+    local one, two = ...
+    return parts[0] .. one:upper() .. two .. table.concat({ ... }, ",")
+end
+local function inferred(...: number) return ... end
+local three: number = inferred(3)
+local wrongResult: string = inferred(3)    --!! E2001
+local function generic<T>(...: T): T[] return { ... } end
+local names: string[] = generic("a", "b")
+class Log
+    lines: string[] = {}
+    constructor(...: string)
+        self.lines = { ... }
+    end
+    function add(...: string) table.insert(self.lines, (...)) end
+    function bad(...: string): number return ... end    --!! E2001
+    static function of(...: string): Log return new Log(...) end
+end
+local literal = function(...: number): number
+    local inner = function(...: string): string return ... end
+    return #inner("abc") + ...
+end
+local callback: (...number) -> number = function(...) local a: number = ... return a end
+print(pass(1, 2), first(4, 5), second(1, 2), #list(1, 2, 3), count(1, 2))    --> 1	4	2	3	2
+print(rest(1, 2), sum(1, 2), forward(1, 2), free("a", "b"), named("x", "y"))    --> 1	3	7	ab	xXyx,y
+print(three, #names, #Log.of("a", "b").lines, literal(1), callback(8))    --> 3	2	2	4	8
+local packed = (function(...: number) local t = { ... } t.n = select("#", ...) return t end)(1, 2)
+print(packed.n, packed[0])    --> 2	1

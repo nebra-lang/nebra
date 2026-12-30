@@ -1,0 +1,20 @@
+import { identity, map, Box, largest, Comparable } from "library"
+import * as library from "library"
+class Weight implements Comparable<Weight>
+    grams: number
+    constructor(grams: number) self.grams = grams end
+    function compare(other: Weight): number return self.grams - other.grams end
+end
+local function wrap<S>(value: S, other: S): Box<S>
+    local box = Box.of(identity(value))
+    print(box:has(other), library.identity(new Box(other)).value == other)
+    box:has(5)    --!! E2001
+    library.identity(box):has("x")    --!! E2001
+    return library.Box.of(value)
+end
+print(wrap("a", "a").value:upper())    --> true	true	A
+print(table.concat(map(map({ 1, 2 }, function(item) return "n" .. item end), identity), ","))    --> n1,n2
+print(largest(new Weight(1), new Weight(2)).grams, library.largest(new Weight(4), new Weight(3)).grams)    --> 2	4
+library.largest(1, 2)    --!! E4022
+print(library.Box.of(3):map(function(item) return item + 1 end):has(4))    --> true
+local wrong: string = library.map({ 1 }, identity)[0]    --!! E2001

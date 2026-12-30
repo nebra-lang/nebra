@@ -1,0 +1,54 @@
+interface Source<T>
+    method next(): T?
+    method each(visit: (T) -> nil): nil
+        local item = self:next()
+        while item ~= nil do
+            visit(item)
+            item = self:next()
+        end
+    end
+    method toList(): T[]
+        local out: T[] = {}
+        self:each(function(item) out[#out] = item end)
+        return out
+    end
+end
+class Count implements Source<number>
+    n: number = 0
+    function next(): number?
+        self.n++
+        if self.n > 3 then return nil end
+        return self.n
+    end
+end
+print(#new Count():toList())    --> 3
+
+local async function later<T>(value: T): T return value end
+local async function twice<T>(value: T): T
+    local a = await later(value)
+    return await later(a)
+end
+twice(5, function(x) print(x) end)    --> 5
+
+local function put(a: string): string return a end
+local function put(a: number): number return a end
+local function over<T>(value: T, f: (T) -> T): T return f(value) end
+local function over<T>(value: T): T return over(value, function(x) return x end) end
+print(over(4) + 1, over("x"):upper())    --> 5	X
+
+class Tree<T>
+    value: T
+    kids: Tree<T>[] = {}
+    constructor(value: T) self.value = value end
+    constructor(value: T, kid: Tree<T>)
+        self.value = value
+        self.kids[0] = kid
+    end
+    static function leaf(value: T): Tree<T> return new Tree(value) end
+    static function leaf(value: T, other: T): Tree<T> return new Tree(value, new Tree(other)) end
+    function wrap(): Tree<T> return new Tree(self.value, self) end
+    function split(): Tree<string> return Tree.leaf("a", "b") end
+    function strings(): Tree<string> return new Tree("a", new Tree("b")) end
+end
+print(#Tree.leaf(1, 2).kids, #new Tree(1):wrap().kids, new Tree(1):split().kids[0].value:upper(), Tree.leaf(3).value + 1)    --> 1	1	B	4
+local bad: Tree<string> = Tree.leaf(1)    --!! E2001

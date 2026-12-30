@@ -1,0 +1,18 @@
+local flags: { bits: number, meta __band: (any, any) -> string, meta __bnot: (any) -> string, meta __shl: (any, number) -> string, meta __len: (any) -> number, meta __close: (any, any) -> nil } = setmetatable({ bits = 1 }, {
+    __band = function(a, b) return "and" end,
+    __bnot = function(a) return "not" end,
+    __shl = function(a, count) return "shift " .. count end,
+    __len = function(a) return 7 end,
+    __close = function(a) print("closed") end,
+})
+local function run()
+    local held <close> = flags
+    local size: number = #held
+    local wrong: string = #held    --!! E2001
+    print("open")
+end
+run()    --> open	closed
+print((flags & 1):upper(), (~flags):upper(), (flags << 2):upper())    --> AND	NOT	SHIFT 2
+print(flags << "x")    --!! E2001
+local sizes: { meta __len: (any) -> boolean, meta __idiv: (any, any) -> string } = setmetatable({}, { __len = function() return true end, __idiv = function(a, b) return "whole" end })
+print("{#sizes}", (sizes // 2):upper())    --> true	WHOLE

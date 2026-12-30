@@ -1,0 +1,64 @@
+interface Cmp<T>
+    method cmp(other: T): number
+end
+class Version implements Cmp<Version>
+    function cmp(other: Version): number return 0 end
+end
+class Named
+    name: string = "n"
+    power: number = 3
+end
+
+local function max<T implements Cmp<T>>(a: T, b: T): T return a end
+print(max(1, 2))    --!! E4022
+print(max(new Version(), 2))    --!! E4022
+print(max("a", new Version()))    --!! E4022
+
+class Record<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function get<K extends keyof T>(key: K): T[K] return self.value[key] end
+    function set<K extends keyof T>(key: K, value: T[K]) end
+    function put<V extends T>(value: V): V return value end
+    function matches<C implements Cmp<T>>(other: C) end
+    function all<L extends T[]>(list: L) end
+    function own(key: keyof T)
+        self:get(key)
+        self:get("power")    --!! E2001
+        self:put(5)    --!! E4022
+        self:put(self.value)
+    end
+end
+
+local record = new Record(new Named())
+record:get("speed")    --!! E2001
+record:set("power", "x")    --!! E2001
+record:put(5)    --!! E4022
+record:put(new Version())    --!! E4022
+record:matches(new Version())    --!! E4022
+record:all({ 5 })    --!! E4022
+local text: string = record:get("power")    --!! E2001
+
+interface Container<T>
+    items: T[]
+end
+class Numbers implements Container<number>
+    items: number[] = {}
+end
+local function add<T, C extends Container<T>>(container: C, item: T): C return container end
+local function firstOf<T, C extends Container<T>>(container: C): T? return container.items[0] end
+local function up<A, B extends A>(a: A, b: B): A return b end
+add(5, 5)    --!! E4022
+local other: string? = firstOf(new Numbers())    --!! E2001
+up(new Version(), 5)    --!! E4022
+
+class Holder<T, C extends Container<T>>
+    container: C
+    constructor(container: C) self.container = container end
+end
+local holder: Holder<number, Numbers>
+local wrong: Holder<string, Numbers>    --!! E4022
+class Sorted<T implements Cmp<T>> end
+local sorted: Sorted<Version>
+local unsorted: Sorted<number>    --!! E4022
+print(holder, wrong, sorted, unsorted)

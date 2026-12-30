@@ -12,7 +12,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID LibraryResult(PassContext pc, FunctionCallExpr call, TypID declared)
     {
-        if (call.Arguments.Count == 0 || LibraryNameOf(pc, call.Callee) is not { } name) return declared;
+        if (call.Arguments.Count == 0 || LibraryNameOf(pc.Pkg!, call.Callee) is not { } name) return declared;
 
         return name switch
         {
@@ -21,6 +21,7 @@ public sealed partial class InferTypesPass
             "next" when EntryTypes(pc, call.Arguments[0]) is var (key, value) =>
                 pc.Types.DeclareType(new TupleType([new TupleType.Field(null, GetType(pc, MakeNullable(pc, key))), new TupleType.Field(null, GetType(pc, MakeNullable(pc, value)))])).ID,
             "unpack" or "table.unpack" when ElementType(pc, call.Arguments[0]) is { } element => pc.Types.DeclareType(new VariadicType(element)).ID,
+            "table.pack" => pc.Types.StructOf([new StructType.Field(new NameRef("n", Diagnostics.TextSpan.Empty), pc.Types.PrimNumber)], pc.Types.PrimAny),
             "table.remove" when ElementType(pc, call.Arguments[0]) is { } element => element.ID,
             "string.match" or "string.gmatch" when call.Arguments.Count > 1 && CapturesPosition(call.Arguments[1]) => pc.Types.PrimAny.ID,
             _ => declared,
@@ -28,17 +29,41 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
+    /// The signature a call of a library function is checked against where its parameters depend on each
+    /// other in a way its declaration cannot say: <c>table.insert(list, value)</c> takes what the list
+    /// holds. Only for a list whose type is written, as one without a type may get any value.
+    /// </summary>
+    private FunctionType LibrarySignature(PassContext pc, FunctionCallExpr call, FunctionType declared)
+    {
+        if (call.Arguments is not [var list, .., var value] || call.Arguments.Count > declared.ParamTypes.Count || IsMultiReturnExpr(value)) return declared;
+        if (LibraryNameOf(pc.Pkg!, call.Callee) != "table.insert" || ElementType(pc, list) is not { } element || !HasWrittenType(pc, GetAccessPath(list))) return declared;
+
+        var position = call.Arguments.Count - 1;
+        var parameters = declared.ParamTypes.Take(position).Append(element);
+        return (FunctionType)pc.Types.DeclareType(declared.With(parameters, declared.ParamNames.Take(position + 1), declared.ReturnType, null, [], null));
+    }
+
+    /// <summary>Whether <paramref name="place"/> is declared with a type: an annotated variable or a member of a class or interface.</summary>
+    private bool HasWrittenType(PassContext pc, AccessPath? place) => (place == null ? null : AssignmentsOf(pc)?.Resolve(place)) switch
+    {
+        SymPath variable => AssignmentsOf(pc)!.IsAnnotated(variable.Sym),
+        FieldPath field => GetType(pc, StripNil(pc, ResolveAccessPathType(pc, field.Base))) is ClassType or InterfaceType || HasWrittenType(pc, field.Base),
+        IndexPath entry => HasWrittenType(pc, entry.Base),
+        _ => false,
+    };
+
+    /// <summary>
     /// The name of the global of the standard library <paramref name="callee"/> refers to, with the
     /// table it is in; <c>null</c> for a function of the program itself.
     /// </summary>
-    private static string? LibraryNameOf(PassContext pc, Expr callee) => callee switch
+    private static string? LibraryNameOf(PackageContext package, Expr callee) => callee switch
     {
-        NameExpr name when pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.External) => name.Name.Name,
-        DotAccessExpr { Object: NameExpr } member when LibraryNameOf(pc, member.Object) is { } library => $"{library}.{member.FieldName.Name}",
+        NameExpr name when package.Syms.GetByID(name.Name.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.External) => name.Name.Name,
+        DotAccessExpr { Object: NameExpr } member when LibraryNameOf(package, member.Object) is { } library => $"{library}.{member.FieldName.Name}",
         _ => null,
     };
 
-    private bool IsLibraryFunction(PassContext pc, Expr expression) => LibraryNameOf(pc, Unparen(expression)) != null && GetType(pc, expression.Type) is FunctionType;
+    private bool IsLibraryFunction(PassContext pc, Expr expression) => LibraryNameOf(pc.Pkg!, Unparen(expression)) != null && GetType(pc, expression.Type) is FunctionType;
 
     /// <summary>What <c>assert(value, ...)</c> returns: its arguments, the first of them neither nil nor false.</summary>
     private TypID AssertedValues(PassContext pc, FunctionCallExpr call)
@@ -96,7 +121,7 @@ public sealed partial class InferTypesPass
     };
 
     private Type? ElementType(PassContext pc, Expr list) =>
-        GetType(pc, StripNil(pc, FirstValue(pc, list.Type))) is TableArrayType { ElementType: var element } ? element : null;
+        Type.ElementTypeOf(GetType(pc, StripNil(pc, FirstValue(pc, list.Type))));
 
     /// <summary>Whether <paramref name="pattern"/> has a <c>()</c>, which captures a position, a number, instead of text.</summary>
     private static bool CapturesPosition(Expr pattern) => Unparen(pattern) is StringLiteralExpr literal && literal.Value.Contains("()", StringComparison.Ordinal);
@@ -107,7 +132,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void NoteAssertion(PassContext pc, Expr statement)
     {
-        if (statement is FunctionCallExpr { Arguments: [var condition, ..] } call && LibraryNameOf(pc, call.Callee) == "assert")
+        if (statement is FunctionCallExpr { Arguments: [var condition, ..] } call && LibraryNameOf(pc.Pkg!, call.Callee) == "assert")
             _narrowed = AnalyzeCondition(pc, condition).True;
     }
 }

@@ -33,7 +33,7 @@ public sealed partial class InferTypesPass
             position < Receivers || Written.Count == 0 ? null : Written[Math.Min(position - Receivers, Written.Count - 1)];
 
         /// <summary>The same arguments passed after <paramref name="receiver"/>.</summary>
-        public CallArguments WithReceiver(TypID receiver) => new(Span, Written, [receiver, .. Types], Rest, 1);
+        public CallArguments WithReceiver(TypID receiver) => new(Span, Written, [receiver, .. Types], Rest, Receivers + 1);
 
         /// <summary>The same arguments followed by values that are not written, such as the callback an <c>await</c> passes.</summary>
         public CallArguments FollowedBy(IEnumerable<TypID> values) => new(Span, Written, [.. Types, .. values], Rest, Receivers);
@@ -79,7 +79,7 @@ public sealed partial class InferTypesPass
     private (List<TypID> Values, TypID? Further) ValuesOf(PassContext pc, Expr value, TypID type)
     {
         if (!IsMultiReturnExpr(value)) return ([FirstValue(pc, type)], null);
-        if (value is VarargExpr) return ([], type);
+        if (type == pc.Types.PrimAny.ID && value is VarargExpr) return ([], type);
         if (!pc.Pkg!.Types.GetByID(type, out var returned)) return ([type], null);
 
         return returned switch
@@ -143,6 +143,7 @@ public sealed partial class InferTypesPass
                 BindThroughUtility(pc, utility, GetType(pc, arguments.Types[position]), bindings);
         }
 
+        if (bindings.Count > 0) BindThroughBounds(pc, function, bindings);
         return bindings;
     }
 
@@ -184,34 +185,32 @@ public sealed partial class InferTypesPass
     private void CheckArguments(PassContext pc, FunctionType function, CallArguments arguments)
     {
         function = WithDependentParameters(pc, function, arguments);
-        _openTypeParamDepth++;
-        try
-        {
-            if (!ReportArgumentCount(pc, function, arguments)) return;
+        if (!ReportArgumentCount(pc, function, arguments)) return;
 
-            for (var position = 0; position < arguments.Types.Count; position++) CheckArgument(pc, function, arguments, position);
-            CheckFurtherArguments(pc, function, arguments);
-        }
-        finally
-        {
-            _openTypeParamDepth--;
-        }
+        var violated = new HashSet<TypID>();
+        var fitting = Enumerable.Range(0, arguments.Types.Count).Count(position => FitsParameter(pc, function, arguments, position, violated));
+        if (fitting == arguments.Types.Count) CheckBounds(pc, function, arguments);
+        CheckFurtherArguments(pc, function, arguments);
     }
 
-    private void CheckArgument(PassContext pc, FunctionType function, CallArguments arguments, int position)
+    /// <summary>
+    /// Whether the argument at <paramref name="position"/> fits its parameter, reporting one that does
+    /// not, but only the first that violates the bound of a type parameter, which joins <paramref name="violated"/>.
+    /// </summary>
+    private bool FitsParameter(PassContext pc, FunctionType function, CallArguments arguments, int position, HashSet<TypID> violated)
     {
-        if (ParameterAt(function, position) is not { } type) return;
+        if (ParameterAt(function, position) is not { } type) return true;
 
         var parameter = TakingDefault(pc, function, position, type.ID);
         var argument = arguments.Types[position];
-        if (IsTypeAssignable(pc, parameter, argument)) return;
+        if (IsTypeAssignable(pc, parameter, argument)) return true;
+        if (ReportsBoundViolation(pc, function, arguments, position, violated)) return false;
 
         var written = arguments.WrittenAt(position);
-        if (ReportsBoundViolation(pc, type, argument, written?.Span ?? arguments.Span)) return;
-
         var name = position < function.ParamNames.Count ? function.ParamNames[position] : "...";
         CheckValue(pc, written, written?.Span ?? arguments.Span, ExpectedForMessage(pc, parameter), argument,
             name == $"arg{position}" ? null : $"it is given to the parameter '{name}'");
+        return false;
     }
 
     /// <summary>

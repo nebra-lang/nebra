@@ -165,6 +165,19 @@ public sealed class GeneratedDeclarationTests
     }
 
     [Fact]
+    public void AFunctionValueKeepsItsTypePredicate()
+    {
+        Assert.Equal(Lines(
+                "declare module \"lib\"",
+                "    function isNumber(value: any): value is number",
+                "    function test(value: any): value is number",
+                "end"),
+            Generate("lib", ("src/init.neb", Lines(
+                "export local isNumber = function(value: any): value is number return type(value) == \"number\" end",
+                "export local test = isNumber"))));
+    }
+
+    [Fact]
     public void DocumentationAndAnnotationsAreKept()
     {
         Assert.Equal(Lines(

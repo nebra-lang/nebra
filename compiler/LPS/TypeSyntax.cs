@@ -61,7 +61,7 @@ public static class TypeSyntax
             TableMapType map => [map.KeyType, map.ValueType],
             TupleType tuple => tuple.Fields.Select(field => field.Type),
             VariadicType variadic => [variadic.ElementType],
-            StructType structure => structure.Fields.Select(field => field.Type),
+            StructType structure => structure.Fields.Select(field => field.Type).Concat(structure.ElementType == null ? [] : [structure.ElementType]),
             SupertypeOf wildcard => [wildcard.Bound],
             KeyOfType keyOf => [keyOf.Target],
             IndexedAccessType indexed => [indexed.Target, indexed.Index],
@@ -100,6 +100,7 @@ public static class TypeSyntax
 
     private static string? Structure(StructType structure)
     {
+        if (structure.ElementType != null) return null;
         if (structure.Fields.Count == 0) return "{}";
         if (Join(structure.Fields.Select(field => field.Type)) is not { } types) return null;
 

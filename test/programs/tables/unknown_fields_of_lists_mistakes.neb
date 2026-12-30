@@ -1,0 +1,26 @@
+local list: number[] = { 1, 2 }
+list.push(3)    --!! E2012
+print(list.length)    --!! E2012
+print(list["x"])    --!! E2012
+list.first = 5    --!! E2012
+list["first"] = 5    --!! E2012
+list:push(3)    --!! E2011
+local function first(items: string[]): string
+    items.n = 3    --!! E2012
+    return items[0]
+end
+class Bag
+    items: number[] = {}
+    function count(): number return self.items.count end    --!! E2012
+end
+local open = { 1, 2 }
+open.first = 5
+print(open.first, open["first"], #open, open[1])
+print(open.last)    --!! E403D
+open.extra = "x"
+local same: number[] = open
+local maybe: number[]? = nil
+print(maybe?.size)    --!! E2012
+local union: number[] | { a: number } = { a = 1 }
+print(union.a)
+print(union.b)    --!! E2012

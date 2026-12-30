@@ -1,0 +1,9 @@
+local function side(value: "left" | "right"): string return value end
+local function text(value: number | string): string return tostring(value) end
+local function both<S extends "left" | "right", V extends number | string, N extends number>(chosen: S, value: V, count: N): (V | nil, string)
+    local kept: V? = value
+    side(value)    --!! E2001
+    return kept, side(chosen) .. text(value) .. text(count)
+end
+print(both("left", "x", 1))    --> x	leftx1
+both("up", "x", 1)    --!! E2001
