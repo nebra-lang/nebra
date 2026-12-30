@@ -1,0 +1,10 @@
+class Account
+    private balance: number = 0 --!! E0002
+    public owner: string = "" --!! E0002
+    readonly
+    final
+end
+
+local account = new Account()
+account.readonly = 1
+print(account.readonly, account.final)

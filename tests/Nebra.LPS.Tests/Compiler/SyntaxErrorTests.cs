@@ -22,6 +22,8 @@ public sealed class SyntaxErrorTests
     [InlineData("function two()\n    return 2\n", "the `function` in line 1 has no `end`")]
     [InlineData("class A\n    function m(): nil\n        print(1)\nend\n", "the `class` in line 1 has no `end`")]
     [InlineData("repeat\n    print(1)\n", "the `repeat` in line 1 has no `until`")]
+    [InlineData("local x = 1\nwhile x\n", "the `while` in line 2 has no `do`")]
+    [InlineData("if (true) { print(1) }\n", "the `if` in line 1 has no `then`")]
     [InlineData("if true then print(1) else if false then print(2) end\n", "the `if` in line 1 has no `end`; `else if` opens an `if` of its own, `elseif` does not")]
     public void AnUnfinishedProgramNamesWhatIsOpen(string source, string help)
     {
@@ -46,6 +48,9 @@ public sealed class SyntaxErrorTests
     [InlineData("const x = 1\n", 1, "unexpected `const`", "a constant is declared with `local name <const> = value`")]
     [InlineData("// text\nprint(1)\n", 1, "unexpected `//`", "a comment starts with `--`")]
     [InlineData("function f(a?: number) end\n", 1, "unexpected `?`", "the `?` belongs to the type: `name: type?`")]
+    [InlineData("local f = (x) => x + 1\n", 1, "unexpected `=`", "an anonymous function is written `function(x) ... end`")]
+    [InlineData("class A\n    private balance: number = 0\nend\n", 2, "unexpected `private`", "a member only its class can use is declared with `local`")]
+    [InlineData("class A\n    public function m(): nil end\nend\n", 2, "unexpected `public`", "leave it out, a member is public unless it is declared with `local` or `protected`")]
     [InlineData("if true then end end\n", 1, "unexpected `end`", "there is no open block it could close")]
     [InlineData("declare module Foo end\n", 1, "unexpected `Foo`", "expected a string here")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)

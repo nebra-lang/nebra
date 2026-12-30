@@ -367,6 +367,12 @@ public enum DiagnosticCode
     [Help("bound it by a type, or leave the bound out")]
     ErrCyclicBound = 0x2032,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' is a method of the objects of '{1}', not of the class")]
+    [Help("call it on an object, as in 'object:{0}()', or declare it 'static function {0}()'")]
+    ErrInstanceMethodOnClass = 0x2033,
+
     #endregion
 
     #region Module
@@ -783,6 +789,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("'instanceof' requires a class or interface type, but got '{0}'")]
+    [Help("test for other types with 'is {0}'")]
     ErrInstanceOfNonClass = 0x4026,
 
     [Level(DiagnosticLevel.Error)]

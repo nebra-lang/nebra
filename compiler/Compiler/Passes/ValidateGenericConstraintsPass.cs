@@ -34,6 +34,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
     private void Visit(Node node)
     {
         if (node is ClassDecl or InterfaceDecl) ValidateHeritage((Decl)node);
+        if (node is InterfaceDecl declaration) ValidateMembers(declaration);
         foreach (var type in WrittenTypes.Of(node)) VisitType(type);
         foreach (var child in NodeTree.Children(node)) Visit(child);
     }
@@ -53,7 +54,30 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
             case IndexedAccessTypeRef indexed:
                 ValidateIndexedAccess(indexed);
                 break;
+            case StructTypeRef structure:
+                ReportRepeated(structure.Fields.Select(field => field.Name), field => field.Name, "this type");
+                break;
         }
+    }
+
+    /// <summary>Reports a field an interface declares twice, and a method it declares twice with the same parameters.</summary>
+    private void ValidateMembers(InterfaceDecl declaration)
+    {
+        ReportRepeated(declaration.Fields.Select(field => field.Name), field => field.Name, declaration.Name.Name);
+
+        var signatures = declaration.Methods.ToDictionary(method => method.Name, method =>
+            $"{method.Name.Name}({string.Join(", ", method.Parameters.Select(ParameterKey))}) @{Annotations.BuiltinAnnotations.ExtractSide(method.Annotations, (_, _) => { })}",
+            ReferenceEqualityComparer.Instance);
+        ReportRepeated(declaration.Methods.Select(method => method.Name), method => signatures[method], declaration.Name.Name);
+
+        static string ParameterKey(Parameter parameter) => $"{(parameter.IsVararg ? "..." : "")}{parameter.TypeAnnotation?.ResolvedType.ToString() ?? "any"}";
+    }
+
+    private void ReportRepeated(IEnumerable<NameRef> members, Func<NameRef, string> keyOf, string owner)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in members.Where(member => !seen.Add(keyOf(member))))
+            _context.Diag.Report(member.Span, DiagnosticCode.ErrDuplicateMember, member.Name, owner);
     }
 
     /// <summary>Checks the type arguments a class or interface gives to what it extends and implements.</summary>

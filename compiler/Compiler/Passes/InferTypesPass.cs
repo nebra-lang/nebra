@@ -2896,17 +2896,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitInTryOnLua51, "5.1");
         else if (_closeDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitBeforeCloseOnLua51, "5.1");
-        if (_asyncDepth <= 0)
-        {
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitOutsideAsync);
-        }
-
         var inner = awaitExpr.Expression;
-        if (inner is not FunctionCallExpr call && inner is not MethodCallExpr)
+        if (inner is not (FunctionCallExpr or MethodCallExpr))
         {
             SynthesizeExpr(pc, inner);
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonCallable);
             return pc.Types.PrimAny.ID;
+        }
+
+        if (_asyncDepth <= 0)
+        {
+            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitOutsideAsync);
         }
 
         FunctionType? fnType;
@@ -2990,7 +2990,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (classTypId == TypID.Invalid || !pc.Types.GetByID(classTypId, out var rawType) || rawType is not ClassType classType)
         {
-            if (classTypId != TypID.Invalid)
+            if (classTypId != TypID.Invalid && newExpr.ClassName.Sym != SymID.Invalid)
                 pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrNewNonClass, newExpr.ClassName.Name);
             return pc.Types.PrimAny.ID;
         }
@@ -3410,6 +3410,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return false;
     }
 
+    /// <summary>
+    /// Reports a call <c>Class.method()</c> of an instance method that passes no instance. With one,
+    /// as in <c>Class.method(object)</c>, it is what <c>object:method()</c> stands for.
+    /// </summary>
+    private bool ReportsMissingInstance(PassContext pc, Expr callee, CallArguments arguments)
+    {
+        if (callee is not DotAccessExpr { Object: NameExpr className, FieldName: var method }) return false;
+        if (!pc.Pkg!.Syms.GetByID(className.Name.Sym, out var symbol) || symbol.Kind != SymbolKind.Class) return false;
+        if (!pc.Types.GetByID(className.Type, out var type) || type is not ClassType classType || !IsInstanceMethodOf(classType, method.Name)) return false;
+        if (arguments.Rest != null || arguments.Types is [var first, ..] && IsTypeAssignable(pc, classType.ID, first)) return false;
+
+        pc.Diag.Report(method.Span, DiagnosticCode.ErrInstanceMethodOnClass, method.Name, classType.Name);
+        return true;
+    }
+
     private static bool IsInstanceMethodOf(ClassType classType, string name)
     {
         return classType.Methods.ContainsKey(name)
@@ -3480,6 +3495,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         var calleeTyp = SynthesizeExpr(pc, call.Callee);
+        if (ReportsMissingInstance(pc, call.Callee, arguments)) return pc.Types.PrimAny.ID;
         if (!call.IsOptional) EnsureNotNil(pc, call.Callee.Span, calleeTyp, "call it with '?()', or check for nil first");
         calleeTyp = ApparentType(pc, StripNil(pc, calleeTyp));
         if (!pc.Pkg!.Types.GetByID(calleeTyp, out var calleeType)) return pc.Types.PrimAny.ID;
@@ -3629,7 +3645,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (objType.Kind != TypeKind.PrimitiveAny)
             {
-                pc.Diag.Report(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod,
+                var isStatic = objType is ClassType owner && Type.ClassChainOf(owner).Any(current => current.StaticMethods.ContainsKey(mc.MethodName.Name));
+                pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod,
+                    isStatic ? $"'{mc.MethodName.Name}' is static, call it as '{FormatTypeName(objType)}.{mc.MethodName.Name}()'" : null, null,
                     TypeName(pc, objTyp), mc.MethodName.Name);
             }
             return pc.Types.PrimAny.ID;

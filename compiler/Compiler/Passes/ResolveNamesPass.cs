@@ -64,7 +64,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
                 ResolveName(creation.ClassName, creation.ID);
                 RejectTypeImport(creation.ClassName);
                 break;
-            case InstanceOfExpr test:
+            case InstanceOfExpr { TargetType: NamedTypeRef or GenericTypeRef } test:
                 ResolveName(test.ClassName, test.ID);
                 RejectTypeImport(test.ClassName);
                 break;

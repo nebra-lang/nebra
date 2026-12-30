@@ -685,6 +685,8 @@ internal partial class IRVisitor
         {
             switch (member)
             {
+                case NebraParser.ClassFieldMemberContext field when IsModifierOfOtherLanguage(field, context):
+                    break;
                 case NebraParser.ClassFieldMemberContext field:
                 {
                     var isLocal = field.LOCAL() != null;
