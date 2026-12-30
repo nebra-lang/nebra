@@ -24,6 +24,12 @@ public sealed record CallSignature(FunctionType Function, string Name, DocCommen
     /// <summary>The type declaring the method, or null for a function.</summary>
     public NebraType? Owner { get; init; }
 
+    /// <summary>Whether an <c>extend</c> adds the method to <see cref="Owner"/>.</summary>
+    public bool IsExtension { get; init; }
+
+    /// <summary>The type parameters a call fills in: those of the function, or those of the class it creates an object of.</summary>
+    public IReadOnlyList<TypeParameterType> TypeParameters { get; init; } = Function.TypeParams;
+
     /// <summary>The indexes of the parameters arguments are written for.</summary>
     public IEnumerable<int> Parameters => Enumerable.Range(0, Function.ParamTypes.Count).Skip(TakesReceiver ? 1 : 0);
 
@@ -258,9 +264,10 @@ public static class CallSignatures
 
             var declared = (result.Snapshot.Names.DeclarationOf(current) as ClassDecl)?.Constructors ?? [];
             var owner = current;
+            IReadOnlyList<TypeParameterType> parameters = classType is { GenericDefinition: null } ? classType.TypeParams : [];
             return current.ConstructorOverloads.Select((constructor, index) => declared.ElementAtOrDefault(index) is { } node
-                ? new CallSignature(constructor, name, node.Doc, false) { Declaration = node.Name, DeclaredParameters = node.Parameters, Owner = owner }
-                : new CallSignature(constructor, name, null, false) { Owner = owner });
+                ? new CallSignature(constructor, name, node.Doc, false) { Declaration = node.Name, DeclaredParameters = node.Parameters, Owner = owner, TypeParameters = parameters }
+                : new CallSignature(constructor, name, null, false) { Owner = owner, TypeParameters = parameters });
         }
 
         return [];
@@ -307,7 +314,7 @@ public static class CallSignatures
     }
 
     private static CallSignature OfExtension(ExtensionMethodNode method, FunctionType signature) =>
-        new(signature, method.Name.Name, method.Doc, false) { Declaration = method.Name, DeclaredParameters = method.Parameters, Owner = method.Target };
+        new(signature, method.Name.Name, method.Doc, false) { Declaration = method.Name, DeclaredParameters = method.Parameters, Owner = method.Target, IsExtension = true };
 
     /// <summary>Every overload of the method <paramref name="name"/> a value of type <paramref name="receiver"/> has, inherited and static ones included.</summary>
     public static IEnumerable<CallSignature> OfMember(AnalysisResult result, NebraType receiver, string name)

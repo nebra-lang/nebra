@@ -10,18 +10,24 @@ namespace Nebra.LPS;
 public static partial class ReflectionUse
 {
     /// <summary>Whether something in the project may use the metadata that is recorded about it.</summary>
-    public static bool IsPossible(AnalysisResult result)
+    public static bool IsPossible(AnalysisResult result) => IsPossible(result.Snapshot);
+
+    /// <inheritdoc cref="IsPossible(AnalysisResult)"/>
+    public static bool IsPossible(WorkspaceSnapshot snapshot)
     {
-        return result.Snapshot.Config.Reflection.Mode != ReflectionMode.None && Sources(result).Any(source => Library().IsMatch(source));
+        return snapshot.Config.Reflection.Mode != ReflectionMode.None && Sources(snapshot).Any(source => Library().IsMatch(source));
     }
 
     /// <summary>Whether something in the project may go through all functions and variables declared at the top level.</summary>
-    public static bool ListsDeclarations(AnalysisResult result)
+    public static bool ListsDeclarations(AnalysisResult result) => ListsDeclarations(result.Snapshot);
+
+    /// <inheritdoc cref="ListsDeclarations(AnalysisResult)"/>
+    public static bool ListsDeclarations(WorkspaceSnapshot snapshot)
     {
-        return result.Snapshot.Config.Reflection.Mode == ReflectionMode.All && Sources(result).Any(source => Listing().IsMatch(source));
+        return snapshot.Config.Reflection.Mode == ReflectionMode.All && Sources(snapshot).Any(source => Listing().IsMatch(source));
     }
 
-    private static IEnumerable<string> Sources(AnalysisResult result) => result.Snapshot.SourceResults().Select(file => file.SourceText);
+    private static IEnumerable<string> Sources(WorkspaceSnapshot snapshot) => snapshot.SourceResults().Select(file => file.SourceText);
 
     [GeneratedRegex(@"\breflect\b")]
     private static partial Regex Library();

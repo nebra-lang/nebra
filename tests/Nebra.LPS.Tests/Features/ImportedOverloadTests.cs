@@ -98,9 +98,9 @@ public sealed class ImportedOverloadTests
                 """));
         Assert.Empty(await session.OpenAsync("src/main.neb"));
 
-        await ShowsAsync(session, "new1", "one", "constructor Tool(value: T)\n\n", "Made from a value.");
-        await ShowsAsync(session, "new2", "two", "constructor Tool(value: T, times: number)\n\n", "Made from two values.");
-        await ShowsAsync(session, "new3", "two", "constructor Tool(value: T, times: number)\n\n", "Made from two values.");
+        await ShowsAsync(session, "new1", "one", "constructor Tool<T>(value: T)\n\n", "Made from a value.");
+        await ShowsAsync(session, "new2", "two", "constructor Tool<T>(value: T, times: number)\n\n", "Made from two values.");
+        await ShowsAsync(session, "new3", "two", "constructor Tool<T>(value: T, times: number)\n\n", "Made from two values.");
         await ShowsAsync(session, "put1", "put", "Tool:put(value: string): nil\n```", "Puts once.");
         await ShowsAsync(session, "put2", "puts", "Tool:put(value: string, times: number): nil\n```", "Puts several times.");
         await ShowsAsync(session, "put3", "put", "Tool:put(value: string): nil\n```", "Puts once.");

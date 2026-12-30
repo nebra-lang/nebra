@@ -9,7 +9,7 @@ namespace Nebra.LPS;
 /// through them changes: places that read it from a value of unknown type, that take a table from
 /// outside the program for one with the name, or that treat names as data.
 /// </summary>
-internal sealed class RenameHazards
+internal sealed partial class RenameHazards
 {
     private static readonly string[] NameReaders = ["pairs", "next", "rawget", "rawset"];
 
@@ -18,6 +18,7 @@ internal sealed class RenameHazards
     private readonly HashSet<NameTarget> _targets;
     private readonly HashSet<Type> _owners;
     private readonly Dictionary<Type, bool> _holds = [];
+    private readonly ReflectionNames _reflected;
     private readonly Occurrence _renamed;
     private readonly string _name;
     private readonly bool _isData;
@@ -26,6 +27,7 @@ internal sealed class RenameHazards
     {
         _snapshot = snapshot;
         _index = snapshot.Occurrences;
+        _reflected = new ReflectionNames(snapshot);
         _targets = _index.TargetsAlike(renamed).ToHashSet();
         _owners = _targets.OfType<MemberTarget>().Select(member => member.Owner).Where(owner => owner is not EnumType).ToHashSet();
         _renamed = renamed;
@@ -36,6 +38,11 @@ internal sealed class RenameHazards
     /// <summary>The first thing that keeps the name from being changed safely, or null when there is none.</summary>
     public string? Find()
     {
+        if (MapWithTheName() is { } map)
+        {
+            return $"'{_name}' is a key of a map, '{Show(map)}'. The keys of a map are data, which the program may list or put together at runtime";
+        }
+
         if (_targets.OfType<PathTarget>().FirstOrDefault(path => !IsFollowed(path)) is { } path && !_index.WrittenAlike(_renamed).Any(_index.IsGlobal))
         {
             return $"the type of the value does not say where '{path.Path.Split('.')[^1]}' is declared";
@@ -46,12 +53,14 @@ internal sealed class RenameHazards
             return $"'{_name}' is also used at {_snapshot.Describe(use)} on a value of unknown type, which may be the same one. Give that value a type first";
         }
 
-        if (NameAsText() is { } text)
+        if (_reflected.PutsTogether(_targets) is { } id)
         {
-            return $"the text \"{_name}\" at {_snapshot.Describe(text)} may be compared with what 'typeof' gives, which is the name of the type";
+            return $"{_snapshot.Describe(id.Span)} puts an id for 'reflect' together at runtime, which may be the one of '{_name}'";
         }
 
-        if (_owners.Count == 0) return null;
+        if ((NameAsText() ?? Implemented()) is { } text) return text;
+
+        if (_owners.Count == 0 && !_targets.OfType<PathTarget>().Any()) return null;
         if (_snapshot.Types.SharedShapes.Any(shape => shape.Place is TableMapType && _owners.Contains(NameResolver.Definition(shape.Value))))
         {
             return $"tables with '{_name}' are also used as a map from strings, where the name is a key";
@@ -62,8 +71,20 @@ internal sealed class RenameHazards
             return $"the names of the fields of '{Show(named.Target)}' are used as values with 'keyof'";
         }
 
-        return _snapshot.ProjectResults().Select(FindIn).FirstOrDefault(hazard => hazard != null);
+        return _snapshot.ProjectResults().Select(FindIn).FirstOrDefault(hazard => hazard != null) ?? ThroughUnknown();
     }
+
+    /// <summary>The map the renamed name is a key of, wherever it is written.</summary>
+    private Type? MapWithTheName()
+    {
+        return _index.WrittenAlike(_renamed)
+            .Where(occurrence => !_index.IsGlobal(occurrence) && occurrence.Written.Role != WrittenRole.TypeKey)
+            .Select(HolderOf)
+            .FirstOrDefault(holder => holder is UnionType union ? union.Types.Any(IsMap) : IsMap(holder));
+    }
+
+    /// <summary>Whether <paramref name="type"/> says of a table that its keys are data. The type <c>table</c> says nothing about it.</summary>
+    private static bool IsMap(Type? type) => type is TableMapType { IsTable: false };
 
     /// <summary>
     /// A use of the name on a value whose type does not say what it is, unless the value is a table
@@ -75,7 +96,7 @@ internal sealed class RenameHazards
         if (!isReachable) return null;
 
         return _index.All
-            .Where(occurrence => occurrence.Name == _name && occurrence.Written.Role != WrittenRole.TypeKey && HolderOf(occurrence) is not TableMapType)
+            .Where(occurrence => occurrence.Name == _name && occurrence.Written.Role != WrittenRole.TypeKey && !IsMap(HolderOf(occurrence)))
             .FirstOrDefault(occurrence => occurrence.Targets.Any(target => !_targets.Contains(target) && IsLoose(target)))
             ?.Written.Name.Span;
     }
@@ -131,11 +152,19 @@ internal sealed class RenameHazards
         return !Nodes<AssignStmt>().Any(assignment => assignment.Targets.Any(target => target is NameExpr name && _snapshot.Origin(name.Name.Sym) == id));
     }
 
-    /// <summary>A text equal to the name of a renamed class in a program that asks values for their class with <c>typeof</c>.</summary>
-    private TextSpan? NameAsText()
+    /// <summary>A text equal to the name in a program that asks for the names of its declarations with <c>typeof</c>, <c>reflect</c> or <c>pairs</c>.</summary>
+    private string? NameAsText()
     {
         var isClass = _targets.OfType<SymbolTarget>().Any(target => _snapshot.TryGetSymbol(target.Symbol, out var symbol) && symbol.Kind is SymbolKind.Class or SymbolKind.Enum);
-        return isClass && Nodes<TypeOfExpr>().Any() ? Nodes<StringLiteralExpr>().FirstOrDefault(text => text.Value == _name)?.Span : null;
+        var source = isClass && Nodes<TypeOfExpr>().Any() ? "what 'typeof' gives, which is the name of the type"
+            : _targets.Any(_reflected.ReadsNameOf) ? "the names 'reflect' gives"
+            : Listed() is { } listed ? $"the names in '{listed}', which the program goes through" : null;
+        if (source == null) return null;
+
+        var keys = _index.WrittenAlike(_renamed).Where(occurrence => occurrence.Written.Role == WrittenRole.IndexKey).Select(occurrence => occurrence.Written.Name.Span).ToHashSet();
+        return Nodes<StringLiteralExpr>().FirstOrDefault(text => text.Value == _name && !keys.Contains(text.Span)) is { } text
+            ? $"the text \"{_name}\" at {_snapshot.Describe(text.Span)} may be compared with {source}"
+            : null;
     }
 
     private bool IsExported()
@@ -148,107 +177,26 @@ internal sealed class RenameHazards
     {
         foreach (var node in NodeTree.Index(file.Hir).Values)
         {
-            var hazard = node switch
+            if (node is IndexAccessExpr access && ComputedName(file, access) is { } computed) return computed;
+
+            foreach (var flow in FlowsOf(node))
             {
-                LocalDecl local => FromOutside(local.Variables.Select(variable => TypeOf(variable.TypeAnnotation)).ToList(), local.Values),
-                AssignStmt assignment => FromOutside(assignment.Targets.Select(target => TypeOf(target.Type)).ToList(), assignment.Values),
-                TypeCastExpr cast => FromOutside([TypeOf(cast.TargetType)], [cast.Inner]),
-                TypeCheckExpr check => FromOutside([TypeOf(check.TargetType)], [check.Inner]),
-                Parameter { DefaultValue: { } value } parameter => FromOutside([TypeOf(parameter.TypeAnnotation)], [value]),
-                TableConstructorExpr table => FieldsFromOutside(table),
-                IndexAccessExpr access => ComputedName(access),
-                NewExpr creation => InCall(creation.Arguments, ConstructorOf(TypeOf(creation.Type)), null, 0),
-                FunctionCallExpr call => InCall(call.Arguments, TypeOf(call.Callee.Type) as FunctionType, CalleeOf(call.Callee), 0),
-                MethodCallExpr call => InMethodCall(call),
-                _ => null,
-            } ?? ReturnedFromOutside(node) ?? FieldDefaults(node);
-            if (hazard != null) return hazard;
-        }
-
-        return null;
-    }
-
-    private string? FromOutside(List<Type?> places, List<Expr> values)
-    {
-        for (var position = 0; position < places.Count; position++)
-        {
-            if (places[position] is not { } place || !HoldsData(place)) continue;
-
-            var value = position < values.Count ? values[position] : values.LastOrDefault();
-            if (value != null && IsUntyped(value, position - values.Count + 1)) return Outside(value, place);
-        }
-
-        return null;
-    }
-
-    private string? FieldsFromOutside(TableConstructorExpr table)
-    {
-        if (TypeOf(table.Type) is not { } type) return null;
-
-        foreach (var field in table.Fields)
-        {
-            var place = field.Name == null ? null : FieldType(type, field.Name.Name);
-            if (place != null && field.Value != null && FromOutside([place], [field.Value]) is { } hazard) return hazard;
-        }
-
-        return null;
-    }
-
-    private string? ReturnedFromOutside(Node node)
-    {
-        foreach (var (returns, body) in FunctionBodies(node))
-        {
-            if (TypeOf(returns) is not { } place || !HoldsData(place)) continue;
-
-            var places = place is TupleType tuple ? tuple.Fields.Select(field => (Type?)field.Type).ToList() : [place];
-            foreach (var statement in body.SelectMany(ReturnsIn))
-            {
-                if (FromOutside(places, statement.Values) is { } hazard) return hazard;
+                if (flow.IsUntyped && HoldsData(flow.Place)) return Outside(flow);
+                if (flow.Callee != null && IsData && IsUntyped(flow.Place) && Carries(file, flow) && ReadsNames(flow.Callee) && !IsAroundIt(flow))
+                {
+                    return $"{_snapshot.Describe(flow.Span)} hands '{Show(flow.Given!)}' to code that may read its fields by name";
+                }
             }
         }
 
         return null;
     }
 
-    private string? FieldDefaults(Node node)
+    private string? ComputedName(AnalysisResult file, IndexAccessExpr access)
     {
-        return (node as ClassDecl)?.Fields
-            .Where(field => field.DefaultValue != null)
-            .Select(field => FromOutside([TypeOf(field.TypeAnnotation)], [field.DefaultValue!]))
-            .FirstOrDefault(hazard => hazard != null);
-    }
-
-    private string? ComputedName(IndexAccessExpr access)
-    {
-        if (access.Index is StringLiteralExpr || TypeOf(access.Object.Type) is not { } receiver || !Owns(receiver)) return null;
+        if (!MayNameField(access) || TypeOf(access.Object.Type) is not { } receiver) return null;
+        if (!Owns(receiver) && !_targets.OfType<PathTarget>().Any(path => IsTableOf(file, access.Object, path))) return null;
         return $"{_snapshot.Describe(access.Span)} looks up a field of '{Show(receiver)}' by a name known only at runtime";
-    }
-
-    private string? InMethodCall(MethodCallExpr call)
-    {
-        if (TypeOf(call.Object.Type) is not { } receiver) return null;
-
-        var signature = call.Extension?.Signature ?? MemberResolver.FindMethod(receiver, call.MethodName.Name, _snapshot.Types);
-        var offset = signature is { ParamNames: ["self", ..] } ? 1 : 0;
-        return InCall(call.Arguments, signature, _snapshot.Names.MembersOf(receiver, call.MethodName.Name).FirstOrDefault(), offset);
-    }
-
-    /// <summary>
-    /// A value of unknown type handed to a parameter whose type has the name, or a value with the
-    /// name handed to code outside the project that sees no more than a table in it.
-    /// </summary>
-    private string? InCall(List<Expr> arguments, FunctionType? signature, NameTarget? callee, int offset)
-    {
-        for (var position = 0; signature != null && position < arguments.Count; position++)
-        {
-            var place = position + offset < signature.ParamTypes.Count ? signature.ParamTypes[position + offset] : signature.VarargType;
-            if (place == null) continue;
-            if (HoldsData(place) && IsUntyped(arguments[position], 0)) return Outside(arguments[position], place);
-            if (!_isData || callee == null || !IsUntyped(place) || TypeOf(arguments[position].Type) is not { } given || !Holds(given)) continue;
-            if (ReadsNames(callee)) return $"{_snapshot.Describe(arguments[position].Span)} hands '{Show(given)}' to code that may read its fields by name";
-        }
-
-        return null;
     }
 
     /// <summary>Whether <paramref name="callee"/> lies outside the project and is not known to leave names alone, as most of Lua's own functions do.</summary>
@@ -272,21 +220,21 @@ internal sealed class RenameHazards
         };
     }
 
-    private string Outside(Expr value, Type place)
+    private string Outside(Flow flow)
     {
-        return $"{_snapshot.Describe(value.Span)} takes a value of unknown type for '{Show(place)}', so its fields may have been named elsewhere";
+        return $"{_snapshot.Describe(flow.Span)} takes a value of unknown type for '{Show(flow.Place)}', so its fields may have been named elsewhere";
     }
-
-    private static FunctionType? ConstructorOf(Type? type) => (type as ClassType)?.ConstructorType;
 
     private bool IsUntyped(Expr value, int position)
     {
         if (value is TableConstructorExpr or FunctionDefExpr or NilLiteralExpr || TypeOf(value.Type) is not { } type) return false;
-        if (type is not TupleType tuple) return position <= 0 && type.Kind == TypeKind.PrimitiveAny;
+        if (type is not TupleType tuple) return position <= 0 && SaysNothing(type);
 
         var field = position < tuple.Fields.Count ? tuple.Fields[Math.Max(position, 0)] : tuple.Fields.LastOrDefault();
-        return field != null && (field.Type is VariadicType variadic ? variadic.ElementType : field.Type).Kind == TypeKind.PrimitiveAny;
+        return field != null && SaysNothing(field.Type is VariadicType variadic ? variadic.ElementType : field.Type);
     }
+
+    private static bool SaysNothing(Type type) => type.Kind == TypeKind.PrimitiveAny || type is TableMapType { IsTable: true };
 
     private static bool IsUntyped(Type place)
     {

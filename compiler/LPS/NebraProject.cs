@@ -713,9 +713,29 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     /// <see cref="TypeKey"/> (<c>interface&lt;Vec2&gt;</c>). Falls back to
     /// <see cref="PrettifyTypeKey"/> for primitive and unrecognised types.
     /// </summary>
-    public static string FormatType(TypeTable types, IR.Type typ) => IR.Type.Shown(depth => FormatType(typ, depth));
+    public static string FormatType(TypeTable types, IR.Type typ) => IR.Type.Shown(depth => FormatType(types, typ, depth));
 
-    private static string FormatType(IR.Type typ, int depth)
+    /// <summary>The type parameters of a generic declaration with their bounds, such as <c>&lt;K, V extends Named&gt;</c>, or an empty text.</summary>
+    public static string FormatTypeParameters(TypeTable types, IReadOnlyList<TypeParameterType> parameters)
+    {
+        return IR.Type.Shown(depth => FormatTypeParameters(types, parameters, part => FormatType(types, part, depth - 1)));
+    }
+
+    private static string FormatTypeParameters(TypeTable types, IReadOnlyList<TypeParameterType> parameters, Func<IR.Type, string> format)
+    {
+        return parameters.Count == 0 ? "" : $"<{string.Join(", ", parameters.Select(Declared))}>";
+
+        string Declared(TypeParameterType parameter)
+        {
+            var extended = parameter.ExtendsBound is { } bound ? " extends " + Bound(bound) : "";
+            var implemented = parameter.ImplementsBounds.Count > 0 ? " implements " + string.Join(", ", parameter.ImplementsBounds.Select(Bound)) : "";
+            return parameter.Name + extended + implemented;
+        }
+
+        string Bound(TypID id) => types.GetByID(id, out var bound) ? format(bound) : "any";
+    }
+
+    private static string FormatType(TypeTable types, IR.Type typ, int depth)
     {
         if (depth < 0) return "...";
 
@@ -727,7 +747,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             case InterfaceType it: return IR.Type.WithTypeArguments(it.Name, it.ShownArguments, Part);
             case FunctionType { Overloads.Count: > 0 } overloaded:
                 return string.Join(" & ", overloaded.Overloads.Select(overload => IR.Type.Grouped(overload, Part(overload))));
-            case FunctionType ft: return FormatFunctionType(ft, Part);
+            case FunctionType ft: return FormatFunctionType(ft, FormatTypeParameters(types, ft.TypeParams, Part), Part);
             case UnionType ut: return string.Join(" | ", ut.Types.Select(t => IR.Type.Grouped(t, Part(t))));
             case TableArrayType ta: return IR.Type.Grouped(ta.ElementType, Part(ta.ElementType)) + "[]";
             case TableMapType { IsTable: true }: return "table";
@@ -741,10 +761,10 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             default: return PrettifyTypeKey(typ.Key);
         }
 
-        string Part(IR.Type part) => FormatType(part, depth - 1);
+        string Part(IR.Type part) => FormatType(types, part, depth - 1);
     }
 
-    private static string FormatFunctionType(FunctionType ft, Func<IR.Type, string> format)
+    private static string FormatFunctionType(FunctionType ft, string typeParameters, Func<IR.Type, string> format)
     {
         var parts = new List<string>();
         for (var i = 0; i < ft.ParamTypes.Count; i++)
@@ -761,10 +781,15 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             parts.Add($"...: {vaType}");
         }
         var prefix = ft.IsAsync ? "async " : "";
-        var ret = ft.Predicate != null
-            ? $"{ft.Predicate.ParamName} is {format(ft.Predicate.TargetType)}"
-            : format(ft.ReturnType);
-        return $"{prefix}({string.Join(", ", parts)}) -> {ret}";
+        return $"{prefix}{typeParameters}({string.Join(", ", parts)}) -> {FormatResult(ft, format)}";
+    }
+
+    /// <summary>What <paramref name="function"/> returns: its return type, or what a <c>true</c> says about a parameter, such as <c>value is string</c>.</summary>
+    public static string FormatResult(TypeTable types, FunctionType function) => FormatResult(function, type => FormatType(types, type));
+
+    private static string FormatResult(FunctionType function, Func<IR.Type, string> format)
+    {
+        return function.Predicate is { } predicate ? $"{predicate.ParamName} is {format(predicate.TargetType)}" : format(function.ReturnType);
     }
 
     /// <summary>

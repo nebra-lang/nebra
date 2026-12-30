@@ -94,7 +94,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         var parameters = string.Join(", ", constructor.DeclaredParameters is { } declared
             ? DeclaredParameters(constructor.Function, declared)
             : TypedParameters(constructor.Function, skipSelf: false));
-        return Render(new HoverText($"constructor {created.Name}({parameters})\n\n{Body(created)}", SideOf(created), constructor.Doc ?? declaration?.Doc, created));
+        var typeParameters = NebraProject.FormatTypeParameters(result.Types, constructor.TypeParameters);
+        return Render(new HoverText($"constructor {created.Name}{typeParameters}({parameters})\n\n{Body(created)}", SideOf(created), constructor.Doc ?? declaration?.Doc, created));
     }
 
     private static DocComment? FirstDoc(IEnumerable<CallSignature> functions) => functions.Select(function => function.Doc).FirstOrDefault(doc => doc != null);
@@ -145,6 +146,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         {
             return Render(new HoverText($"(field) {name}: {Format(entry.Type)}", Mentions: entry.Type));
         }
+
+        if (single is { IsExtension: true }) return ForExtension(receiver, name);
 
         var owner = single?.Owner is ClassType or InterfaceType ? single.Owner : MemberResolver.FindOwner(receiver, name);
         if (owner == null || owner == Type.MethodLibraryOf(receiver) && TypeExtensions.Find(receiver, name, result.Types) != null)
@@ -216,17 +219,11 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             return Render(new HoverText($"{prefix} {ownerName}.{name}: {Format(field.Type)}", side, doc, field.Type));
         }
 
-        if (classType.Getters.TryGetValue(name, out var getter))
-        {
-            return Render(new HoverText($"get {ownerName}.{name}: {Format(getter.ReturnType)}", side, doc, getter.ReturnType));
-        }
-
-        if (classType.Setters.TryGetValue(name, out var setter))
-        {
-            return Render(new HoverText(Signature("set", $"{ownerName}.{name}", setter, null, skipSelf: true), side, doc));
-        }
-
-        return null;
+        var getter = classType.Getters.GetValueOrDefault(name);
+        var accessors = new List<string>();
+        if (getter != null) accessors.Add($"get {ownerName}.{name}: {Format(getter.ReturnType)}");
+        if (classType.Setters.TryGetValue(name, out var setter)) accessors.Add($"set {ownerName}.{name}({string.Join(", ", TypedParameters(setter, skipSelf: true))})");
+        return accessors.Count == 0 ? null : Render(new HoverText(string.Join('\n', accessors), side, doc, getter?.ReturnType));
     }
 
     /// <summary>The hover for the methods <paramref name="name"/> of <paramref name="owner"/>, each with its signature in a line of its own.</summary>
@@ -327,15 +324,16 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     private string ClassBody(ClassType classType)
     {
-        var header = new StringBuilder(classType.IsAbstract ? "abstract class " : "class ").Append(classType.Name);
-        if (classType.BaseClass != null) header.Append(" extends ").Append(classType.BaseClass.Name);
-        if (classType.Interfaces.Count > 0) header.Append(" implements ").Append(string.Join(", ", classType.Interfaces.Select(iface => iface.Name)));
+        var header = new StringBuilder(classType.IsAbstract ? "abstract class " : "class ").Append(classType.Name)
+            .Append(NebraProject.FormatTypeParameters(result.Types, classType.TypeParams));
+        if (classType.BaseClass != null) header.Append(" extends ").Append(Format(classType.BaseClass));
+        if (classType.Interfaces.Count > 0) header.Append(" implements ").Append(string.Join(", ", classType.Interfaces.Select(Format)));
 
         var members = new List<string>();
         members.AddRange(classType.InstanceFields.Where(entry => IsPublic(classType, entry.Key)).Select(entry => $"{entry.Key}: {Format(entry.Value.Type)}"));
         if (classType.ConstructorOverloads.Count > 0) members.AddRange(classType.ConstructorOverloads.Select(Constructor));
         else if (classType.ConstructorType != null) members.Add(Constructor(classType.ConstructorType));
-        members.AddRange(classType.Getters.Where(entry => IsPublic(classType, entry.Key)).Select(entry => $"get {entry.Key}(): {Format(entry.Value.ReturnType)}"));
+        members.AddRange(classType.Getters.Keys.Union(classType.Setters.Keys).Where(name => IsPublic(classType, name)).SelectMany(name => Accessors(classType, name)));
         members.AddRange(Overloads(classType.MethodOverloads, "function", skipSelf: true));
         members.AddRange(Overloads(classType.StaticMethodOverloads, "static function", skipSelf: false));
 
@@ -344,6 +342,13 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         IEnumerable<string> Overloads(Dictionary<string, List<FunctionType>> methods, string keyword, bool skipSelf) => methods
             .Where(entry => IsPublic(classType, entry.Key))
             .SelectMany(entry => entry.Value.Select(overload => Signature(keyword, entry.Key, overload, null, skipSelf)));
+    }
+
+    /// <summary>The getter and the setter <paramref name="name"/> of the class, as far as it has them.</summary>
+    private IEnumerable<string> Accessors(ClassType classType, string name)
+    {
+        if (classType.Getters.TryGetValue(name, out var getter)) yield return $"get {name}(): {Format(getter.ReturnType)}";
+        if (classType.Setters.TryGetValue(name, out var setter)) yield return $"set {name}({string.Join(", ", TypedParameters(setter, skipSelf: true))})";
     }
 
     private string Constructor(FunctionType constructor)
@@ -361,8 +366,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         if (interfaceType.IsIntrinsic)
             return $"type {interfaceType.Name}<{string.Join(", ", interfaceType.TypeParams.Select(parameter => parameter.Name))}>";
 
-        var header = (interfaceType.IsContract ? "contract " : "interface ") + interfaceType.Name;
-        if (interfaceType.BaseInterfaces.Count > 0) header += " extends " + string.Join(", ", interfaceType.BaseInterfaces.Select(iface => iface.Name));
+        var header = (interfaceType.IsContract ? "contract " : "interface ") + interfaceType.Name + NebraProject.FormatTypeParameters(result.Types, interfaceType.TypeParams);
+        if (interfaceType.BaseInterfaces.Count > 0) header += " extends " + string.Join(", ", interfaceType.BaseInterfaces.Select(Format));
 
         var members = new List<string>();
         members.AddRange(interfaceType.Fields.Select(entry => $"{entry.Key}: {Format(entry.Value.Type)}"));
@@ -405,8 +410,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
     };
 
     /// <summary>
-    /// A function as it is declared: <paramref name="keyword"/>, the name, every parameter with
-    /// its type and default, and the return type. Parameter names and defaults come from the
+    /// A function as it is declared: <paramref name="keyword"/>, the name, the type parameters,
+    /// every parameter with its type and default, and the return type. Parameter names and defaults come from the
     /// declaration when there is one; a method's implicit <c>self</c> is left out.
     /// </summary>
     private string Signature(string keyword, string name, FunctionType function, List<Parameter>? declared, bool skipSelf)
@@ -414,7 +419,8 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         var parameters = declared != null ? DeclaredParameters(function, declared) : TypedParameters(function, skipSelf);
         var async = function.IsAsync ? "async " : "";
         var head = name.Length == 0 ? keyword : $"{keyword} {name}";
-        return $"{async}{head}({string.Join(", ", parameters)}): {Format(function.ReturnType)}";
+        var typeParameters = NebraProject.FormatTypeParameters(result.Types, function.TypeParams);
+        return $"{async}{head}{typeParameters}({string.Join(", ", parameters)}): {NebraProject.FormatResult(result.Types, function)}";
     }
 
     private IEnumerable<string> DeclaredParameters(FunctionType function, List<Parameter> declared)

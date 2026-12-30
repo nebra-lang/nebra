@@ -92,22 +92,30 @@ public static class ImportEdits
     /// <summary>
     /// Adds imports of the types of other files the source of <paramref name="types"/> names, unless
     /// the file can name them already. Only the names are needed, so a module the file does not
-    /// import yet is not loaded for them.
+    /// import yet is not loaded for them. The <paramref name="values"/>, each with the file declaring
+    /// it, are imported to be used while the program runs.
     /// </summary>
-    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<Type> types)
+    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<Type> types, IReadOnlyCollection<(string Name, string Origin)>? values = null)
+    {
+        var used = (values ?? []).OrderBy(value => value.Name, StringComparer.Ordinal).ToList();
+        AddNames(edit, result, used, typeOnly: false);
+        AddNames(edit, result, ForeignTypes(result, types).Where(type => !used.Exists(value => value.Name == type.Name)), typeOnly: true);
+    }
+
+    private static void AddNames(SourceEdit edit, AnalysisResult result, IEnumerable<(string Name, string Origin)> names, bool typeOnly)
     {
         var sourceRoot = SourceRoot(result);
         var imports = WrittenIn(result).Where(import => import is { Kind: ImportKind.Named, IsReExport: false }).ToList();
         var known = imports.SelectMany(import => import.Specifiers).Select(specifier => (specifier.Alias ?? specifier.Name).Name).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var module in ForeignTypes(result, types).Where(type => !known.Contains(type.Name)).GroupBy(type => ModuleOf(result, type.Name, type.Origin, sourceRoot)))
+        foreach (var module in names.Where(name => !known.Contains(name.Name)).GroupBy(name => ModuleOf(result, name.Name, name.Origin, sourceRoot)))
         {
             var target = Resolve(result.FilePath, module.Key, sourceRoot);
-            var existing = imports.FirstOrDefault(import => import.Module.Name == module.Key
+            var existing = imports.Where(import => typeOnly || !import.IsTypeImport).FirstOrDefault(import => import.Module.Name == module.Key
                 || target != null && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, SourcePaths.Comparison));
 
-            if (existing == null) AddStatement(edit, result, $"import type {{ {string.Join(", ", module.Select(type => type.Name))} }} from \"{module.Key}\"");
-            else foreach (var type in module) AddName(edit, result, existing, type.Name);
+            if (existing == null) AddStatement(edit, result, $"import {(typeOnly ? "type " : "")}{{ {string.Join(", ", module.Select(name => name.Name))} }} from \"{module.Key}\"");
+            else foreach (var name in module) AddName(edit, result, existing, name.Name);
         }
     }
 

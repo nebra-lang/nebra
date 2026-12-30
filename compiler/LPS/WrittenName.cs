@@ -38,6 +38,9 @@ public enum WrittenRole
     /// <summary>Is a string in a type, such as the keys in <c>Pick&lt;Player, "name"&gt;</c>.</summary>
     TypeKey,
 
+    /// <summary>Is the name at the end of an id <c>reflect</c> knows a declaration by, such as <c>"main::Weapon"</c>. The owner is the text.</summary>
+    ReflectionId,
+
     /// <summary>Names what an import takes from a module.</summary>
     ImportedName,
 

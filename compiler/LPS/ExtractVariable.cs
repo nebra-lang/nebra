@@ -67,9 +67,9 @@ public static class ExtractVariable
         if ((statement is ExportStmt export ? export.Declaration : statement) is Decl and not LocalDecl) return false;
         if (statement is ExprStmt { Expression: var whole } && ReferenceEquals(whole, expression)) return false;
         if (UsesNamesOf(context, statement, expression) || IsAssigned(context, expression)) return false;
-        if (context.Order.IsSettled(expression)) return true;
+        if (context.Order.IsSettled(expression, statement)) return true;
 
-        return context.Order.EvaluatedBefore(statement, expression) is { } before && context.Order.CanSwap(expression, before);
+        return context.Order.EvaluatedBefore(statement, expression) is { } before && context.Order.CanSwap(expression, before, statement);
     }
 
     /// <summary>Whether the expression refers to something the statement around it declares, such as the variable of a loop.</summary>

@@ -39,6 +39,7 @@ public sealed class OccurrenceIndex
 {
     private readonly WorkspaceSnapshot _snapshot;
     private readonly NameResolver _names;
+    private readonly ReflectionNames _reflected;
     private readonly TargetGroups _spelling = new();
     private readonly TargetGroups _meaning = new();
     private readonly Dictionary<NameRef, Occurrence> _byName = new(ReferenceEqualityComparer.Instance);
@@ -53,6 +54,7 @@ public sealed class OccurrenceIndex
     {
         _snapshot = snapshot;
         _names = snapshot.Names;
+        _reflected = new ReflectionNames(snapshot);
         All = snapshot.ProjectResults().OrderBy(file => file.FilePath, StringComparer.Ordinal).SelectMany(OccurrencesIn).ToList();
         foreach (var occurrence in All) _byName.TryAdd(occurrence.Written.Name, occurrence);
 
@@ -82,15 +84,16 @@ public sealed class OccurrenceIndex
 
     /// <summary>
     /// The occurrence at the one-based position of <paramref name="file"/>, or null when no name is
-    /// written there. A text counts when it names a member, as in <c>point["x"]</c>.
+    /// written there. A text counts when it names a member, as in <c>point["x"]</c>, or a declaration,
+    /// as in <c>reflect.get("main::Point")</c>.
     /// </summary>
     public Occurrence? At(AnalysisResult file, int line, int col)
     {
         if (NodeFinder.FindName(file.Hir, line, col) is { } written) return _byName.GetValueOrDefault(written.Name);
 
-        var key = All.FirstOrDefault(occurrence => ReferenceEquals(occurrence.File, file) && occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey
+        var key = All.FirstOrDefault(occurrence => ReferenceEquals(occurrence.File, file) && occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey or WrittenRole.ReflectionId
             && occurrence.Written.Name.Span is var span && span.StartLn == line && span.StartCol <= col && col <= span.EndCol);
-        return key != null && key.Targets.Any(target => target is MemberTarget) ? key : null;
+        return key != null && key.Targets.Any(target => target is MemberTarget or SymbolTarget) ? key : null;
     }
 
     /// <summary>
@@ -125,10 +128,16 @@ public sealed class OccurrenceIndex
 
     private IEnumerable<Occurrence> OccurrencesIn(AnalysisResult file)
     {
-        return NameWalker.In(file.Hir)
+        return NameWalker.In(file.Hir).Concat(_reflected.In(file))
             .OrderBy(written => written.Name.Span.StartLn)
             .ThenBy(written => written.Name.Span.StartCol)
-            .Select(written => new Occurrence(file, written, _names.TargetsOf(file, written)));
+            .Select(written => new Occurrence(file, written, TargetsOf(file, written)));
+    }
+
+    private IReadOnlyList<NameTarget> TargetsOf(AnalysisResult file, WrittenName written)
+    {
+        if (written is not { Role: WrittenRole.ReflectionId, Owner: StringLiteralExpr text }) return _names.TargetsOf(file, written);
+        return _reflected.TargetOf(text) is { } declared ? [declared] : [];
     }
 
     /// <summary>

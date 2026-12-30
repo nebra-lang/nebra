@@ -57,15 +57,18 @@ public static class NodeFinder
 
     /// <summary>
     /// Returns the name <paramref name="decl"/> introduces as <paramref name="name"/>: the first
-    /// occurrence of that name inside the declaration, or null when it does not write it.
+    /// occurrence of that name inside the declaration, or null when it does not write it. A statement
+    /// may introduce several variables of one name, as each arm of a <c>match</c> does; the one meant
+    /// is told by its <paramref name="symbol"/>.
     /// </summary>
-    public static NameRef? DeclaredName(Node decl, string name)
+    public static NameRef? DeclaredName(Node decl, string name, SymID? symbol = null)
     {
         var written = NameWalker.In(decl).Where(candidate => candidate.Name.Name == name).ToList();
         var introduced = written.Where(candidate => ReferenceEquals(candidate.Owner, decl)
             && candidate.Role is WrittenRole.Declaration or WrittenRole.TypeParameter).ToList();
+        var bound = introduced.Where(candidate => candidate.Name.Sym == symbol).ToList();
 
-        return (introduced.Count > 0 ? introduced : written)
+        return (bound.Count > 0 ? bound : introduced.Count > 0 ? introduced : written)
             .Select(candidate => candidate.Name)
             .OrderBy(nameRef => nameRef.Span.StartLn)
             .ThenBy(nameRef => nameRef.Span.StartCol)

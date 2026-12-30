@@ -433,13 +433,21 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
         return targets;
     }
 
+    /// <summary>
+    /// What the key <paramref name="name"/> of <paramref name="table"/> stands for: the field of its
+    /// type, and the one read through the variable that starts out as the table when the type of the
+    /// variable does not have it, as in <c>local options: any = { size = 1 }</c>.
+    /// </summary>
     private IEnumerable<NameTarget> KeyOf(AnalysisResult file, TableConstructorExpr table, string name)
     {
         var members = TypeOf(table.Type) is { } type ? MembersOf(type, name) : [];
-        if (members.Count > 0) return members;
-
         var variables = _tableVariables.GetOrAdd(file.File, CollectTableVariables);
-        return variables.TryGetValue(table, out var variable) ? [new PathTarget(variable, name)] : [new UnknownMemberTarget(name)];
+        if (variables.TryGetValue(table, out var variable) && (members.Count == 0 || TypeOf(variable) is not { } declared || MembersOf(declared, name).Count == 0))
+        {
+            return members.Append(new PathTarget(variable, name));
+        }
+
+        return members.Count > 0 ? members : [new UnknownMemberTarget(name)];
     }
 
     private IEnumerable<NameTarget> KnownOrUnknown(Type? type, string name)
@@ -507,7 +515,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     /// <c>function game.world:update()</c> is <c>game.world</c>, and an imported variable is the
     /// one of the module it comes from.
     /// </summary>
-    private (SymID Root, string Prefix)? PathTo(AnalysisResult file, Expr expression)
+    public (SymID Root, string Prefix)? PathTo(AnalysisResult file, Expr expression)
     {
         return expression switch
         {
@@ -539,7 +547,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     {
         if (!snapshot.TryGetSymbol(id, out var symbol) || !snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node)) return [];
         if (IsReceiver(symbol, node)) return ReceiverDeclarations(node);
-        return NodeFinder.DeclaredName(node, symbol.Name) is { } name ? [name] : [];
+        return NodeFinder.DeclaredName(node, symbol.Name, id) is { } name ? [name] : [];
     }
 
     /// <summary>

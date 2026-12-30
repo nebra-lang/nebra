@@ -13,6 +13,7 @@ namespace Nebra.LPS;
 public sealed class EvaluationOrder(AnalysisResult result)
 {
     private readonly VariableUsage _usage = new(result.Package, result.Hir);
+    private readonly Lazy<KnownValues> _known = new(() => new KnownValues(result));
 
     /// <summary>
     /// What a statement evaluates before <paramref name="target"/>, one of the expressions in it.
@@ -42,30 +43,38 @@ public sealed class EvaluationOrder(AnalysisResult result)
 
     /// <summary>
     /// Whether <paramref name="expression"/> gives the same value wherever and however often it is
-    /// evaluated, and evaluating it does nothing else.
+    /// evaluated, and evaluating it does nothing else. It may move out of <paramref name="statement"/>
+    /// to the place in front of it then, where the checks inside of the statement say nothing yet.
     /// </summary>
-    public bool IsSettled(Expr expression)
+    public bool IsSettled(Expr expression, Stmt? statement = null)
+    {
+        if (!IsConstant(expression)) return false;
+        return expression is NameExpr or DotAccessExpr || !HasEffects(expression) && !MayFail(expression, statement);
+    }
+
+    /// <summary>Whether <paramref name="expression"/> is made of nothing but values that stay the same.</summary>
+    private bool IsConstant(Expr expression)
     {
         return expression switch
         {
             NumberLiteralExpr or StringLiteralExpr or BoolLiteralExpr or NilLiteralExpr => true,
             NameExpr name => name.EnumMember != null || _usage.IsConstant(name.Name),
             DotAccessExpr access => IsEnum(access.Object) || IsStandardValue(access),
-            ParenExpr or TypeCastExpr or NonNilAssertExpr or BinaryExpr or UnaryExpr or InterpolatedStringExpr =>
-                !HasEffects(expression) && !MayFail(expression) && Children(expression).All(IsSettled),
+            ParenExpr or TypeCastExpr or NonNilAssertExpr or BinaryExpr or UnaryExpr or InterpolatedStringExpr => Children(expression).All(IsConstant),
             _ => false
         };
     }
 
     /// <summary>
     /// Whether evaluating <paramref name="moved"/> before instead of after <paramref name="others"/>,
-    /// or the other way round, makes no difference.
+    /// or the other way round, makes no difference. When it moves to the place in front of
+    /// <paramref name="statement"/>, the checks inside of the statement say nothing yet.
     /// </summary>
-    public bool CanSwap(Expr moved, IReadOnlyCollection<Expr> others)
+    public bool CanSwap(Expr moved, IReadOnlyCollection<Expr> others, Stmt? statement = null)
     {
         if (others.Count == 0) return true;
         if (Of([moved]).ConflictsWith(Of(others))) return false;
-        return !(HasEffects(moved) && others.Any(MayFail)) && !(others.Any(HasEffects) && MayFail(moved));
+        return !(HasEffects(moved) && others.Any(other => MayFail(other))) && !(others.Any(HasEffects) && MayFail(moved, statement));
     }
 
     /// <summary>Whether <paramref name="expression"/> may give another number of values than one.</summary>
@@ -150,16 +159,20 @@ public sealed class EvaluationOrder(AnalysisResult result)
     }
 
     /// <summary>
-    /// Whether evaluating the expression may stop with an error, taking the values for what their
-    /// types say: a value read from a table may still be missing.
+    /// Whether evaluating the expression may stop with an error, in front of <paramref name="statement"/>
+    /// when it is taken out of one. Types alone do not rule that out: a value read from a table may
+    /// be missing, and a check on the way to the expression narrows what is not known before it.
     /// </summary>
-    private bool MayFail(Expr expression)
+    private bool MayFail(Expr expression, Stmt? statement = null)
     {
+        if (statement != null && KnownValues.IsNarrowedOnTheWay(expression, statement)) return true;
+
         return VariableUsage.OwnNodes(expression).Any(node => node switch
         {
             DotAccessExpr access => !IsEnum(access.Object) && !IsStandardValue(access),
             IndexAccessExpr or IncDecExpr { Target: not NameExpr } => true,
             FunctionCallExpr or MethodCallExpr or NewExpr or SuperCallExpr or AwaitExpr or MatchExpr => true,
+            TableConstructorExpr table => table.Fields.Any(field => field.Key is { } key && KindOf(key) == null),
             BinaryExpr binary => binary.Op switch
             {
                 BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce or BinaryOp.Eq or BinaryOp.Neq => false,
@@ -181,8 +194,8 @@ public sealed class EvaluationOrder(AnalysisResult result)
 
     private TypeKind? KindOf(Expr expression)
     {
-        if (!result.Types.GetByID(expression.Type, out var type)) return null;
-        return type is LiteralType literal ? literal.BaseType.Kind : type.Kind;
+        if (expression is DotAccessExpr access && IsStandardValue(access)) return result.Types.GetByID(access.Type, out var type) ? type.Kind : null;
+        return _known.Value.KindOf(expression);
     }
 
     private bool IsEnum(Expr expression) => result.Types.GetByID(expression.Type, out var type) && type is EnumTableType && expression is NameExpr;

@@ -1,4 +1,5 @@
 using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
@@ -12,7 +13,8 @@ namespace Nebra.LPS;
 /// Declares what a class still owes the interfaces it implements and the abstract classes it
 /// extends. Types of other modules are imported along with it. What a field starts with and what a
 /// method returns is left to write: the compiler asks for the value of a field that must not be
-/// nil, and the method raises an error until it is written.
+/// nil, and the method raises an error until it is written. The same goes for a default value that
+/// uses something the class cannot name.
 /// </summary>
 public static class MissingMembers
 {
@@ -21,11 +23,7 @@ public static class MissingMembers
         if (Find(context, context.Offset(position)) is not { IsDeclare: false } declaration) return null;
         if (!context.Result.Syms.GetByID(declaration.Name.Sym, out var symbol) || !context.Result.Types.GetByID(symbol.Type, out var type) || type is not ClassType classType) return null;
 
-        var missing = Fields(declaration, classType).Concat(Methods(context, declaration, classType)).ToList();
-        if (missing.Count == 0) return null;
-
-        var edit = Edit(context, declaration, missing);
-        if (EditCheck.NewErrors(context.Result, edit)?.All(error => error.Code == DiagnosticCode.ErrUninitializedField) != true) return null;
+        if ((Checked(onlyLiterals: false) ?? Checked(onlyLiterals: true)) is not { } edit) return null;
 
         return new CodeAction
         {
@@ -34,11 +32,29 @@ public static class MissingMembers
             Edit = edit.ToWorkspaceEdit(),
             IsPreferred = true
         };
+
+        SourceEdit? Checked(bool onlyLiterals)
+        {
+            var missing = Fields(declaration, classType).Concat(Methods(context, declaration, classType, onlyLiterals)).ToList();
+            if (missing.Count == 0) return null;
+
+            var written = Edit(context, declaration, missing);
+            return EditCheck.NewErrors(context.Result, written)?.All(error => IsLeftToWrite(error.Code, onlyLiterals)) == true ? written : null;
+        }
     }
 
-    /// <summary>A member to declare: its lines without indentation, one level deeper where they start with a tab, and the types they name.</summary>
-    private sealed record Member(string Name, List<string> Lines, IEnumerable<Type> Types)
+    private static bool IsLeftToWrite(DiagnosticCode code, bool onlyLiterals)
     {
+        return code == DiagnosticCode.ErrUninitializedField || onlyLiterals && code == DiagnosticCode.ErrPossiblyNil;
+    }
+
+    /// <summary>
+    /// A member to declare: its lines without indentation, one level deeper where they start with a
+    /// tab, the types they name, and the values of other files they name.
+    /// </summary>
+    private sealed record Member(List<string> Lines, IEnumerable<Type> Types)
+    {
+        public IEnumerable<(string Name, string File)> Values { get; init; } = [];
         public bool IsField => Lines.Count == 1;
     }
 
@@ -52,74 +68,143 @@ public static class MissingMembers
             .MaxBy(context.Start);
     }
 
+    /// <summary>The fields of the interfaces, or the accessor that is missing where the class has only one of the two.</summary>
     private static IEnumerable<Member> Fields(ClassDecl declaration, ClassType classType)
     {
+        var chain = Chain(classType).ToList();
         var own = OwnNames(declaration);
-        return RequiredInterfaces(classType)
-            .SelectMany(required => required.Fields)
-            .Where(field => !own.Contains(field.Key) && !Chain(classType).Any(owner => owner.InstanceFields.ContainsKey(field.Key)))
-            .DistinctBy(field => field.Key)
-            .Select(field => new Member(field.Key, [$"{field.Key}: {Written(field.Value.Type)}"], [field.Value.Type]));
-    }
-
-    private static IEnumerable<Member> Methods(RefactoringContext context, ClassDecl declaration, ClassType classType)
-    {
-        var own = OwnNames(declaration);
-        var required = RequiredInterfaces(classType).ToList();
-        var defaults = required.SelectMany(member => member.DefaultMethods).ToHashSet(StringComparer.Ordinal);
-        var ofInterfaces = required
-            .SelectMany(member => member.MethodOverloads, (member, methods) => (Name: methods.Key, Types: methods.Value, IsStatic: member.IsFunctionMember(methods.Key)))
-            .Where(method => !defaults.Contains(method.Name) && !Chain(classType).Any(owner => (method.IsStatic ? owner.StaticMethods : owner.Methods).ContainsKey(method.Name)))
-            .SelectMany(method => method.Types, (method, type) => new RequiredMethod(method.Name, type, method.IsStatic ? "static " : ""));
-
-        return (declaration.IsAbstract ? [] : AbstractMethods(classType)).Concat(ofInterfaces)
-            .Where(method => !own.Contains(method.Name))
-            .DistinctBy(method => (method.Name, OverloadSignature.Key(method.Type, method.Type.ParamNames is ["self", ..])))
-            .Select(method => Stub(context, classType, method));
-    }
-
-    /// <summary>A method to write, with the keywords in front of <c>function</c>.</summary>
-    private sealed record RequiredMethod(string Name, FunctionType Type, string Modifiers);
-
-    /// <summary>The abstract methods of the classes above that no class in between implements.</summary>
-    private static IEnumerable<RequiredMethod> AbstractMethods(ClassType classType)
-    {
-        var implemented = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var owner in Chain(classType).Skip(1))
+        foreach (var (name, field) in RequiredInterfaces(classType).SelectMany(required => required.Fields).DistinctBy(field => field.Key))
         {
-            foreach (var (name, method) in owner.Methods)
+            if (chain.Exists(owner => owner.InstanceFields.ContainsKey(name))) continue;
+
+            var type = Written(field.Type);
+            var isRead = chain.Exists(owner => owner.Getters.ContainsKey(name));
+            var isWritten = chain.Exists(owner => owner.Setters.ContainsKey(name));
+            if (!isRead && !isWritten && !own.Contains(name)) yield return new Member([$"{name}: {type}"], [field.Type]);
+            if (isWritten && !isRead) yield return new Member([$"get {name}(): {type}", NotImplemented(name), "end"], [field.Type]);
+            if (isRead && !isWritten) yield return new Member([$"set {name}(value: {type})", ToDo, "end"], [field.Type]);
+        }
+    }
+
+    private static IEnumerable<Member> Methods(RefactoringContext context, ClassDecl declaration, ClassType classType, bool onlyLiterals)
+    {
+        var defaults = new MemberDefaults(context.Result, declaration);
+        return (declaration.IsAbstract ? [] : AbstractMethods(context, classType)).Concat(InterfaceMethods(context, declaration, classType))
+            .DistinctBy(method => (method.Name, KeyOf(method.Type)))
+            .Select(method => Stub(context, classType, method, defaults, onlyLiterals));
+    }
+
+    /// <summary>
+    /// A method to write, with the keywords in front of <c>function</c> and the parameters it is
+    /// declared with. A method of an interface takes over the default values that need no name.
+    /// </summary>
+    private sealed record RequiredMethod(string Name, FunctionType Type, string Modifiers, List<Parameter>? Parameters, bool TakesOverDefaults);
+
+    /// <summary>
+    /// The methods of the interfaces without a body that the class neither declares nor inherits. One
+    /// it has with other parameters counts as declared, unless the interface has several of the name.
+    /// </summary>
+    private static IEnumerable<RequiredMethod> InterfaceMethods(RefactoringContext context, ClassDecl declaration, ClassType classType)
+    {
+        var chain = Chain(classType).ToList();
+        var others = declaration.Fields.Select(field => field.Name.Name).Concat(declaration.Accessors.Select(accessor => accessor.Name.Name)).ToHashSet(StringComparer.Ordinal);
+        foreach (var contract in RequiredInterfaces(classType))
+        {
+            var nodes = ((InterfaceType)NameResolver.Definition(contract)).MethodOverloadNodes;
+            foreach (var (name, methods) in contract.MethodOverloads)
             {
-                if (!owner.AbstractMethods.Contains(name)) implemented.Add(name);
-                else if (!implemented.Contains(name)) yield return new RequiredMethod(name, method, "override ");
+                if (others.Contains(name)) continue;
+
+                var isStatic = contract.IsFunctionMember(name);
+                var written = chain.SelectMany(owner => (isStatic ? owner.StaticMethodOverloads : owner.MethodOverloads).GetValueOrDefault(name) ?? []).ToList();
+                foreach (var (index, method) in methods.Index())
+                {
+                    var node = nodes.GetValueOrDefault(name)?.ElementAtOrDefault(index);
+                    var isWritten = methods.Count == 1 ? written.Count > 0 : written.Exists(own => KeyOf(own) == KeyOf(method));
+                    if (isWritten || (node?.IsDefault ?? contract.DefaultMethods.Contains(name))) continue;
+
+                    yield return new RequiredMethod(name, method, isStatic ? "static " : "", node?.Parameters, TakesOverDefaults: !isStatic);
+                }
             }
         }
     }
 
-    private static Member Stub(RefactoringContext context, ClassType owner, RequiredMethod required)
+    /// <summary>
+    /// The abstract methods of the classes above that neither the class nor one in between
+    /// implements. A method the class overrides with other parameters is one to correct.
+    /// </summary>
+    private static IEnumerable<RequiredMethod> AbstractMethods(RefactoringContext context, ClassType classType)
     {
-        var (name, method, modifiers) = required;
+        var implemented = new List<(string Name, FunctionType Function)>();
+        foreach (var owner in Chain(classType))
+        {
+            foreach (var (name, methods) in owner.AbstractOverloads.Where(methods => owner != classType))
+            {
+                var isOnly = OverloadSignature.VisibleOverloads(owner, name, false).Count == 1;
+                foreach (var method in methods)
+                {
+                    if (implemented.Exists(own => own.Name == name && (isOnly || KeyOf(own.Function) == KeyOf(method)))) continue;
+
+                    implemented.Add((name, method));
+                    var declared = CallSignatures.DeclaredIn(context.Result.Snapshot.Names, owner, name).FirstOrDefault(signature => ReferenceEquals(signature.Function, method));
+                    yield return new RequiredMethod(name, method, owner.ProtectedMembers.Contains(name) ? "protected override " : "override ", declared?.DeclaredParameters, TakesOverDefaults: false);
+                }
+            }
+
+            implemented.AddRange(owner.MethodOverloads.SelectMany(methods => methods.Value
+                .Where(method => owner.AbstractOverloads.GetValueOrDefault(methods.Key)?.Contains(method) != true)
+                .Select(method => (methods.Key, method))));
+        }
+    }
+
+    private static string KeyOf(FunctionType method) => OverloadSignature.Key(method, method.ParamNames is ["self", ..]);
+
+    private const string ToDo = "\t-- TODO: implement";
+
+    private static string NotImplemented(string name) => $"\terror(\"{name} is not implemented\")";
+
+    private static Member Stub(RefactoringContext context, ClassType owner, RequiredMethod required, MemberDefaults defaults, bool onlyLiterals)
+    {
+        var method = required.Type;
+        var values = new List<(string Name, string File)>();
+        var receivers = method.ParamNames is ["self", ..] && required.Parameters is not [{ Name.Name: "self" }, ..] ? 1 : 0;
         var parameters = method.ParamNames.Zip(method.ParamTypes)
+            .Select((parameter, index) => (parameter.First, parameter.Second, Declared: required.Parameters?.ElementAtOrDefault(index - receivers)))
             .Where((parameter, index) => index > 0 || parameter.First != "self")
-            .Select(parameter => $"{parameter.First}: {Written(parameter.Second)}");
-        if (method.IsVararg) parameters = parameters.Append(method.VarargType == null ? "..." : $"...: {Written(method.VarargType)}");
+            .Select(parameter => $"{parameter.First}: {Written(parameter.Second)}{DefaultOf(parameter.Declared)}")
+            .ToList();
+        if (method.IsVararg)
+        {
+            var name = required.Parameters?.Find(parameter => parameter.IsVararg)?.Name.Name is { } declared && declared != "..." ? "..." + declared : "...";
+            parameters.Add(method.VarargType == null ? name : $"{name}: {Written(method.VarargType)}");
+        }
 
         var returnsNil = method.Predicate == null && method.ReturnType.Kind == TypeKind.PrimitiveNil;
         var result = method.Predicate is { } predicate ? $"{predicate.ParamName} is {Written(predicate.TargetType)}" : Written(method.ReturnType);
-        var keywords = modifiers + (method.IsAsync ? "async " : "");
+        var keywords = required.Modifiers + (method.IsAsync ? "async " : "");
 
-        return new Member(name,
+        return new Member(
         [
-            $"{keywords}function {name}{TypeParameters(context, owner, method)}({string.Join(", ", parameters)}){(returnsNil ? "" : ": " + result)}",
-            returnsNil ? "\t-- TODO: implement" : $"\terror(\"{name} is not implemented\")",
+            $"{keywords}function {required.Name}{TypeParameters(context, owner, method)}({string.Join(", ", parameters)}){(returnsNil ? "" : ": " + result)}",
+            returnsNil ? ToDo : NotImplemented(required.Name),
             "end"
-        ], [method, .. method.VarargType == null ? [] : new[] { method.VarargType }, .. method.Predicate == null ? [] : new[] { method.Predicate.TargetType }]);
+        ], [method, .. method.VarargType == null ? [] : new[] { method.VarargType }, .. method.Predicate == null ? [] : new[] { method.Predicate.TargetType }]) { Values = values };
+
+        string DefaultOf(Parameter? declared)
+        {
+            if (declared?.DefaultValue is not { } value || required.TakesOverDefaults && InferTypesPass.IsSelfContainedDefault(value)) return "";
+
+            var written = defaults.Of(declared, required.Parameters!, onlyLiterals);
+            values.AddRange(written.Names);
+            return " = " + written.Source;
+        }
     }
 
     /// <summary>The type parameters the method has itself, with their bounds, as written after its name.</summary>
     private static string TypeParameters(RefactoringContext context, ClassType owner, FunctionType method)
     {
-        var parameters = method.ParamTypes.Append(method.ReturnType).SelectMany(TypeSyntax.ParametersIn)
-            .Where(parameter => !owner.TypeParams.Contains(parameter))
+        var used = method.ParamTypes.Append(method.ReturnType).SelectMany(TypeSyntax.ParametersIn).Where(parameter => !owner.TypeParams.Contains(parameter));
+        var parameters = method.TypeParams.Concat(used)
             .DistinctBy(parameter => parameter.Name)
             .OrderBy(parameter => parameter.Index)
             .Select(parameter => parameter.Name + Bound(context, parameter))
@@ -173,7 +258,8 @@ public static class MissingMembers
         if (MemberSpans(declaration).Any()) members = lineBreak + members;
 
         var edit = new SourceEdit(context.Result);
-        ImportEdits.AddTypes(edit, context.Result, missing.SelectMany(member => member.Types));
+        var values = missing.SelectMany(member => member.Values).Distinct().ToList();
+        ImportEdits.AddTypes(edit, context.Result, missing.SelectMany(member => member.Types), values);
 
         if (context.StartsLine(end)) return edit.Insert(SourceText.LineStart(text, end), members);
 

@@ -84,7 +84,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         var alike = _index.WrittenAlike(occurrence);
         if (!alike.Any(IsIntroduced)) return $"the type of the value does not say where '{name}' is declared";
         if (alike.Any(IsDeclared) && !alike.Any(IsImplemented)) return $"'{name}' is declared with 'declare', which describes code outside the program that keeps the name";
-        if (snapshot.Config.AnnotationFile && alike.Any(IsExported)) return $"the compiler looks for '{name}' in an annotation file";
+        if (snapshot.Config.AnnotationFile && alike.Any(found => IsExported(found) || IsInExportedTable(found))) return $"the compiler looks for '{name}' in an annotation file";
         return null;
     }
 
@@ -177,7 +177,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
             {
                 collected.Add(new RenameEdit(occurrence.File, occurrence.Span, newName));
             }
-            else if (occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey)
+            else if (occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey or WrittenRole.ReflectionId)
             {
                 obstacle = $"the text at {snapshot.Describe(occurrence.Span)} stands for '{renamed.Name}' but is not written that way";
                 return false;
@@ -208,7 +208,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>Whether <paramref name="occurrence"/> declares a name whose value comes from outside the program.</summary>
-    private static bool IsDeclared(Occurrence occurrence)
+    internal static bool IsDeclared(Occurrence occurrence)
     {
         return occurrence.Written.Role switch
         {
@@ -227,6 +227,13 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
     {
         return occurrence.Written.Role == WrittenRole.Declaration
             && occurrence.File.Hir.Body.OfType<ExportStmt>().Any(export => ReferenceEquals(export.Declaration, occurrence.Written.Owner));
+    }
+
+    /// <summary>Whether <paramref name="occurrence"/> is a key of a table its file exports, as those describing the parameters of an annotation are.</summary>
+    private static bool IsInExportedTable(Occurrence occurrence)
+    {
+        return occurrence.Written.Owner is TableConstructorExpr table
+            && occurrence.File.Hir.Body.OfType<ExportStmt>().Where(export => export.Declaration is LocalDecl).Any(export => NodeTree.Index(export.Declaration).ContainsKey(table.ID));
     }
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
