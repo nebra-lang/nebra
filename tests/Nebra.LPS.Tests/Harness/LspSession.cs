@@ -496,6 +496,13 @@ public sealed class LspSession : IAsyncDisposable
             .ToList();
     }
 
+    /// <summary>Requests a rename the server has to refuse and returns the message it gives.</summary>
+    public async Task<string> RenameRefusalAsync(string marker, string newName)
+    {
+        var refusal = await Assert.ThrowsAnyAsync<Exception>(() => RenameAsync(marker, newName));
+        return refusal.Message;
+    }
+
     public async Task<IReadOnlyList<CompletionItem>> CompletionItemsAsync(string marker)
     {
         var at = At(marker);
