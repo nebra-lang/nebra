@@ -12,6 +12,9 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     /// <summary>The token to underline, if the mistake is not at the one the parser stopped at.</summary>
     public IToken? Token { get; private init; }
 
+    /// <summary>Whether a keyword stands where only a name can.</summary>
+    public bool IsKeywordAsName { get; private init; }
+
     private const int LongestList = 5;
 
     private static readonly Dictionary<int, string> TokenDescriptions = new()
@@ -120,8 +123,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             return Unexpected($"missing `{keyword}`", $"insert `{keyword}` before {found}");
         if (FollowsReturn(parser.Context))
             return Unexpected($"unexpected {found}", "`return` has to be the last statement of its block; write `do return end` to leave earlier");
-        if (IsMistakenForName(token, previous, expected))
-            return Unexpected($"unexpected {found}", $"{found} is a keyword and cannot be used as a name here");
+        if (IsMistakenForName(parser.Context, token, previous, expected)) return KeywordAsName(token);
+        if (previous?.Type == NebraParser.MUT && (token.Type is NebraParser.ASSIGN or NebraParser.COMMA)) return KeywordAsName(previous);
         if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
 
         if (previous != null && error is NoViableAltException && OperatorsInFrontOfValue.Contains(previous.Type))
@@ -135,6 +138,9 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             ? Unexpected($"missing {description}", $"insert {description} before {found}")
             : Unexpected($"unexpected {found}", $"expected {description} here");
     }
+
+    private static SyntaxMistake KeywordAsName(IToken token) =>
+        Unexpected($"unexpected `{token.Text}`", $"`{token.Text}` is a keyword and cannot be used as a name here") with { Token = token, IsKeywordAsName = true };
 
     private static SyntaxMistake Unexpected(string message, string? help) => new(DiagnosticCode.ErrUnexpectedToken, message, help);
 
@@ -447,11 +453,12 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             or NebraParser.IF or NebraParser.FOR or NebraParser.WHILE or NebraParser.REPEAT or NebraParser.GOTO;
     }
 
-    private static bool IsMistakenForName(IToken token, IToken? previous, IntervalSet expected)
+    private static bool IsMistakenForName(ParserRuleContext context, IToken token, IToken? previous, IntervalSet expected)
     {
         if (token.Type == NebraParser.NAME || !token.Text.All(char.IsAsciiLetter)) return false;
 
         return previous != null && NamedByNextToken.Contains(previous.Type)
+            || previous?.Type == NebraParser.COMMA && context is NebraParser.ParamListContext
             || expected.Contains(NebraParser.NAME) && !expected.Contains(NebraParser.LOCAL) && !expected.Contains(NebraParser.NOT);
     }
 

@@ -73,9 +73,8 @@ internal static class SourceLoader
     {
         if (ParseTreeCache.TryGetClean(source, out var cached)) return cached;
 
-        var errors = new SyntaxErrorListener(diagnostics, filename);
-        var tree = SourceParser.Create(source, errors).script();
-        ParseTreeCache.Add(source, tree, errors.Count > 0);
+        var tree = SourceParser.ParseFile(source, filename, diagnostics, out var hasErrors);
+        ParseTreeCache.Add(source, tree, hasErrors);
         return tree;
     }
 }

@@ -9,6 +9,8 @@ namespace Nebra.Syntax;
 /// </summary>
 internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? filename) : BaseErrorListener, IAntlrErrorListener<int>, IUnclosedTextListener
 {
+    private readonly SortedSet<int> _settledLines = [];
+    private readonly List<Diagnostic> _settled = [];
     private int _lastLine;
     private IToken? _lastMistaken;
     private bool _isInsideUnclosed;
@@ -16,6 +18,15 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
 
     /// <summary>The number of errors found so far, including the ones not reported.</summary>
     public int Count { get; private set; }
+
+    /// <summary>Whether every character of the text belongs to a token.</summary>
+    public bool IsReadable { get; private set; } = true;
+
+    /// <summary>The first keyword of Nebra found in the place of a name.</summary>
+    public IToken? MistakenKeyword { get; private set; }
+
+    /// <summary>What the errors are reported to.</summary>
+    public DiagnosticsBag? Diagnostics => diagnostics;
 
     /// <summary>The bracket after which the text ends, if it does not end with the file.</summary>
     public string? End { get; init; }
@@ -28,6 +39,7 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         string msg, RecognitionException e)
     {
         Count++;
+        IsReadable = false;
         _lastLine = line;
         var character = ((NebraLexer)recognizer).UnexpectedCharacter;
         diagnostics?.Report(new TextSpan(filename, line, charPositionInLine + 1, line, charPositionInLine + 1 + character.Length), DiagnosticCode.ErrLexerUndefinedToken, character);
@@ -38,11 +50,14 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     {
         Count++;
         var import = SyntaxMistake.ImportAround(((Parser)recognizer).Context);
-        if (IsConsequence((Parser)recognizer, offendingSymbol) || (import != null && import == _lastImport)) return;
+        var isConsequence = IsConsequence((Parser)recognizer, offendingSymbol) || (import != null && import == _lastImport);
+        if (isConsequence && _settledLines.Count == 0) return;
+
+        var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
+        if (isConsequence && !mistake.IsKeywordAsName) return;
 
         _lastImport = import;
         _lastLine = line;
-        var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
         var token = mistake.Token ?? offendingSymbol;
         if (token == _lastMistaken) return;
 
@@ -51,12 +66,29 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
         string[]? notes = OpeningLine < token.Line ? [$"the `{{` in line {OpeningLine} opens this code; a brace that belongs to the text is written `\\{{`"] : null;
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, notes, mistake.Message);
+        if (mistake.IsKeywordAsName && MistakenKeywords.CanBeName(token, SyntaxMistake.PreviousToken((Parser)recognizer, token))) MistakenKeyword ??= token;
+    }
+
+    /// <summary>
+    /// A listener for the same text with <paramref name="keyword"/> read as a name. It has reported
+    /// that mistake already, and what only follows from it stays left out.
+    /// </summary>
+    public SyntaxErrorListener Behind(IToken keyword)
+    {
+        var next = new SyntaxErrorListener(new DiagnosticsBag(), filename);
+        next._settled.AddRange(_settled);
+        next._settled.AddRange(diagnostics?.Diagnostics.Where(diagnostic => diagnostic.Span.StartLn == keyword.Line && diagnostic.Span.StartCol == keyword.Column + 1) ?? []);
+        next._settledLines.UnionWith(_settledLines);
+        next._settledLines.Add(keyword.Line);
+        foreach (var diagnostic in next._settled) next.Diagnostics?.Add(diagnostic);
+        return next;
     }
 
     /// <inheritdoc />
     public void ReportUnclosed(string what, int line, int column, int length)
     {
         Count++;
+        IsReadable = false;
         _lastLine = line;
         _isInsideUnclosed = true;
         diagnostics?.Report(new TextSpan(filename, line, column + 1, line, column + 1 + length), DiagnosticCode.ErrUnclosedText, what);
@@ -71,7 +103,10 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     /// </summary>
     private bool IsConsequence(Parser parser, IToken token)
     {
-        if (_lastLine == 0 || token.Line < _lastLine) return false;
+        if (token.Line < _lastLine) return false;
+
+        _lastLine = Math.Max(_lastLine, _settledLines.LastOrDefault(line => line <= token.Line));
+        if (_lastLine == 0) return false;
 
         var isAfterUnclosed = _isInsideUnclosed;
         _isInsideUnclosed = false;

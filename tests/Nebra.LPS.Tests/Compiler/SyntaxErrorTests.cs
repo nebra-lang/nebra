@@ -114,6 +114,23 @@ public sealed class SyntaxErrorTests
         Assert.Equal((DiagnosticCode.ErrUnexpectedToken, line, message, help), (error.Code, error.Span.StartLn, error.Message, error.Help));
     }
 
+    [Theory]
+    [InlineData("local match = 1\nif match then print(match + 1) end\nmatch = 2\nprint({ match }, match)\n", "1:match")]
+    [InlineData("local function add(new: number, class: number): number\n    return new + class\nend\nprint(add(1, 2))\n", "1:new 1:class")]
+    [InlineData("local function add(\n    first: number,\n    class: number)\n    return class[1], class.name, class:show()\nend\n", "3:class")]
+    [InlineData("class Rule\n    constructor(match: string)\n        self.text = match\n    end\n    text: string = \"\"\nend\n", "2:match")]
+    [InlineData("for case, when in pairs({}) do print(case, when) end\nlocal function first(static) return static end\n", "1:case 1:when 2:static")]
+    [InlineData("local mut = 5\nmut = mut + 1\n", "1:mut")]
+    [InlineData("local try = 1\ntry\n    print(try)\ncatch (reason)\n    print(reason)\nend\nlocal shown = match try case 1 then 1 case _ then 2 end\n", "1:try")]
+    [InlineData("local match = 1\nlocal value = = 3\nlocal other: = 4\n", "1:match 2:= 3:=")]
+    public void AKeywordAsTheNameOfAVariableIsReportedOnce(string source, string expected)
+    {
+        var errors = ProjectBuild.Run(null, ("src/main.neb", source)).Errors;
+
+        Assert.Equal(expected.Split(' ').Select(entry => entry.Split(':')).Select(entry => $"{entry[0]}: unexpected `{entry[1]}`"), errors.Select(error => $"{error.Span.StartLn}: {error.Message}"));
+        Assert.Equal($"`{expected.Split(' ')[0].Split(':')[1]}` is a keyword and cannot be used as a name here", errors[0].Help);
+    }
+
     [Fact]
     public void AnImportedNameThatIsAKeywordNeedsAnother()
     {
