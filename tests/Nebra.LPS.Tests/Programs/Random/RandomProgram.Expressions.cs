@@ -166,6 +166,7 @@ internal sealed partial class RandomProgram
             case 1:
                 return WithDivisor(left, "%", Machine.Modulo);
             case 2:
+                if (IsAlwaysZero(left)) return null;
                 return new Fragment(left.Text.StartsWith('-') || left.Level < Level.Unary ? $"-({left.Text})" : $"-{left.Text}", Level.Unary, scope => Negated((long)left.Value(scope)!), left.Acts);
             case 3:
                 var product = Binary(left, "*", Expression(Kind.Number, depth + 1), Level.Multiplicative, (a, b) => (long)a! * (long)b!);
@@ -179,6 +180,22 @@ internal sealed partial class RandomProgram
 
     /// <summary>Before Lua 5.3 the negative of zero is printed as <c>-0</c>, so no program does that.</summary>
     private static long Negated(long number) => number == 0 ? throw new TooLongException() : -number;
+
+    /// <summary>
+    /// Whether a number is zero without reading a variable. Lua 5.1 keeps <c>0</c> and <c>-0</c> of
+    /// a function as one constant, so its negative would show wherever the function writes zero.
+    /// </summary>
+    private static bool IsAlwaysZero(Fragment number)
+    {
+        try
+        {
+            return number.Value(new Scope(new Machine())) is 0L;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or TooLongException or RaisedError)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Numbers stay far away from where doubles and integers differ.</summary>
     private static long Bounded(long number) => Math.Abs(number) < 1_000_000_000 ? number : throw new TooLongException();
