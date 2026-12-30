@@ -121,6 +121,20 @@ public sealed class LuaGenerator(Config config)
         EndStatement();
     }
 
+    /// <summary>A place between two statements, which <see cref="InsertStatement"/> comes back to.</summary>
+    public readonly record struct Position(int Index, int Line, int Indent);
+
+    /// <summary>The place in front of the statement written next.</summary>
+    public Position NextStatement => new(Current.Length, Current.Line, _indent);
+
+    /// <summary>Writes a simple statement at a place passed before in the text being written.</summary>
+    public void InsertStatement(Position position, string text)
+    {
+        var indentation = Minify ? "" : new string('\t', position.Indent);
+        var end = (config.Code.Semicolons == Policy.Required ? ";" : "") + (Minify ? " " : "\n");
+        Current.Insert(position.Index, position.Line, indentation + text + end);
+    }
+
     /// <summary>Opens a block of statements below what was written last, such as <c>do</c> or the header of a function.</summary>
     public void Indent()
     {

@@ -135,11 +135,13 @@ internal sealed partial class LuaProgram
             var lines = source.Split('\n');
             for (var index = 0; index < lines.Length; index++)
             {
-                var match = DiagnosticMarker().Match(lines[index]);
-                if (!match.Success || match.Groups[1].Length > 0 && !match.Groups[1].Value.Split(',').Contains(target)) continue;
+                foreach (Match match in DiagnosticMarker().Matches(lines[index]))
+                {
+                    if (match.Groups[1].Length > 0 && !match.Groups[1].Value.Split(',').Contains(target)) continue;
 
-                foreach (var code in match.Groups[2].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    yield return $"{code} in {name}:{index + 1}:";
+                    foreach (var code in match.Groups[2].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                        yield return $"{code} in {name}:{index + 1}:";
+                }
             }
         }
     }

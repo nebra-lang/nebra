@@ -61,6 +61,9 @@ public sealed class FunctionDefExpr(
     public ReturnStmt? ReturnStmt { get; } = returnStmt;
     public bool IsAsync { get; } = isAsync;
     public List<TypeParamDef> TypeParams { get; set; } = [];
+
+    /// <summary>Whether the function is written as <c>function name()</c>, assigning the variable of that name.</summary>
+    public bool IsNamed { get; init; }
 }
 
 public sealed class BinaryExpr(NodeID id, TextSpan span, BinaryOp op, Expr left, Expr right) : Expr(id, span)

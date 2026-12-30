@@ -1,0 +1,14 @@
+if #"text" > 3 then
+    function pick(): string return "long" end
+else
+    function pick(): string return "short" end
+end
+print(pick())    --> long
+
+local function init()
+    function area(size: number): number return size * size end
+    function area(width: number, height: number): number return width * height end
+    print(area(2), area(2, 3))    --> 4	6
+end
+init()
+print(area(3), area(3, 4))    --> 9	12

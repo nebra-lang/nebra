@@ -1,0 +1,11 @@
+export function value(): number
+    return 4
+end
+export function twice(count: number): number
+    return count * 2
+end
+export extend number
+    function plus(other: number): number
+        return self + other
+    end
+end

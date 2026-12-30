@@ -1,4 +1,5 @@
 ﻿using Nebra.Configuration;
+using Nebra.Diagnostics;
 
 namespace Nebra.IR;
 
@@ -75,6 +76,21 @@ public enum SymbolFlags
     /// as <c>Partial</c>. A declaration of the same name takes its place instead of clashing with it.
     /// </summary>
     Intrinsic = 1 << 9,
+    /// <summary>
+    /// The symbol is a variable of a <c>local</c> statement. It exists from the end of that
+    /// statement on, so code above it means something else by the name.
+    /// </summary>
+    Local = 1 << 10,
+    /// <summary>
+    /// The symbol comes with the block it is known in: a parameter, a loop variable, the name of a
+    /// caught error or <c>self</c>. The block may declare the name again.
+    /// </summary>
+    Parameter = 1 << 11,
+    /// <summary>
+    /// The symbol is used above its declaration, by code that runs later, so the variable it lives
+    /// in has to exist before its value is set.
+    /// </summary>
+    UsedAbove = 1 << 12,
 }
 
 /// <summary>
@@ -121,6 +137,15 @@ public sealed class Symbol(SymID id, SymbolKind kind, string name, ScopeID owner
     /// The flags of the symbol. This is used to indicate additional properties of the symbol.
     /// </summary>
     public SymbolFlags Flags { get; set; } = flags;
+
+    /// <summary>
+    /// Where the symbol was declared in the order the names of its package were read. A use read
+    /// before it does not see a local declared there.
+    /// </summary>
+    public int Position { get; set; }
+
+    /// <summary>The place of the name in the declaration, to point to from a message.</summary>
+    public TextSpan Span { get; set; } = TextSpan.Empty;
 
     /// <summary>
     /// The execution-side mask of the symbol (Client/Server/Shared). Set by

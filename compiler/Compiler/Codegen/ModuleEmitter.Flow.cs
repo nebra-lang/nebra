@@ -319,9 +319,9 @@ internal sealed partial class ModuleEmitter
                 .Where(names => names.Any(name => read.Contains(name.Sym)))
                 .SelectMany(names => names)
                 .ToList();
-            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && ResolveName(other) == ResolveName(name))))
-                _renamed[name.Sym] = _gen.FreshTemp(ResolveName(name) + "_");
-            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(ResolveName).Distinct()));
+            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
+                _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
             _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
 
             if (loop.ContinueLabel != null) _gen.BeginBlock("do");

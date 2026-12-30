@@ -48,7 +48,8 @@ These produce no error, so check them deliberately.
 - Every parameter without `?` or a default value is required, including untyped ones.
 - The optional marker belongs to the type: `name: string?`, not `name?: string`.
 - `local t = { x = 1 }` has exactly the field `x`. Annotate tables that grow, such as `local t: { [string]: number } = {}`.
-- Declare names once per scope, and do not redeclare a built-in such as `local type = type`.
+- Declare names once per scope. Versions up to 0.5.25 also refuse `local type = type` at the top level of a file.
+- Declare a local above the functions that use it: nothing written before the declaration sees it. Up to 0.5.25 such a use compiled and read a nil global.
 - Assigning a global needs a declaration. Prefer `export local` and `import`.
 - Keywords such as `match`, `new`, `class`, `is`, `as` and `continue` cannot name variables. They work as members: `t.new`, `string.match(...)`. The full list is in `references/language.md`.
 - Return every declared value: a function returning `(boolean, string?)` needs `return true, nil`.

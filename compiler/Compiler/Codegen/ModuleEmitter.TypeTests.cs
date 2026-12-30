@@ -178,14 +178,14 @@ internal sealed partial class ModuleEmitter
 
         var body = new StringBuilder();
         body.Append($"{validators}.{name} = function(v)\n");
-        body.Append("  if type(v) ~= \"table\" then return false end\n");
+        body.Append($"  if {_gen.Global("type")}(v) ~= \"table\" then return false end\n");
         body.Append(keys.Count > 0
-            ? $"  for k in pairs(v) do if {string.Join(" and ", keys)} then return false end end\n"
+            ? $"  for k in {_gen.Global("pairs")}(v) do if {string.Join(" and ", keys)} then return false end end\n"
             : "  if next(v) ~= nil then return false end\n");
 
         foreach (var field in fields) AppendContractField(body, field.Key, field.Value.Type, contract.RulesOf(field.Key));
         foreach (var method in methods)
-            body.Append($"  if type(v[{LiteralValue.Of(method).Text}]) ~= \"function\" then return false end\n");
+            body.Append($"  if {_gen.Global("type")}(v[{LiteralValue.Of(method).Text}]) ~= \"function\" then return false end\n");
 
         body.Append("  return true\n");
         body.Append("end");
@@ -228,7 +228,7 @@ internal sealed partial class ModuleEmitter
             case LiteralType literal:
                 return testsLiterals ? $"{value} == {literal.Value.Text}" : RuntimeCheck(literal.BaseType, value, precise);
             case KeyOfType:
-                return $"type({value}) == \"string\"";
+                return $"{_gen.Global("type")}({value}) == \"string\"";
             case ClassType { NearestIsTemplate: not null }:
                 return null;
             case ClassType classType when precise:
@@ -242,7 +242,7 @@ internal sealed partial class ModuleEmitter
         }
 
         if (type.Kind == TypeKind.PrimitiveNil) return $"{value} == nil";
-        return LuaTypeName(type) is { } name ? $"type({value}) == \"{name}\"" : null;
+        return LuaTypeName(type) is { } name ? $"{_gen.Global("type")}({value}) == \"{name}\"" : null;
     }
 
     #endregion

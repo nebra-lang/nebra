@@ -40,6 +40,19 @@ public sealed class OutputBuffer
         Line += other.Line;
     }
 
+    /// <summary>
+    /// Puts whole lines in front of the line starting at <paramref name="index"/>, the
+    /// <paramref name="line"/>th of the text. They count as coming from where the line before does.
+    /// </summary>
+    public void Insert(int index, int line, string text)
+    {
+        var lines = text.Count(character => character == '\n');
+        for (var position = _sourceLines.Count - 1; position >= 0 && _sourceLines[position].GeneratedLine >= line; position--)
+            _sourceLines[position] = (_sourceLines[position].GeneratedLine + lines, _sourceLines[position].SourceLine);
+        _text.Insert(index, text);
+        Line += lines;
+    }
+
     /// <summary>Records that the code written from here on comes from <paramref name="sourceLine"/>.</summary>
     public void MarkSourceLine(int sourceLine) => AddSourceLine(Line, sourceLine);
 

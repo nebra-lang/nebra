@@ -20,6 +20,9 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     private PackageContext _pkg = null!;
     private ScopeID _currentScope = ScopeID.Invalid;
 
+    /// <summary>How many blocks and functions enclose the statements being resolved.</summary>
+    private int _depth;
+
     public override bool Run(PassContext context)
     {
         _ctx = context;
@@ -37,8 +40,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             _pkg = pkg;
             foreach (var f in pkg.Files)
             {
-                DeclareEnumTypes(pkg, f.Hir.Body);
-                DeclareClassAndInterfaceTypes(pkg, f.Hir.Body);
+                DeclareTypes(pkg, f.Hir.Body);
             }
         }
 
@@ -53,7 +55,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 // package root, so its top-level declarations - and the imported names they refer
                 // to - are not visible from the root itself.
                 _currentScope = f.BindingScopeOverride ?? pkg.Root;
-                ResolveStmtListTypes(pkg.Types, f.Hir.Body);
+                foreach (var statement in f.Hir.Body) ResolveStmtTypes(pkg.Types, statement);
 
                 if (f.Hir.Return != null)
                 {
@@ -83,19 +85,35 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// What keeps a type apart from one of the same name declared elsewhere: the file of a type
-    /// written in source and the module of one in a <c>declare module</c>. A type declared for
-    /// everyone is known by its name alone.
+    /// written in source, with the place in it for a type of a block or function, and the module of
+    /// one in a <c>declare module</c>. A type declared for everyone is known by its name alone.
     /// </summary>
     private string? OriginOf(Decl declaration, NameRef name, bool isDeclared)
     {
-        if (!isDeclared) return name.Span.File;
-        return _declaringModule.GetValueOrDefault(declaration.ID);
+        if (isDeclared) return _declaringModule.GetValueOrDefault(declaration.ID);
+        return _depth == 0 ? name.Span.File : $"{name.Span.File}:{name.Span.StartLn}:{name.Span.StartCol}";
     }
 
     /// <summary>
-    /// Pre-pass: walk top-level statements and create the EnumType for every EnumDecl so that NamedTypeRefs
-    /// referring to enums can be resolved later regardless of declaration order.
+    /// The id reflection knows a type by. It records the types a file declares at its top level;
+    /// one of a block or function has an id of its own that is not recorded.
     /// </summary>
+    private string ReflectionIdOf(PackageContext pkg, Decl declaration, NameRef name)
+    {
+        var id = $"{ReflectNamespace(pkg, declaration, name)}::{name.Name}";
+        return _depth == 0 ? id : $"{id}@{name.Span.StartLn}:{name.Span.StartCol}";
+    }
+
+    /// <summary>
+    /// Creates the types of the enums, classes and interfaces a block declares, so its statements
+    /// can name them regardless of the order they are written in.
+    /// </summary>
+    private void DeclareTypes(PackageContext pkg, List<Stmt> stmts)
+    {
+        DeclareEnumTypes(pkg, stmts);
+        DeclareClassAndInterfaceTypes(pkg, stmts);
+    }
+
     private void DeclareEnumTypes(PackageContext pkg, List<Stmt> stmts)
     {
         foreach (var stmt in stmts)
@@ -161,7 +179,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var classType = pkg.Types.ClassOf(decl.Name.Name, isAbstract: decl.IsAbstract, origin: origin);
         classType.IsSealed = decl.IsSealed;
         classType.HasLocalConstructor = decl.Constructors.Count > 0 && decl.Constructors.All(constructor => constructor.IsLocal);
-        classType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        classType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name);
         classType.DeclaredAt ??= decl.Name;
         pkg.Syms.SetType(decl.Name.Sym, classType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"class:{decl.Name.Name}@{origin}", classType.TypeParams, ScopeOfDecl(decl.ID));
@@ -176,7 +194,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
-        interfaceType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        interfaceType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name);
         interfaceType.DeclaredAt ??= decl.Name;
         pkg.Syms.SetType(decl.Name.Sym, interfaceType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"iface:{decl.Name.Name}@{origin}", interfaceType.TypeParams, ScopeOfDecl(decl.ID));
@@ -197,14 +215,19 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         MaterializeFunctionTypeParams(_pkg, typeParams, $"{ownerKey}@{anchor}", _currentScope);
         ResolveTypeParamBounds(tt, typeParams);
 
+        ResolveParameterTypes(tt, parameters);
+        if (returnType != null) ResolveTypeRef(tt, returnType);
+        if (body != null) ResolveStmtListTypes(tt, body, returnStmt);
+        _currentScope = prev;
+    }
+
+    private void ResolveParameterTypes(TypeTable tt, List<Parameter> parameters)
+    {
         foreach (var parameter in parameters)
         {
             if (parameter.TypeAnnotation != null) ResolveTypeRef(tt, parameter.TypeAnnotation);
+            if (parameter.DefaultValue != null) ResolveExprTypes(tt, parameter.DefaultValue);
         }
-        if (returnType != null) ResolveTypeRef(tt, returnType);
-        if (body != null) ResolveStmtListTypes(tt, body);
-        if (returnStmt != null) ResolveStmtTypes(tt, returnStmt);
-        _currentScope = prev;
     }
 
     /// <summary>
@@ -284,7 +307,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         pkg.Types.GetByID(pkg.Types.UnionOf([pkg.Types.PrimNumber, pkg.Types.PrimString]), out var either);
         var baseType = !hasText ? pkg.Types.PrimNumber : hasNumbers ? either : pkg.Types.PrimString;
         var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, OriginOf(decl, decl.Name, decl.IsDeclare));
-        enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        enumType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name);
         enumType.DeclaredAt ??= decl.Name;
         enumType.IsDeclared = decl.IsDeclare && members.Any(member => member.Value == null);
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);
@@ -323,12 +346,25 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         return members;
     }
 
-    private void ResolveStmtListTypes(TypeTable tt, List<Stmt> stmts)
+    /// <summary>
+    /// Resolves the types named in a block or the body of a function, where the types it declares
+    /// itself are known, and in <paramref name="tail"/>, which is written in the same scope: a
+    /// final <c>return</c> or the condition of a <c>repeat</c> loop.
+    /// </summary>
+    private void ResolveStmtListTypes(TypeTable tt, List<Stmt> stmts, Node? tail = null)
     {
-        foreach (var stmt in stmts)
-        {
-            ResolveStmtTypes(tt, stmt);
-        }
+        var enclosing = _currentScope;
+        var scope = _pkg.Scopes.ScopeOf(stmts);
+        if (scope != ScopeID.Invalid) _currentScope = scope;
+        _depth++;
+
+        DeclareTypes(_pkg, stmts);
+        foreach (var stmt in stmts) ResolveStmtTypes(tt, stmt);
+        if (tail is Stmt statement) ResolveStmtTypes(tt, statement);
+        else if (tail is Expr expression) ResolveExprTypes(tt, expression);
+
+        _depth--;
+        _currentScope = enclosing;
     }
     
     private void ResolveStmtTypes(TypeTable tt, Stmt stmt)
@@ -369,8 +405,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 ResolveStmtListTypes(tt, whileStmt.Body);
                 break;
             case RepeatStmt repeatStmt:
-                ResolveStmtListTypes(tt, repeatStmt.Body);
-                ResolveExprTypes(tt, repeatStmt.Condition);
+                ResolveStmtListTypes(tt, repeatStmt.Body, repeatStmt.Condition);
                 break;
             case IfStmt ifStmt:
                 ResolveExprTypes(tt, ifStmt.Condition);
@@ -448,25 +483,14 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 MaterializeFunctionTypeParams(_pkg, functionDecl.TypeParams,
                     $"fn:{string.Join(".", functionDecl.NamePath.Select(n => n.Name))}@{functionDecl.ID}", _currentScope);
                 ResolveTypeParamBounds(tt, functionDecl.TypeParams);
-                foreach (var param in functionDecl.Parameters)
-                {
-                    if (param.TypeAnnotation != null)
-                    {
-                        ResolveTypeRef(tt, param.TypeAnnotation);
-                    }
-                }
+                ResolveParameterTypes(tt, functionDecl.Parameters);
 
                 if (functionDecl.ReturnType != null)
                 {
                     ResolveTypeRef(tt, functionDecl.ReturnType);
                 }
 
-                ResolveStmtListTypes(tt, functionDecl.Body);
-
-                if (functionDecl.ReturnStmt != null)
-                {
-                    ResolveStmtTypes(tt, functionDecl.ReturnStmt);
-                }
+                ResolveStmtListTypes(tt, functionDecl.Body, functionDecl.ReturnStmt);
                 _currentScope = prev;
                 break;
             }
@@ -477,25 +501,14 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 MaterializeFunctionTypeParams(_pkg, localFunctionDecl.TypeParams,
                     $"lfn:{localFunctionDecl.Name.Name}@{localFunctionDecl.ID}", _currentScope);
                 ResolveTypeParamBounds(tt, localFunctionDecl.TypeParams);
-                foreach (var param in localFunctionDecl.Parameters)
-                {
-                    if (param.TypeAnnotation != null)
-                    {
-                        ResolveTypeRef(tt, param.TypeAnnotation);
-                    }
-                }
+                ResolveParameterTypes(tt, localFunctionDecl.Parameters);
 
                 if (localFunctionDecl.ReturnType != null)
                 {
                     ResolveTypeRef(tt, localFunctionDecl.ReturnType);
                 }
 
-                ResolveStmtListTypes(tt, localFunctionDecl.Body);
-
-                if (localFunctionDecl.ReturnStmt != null)
-                {
-                    ResolveStmtTypes(tt, localFunctionDecl.ReturnStmt);
-                }
+                ResolveStmtListTypes(tt, localFunctionDecl.Body, localFunctionDecl.ReturnStmt);
                 _currentScope = prev;
                 break;
             }
@@ -521,13 +534,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 MaterializeFunctionTypeParams(_pkg, declareFunctionDecl.TypeParams,
                     $"dfn:{string.Join(".", declareFunctionDecl.NamePath.Select(n => n.Name))}@{declareFunctionDecl.ID}", _currentScope);
                 ResolveTypeParamBounds(tt, declareFunctionDecl.TypeParams);
-                foreach (var param in declareFunctionDecl.Parameters)
-                {
-                    if (param.TypeAnnotation != null)
-                    {
-                        ResolveTypeRef(tt, param.TypeAnnotation);
-                    }
-                }
+                ResolveParameterTypes(tt, declareFunctionDecl.Parameters);
 
                 if (declareFunctionDecl.ReturnType != null)
                 {
@@ -588,22 +595,14 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 }
                 foreach (var classConstructor in classDecl.Constructors)
                 {
-                    foreach (var p in classConstructor.Parameters)
-                    {
-                        if (p.TypeAnnotation != null) ResolveTypeRef(tt, p.TypeAnnotation);
-                    }
-                    ResolveStmtListTypes(tt, classConstructor.Body);
-                    if (classConstructor.ReturnStmt != null) ResolveStmtTypes(tt, classConstructor.ReturnStmt);
+                    ResolveParameterTypes(tt, classConstructor.Parameters);
+                    ResolveStmtListTypes(tt, classConstructor.Body, classConstructor.ReturnStmt);
                 }
                 foreach (var accessor in classDecl.Accessors)
                 {
-                    foreach (var p in accessor.Parameters)
-                    {
-                        if (p.TypeAnnotation != null) ResolveTypeRef(tt, p.TypeAnnotation);
-                    }
+                    ResolveParameterTypes(tt, accessor.Parameters);
                     if (accessor.ReturnType != null) ResolveTypeRef(tt, accessor.ReturnType);
-                    ResolveStmtListTypes(tt, accessor.Body);
-                    if (accessor.ReturnStmt != null) ResolveStmtTypes(tt, accessor.ReturnStmt);
+                    ResolveStmtListTypes(tt, accessor.Body, accessor.ReturnStmt);
                 }
                 _currentScope = prev;
                 break;
@@ -663,22 +662,18 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             case StringLiteralExpr:
             case VarargExpr:
                 break;
-            case FunctionDefExpr functionDefExpr:
-                foreach (var param in functionDefExpr.Parameters)
-                {
-                    if (param.TypeAnnotation != null)
-                    {
-                        ResolveTypeRef(tt, param.TypeAnnotation);
-                    }
-                }
-                
-                if (functionDefExpr.ReturnType != null)
-                {
-                    ResolveTypeRef(tt, functionDefExpr.ReturnType);
-                }
-                
-                ResolveStmtListTypes(tt, functionDefExpr.Body);
+            case FunctionDefExpr function:
+            {
+                var prev = _currentScope;
+                _currentScope = _pkg.Scopes.ScopeOf(function.Body);
+                MaterializeFunctionTypeParams(_pkg, function.TypeParams, $"function@{function.ID}", _currentScope);
+                ResolveTypeParamBounds(tt, function.TypeParams);
+                ResolveParameterTypes(tt, function.Parameters);
+                if (function.ReturnType != null) ResolveTypeRef(tt, function.ReturnType);
+                ResolveStmtListTypes(tt, function.Body, function.ReturnStmt);
+                _currentScope = prev;
                 break;
+            }
             case BinaryExpr binaryExpr:
                 ResolveExprTypes(tt, binaryExpr.Left);
                 ResolveExprTypes(tt, binaryExpr.Right);
@@ -791,13 +786,22 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     private bool LookupTypeName(ScopeID scope, string name, out SymID sym)
     {
         SymID? firstValue = null;
-        while (_pkg.Scopes.Lookup(scope, name, out sym))
+        while (scope != ScopeID.Invalid)
         {
-            if (!_pkg.Syms.GetByID(sym, out var symbol)) return true;
-            var isValue = symbol.Kind is SymbolKind.Variable or SymbolKind.Function;
-            if (!symbol.Flags.HasFlag(SymbolFlags.Static) && !isValue) return true;
-            if (isValue && !symbol.Flags.HasFlag(SymbolFlags.Static)) firstValue ??= sym;
-            if (!_pkg.Scopes.ParentScope(symbol.Owner, out scope)) break;
+            foreach (var candidate in _pkg.Scopes.LookupInScope(scope, name))
+            {
+                if (!_pkg.Syms.GetByID(candidate, out var symbol) || symbol.Flags.HasFlag(SymbolFlags.Static)) continue;
+                if (symbol.Kind is SymbolKind.Variable or SymbolKind.Function)
+                {
+                    firstValue ??= candidate;
+                    continue;
+                }
+
+                sym = candidate;
+                return true;
+            }
+
+            if (!_pkg.Scopes.ParentScope(scope, out scope)) break;
         }
 
         sym = firstValue ?? SymID.Invalid;

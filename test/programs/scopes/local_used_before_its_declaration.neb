@@ -1,0 +1,11 @@
+local function get(): number return value end    --!! E1002
+local value = 5
+print(get())
+print(other)    --!! E1002
+local other = 5
+local own = own    --!! E1002
+local f = function(n: number): number return f(n - 1) end    --!! E1002
+do
+    print(inner)    --!! E1002
+    local inner = 1
+end

@@ -1,0 +1,10 @@
+local function outer()
+    ::above::
+    local inner = function()
+        goto above --!!5.1: E1012 --!!5.2,5.3,5.4,jit: E1002
+    end
+    do
+        ::inside::
+    end
+    goto inside --!!5.1: E1012 --!!5.2,5.3,5.4,jit: E1002
+end

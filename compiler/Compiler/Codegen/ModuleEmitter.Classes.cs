@@ -63,14 +63,14 @@ internal sealed partial class ModuleEmitter
     private void EmitClass(ClassDecl declaration)
     {
         var enclosing = (_class, _superClassName);
-        var name = ResolveName(declaration.Name);
+        var name = EmittedName(declaration.Name);
         var current = new EmittedClass(declaration, TryResolveType<ClassType>(declaration.Name, out var type) ? type : null, name,
             declaration.BaseClass != null ? ResolveName(declaration.BaseClass) : null);
         _class = current;
         _superClassName = current.BaseName;
         if (pkg.Scopes.EnclosingScope(declaration.ID, out var scope)) _staticMemberTables[scope] = name;
 
-        _gen.WriteStatement($"{Binding(name)} = {ClassTable(current)}");
+        _gen.WriteStatement($"{Binding(declaration.Name)} = {ClassTable(current)}");
         if (!current.IsCreatedByHost) EmitClassMetatable(current);
         EmitImplementedInterfaces(current);
         foreach (var accessor in declaration.Accessors)
@@ -100,7 +100,7 @@ internal sealed partial class ModuleEmitter
         (_class, _superClassName) = enclosing;
     }
 
-    private static string ClassTable(EmittedClass current)
+    private string ClassTable(EmittedClass current)
     {
         if (current.IsCreatedByHost)
         {
@@ -109,7 +109,7 @@ internal sealed partial class ModuleEmitter
                 .Replace("$name", LuaString.Quote(current.Declaration.Name.Name));
         }
 
-        return current.BaseName == null ? "{}" : $"setmetatable({{}}, {{ __index = {current.BaseName} }})";
+        return current.BaseName == null ? "{}" : $"{_gen.Global("setmetatable")}({{}}, {{ __index = {current.BaseName} }})";
     }
 
     /// <summary>
@@ -273,7 +273,7 @@ internal sealed partial class ModuleEmitter
         var names = new Dictionary<string, SymID>(StringComparer.Ordinal);
         foreach (var name in nodes.OfType<NameExpr>().Select(expression => expression.Name))
         {
-            if (name.Sym != SymID.Invalid && name.Name != "self" && !own.Contains(name.Sym)) names.TryAdd(ResolveName(name), name.Sym);
+            if (name.Sym != SymID.Invalid && name.Name != "self" && !own.Contains(name.Sym)) names.TryAdd(EmittedName(name), name.Sym);
         }
 
         return names;
@@ -330,7 +330,7 @@ internal sealed partial class ModuleEmitter
             }
             else
             {
-                var instance = $"setmetatable({current.BaseName}.new({(forwards ? "..." : "")}), {current.Metatable})";
+                var instance = $"{_gen.Global("setmetatable")}({current.BaseName}.new({(forwards ? "..." : "")}), {current.Metatable})";
                 var hasNothingToAdd = body.Count == 0 && constructor?.ReturnStmt == null && InstanceDefaults(current.Declaration).Count == 0;
                 _gen.WriteStatement((hasNothingToAdd ? "return " : "local self = ") + instance);
                 if (hasNothingToAdd) return;
@@ -534,14 +534,14 @@ internal sealed partial class ModuleEmitter
         foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
         {
             _gen.MarkSourceLine(member.Span.StartLn);
-            EmitFunction(Binding(member.LuaName, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
+            EmitFunction(Binding(member, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
         }
     }
 
     /// <summary>The function holding the extension method a call reaches.</summary>
     private string ExtensionFunction(MethodCallExpr call)
     {
-        if (call.Extension != null) return call.Extension.LuaName;
+        if (call.Extension != null) return ResolveExtension(call.Extension);
 
         var target = call.ExtensionTargetType!.Value;
         var key = ctx.Types.GetByID(target, out var type) ? type.PortableKey : target.ToString();
@@ -565,11 +565,6 @@ internal sealed partial class ModuleEmitter
                 && _boundExtensions.Add(member.LuaName))
             .OrderBy(member => member.LuaName, StringComparer.Ordinal)
             .ToList();
-    }
-
-    private void EmitExtensionBindings(string module, List<ExtensionMethodNode> extensions)
-    {
-        foreach (var extension in extensions) _gen.WriteStatement($"local {extension.LuaName} = {module}.{extension.LuaName}");
     }
 
     #endregion

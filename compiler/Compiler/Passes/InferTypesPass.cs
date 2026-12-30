@@ -29,12 +29,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Tracks class/interface decl nodes we've already resolved so the
     /// pre-phase pass and the regular per-file walk don't duplicate work
-    /// (and don't double-report diagnostics on method bodies).
+    /// (and don't double-report diagnostics on method bodies). A first look at code that reports
+    /// nothing, see <see cref="WithoutDiagnostics"/>, does not count.
     /// </summary>
-    private readonly HashSet<NodeID> _resolvedClassDecls = [];
+    private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedClassDecls = [];
     private readonly Dictionary<NodeID, List<(ClassMethodNode Method, Type ReturnType)>> _pendingClassBodies = [];
     private readonly HashSet<ClassMethodNode> _methodsInferringReturn = [];
-    private readonly HashSet<NodeID> _resolvedInterfaceDecls = [];
+    private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedInterfaceDecls = [];
     private readonly HashSet<NodeID> _resolvedExtendDecls = [];
 
     /// <summary>
@@ -502,6 +503,22 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
+    /// Gives the functions, classes, interfaces and enums declared in a block or the body of a
+    /// function their types before its statements are walked, as <see cref="Run"/> does for those
+    /// of a whole build.
+    /// </summary>
+    private void ResolveBlockDeclarations(PassContext pc, List<Stmt> stmts)
+    {
+        if (!stmts.Exists(statement => statement is Decl and not LocalDecl)) return;
+
+        ResolveSignatures(pc, stmts);
+        ResolveClassSignatures(pc, stmts);
+        ResolveInterfaceUniverseDecls(pc, stmts);
+        foreach (var declaration in ClassDeclsIn(stmts)) DeclareClassMembers(pc, declaration);
+        ResolveTypeUniverseDecls(pc, stmts);
+    }
+
+    /// <summary>
     /// Pre-phase: visit every declaration that contributes type info to the
     /// symbol table (class/interface members, declare-variable types,
     /// declare-function signatures, declare-module members). Without this,
@@ -609,6 +626,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var flowNarrows = new List<(AccessPath path, TypID prev, bool hadPrev)>();
         var reportedUnreachable = false;
         var enclosing = (_closeDepth, _enclosedLabels);
+        if (stmts != pc.File!.Hir.Body) ResolveBlockDeclarations(pc, stmts);
 
         for (var i = 0; i < stmts.Count; i++)
         {
@@ -1004,7 +1022,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void ResolveClassDecl(PassContext pc, ClassDecl cd)
     {
-        if (!_resolvedClassDecls.Add(cd.ID)) return;
+        if (!_resolvedClassDecls.Add((cd.ID, pc.Diag))) return;
 
         if (cd.Name.Sym == SymID.Invalid) return;
         if (!pc.Pkg!.Syms.GetByID(cd.Name.Sym, out var classSym)) return;
@@ -1030,7 +1048,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void DeclareClassMembers(PassContext pc, ClassDecl cd)
     {
-        if (_resolvedClassDecls.Contains(cd.ID) || _pendingClassBodies.ContainsKey(cd.ID)) return;
+        if (_resolvedClassDecls.Contains((cd.ID, pc.Diag)) || _pendingClassBodies.ContainsKey(cd.ID)) return;
         if (!pc.Pkg!.Syms.GetByID(cd.Name.Sym, out var classSym)) return;
         if (!pc.Types.GetByID(classSym.Type, out var rawType) || rawType is not ClassType classType) return;
 
@@ -2085,7 +2103,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private void ResolveInterfaceDecl(PassContext pc, InterfaceDecl id)
     {
-        if (!_resolvedInterfaceDecls.Add(id.ID)) return;
+        if (!_resolvedInterfaceDecls.Add((id.ID, pc.Diag))) return;
         ReportReservedMemberNames(pc, id);
         if (id.Name.Sym == SymID.Invalid) return;
         if (!pc.Pkg!.Syms.GetByID(id.Name.Sym, out var ifaceSym)) return;

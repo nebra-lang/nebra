@@ -1,0 +1,6 @@
+local function compute(): number
+    return twice(value()):plus(lib.value())
+end
+import { value, twice } from "lib"
+import * as lib from "lib"
+print(compute())    --> 12

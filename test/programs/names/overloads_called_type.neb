@@ -1,0 +1,8 @@
+local function type(value: number): string
+    return "own"
+end
+local function type(value: string): string
+    return "own text"
+end
+local pick: any = type
+print(pick(1), pick("a"))    --> own	own text

@@ -8,7 +8,7 @@ internal sealed partial class ModuleEmitter
     {
         var (left, right) = (binary.Left, binary.Right);
         if (binary.IsRange) return Call(_gen.GetRangeHelper(), LowerInOrder(new Operand(left), new Operand(right)));
-        if (binary.Extension != null) return Call(binary.Extension.LuaName, LowerInOrder(new Operand(left), new Operand(right)));
+        if (binary.Extension != null) return Call(ResolveExtension(binary.Extension), LowerInOrder(new Operand(left), new Operand(right)));
 
         switch (binary.Op)
         {
@@ -60,7 +60,7 @@ internal sealed partial class ModuleEmitter
 
     private LuaCode LowerUnary(UnaryExpr unary)
     {
-        if (unary.Extension != null) return Call(unary.Extension.LuaName, LowerInOrder(new Operand(unary.Operand)));
+        if (unary.Extension != null) return Call(ResolveExtension(unary.Extension), LowerInOrder(new Operand(unary.Operand)));
 
         var metamethod = unary.Op switch
         {
@@ -332,7 +332,7 @@ internal sealed partial class ModuleEmitter
             case FunctionCallExpr { Extension: { } extension } call:
             {
                 var codes = LowerInOrder([new Operand(call.Callee), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
-                return Call(helper, [extension.LuaName, codes[0], .. codes[1..]]);
+                return Call(helper, [ResolveExtension(extension), codes[0], .. codes[1..]]);
             }
             case var other:
                 return Call(helper, Lower(other));

@@ -80,7 +80,7 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Symbol '{0}' is already declared in this scope ({1})")]
+    [Format("Symbol '{0}' is already declared in this scope")]
     ErrRedeclaration = 0x1001,
     
     [Level(DiagnosticLevel.Error)]
@@ -576,6 +576,18 @@ public enum DiagnosticCode
     [Format("'goto' cannot leave the scope of a '<close>' variable on the '{0}' target")]
     [Help("leave it with 'break', 'continue' or 'return', or set the target to Lua 5.4")]
     ErrGotoLeavesClose = 0x4054,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("{0} can only stand at the top level of a file")]
+    [Help("move it out of the block or function around it")]
+    ErrNotAtTopLevel = 0x4055,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'goto {0}' jumps into the scope of the local '{1}'")]
+    [Help("declare the local above the 'goto', or put it and the code using it in a 'do' block")]
+    ErrGotoIntoLocal = 0x4056,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

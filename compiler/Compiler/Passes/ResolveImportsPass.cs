@@ -349,7 +349,6 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var name in names)
         {
             if (name.Sym != SymID.Invalid) symbols[name.Name] = name.Sym;
-            else if (package.Scopes.Lookup(scope, name.Name, out var symbol)) symbols[name.Name] = symbol;
         }
 
         return symbols;
@@ -404,20 +403,19 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         {
             links = [];
             ctx.Cache[cacheKey] = links;
-            if (!target.Scopes.EnclosingScope(import.Import.ID, out var importScope)) return;
-            if (!target.Scopes.LookupOnlyCurrent(importScope, importName.Name, out var bound)) return;
-            if (!target.Syms.GetByID(bound, out var importSymbol) || importSymbol.DeclaringNode != import.Import.ID) return;
+            if (!target.Syms.GetByID(importName.Sym, out var importSymbol) || importSymbol.DeclaringNode != import.Import.ID) return;
             if (!exports.Package.Syms.GetByID(exported, out var exportedSymbol)) return;
 
-            var overloads = exports.Package.Scopes.LookupAll(exports.Scope, exportedSymbol.Name)
-                .Where(overload => exports.Package.Syms.GetByID(overload, out var symbol) && symbol.Kind == SymbolKind.Function)
+            var overloads = exports.Package.Scopes.LookupInScope(exportedSymbol.Owner, exportedSymbol.Name)
+                .Where(overload => exports.Package.Syms.GetByID(overload, out var symbol) && symbol.Kind == SymbolKind.Function
+                    && symbol.Flags.HasFlag(SymbolFlags.External) == exportedSymbol.Flags.HasFlag(SymbolFlags.External))
                 .ToList();
             if (overloads.Count < 2) return;
 
             foreach (var overload in overloads)
             {
                 var link = target.Syms.NewSymbol(SymbolKind.Function, importName.Name, importSymbol.Owner, TypID.Invalid, importSymbol.DeclaringNode);
-                target.Scopes.AddOverload(importSymbol.Owner, importName.Name, link);
+                if (target.Syms.GetByID(link, out var linkSymbol)) target.Scopes.AddOverload(importSymbol, linkSymbol);
                 links.Add((overload, link));
             }
         }

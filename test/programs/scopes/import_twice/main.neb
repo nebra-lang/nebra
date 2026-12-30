@@ -1,0 +1,6 @@
+import { count, Item } from "first"
+import { count } from "second"    --!! E1001
+import { count as other } from "second"
+local Item = 5    --!! E1001
+function other() end    --!! E1001
+print(count, Item)

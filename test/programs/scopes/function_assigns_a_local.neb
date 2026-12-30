@@ -1,0 +1,16 @@
+local isEven: any
+local function isOdd(n: number): any
+    if n == 0 then return false end
+    return isEven(n - 1)
+end
+function isEven(n: number): any
+    if n == 0 then return true end
+    return isOdd(n - 1)
+end
+print(isEven(10), isOdd(7))    --> true	true
+do
+    local step: (number) -> number
+    function step(n: number): number return n + 1 end
+    print(step(1))    --> 2
+end
+print(rawget(_G, "isEven"), rawget(_G, "step"))    --> nil	nil

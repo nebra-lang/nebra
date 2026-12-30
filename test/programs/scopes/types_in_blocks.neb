@@ -1,0 +1,24 @@
+do
+    local function make(): R return new R(3) end
+    class R
+        v: number
+        constructor(v: number) self.v = v end
+        function twice(): number return self.v * 2 end
+    end
+    class S extends R
+        override function twice(): number return super:twice() + 1 end
+    end
+    print(make():twice(), (new S(1)):twice())    --> 6	3
+    interface Named
+        name: string
+    end
+    local n: Named = { name = "x" }
+    print(n.name)    --> x
+end
+local function build(): number
+    class Point
+        x: number = 4
+    end
+    return (new Point()).x
+end
+print(build())    --> 4

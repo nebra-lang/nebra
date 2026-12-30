@@ -108,7 +108,10 @@ public sealed class ScopeGraph
     private readonly DiagnosticsBag _diag;
 
     private readonly Dictionary<ScopeID, Scope> _byID = new();
-    private readonly Dictionary<NodeID, ScopeID> _nodeScope = new();
+    private readonly Dictionary<NodeID, (ScopeID Scope, int Position)> _places = new();
+    private readonly Dictionary<List<Stmt>, ScopeID> _blocks = new(ReferenceEqualityComparer.Instance);
+
+    private int _position;
 
     /// <summary>
     /// The scope graph of the libraries every package of a build shares. Its root scope counts
@@ -147,13 +150,14 @@ public sealed class ScopeGraph
 
     /// <summary>
     /// Binds the specified node to the specified scope. This is used to associate a node in the IR with the scope in
-    /// which it is declared, which is necessary for name resolution and other semantic analysis tasks.
+    /// which it is declared, which is necessary for name resolution and other semantic analysis tasks. The node sees
+    /// the names declared so far, see <see cref="LookupAt"/>.
     /// </summary>
     /// <param name="node">The ID of the node to be bound to the scope.</param>
     /// <param name="scope">The ID of the scope to which the node should be bound.</param>
     public void BindNode(NodeID node, ScopeID scope)
     {
-        _nodeScope[node] = scope;
+        _places[node] = (scope, _position);
     }
 
     /// <summary>
@@ -166,97 +170,191 @@ public sealed class ScopeGraph
     public bool EnclosingScope(NodeID node, out ScopeID scope)
     {
         scope = ScopeID.Invalid;
-        if (_nodeScope.TryGetValue(node, out var nodeScope))
+        if (_places.TryGetValue(node, out var place))
         {
-            scope = nodeScope;
+            scope = place.Scope;
             return true;
         }
 
         return Library != null && Library.EnclosingScope(node, out scope);
     }
 
-    /// <summary>
-    /// Declares a symbol with the specified name and ID in the specified scope. For functions, multiple symbols with
-    /// the same name can be declared in the same scope, as long as they have different signatures (overloading).
-    /// For other symbols redeclaration is not allowed and will result in an error being reported to the diagnostics bag.
-    /// </summary>
-    /// <param name="scope">The ID of the scope in which to declare the symbol.</param>
-    /// <param name="name">The original name of the symbol to be declared.</param>
-    /// <param name="sym">The unique ID of the symbol to be declared.</param>
-    /// <param name="arena">The symbol arena in which the symbol to be declared is stored. This is used to look up the symbol by its ID and to report errors if necessary.</param>
-    /// <returns></returns>
-    /// <summary>
-    /// Adds <paramref name="sym"/> as one more overload of <paramref name="name"/> in
-    /// <paramref name="scope"/>, beside a symbol already declared there that stands for the same
-    /// set of functions, such as the name an import binds.
-    /// </summary>
-    public void AddOverload(ScopeID scope, string name, SymID sym)
+    /// <summary>Records the scope the statements of a block declare their names in.</summary>
+    public void BindBlock(List<Stmt> statements, ScopeID scope) => _blocks[statements] = scope;
+
+    /// <summary>The statements of every file, function and other block bound in this graph.</summary>
+    public IEnumerable<List<Stmt>> Blocks => _blocks.Keys;
+
+    /// <summary>The scope the statements of a block declare their names in, or an invalid one if they are not bound.</summary>
+    public ScopeID ScopeOf(List<Stmt> statements) => _blocks.GetValueOrDefault(statements, Library?.ScopeOf(statements) ?? ScopeID.Invalid);
+
+    /// <summary>Whether <paramref name="node"/> is written above the declaration of <paramref name="symbol"/>.</summary>
+    public bool IsAbove(NodeID node, Symbol symbol)
     {
-        if (_byID.TryGetValue(scope, out var sc)) sc.AddSymbol(name, sym);
+        return _places.TryGetValue(node, out var place) && place.Position < symbol.Position;
     }
 
+    /// <summary>
+    /// Adds <paramref name="overload"/> beside <paramref name="symbol"/>, a symbol already declared
+    /// that stands for the same set of functions, such as the name an import binds.
+    /// </summary>
+    public void AddOverload(Symbol symbol, Symbol overload)
+    {
+        if (!_byID.TryGetValue(symbol.Owner, out var scope)) return;
+
+        overload.Position = symbol.Position;
+        overload.Span = symbol.Span;
+        scope.AddSymbol(symbol.Name, overload.ID);
+    }
+
+    /// <summary>
+    /// Declares a symbol under <paramref name="name"/> in <paramref name="scope"/>. Functions of one
+    /// name are overloads of each other. A variable or function may take a name that is provided
+    /// from outside, and the body of a function or loop may declare the name of a parameter again.
+    /// Every other second declaration is reported.
+    /// </summary>
     public bool DeclareSymbol(ScopeID scope, string name, SymID sym, SymbolArena arena, TextSpan? span = null)
     {
-        var reportSpan = span ?? TextSpan.Empty;
-
+        var place = span ?? TextSpan.Empty;
         if (!_byID.TryGetValue(scope, out var sc))
         {
-            _diag.Report(reportSpan, DiagnosticCode.ErrDeclaringInNonExistingScope, name, scope);
+            _diag.Report(place, DiagnosticCode.ErrDeclaringInNonExistingScope, name, scope);
             return false;
         }
 
-        if (name == "_")
+        if (!arena.GetByID(sym, out var symbol))
         {
-            sc.AddSymbol(name, sym);
+            _diag.Report(place, DiagnosticCode.ErrDeclaringNonExistingSymbol, name, sym);
+            return false;
+        }
+
+        symbol.Position = ++_position;
+        symbol.Span = place;
+
+        var declared = name == "_" ? [] : SymbolsOf(SymbolsIn(sc, name) ?? [], arena);
+        if (declared.Count > 0 && !symbol.Flags.HasFlag(SymbolFlags.Intrinsic) && declared.All(other => other.Flags.HasFlag(SymbolFlags.Intrinsic)))
+        {
+            sc.AddSymbolFirst(name, sym);
             return true;
         }
 
-        if (!arena.GetByID(sym, out var newSymbol))
+        if (declared.FirstOrDefault(other => Clashes(symbol, other)) is { } first)
         {
-            _diag.Report(reportSpan, DiagnosticCode.ErrDeclaringNonExistingSymbol, name, sym);
+            _diag.ReportWithHelp(place, DiagnosticCode.ErrRedeclaration, WhereDeclared(first, place), null, name);
             return false;
-        }
-
-        if (SymbolsIn(sc, name) is { } existingSyms)
-        {
-            if (newSymbol.Flags.HasFlag(SymbolFlags.Intrinsic))
-            {
-                sc.AddSymbol(name, sym);
-                return true;
-            }
-
-            if (existingSyms.All(existing => arena.GetByID(existing, out var existingSymbol) && existingSymbol.Flags.HasFlag(SymbolFlags.Intrinsic)))
-            {
-                sc.AddSymbolFirst(name, sym);
-                return true;
-            }
-
-            if (newSymbol.Kind == SymbolKind.Function)
-            {
-                foreach (var existingSymID in existingSyms)
-                {
-                    if (!arena.GetByID(existingSymID, out var existingSym))
-                    {
-                        _diag.Report(reportSpan, DiagnosticCode.ErrDeclaringNonExistingSymbol, name, existingSymID);
-                        continue;
-                    }
-
-                    if (existingSym.Kind != SymbolKind.Function)
-                    {
-                        _diag.Report(reportSpan, DiagnosticCode.ErrRedeclaration, name, scope);
-                        return false;
-                    }
-                }
-            }
-            else
-            {
-                _diag.Report(reportSpan, DiagnosticCode.ErrRedeclaration, name, scope);
-                return false;
-            }
         }
 
         sc.AddSymbol(name, sym);
         return true;
+    }
+
+    private static bool Clashes(Symbol symbol, Symbol other)
+    {
+        if (symbol.Flags.HasFlag(SymbolFlags.Intrinsic)) return false;
+        if (symbol.Kind == SymbolKind.Function && other.Kind == SymbolKind.Function) return false;
+
+        var isValue = symbol.Kind is SymbolKind.Variable or SymbolKind.Function && !symbol.Flags.HasFlag(SymbolFlags.External);
+        var isInBody = isValue && !symbol.Flags.HasFlag(SymbolFlags.Parameter);
+        return !(isValue && other.Flags.HasFlag(SymbolFlags.External)) && !(isInBody && other.Flags.HasFlag(SymbolFlags.Parameter));
+    }
+
+    private static string? WhereDeclared(Symbol first, TextSpan second)
+    {
+        if (first.Span == TextSpan.Empty) return null;
+        return first.Span.File == second.File
+            ? $"the first declaration is in line {first.Span.StartLn}"
+            : $"choose another name, '{first.Name}' is declared for every file by {Path.GetFileName(first.Span.File)}";
+    }
+
+    private static List<Symbol> SymbolsOf(List<SymID> ids, SymbolArena arena)
+    {
+        var symbols = new List<Symbol>(ids.Count);
+        foreach (var id in ids)
+        {
+            if (arena.GetByID(id, out var symbol)) symbols.Add(symbol);
+        }
+
+        return symbols;
+    }
+
+    /// <summary>
+    /// The symbols <paramref name="name"/> stands for where <paramref name="node"/> is written: of
+    /// the names declared above it the innermost, more than one only for the overloads of a
+    /// function. A function, class, enum or import may also be used above its declaration, unless
+    /// the name means something else there.
+    /// </summary>
+    public List<SymID> LookupAt(NodeID node, string name, SymbolArena arena)
+    {
+        var (scope, position) = _places.TryGetValue(node, out var place) ? place : (Root, int.MaxValue);
+        return LookupFrom(scope, position, name, arena);
+    }
+
+    private List<SymID> LookupFrom(ScopeID start, int position, string name, SymbolArena arena)
+    {
+        foreach (var isBelow in (bool[])[false, true])
+        {
+            for (var id = start; TryGetScope(id, out var scope); id = scope.Parent)
+            {
+                if (SymbolsIn(scope, name) is not { Count: > 0 } ids) continue;
+
+                var symbols = SymbolsOf(ids, arena);
+                var found = isBelow ? DeclaredBelow(symbols) : DeclaredAbove(symbols, position);
+                if (found.Count == 0) continue;
+                if (!found[0].Flags.HasFlag(SymbolFlags.Static)) return found.ConvertAll(symbol => symbol.ID);
+
+                var outer = LookupFrom(scope.Parent, position, name, arena);
+                return IsDeclaredByProgram(outer, arena) ? outer : found.ConvertAll(symbol => symbol.ID);
+            }
+        }
+
+        return [];
+    }
+
+    /// <summary>
+    /// Whether <paramref name="symbols"/> are declared or imported by the program. Such a name
+    /// outside a class wins over a static member called the same, so a class can pass on what it
+    /// imports, as in <c>static Connection = Connection</c>. A global provided from outside does not.
+    /// </summary>
+    private static bool IsDeclaredByProgram(List<SymID> symbols, SymbolArena arena)
+    {
+        return symbols.Count > 0 && arena.GetByID(symbols[0], out var symbol) && !symbol.Flags.HasFlag(SymbolFlags.External);
+    }
+
+    /// <summary>The own symbol declared last at <paramref name="position"/> with its overloads, or what is provided from outside.</summary>
+    private static List<Symbol> DeclaredAbove(List<Symbol> symbols, int position)
+    {
+        var last = symbols.LastOrDefault(symbol => !symbol.Flags.HasFlag(SymbolFlags.External) && symbol.Position <= position);
+        return last == null ? symbols.FindAll(symbol => symbol.Flags.HasFlag(SymbolFlags.External)) : OverloadsOf(last, symbols);
+    }
+
+    private static List<Symbol> DeclaredBelow(List<Symbol> symbols)
+    {
+        var first = symbols.Find(symbol => (symbol.Flags & (SymbolFlags.External | SymbolFlags.Local | SymbolFlags.Parameter)) == 0);
+        return first == null ? [] : OverloadsOf(first, symbols);
+    }
+
+    private static List<Symbol> OverloadsOf(Symbol symbol, List<Symbol> symbols)
+    {
+        return symbols.FindAll(other => other == symbol
+            || !other.Flags.HasFlag(SymbolFlags.External)
+            && (other.Position == symbol.Position || other.Kind == SymbolKind.Function && symbol.Kind == SymbolKind.Function));
+    }
+
+    /// <summary>
+    /// The local called <paramref name="name"/> that is declared below <paramref name="node"/> in a
+    /// block around it, for a message about using it too early.
+    /// </summary>
+    public Symbol? LocalBelow(NodeID node, string name, SymbolArena arena)
+    {
+        if (!_places.TryGetValue(node, out var place)) return null;
+
+        for (var id = place.Scope; TryGetScope(id, out var scope); id = scope.Parent)
+        {
+            var symbols = SymbolsOf(SymbolsIn(scope, name) ?? [], arena);
+            if (symbols.Find(symbol => symbol.Flags.HasFlag(SymbolFlags.Local) && symbol.Position > place.Position) is { } local) return local;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -284,6 +382,12 @@ public sealed class ScopeGraph
 
         sym = SymID.Invalid;
         return false;
+    }
+
+    /// <summary>The symbols declared under <paramref name="name"/> in <paramref name="scope"/> itself.</summary>
+    public List<SymID> LookupInScope(ScopeID scope, string name)
+    {
+        return TryGetScope(scope, out var declaring) ? SymbolsIn(declaring, name) ?? [] : [];
     }
 
     /// <summary>

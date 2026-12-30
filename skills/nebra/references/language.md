@@ -32,7 +32,7 @@ They are allowed as member names after `.` or `:` and as table keys: `t.new()`, 
 
 Contextual, usable as names: `contract from get method operator sealed set`.
 
-Built-in globals such as `type`, `print` and `string` cannot be redeclared at the top level of a file.
+Built-in globals such as `type`, `print` and `string` cannot be redeclared at the top level of a file up to 0.5.25. Later versions let locals and functions take their names, but not classes, enums and interfaces.
 
 ## 2. Declarations and types
 
@@ -130,7 +130,9 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - `string.match` captures are `string?`, and `tonumber` accepts them.
 - Functions may be overloaded by parameter types, not by return type alone.
 - A function returning `never` must not reach its end.
-- Top-level functions and classes are hoisted, but code that runs while the file loads must come after the definitions it reaches.
+- Top-level functions and classes are hoisted, but code that runs while the file loads must come after the definitions it reaches. After 0.5.25 this also holds for enums, imports and the definitions of blocks and functions, and types can be declared in blocks.
+- A local is known from the statement after its declaration on. Functions written above it cannot use it.
+- After 0.5.25, `function name()` assigns `name` if that is a local or parameter, as in Lua. Up to 0.5.25 it is E1001.
 - A function in a table called with `:` needs a written `self` parameter: `function bump(self: any, by: number)`.
 
 ## 5. Control flow
