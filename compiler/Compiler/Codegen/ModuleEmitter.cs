@@ -232,6 +232,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
             if (!ClosesByHand(statement)) continue;
             EmitClosing((LocalDecl)statement, statements[(i + 1)..], returnStatement);
+            if (returnStatement == null) EmitEndLabels(statements[..i], statements[(i + 1)..]);
             returnStatement = null;
             break;
         }

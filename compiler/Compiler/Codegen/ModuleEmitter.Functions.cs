@@ -359,6 +359,19 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
+    /// Writes the labels at the end of a block again behind the function holding the rest of it,
+    /// where the jumps written before that function find them.
+    /// </summary>
+    private void EmitEndLabels(List<Stmt> before, List<Stmt> rest)
+    {
+        var labels = rest.AsEnumerable().Reverse().TakeWhile(statement => statement is LabelStmt).ToList();
+        if (labels.Count == 0) return;
+
+        var targets = before.SelectMany(VariableUsage.OwnNodes).OfType<GotoStmt>().Select(jump => jump.LabelName.Name).ToHashSet();
+        foreach (var label in labels.Cast<LabelStmt>().Where(label => targets.Contains(label.Name.Name))) EmitStatement(label);
+    }
+
+    /// <summary>
     /// Leaves a function holding the rest of a block for <paramref name="jump"/>, a <c>break</c> or
     /// <c>continue</c> of a loop around it.
     /// </summary>
