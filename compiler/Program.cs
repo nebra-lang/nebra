@@ -130,7 +130,7 @@ internal static class Program
         }
     }
 
-    private static async Task<int> CompileProjectAsync(Config config, bool runScripts, bool cleanOutput = false)
+    private static async Task<int> CompileProjectAsync(Config config, bool runScripts, bool cleanOutput = false, IEnumerable<string>? removedSources = null)
     {
         var buildStart = DateTime.UtcNow;
 
@@ -183,6 +183,7 @@ internal static class Program
         }
 
         if (cleanOutput) await CleanOutputAsync(config, buildStart);
+        OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir);
 
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, srcDir, outDir, config);
@@ -275,8 +276,9 @@ internal static class Program
             return 1;
         }
 
-        // A rebuild reloads nebra.toml so config edits (e.g. output path) are picked up,
-        // and uses a fresh compiler each time since the compiler accumulates state.
+        var snapshot = new SourceSnapshot(srcDir);
+        var removedSources = new HashSet<string>();
+
         async Task RebuildAsync(string reason)
         {
             var stamp = DateTime.Now.ToString("HH:mm:ss");
@@ -284,7 +286,7 @@ internal static class Program
             try
             {
                 if (TryLoadProjectConfig(configPath, out var config))
-                    await CompileProjectAsync(config, runScripts: false);
+                    await CompileProjectAsync(config, runScripts: false, removedSources: removedSources.Where(path => !File.Exists(Path.Combine(srcDir, path))));
             }
             catch (Exception ex)
             {
@@ -293,30 +295,38 @@ internal static class Program
             Console.WriteLine("Watching for changes… (Ctrl+C to stop)");
         }
 
+        async Task RebuildWhenChangedAsync()
+        {
+            var current = new SourceSnapshot(srcDir);
+            if (current.ChangesSince(snapshot) is not { } changes) return;
+
+            removedSources.UnionWith(current.RemovedSince(snapshot));
+            snapshot = current;
+            await RebuildAsync(changes);
+        }
+
         Console.WriteLine($"nebra watch — watching '{initialConfig.Source}/' for *.neb changes.");
         await RebuildAsync("initial build");
 
-        using var debouncer = new Debouncer(TimeSpan.FromMilliseconds(debounceMs), RebuildAsync);
+        using var debouncer = new Debouncer(TimeSpan.FromMilliseconds(debounceMs), RebuildWhenChangedAsync);
         using var watcher = new FileSystemWatcher(srcDir)
         {
             IncludeSubdirectories = true,
-            Filter = "*.neb",
             NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName |
                            NotifyFilters.DirectoryName | NotifyFilters.Size,
         };
 
-        void OnChanged(object? _, FileSystemEventArgs e) =>
-            debouncer.Trigger($"{Path.GetFileName(e.Name ?? e.FullPath)} {e.ChangeType.ToString().ToLowerInvariant()}");
-        void OnRenamed(object? _, RenamedEventArgs e) =>
-            debouncer.Trigger($"{Path.GetFileName(e.Name ?? e.FullPath)} renamed");
-
-        watcher.Changed += OnChanged;
-        watcher.Created += OnChanged;
-        watcher.Deleted += OnChanged;
-        watcher.Renamed += OnRenamed;
+        watcher.Changed += (_, _) => debouncer.Trigger();
+        watcher.Created += (_, _) => debouncer.Trigger();
+        watcher.Deleted += (_, _) => debouncer.Trigger();
+        watcher.Renamed += (_, _) => debouncer.Trigger();
         watcher.Error += (_, e) =>
+        {
             Console.Error.WriteLine($"watch error: {e.GetException().Message}");
+            debouncer.Trigger();
+        };
         watcher.EnableRaisingEvents = true;
+        debouncer.Trigger();
 
         // RunContinuationsAsynchronously: TrySetResult is invoked from a POSIX signal
         // handler thread, and we must not run the (disposing) continuation inline there.
@@ -363,19 +373,17 @@ internal static class Program
     /// stream goes quiet for <c>delay</c>. Re-entrancy safe: events that arrive while the
     /// action is running schedule exactly one more run afterwards.
     /// </summary>
-    private sealed class Debouncer(TimeSpan delay, Func<string, Task> action) : IDisposable
+    private sealed class Debouncer(TimeSpan delay, Func<Task> action) : IDisposable
     {
         private readonly Lock _gate = new();
         private Timer? _timer;
         private bool _running;
-        private string? _pendingReason;
-        private string? _lastReason;
+        private bool _isPending;
 
-        public void Trigger(string reason)
+        public void Trigger()
         {
             lock (_gate)
             {
-                _lastReason = reason;
                 _timer?.Dispose();
                 _timer = new Timer(_ => Fire(), null, delay, Timeout.InfiniteTimeSpan);
             }
@@ -383,37 +391,31 @@ internal static class Program
 
         private async void Fire()
         {
-            string reason;
             lock (_gate)
             {
-                if (_running)
-                {
-                    _pendingReason = _lastReason;
-                    return;
-                }
+                _isPending = _running;
+                if (_running) return;
                 _running = true;
-                reason = _lastReason ?? "change detected";
             }
 
             try
             {
-                await action(reason);
+                await action();
             }
-            catch
+            catch (Exception exception)
             {
-                // action is expected to handle its own errors; swallow to keep the
-                // timer thread alive across a failed rebuild.
+                await Console.Error.WriteLineAsync($"watch error: {exception.Message}");
             }
             finally
             {
-                string? again;
+                bool again;
                 lock (_gate)
                 {
                     _running = false;
-                    again = _pendingReason;
-                    _pendingReason = null;
+                    again = _isPending;
+                    _isPending = false;
                 }
-                if (again != null) Trigger(again);
+                if (again) Trigger();
             }
         }
 
