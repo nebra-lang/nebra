@@ -26,8 +26,7 @@ internal static class SourceParser
             {
                 errors = errors.Behind(mistake.Token);
                 mistake.Correction(((CommonTokenStream)parser.TokenStream).GetTokens());
-                parser.RemoveErrorListeners();
-                parser.AddErrorListener(errors);
+                parser.ReportTo(errors);
                 parser.Reset();
                 tree = parser.script();
             }
@@ -50,8 +49,7 @@ internal static class SourceParser
         lexer.RemoveErrorListeners();
         lexer.AddErrorListener(errors);
         var parser = new NebraParser(new CommonTokenStream(lexer));
-        parser.RemoveErrorListeners();
-        parser.AddErrorListener(errors);
+        parser.ReportTo(errors);
         return parser;
     }
 }

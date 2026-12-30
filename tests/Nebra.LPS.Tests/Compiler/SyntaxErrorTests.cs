@@ -152,6 +152,64 @@ public sealed class SyntaxErrorTests
         Assert.Equal($"`{expected.Split(' ')[0].Split(':')[1]}` is a keyword and cannot be used as a name here", errors[0].Help);
     }
 
+    [Theory]
+    [InlineData("if check(a b) then end\n", 1, 12, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("if check(1 +) then end\n", 1, 13, "unexpected `)`", "expected an expression here")]
+    [InlineData("if check(x.) then end\n", 1, 12, "unexpected `)`", "expected a name behind `.`")]
+    [InlineData("if check(check(a b)) then end\n", 1, 18, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("if x(1):y(3 4) then end\n", 1, 13, "unexpected `4`", "expected `,` or `)` here")]
+    [InlineData("if false then elseif check({ a b }) then end\n", 1, 32, "unexpected `b`", "expected `,` or `}` here")]
+    [InlineData("while check(a b) do end\n", 1, 15, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("for i = 1, check(a b) do end\n", 1, 20, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("for _, v in pairs(a b) do end\n", 1, 21, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("match check(a b) case _ then print(1) end\n", 1, 15, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("return check(a b)\n", 1, 16, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("local y = `text {check(a b)} more`\n", 1, 26, "unexpected `b`", "expected `,` or `)` here")]
+    [InlineData("if check(a,\n    b,\n    c d,\n    e f) then\n    print(1)\nend\n", 3, 7, "unexpected `d`", "expected `,` or `)` here")]
+    [InlineData("if check(a, b\n    print(1)\nend\n", 2, 5, "unexpected `print`", "the `(` in line 1 is not closed, or a `,` is missing")]
+    [InlineData("local x: Map<string, = {}\n", 1, 22, "unexpected `=`", "expected a type here")]
+    [InlineData("print({ 1 }\n", 2, 1, "unexpected end of file", "the `(` in line 1 is not closed")]
+    [InlineData("print(((1)\n", 2, 1, "unexpected end of file", "the `(` in line 1 is not closed")]
+    [InlineData("f(1, 2\nprint(3)\n", 2, 1, "unexpected `print`", "the `(` in line 1 is not closed, or a `,` is missing")]
+    [InlineData("if x = 1 then end\n", 1, 6, "unexpected `=`", "`=` assigns a value; write `==` to compare two")]
+    [InlineData("repeat print(1) until x = 1\n", 1, 25, "unexpected `=`", "`=` assigns a value; write `==` to compare two")]
+    [InlineData("return x = 1\n", 1, 10, "unexpected `=`", "`=` assigns a value; write `==` to compare two")]
+    [InlineData("local y = (x = 1)\n", 1, 14, "unexpected `=`", "`=` assigns a value; write `==` to compare two")]
+    [InlineData("print(x = 1)\n", 1, 9, "unexpected `=`", "an argument has no name, its place tells which one it is; write `==` to compare two values")]
+    [InlineData("a = b = c\n", 1, 7, "unexpected `=`", "an assignment has no value; write one statement for each, or `==` to compare two values")]
+    [InlineData("f() = 5\n", 1, 5, "unexpected `=`", "a value is assigned to a variable, a field or an element")]
+    [InlineData("return 1 2\n", 1, 10, "unexpected `2`", "a `,` is missing in front of it, or `return` has to be the last statement of its block; write `do return end` to leave earlier")]
+    [InlineData("local function f()\n    return 1 +\nend\n", 3, 1, "unexpected `end`", "expected an expression here")]
+    [InlineData("repeat print(1) end\n", 1, 17, "unexpected `end`", "the `repeat` in line 1 has no `until`")]
+    [InlineData("match 5\nend\n", 2, 1, "unexpected `end`", "a `match` needs at least one `case`")]
+    [InlineData("interface A\n    method\nend\n", 3, 1, "unexpected `end`", "the code after `method` is missing")]
+    [InlineData("guard end\n", 1, 7, "unexpected `end`", "the code after `guard` is missing")]
+    [InlineData("interface A\n    x: string = \"\"\nend\n", 2, 15, "unexpected `=`", "a field of an interface has no value; the classes that implement it give it one")]
+    [InlineData("local 5x = 1\n", 1, 7, "unexpected `5x`", "a name does not begin with a digit")]
+    [InlineData("import foo from bar\n", 1, 17, "unexpected `bar`", "the module is written as text: `from \"bar\"`")]
+    [InlineData("import { a } from b\n", 1, 19, "unexpected `b`", "the module is written as text: `from \"b\"`")]
+    [InlineData("import from \"x\"\n", 1, 8, "unexpected `from`", "the name to import is missing in front of it, as in `import name from \"module\"`")]
+    public void AMistakeIsReportedOnceAndWhereItIs(string source, int line, int column, string message, string help)
+    {
+        var error = Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
+
+        Assert.Equal((line, column, message, help), (error.Span.StartLn, error.Span.StartCol, error.Message, error.Help));
+    }
+
+    [Theory]
+    [InlineData("print(a b)\nprint(1 2)\n", "1:9 2:9")]
+    [InlineData("if check(a b) then\n    print(1)\nend\nif check(c d) then\nend\n", "1:12 4:12")]
+    [InlineData("while check(function()\n    local x = = 1\nend) do\n    print(1)\nend\nlocal y = )\n", "2:15 6:11")]
+    [InlineData("if x = 1 then\n    print(1)\nend\nif check(c d) then\nend\n", "1:6 4:12")]
+    [InlineData("if check(a b) then\n    print(1 2)\nend\n", "1:12")]
+    [InlineData("class A extends extends B\n    x: number\n    y: number = 1\nend\nlocal y = = 1\n", "1:17")]
+    [InlineData("return check(a\nend\n", "2:1")]
+    [InlineData("local = 1\nlocal x: = 2\nprint(x)\n", "1:7 2:10")]
+    public void EachMistakeIsReportedAndNothingThatFollowsFromOne(string source, string expected)
+    {
+        Assert.Equal(expected.Split(' '), ProjectBuild.Run(null, ("src/main.neb", source)).Errors.Select(error => $"{error.Span.StartLn}:{error.Span.StartCol}"));
+    }
+
     [Fact]
     public void TypeArgumentsBehindNewAreReportedOnce()
     {

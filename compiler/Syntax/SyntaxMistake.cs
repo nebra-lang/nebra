@@ -15,6 +15,9 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
     /// <summary>Whether the parser stopped behind the mistake, at code there may be nothing wrong with.</summary>
     public bool IsPassed { get; private init; }
 
+    /// <summary>Whether <paramref name="token"/> is an operator a value has to follow.</summary>
+    public static bool NeedsValue(IToken? token) => token != null && OperatorsInFrontOfValue.Contains(token.Type);
+
     /// <summary>What to change about the tokens to read on as if the mistake was not there, if it is clear what was meant.</summary>
     public Action<IList<IToken>>? Correction { get; private init; }
 
@@ -124,9 +127,9 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
     public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
     {
         var previous = PreviousToken(parser, token);
-        if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? MethodWithoutFunction(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
-            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token) ?? ElementByNumber(parser, token) ?? StrayNumber(parser) ?? NameOfCatch(parser, token) ?? ValueAsStatement(parser, token, error) ?? CallWithoutArguments(parser, token, error, end)) is { } mistake) return mistake;
+        if ((ModuleWithoutQuotes(parser, token) ?? ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
+            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? MethodWithoutFunction(parser, token) ?? InterfaceModifier(parser, token) ?? ValueOfInterfaceField(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
+            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token) ?? AssignmentInValue(parser, token) ?? ElementByNumber(parser, token) ?? StrayNumber(parser) ?? NameOfCatch(parser, token) ?? ValueAsStatement(parser, token, error) ?? CallWithoutArguments(parser, token, error, end)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var firstLine = token.Text.Split('\n')[0].TrimEnd('\r');
@@ -137,13 +140,21 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
 
         if ((startsLine || StartsStatement(token)) && MissingKeyword(parser.Context) is { } keyword)
             return Unexpected($"missing `{keyword}`", $"insert `{keyword}` before {found}");
-        if (FollowsReturn(parser.Context))
-            return Unexpected($"unexpected {found}", "`return` has to be the last statement of its block; write `do return end` to leave earlier");
+        if (FollowsReturn(parser.Context) && (startsLine || StartsStatement(token) || StartsValue(token)) && !(token.Type == NebraParser.END && NeedsValue(previous)))
+        {
+            var help = "`return` has to be the last statement of its block; write `do return end` to leave earlier";
+            return Unexpected($"unexpected {found}", startsLine || previous?.Type is NebraParser.RETURN or NebraParser.SEMI || !StartsValue(token) ? help : $"a `,` is missing in front of it, or {help}");
+        }
+
+
+        if (token.Type == NebraParser.MALFORMED_NUMBER && (expected.Contains(NebraParser.NAME) && !expected.Contains(NebraParser.NOT) || previous != null && NamedByNextToken.Contains(previous.Type)))
+            return Unexpected($"unexpected {found}", "a name does not begin with a digit");
         if (IsMistakenForName(parser.Context, token, previous, expected)) return KeywordAsName(token, previous);
         if (previous?.Type == NebraParser.MUT && (token.Type is NebraParser.ASSIGN or NebraParser.COMMA)) return KeywordAsName(previous, PreviousToken(parser, previous));
-        if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
+        if (token.Type == NebraParser.END && EndOfOpenBlock(parser, previous) is { } missing) return Unexpected($"unexpected {found}", missing);
+        if (HintForOtherLanguage(parser, token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
 
-        if (previous != null && error is NoViableAltException && OperatorsInFrontOfValue.Contains(previous.Type))
+        if (error is NoViableAltException && NeedsValue(previous))
             return Unexpected($"unexpected {found}", "expected an expression here");
         if (previous?.Type is NebraParser.DOT or NebraParser.QDOT) return Unexpected($"unexpected {found}", $"expected a name behind `{previous.Text}`");
 
@@ -151,6 +162,7 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
         if (description == null || startsLine && ClosesOnlyBracket(expected))
             return Unexpected($"unexpected {found}", HintForOpenBracket(parser, token, previous, error as NoViableAltException));
 
+        if (ClosesOnlyBracket(expected) && IsBehindListed(parser.Context)) description = $"`,` or {description}";
         return message.StartsWith("missing", StringComparison.Ordinal)
             ? Unexpected($"missing {description}", $"insert {description} before {found}")
             : Unexpected($"unexpected {found}", $"expected {description} here");
@@ -393,13 +405,22 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
     {
         string? help;
         if (previous == null) help = "an expression is missing here";
-        else if (Unfinished.Contains(previous.Type)) help = CodeMissingBehind(previous);
+        else if (Unfinished.Contains(previous.Type) || previous.Text == "from" && ImportAround(parser.Context) != null) help = CodeMissingBehind(previous);
         else if (BracketOpenAhead(parser, error) is { } bracket) help = NotClosed(bracket);
         else help = FindOpen(parser.Context);
 
         return end == null
             ? new SyntaxMistake(DiagnosticCode.ErrUnexpectedEOF, "", help)
             : Unexpected($"unexpected `{end}`", help);
+    }
+
+    /// <summary>What is missing in front of an <c>end</c> that stands in an unfinished statement or closes a <c>repeat</c>, or <c>null</c>.</summary>
+    private static string? EndOfOpenBlock(Parser parser, IToken? previous)
+    {
+        if (NeedsValue(previous)) return "expected an expression here";
+        if (previous != null && Unfinished.Contains(previous.Type) || previous?.Type == NebraParser.ASYNC || previous?.Text == "method" && parser.Context.Parent is NebraParser.InterfaceDeclContext) return CodeMissingBehind(previous!);
+        if (parser.Context is NebraParser.MatchStatContext or NebraParser.MatchExprContext) return "a `match` needs at least one `case`";
+        return FindOpen(parser.Context) is { } open && open.StartsWith("the `repeat`", StringComparison.Ordinal) ? open : null;
     }
 
     private static string CodeMissingBehind(IToken token) => $"the code after `{token.Text}` is missing";
@@ -521,6 +542,9 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
             or NebraParser.IF or NebraParser.FOR or NebraParser.WHILE or NebraParser.REPEAT or NebraParser.GOTO;
     }
 
+    private static bool StartsValue(IToken token) => EndsOfValues.Contains(token.Type) && token.Type is not (NebraParser.RPAREN or NebraParser.RBRACE or NebraParser.RBRACK or NebraParser.END or NebraParser.BANG)
+        || token.Type is NebraParser.LPAREN or NebraParser.LBRACE or NebraParser.NOT or NebraParser.FUNCTION or NebraParser.NEW;
+
     private static bool IsMistakenForName(ParserRuleContext context, IToken token, IToken? previous, IntervalSet expected)
     {
         if (token.Type == NebraParser.NAME || !token.Text.All(char.IsAsciiLetter)) return false;
@@ -530,18 +554,35 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
             || expected.Contains(NebraParser.NAME) && !expected.Contains(NebraParser.LOCAL) && !expected.Contains(NebraParser.NOT);
     }
 
+    /// <summary>Whether <paramref name="context"/> is a list in brackets that has a part already, behind which a comma could follow.</summary>
+    private static bool IsBehindListed(ParserRuleContext context) => context switch
+    {
+        NebraParser.ParenArgsContext arguments => arguments.exprList() != null,
+        NebraParser.NewVarOrExpContext created => created.exprList() != null,
+        NebraParser.TableConstructorContext table => table.fieldList() is { } fields && fields.Stop?.Type is not (NebraParser.COMMA or NebraParser.SEMI),
+        _ => false,
+    };
+
     private static bool ClosesOnlyBracket(IntervalSet expected) => expected.Count == 1 && ClosingBrackets.ContainsValue(expected.MinElement);
 
     /// <summary>Names the bracket that is open where the parser stopped, or what is missing in front of the one that closes it.</summary>
     private static string? HintForOpenBracket(Parser parser, IToken token, IToken? previous, NoViableAltException? error)
     {
-        var bracket = BracketOpenAhead(parser, error);
-        for (var context = parser.Context; bracket == null && context is not (null or NebraParser.BlockContext); context = context.Parent as ParserRuleContext)
-            bracket = OpenBracket(context);
+        if ((BracketOpenAhead(parser, error) ?? BracketAround(parser)) is not { } bracket) return null;
 
-        if (bracket == null) return null;
         var isClosed = ClosingBrackets[bracket.Type] == token.Type && previous != null && (previous == bracket || Unfinished.Contains(previous.Type));
         return isClosed ? CodeMissingBehind(previous!) : $"{NotClosed(bracket)}, or a `,` is missing";
+    }
+
+    /// <summary>The innermost bracket open where the parser is, if no block has begun inside of it.</summary>
+    public static IToken? BracketAround(Parser parser)
+    {
+        for (var context = parser.Context; context is not (null or NebraParser.BlockContext); context = context.Parent as ParserRuleContext)
+        {
+            if (OpenBracket(context) is { } bracket) return bracket;
+        }
+
+        return null;
     }
 
     /// <summary>The open bracket among the tokens the parser had looked at when it stopped looking ahead.</summary>
@@ -553,11 +594,11 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
         return OpenBracket(Enumerable.Range(start, end - start).Select(parser.TokenStream.Get));
     }
 
-    private static string? HintForOtherLanguage(IToken token, IToken? previous, bool startsLine)
+    private static string? HintForOtherLanguage(Parser parser, IToken token, IToken? previous, bool startsLine)
     {
         if (WordsOfOtherLanguages.TryGetValue(token.Text, out var hint)) return hint;
         if (previous != null && WordsOfOtherLanguages.TryGetValue(previous.Text, out hint)) return hint;
-        if (token.Type == NebraParser.END) return "there is no open block it could close";
+        if (token.Type == NebraParser.END && FindOpen(parser.Context) == null) return "there is no open block it could close";
         if (token.Type == NebraParser.EQ) return "`==` compares two values; write `=` to assign";
         if (startsLine && token.Type is NebraParser.DSLASH or NebraParser.HASH) return "a comment starts with `--`";
 
@@ -581,6 +622,31 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
         var index = token.TokenIndex + 1;
         while (parser.TokenStream.Get(index).Channel != TokenConstants.DefaultChannel) index++;
         return parser.TokenStream.Get(index);
+    }
+
+    /// <summary>
+    /// Whether the line of <paramref name="token"/> declares a field, such as <c>name: string</c>, but the parser reads it as
+    /// a statement, as it does with the fields of a class whose beginning is broken.
+    /// </summary>
+    public static bool IsFieldAmongStatements(Parser parser, IToken token)
+    {
+        var first = FirstOfLine(parser, token);
+        if (first.Type != NebraParser.NAME || NextToken(parser, first) is not { Type: NebraParser.COLON } colon) return false;
+
+        var type = NextToken(parser, colon);
+        if (type.Line != first.Line || type.Type == NebraParser.NAME && NextToken(parser, type).Type is NebraParser.LPAREN or NebraParser.LBRACE or NebraParser.NORMAL_STRING) return false;
+
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.BlockContext or NebraParser.ClassDeclContext or NebraParser.DeclareClassContext or NebraParser.InterfaceDeclContext
+            or NebraParser.DeclareInterfaceContext or NebraParser.ModuleDeclareInterfaceContext or NebraParser.TableTypeContext or NebraParser.TableConstructorContext or NebraParser.FuncBodyContext)) context = context.Parent;
+        return context is null or NebraParser.BlockContext;
+    }
+
+    /// <summary>The first token of the line <paramref name="token"/> stands in.</summary>
+    public static IToken FirstOfLine(Parser parser, IToken token)
+    {
+        while (PreviousToken(parser, token) is { } previous && previous.Line == token.Line) token = previous;
+        return token;
     }
 
     /// <summary>The token of the code in front of <paramref name="token"/>, comments left out.</summary>

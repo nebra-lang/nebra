@@ -66,7 +66,9 @@ internal partial class IRVisitor
 
     public override Node VisitMalformedLit(NebraParser.MalformedLitContext context)
     {
-        diag.Report(SpanFromCtx(context), DiagnosticCode.ErrUnexpectedToken, $"malformed number `{context.GetText()}`");
+        var span = SpanFromCtx(context);
+        if (!diag.Diagnostics.Any(known => known.Span.StartLn == span.StartLn && known.Span.StartCol == span.StartCol))
+            diag.Report(span, DiagnosticCode.ErrUnexpectedToken, $"malformed number `{context.GetText()}`");
         HasSyntaxErrors = true;
         return new NumberLiteralExpr(NewNodeID, SpanFromCtx(context), "0", NumberKind.Int);
     }
