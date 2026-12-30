@@ -3172,9 +3172,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Matches a parameter type against the type of its argument and records what each type
     /// parameter in it stands for: through <c>T?</c> and other unions, lists, maps, tuples and the
-    /// signature of a callback.
+    /// signature of a callback. What the parameters of a callback tell goes to <paramref name="taken"/>:
+    /// they take a value of the type parameter and do not give one.
     /// </summary>
-    private void Bind(PassContext pc, Type parameter, Type argument, Dictionary<TypID, Type> bindings)
+    private void Bind(PassContext pc, Type parameter, Type argument, Dictionary<TypID, Type> bindings, Dictionary<TypID, Type> taken)
     {
         switch (parameter)
         {
@@ -3189,35 +3190,35 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var arguments = argument is UnionType argumentUnion ? argumentUnion.Types : [argument];
                 var rest = arguments.Where(candidate => union.Types.All(member => member.ID != candidate.ID)).ToList();
                 if (rest.Count > 0)
-                    Bind(pc, generic[0], rest.Count == 1 ? rest[0] : GetType(pc, pc.Types.UnionOf(rest)), bindings);
+                    Bind(pc, generic[0], rest.Count == 1 ? rest[0] : GetType(pc, pc.Types.UnionOf(rest)), bindings, taken);
                 break;
             }
             case TableArrayType list when Type.ElementTypeOf(argument) is { } argumentElement:
-                Bind(pc, list.ElementType, argumentElement, bindings);
+                Bind(pc, list.ElementType, argumentElement, bindings, taken);
                 break;
             case TableMapType map when argument is TableMapType argumentMap:
-                Bind(pc, map.KeyType, argumentMap.KeyType, bindings);
-                Bind(pc, map.ValueType, argumentMap.ValueType, bindings);
+                Bind(pc, map.KeyType, argumentMap.KeyType, bindings, taken);
+                Bind(pc, map.ValueType, argumentMap.ValueType, bindings, taken);
                 break;
             case TupleType tuple when argument is TupleType argumentTuple:
                 foreach (var (field, argumentField) in tuple.Fields.Zip(argumentTuple.Fields))
-                    Bind(pc, field.Type, argumentField.Type, bindings);
+                    Bind(pc, field.Type, argumentField.Type, bindings, taken);
                 break;
             case FunctionType function when argument is FunctionType argumentFunction:
                 if (argumentFunction.TypeParams.Count > 0) argumentFunction = CalledAs(pc, argumentFunction, (FunctionType)pc.Types.Substitute(function, bindings));
                 foreach (var (functionParameter, argumentParameter) in function.ParamTypes.Zip(argumentFunction.ParamTypes))
-                    Bind(pc, functionParameter, argumentParameter, bindings);
-                Bind(pc, function.ReturnType, argumentFunction.ReturnType, bindings);
+                    Bind(pc, functionParameter, argumentParameter, taken, taken);
+                Bind(pc, function.ReturnType, argumentFunction.ReturnType, bindings, taken);
                 break;
             case ClassType { GenericDefinition: { } definition } instance
                 when InstantiationOf(argument, definition) is { } argumentInstance:
                 foreach (var (typeArgument, argumentTypeArgument) in instance.TypeArguments.Zip(argumentInstance))
-                    Bind(pc, typeArgument, argumentTypeArgument, bindings);
+                    Bind(pc, typeArgument, argumentTypeArgument, bindings, taken);
                 break;
             case InterfaceType { GenericDefinition: { } definition } instance
                 when InstantiationOf(argument, definition) is { } argumentInstance:
                 foreach (var (typeArgument, argumentTypeArgument) in instance.TypeArguments.Zip(argumentInstance))
-                    Bind(pc, typeArgument, argumentTypeArgument, bindings);
+                    Bind(pc, typeArgument, argumentTypeArgument, bindings, taken);
                 break;
         }
     }

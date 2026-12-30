@@ -1,0 +1,49 @@
+local function apply<T>(value: T, callback: (T) -> nil): nil
+    callback(value)
+end
+local function fold<T, A>(values: T[], start: A, step: (A, T) -> A): A
+    local result = start
+    for _, value in ipairs(values) do result = step(result, value) end
+    return result
+end
+local function compose<A, B, C>(first: (A) -> B, second: (B) -> C): (A) -> C
+    return function(value: A): C return second(first(value)) end
+end
+local function choose<T>(values: T[], test: (T) -> boolean, otherwise: T): T
+    for _, value in ipairs(values) do
+        if test(value) then return value end
+    end
+    return otherwise
+end
+local function count(value: number | string): nil print("any " .. value) end
+class Animal
+    name: string = "animal"
+end
+class Dog extends Animal
+    tricks: number = 3
+end
+apply(1, count)    --> any 1
+apply(new Dog(), function(animal: Animal) print(animal.name) end)    --> animal
+apply("a", function(value: any) print(value) end)    --> a
+apply(nil, function(value: string?) print(value) end)    --> nil
+print(fold({ 1, 2, 3 }, 0, function(sum, value) return sum + value end))    --> 6
+print(fold({ "a", "b" }, 0, function(sum: number, text: string) return sum + #text end))    --> 2
+local lengths = fold({ "a", "bcd" }, {}, function(all: { [string]: number }, text: string)
+    all[text] = #text
+    return all
+end)
+print(lengths["bcd"])    --> 3
+print(fold({ "x", "y" }, nil, function(last: string?, text: string) return (last ?? "-") .. text end))    --> -xy
+local names = fold({ new Dog() }, {}, function(all: string[], dog: Dog)
+    all[#all] = dog.name
+    return all
+end)
+print(#names, names[0])    --> 1	animal
+local half = compose(function(text: string): number return #text end, function(size: number | string): string return size .. "!" end)
+print(half("four"))    --> 4!
+print(choose({ 1, 5 }, function(value: number) return value > 3 end, 0))    --> 5
+print(choose({}, function(value: number) return value > 3 end, 9))    --> 9
+print(table.concat({ "b", "a" }, ","))    --> b,a
+local list = { 3, 1, 2 }
+table.sort(list, function(a: number, b: number) return a > b end)
+print(list[0], list[2])    --> 3	1

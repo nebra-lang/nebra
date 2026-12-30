@@ -125,16 +125,21 @@ public sealed partial class InferTypesPass
         return bindings.Count == 0 ? parameter : pc.Pkg!.Types.Substitute(parameter, bindings);
     }
 
+    private void Bind(PassContext pc, Type parameter, Type argument, Dictionary<TypID, Type> bindings) => Bind(pc, parameter, argument, bindings, bindings);
+
     /// <summary>What the type parameters of <paramref name="function"/> stand for, told by the arguments at the positions that count.</summary>
     private Dictionary<TypID, Type> BindingsOf(PassContext pc, FunctionType function, CallArguments arguments, Func<int, bool>? counts = null)
     {
         var bindings = new Dictionary<TypID, Type>();
+        var taken = new Dictionary<TypID, Type>();
         for (var position = 0; position < arguments.Types.Count; position++)
         {
             if (counts?.Invoke(position) == false) continue;
             if (ParameterAt(function, position) is { } parameter && pc.Pkg!.Types.GetByID(arguments.Types[position], out var argument))
-                Bind(pc, parameter, argument, bindings);
+                Bind(pc, parameter, argument, bindings, taken);
         }
+
+        foreach (var (typeParameter, type) in taken) bindings.TryAdd(typeParameter, type);
 
         for (var position = 0; position < arguments.Types.Count; position++)
         {
@@ -204,7 +209,12 @@ public sealed partial class InferTypesPass
         var parameter = TakingDefault(pc, function, position, type.ID);
         var argument = arguments.Types[position];
         var written = arguments.WrittenAt(position);
-        if (Fits(pc, parameter, argument, written)) return true;
+        if (Fits(pc, parameter, argument, written))
+        {
+            if (CallbackExpected(pc, function, arguments, position) is not { } callback || IsTypeAssignable(pc, callback, argument)) return true;
+            parameter = callback;
+        }
+
         if (ReportsBoundViolation(pc, function, arguments, position, violated)) return false;
 
         var name = position < function.ParamNames.Count ? function.ParamNames[position] : "...";
@@ -213,6 +223,19 @@ public sealed partial class InferTypesPass
             : name == $"arg{position}" ? null
             : $"it is given to the parameter '{name}'");
         return false;
+    }
+
+    /// <summary>
+    /// The type of the function the parameter at <paramref name="position"/> takes, with the type
+    /// parameters it is called with filled in: <c>(number) -> nil</c> for the <c>(T) -> nil</c> of
+    /// <c>apply(1, callback)</c>. <c>null</c> for a parameter that takes something else.
+    /// </summary>
+    private TypID? CallbackExpected(PassContext pc, FunctionType function, CallArguments arguments, int position)
+    {
+        if (ParameterAt(function, position) is not { } type || GetType(pc, StripNil(pc, type.ID)) is not FunctionType callback || !callback.ParamTypes.Any(ContainsTypeParameter)) return null;
+
+        var bindings = BindingsOf(pc, function, arguments);
+        return bindings.Count == 0 ? null : TakingDefault(pc, function, position, pc.Pkg!.Types.Substitute(type, bindings).ID);
     }
 
     /// <summary>

@@ -1,0 +1,33 @@
+local function apply<T>(value: T, callback: (T) -> nil): nil
+    callback(value)
+end
+local function maybe<T>(value: T, callback: ((T) -> nil)?): nil
+    if callback ~= nil then callback(value) end
+end
+local function each<T>(values: T[], callback: (T) -> nil): nil
+    for _, value in ipairs(values) do callback(value) end
+end
+local function fold<T, A>(values: T[], start: A, step: (A, T) -> A): A
+    local result = start
+    for _, value in ipairs(values) do result = step(result, value) end
+    return result
+end
+local function on<T>(callback: (T) -> nil, value: T): nil
+    callback(value)
+end
+local function show(text: string): nil print("text " .. text) end
+local function count(value: number | string): nil print("any " .. value) end
+class Animal
+    name: string = "animal"
+end
+class Dog extends Animal
+    tricks: number = 3
+end
+apply(1, show)    --!! E2001
+apply(1, function(text: string) end)    --!! E2001
+maybe(1, show)    --!! E2001
+maybe(1, nil)
+on(show, 1)    --!! E2001
+each({ 1, 2 }, show)    --!! E2001
+apply(new Animal(), function(dog: Dog) print(dog.tricks) end)    --!! E2001
+fold({ "a", "b" }, 0, function(sum: string, text: string) return sum .. text end)    --!! E2001
