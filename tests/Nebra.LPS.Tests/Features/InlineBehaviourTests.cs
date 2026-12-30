@@ -57,7 +57,7 @@ public sealed class InlineBehaviourTests
     [InlineData("local name = \"ada\"\nlocal {|cursor|}n = name\nprint(`hello {n}`)\n", "local name = \"ada\"\nprint(`hello {name}`)\n")]
     [InlineData("enum Color Red Blue end\nlocal {|cursor|}c = Color.Blue\nprint(c, c == Color.Blue)\n",
         "enum Color Red Blue end\nprint(Color.Blue, Color.Blue == Color.Blue)\n")]
-    [InlineData("async function f(): number return 1 end\nlocal {|cursor|}x = f()\nprint(x)\n", "async function f(): number return 1 end\nprint((f()))\n")]
+    [InlineData("async function f(): number return 1 end\nasync function g(): nil\n    local {|cursor|}x = await f()\n    print(x)\nend\ng()\n", "async function f(): number return 1 end\nasync function g(): nil\n    print((await f()))\nend\ng()\n")]
     [InlineData("local {|cursor|}five = 5\r\nprint(five, `{five}`)\r\n", "print(5, `{5}`)\r\n")]
     public async Task KeepsWhatTheProgramDoes(string source, string expected)
     {

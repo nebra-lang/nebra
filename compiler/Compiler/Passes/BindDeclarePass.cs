@@ -281,11 +281,9 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         {
             var flags = SymbolFlags.Local;
             if (variable.Attribute is "const" or "close") flags |= SymbolFlags.Const | SymbolFlags.Immutable;
-            else if (local.IsMutable || variable.Attribute == "mutable") flags |= SymbolFlags.Mutable;
+            else if (local.IsMutable) flags |= SymbolFlags.Mutable;
             else flags |= ImmutableByDefault;
             if (flags.HasFlag(SymbolFlags.Immutable) && _context.Config.Rules.DeepFreeze) flags |= SymbolFlags.DeepFreeze;
-            if (variable.Attribute is not (null or "const" or "close" or "mutable"))
-                _context.Diag.Report(variable.Span, DiagnosticCode.ErrUnknownAttribute, variable.Attribute);
 
             Declare(scope, variable.Name, SymbolKind.Variable, local.ID, flags, local.Annotations);
         }

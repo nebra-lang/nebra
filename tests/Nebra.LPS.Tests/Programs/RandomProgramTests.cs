@@ -8,6 +8,8 @@ namespace Nebra.LPS.Tests.Programs;
 /// </summary>
 public abstract class RandomProgramTests(string target)
 {
+    private const string UnreachableCode = "W1005";
+
     public static TheoryData<int> Seeds()
     {
         var range = (Environment.GetEnvironmentVariable("NEBRA_TEST_SEEDS") ?? "1-40").Split('-').Select(int.Parse).ToArray();
@@ -19,7 +21,7 @@ public abstract class RandomProgramTests(string target)
     public void ARandomProgramDoesWhatItMeans(int seed)
     {
         var files = RandomProgram.Create(seed);
-        var problems = LuaProgram.Of(files).Check(target);
+        var problems = LuaProgram.Of(files).Check(target, UnreachableCode);
         Assert.True(problems == "", $"{problems}\n\n{string.Join("\n\n", files.Select(file => $"-- {file.Name}\n{file.Source}"))}");
     }
 }

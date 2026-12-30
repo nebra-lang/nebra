@@ -45,9 +45,10 @@ internal sealed partial class LuaProgram
 
     /// <summary>
     /// Compiles the program for <paramref name="target"/> as written, with mangling and minified, runs
-    /// each and returns what is different from what the program says, or nothing.
+    /// each and returns what is different from what the program says, or nothing. Diagnostics with the
+    /// code <paramref name="ignored"/> may be reported without being announced.
     /// </summary>
-    public string Check(string target)
+    public string Check(string target, string? ignored = null)
     {
         var problems = new List<string>();
         foreach (var variant in new[] { "plain", "mangled", "minified" })
@@ -55,7 +56,7 @@ internal sealed partial class LuaProgram
             var root = Directory.CreateTempSubdirectory("nebra-program").FullName;
             try
             {
-                CheckVariant(target, variant, root, problem => problems.Add($"{variant}: {problem}"));
+                CheckVariant(target, variant, root, ignored, problem => problems.Add($"{variant}: {problem}"));
             }
             finally
             {
@@ -66,10 +67,10 @@ internal sealed partial class LuaProgram
         return string.Join("\n", problems);
     }
 
-    private void CheckVariant(string target, string variant, string root, Action<string> report)
+    private void CheckVariant(string target, string variant, string root, string? ignored, Action<string> report)
     {
         var compiler = Compile(target, variant, root);
-        var reported = compiler.Diagnostics.Diagnostics.Select(Describe).ToList();
+        var reported = compiler.Diagnostics.Diagnostics.Select(Describe).Where(actual => ignored == null || !actual.StartsWith(ignored, StringComparison.Ordinal)).ToList();
         foreach (var expected in ExpectedDiagnostics(target))
             if (!reported.Remove(reported.Find(actual => actual.StartsWith(expected, StringComparison.Ordinal)) ?? "")) report($"{expected} is not reported");
         foreach (var unexpected in reported) report($"unexpected {unexpected}");

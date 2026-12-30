@@ -2974,20 +2974,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 EnsureAssignable(pc, bin.Left.Span, tt.PrimNumber.ID, l);
                 EnsureAssignable(pc, bin.Right.Span, tt.PrimNumber.ID, r);
-<<<<<<< 96a0ff314be26f09d4f29370121b6feb422e06b7
                 EnsureBitwiseOperators(pc, bin);
-=======
-
-                // Codegen has no lowering for these unless the target has the operators or the
-                // LuaJIT bit library; without one it used to emit nothing at all, leaving the
-                // surrounding statement syntactically broken.
-                var features = Codegen.LuaFeatureSet.For(pc.Config.Target);
-                if (!features.HasBitwise && features.BitwiseStyle != Codegen.BitwiseStyle.BitLib)
-                {
-                    pc.Diag.Report(bin.Span, DiagnosticCode.ErrBitwiseUnsupported, TargetName(pc));
-                }
-
->>>>>>> c40c7b48e23703bfb2d695bff33f81710af9ab76
                 return tt.PrimNumber.ID;
             }
             case BinaryOp.Eq:
@@ -3127,7 +3114,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private static void EnsureBitwiseOperators(PassContext pc, Expr expression)
     {
         if (Codegen.LuaFeatureSet.For(pc.Config.Target).BitwiseStyle == Codegen.BitwiseStyle.None)
-            pc.Diag.Report(expression.Span, DiagnosticCode.ErrBitwiseUnsupported, pc.Config.Target);
+            pc.Diag.Report(expression.Span, DiagnosticCode.ErrBitwiseUnsupported, TargetName(pc));
     }
 
     private TypID InferIncDec(PassContext pc, IncDecExpr incDec)

@@ -13,6 +13,6 @@ end
 local change = function(): nil
     constant = 3 --!! E2009
 end
-local odd <frozen> = 1 --!! E2042
+local odd <frozen> = 1 --!! E000A
 local action <const> = function(): nil print("first") end
 function action(): nil print("second") end --!! E2009
