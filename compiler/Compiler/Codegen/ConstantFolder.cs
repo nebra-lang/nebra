@@ -229,13 +229,17 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
         return true;
     }
 
-    /// <summary>Lua 5.3 and later take the remainder with <c>fmod</c>, earlier versions compute it from the quotient.</summary>
+    /// <summary>
+    /// Lua 5.3 and later take the remainder with <c>fmod</c>, earlier versions compute it from the quotient. Lua 5.3 tells
+    /// different signs by a product, which is zero for very small numbers.
+    /// </summary>
     private double FloatModulo(double a, double b)
     {
         if (!features.HasIntegerType) return a - Math.Floor(a / b) * b;
 
         var remainder = a % b;
-        return remainder * b < 0 ? remainder + b : remainder;
+        var differs = features.HasConstLocal ? remainder > 0 && b < 0 || remainder < 0 && b > 0 : remainder * b < 0;
+        return differs ? remainder + b : remainder;
     }
 
     private static long FloorDivide(long a, long b)
