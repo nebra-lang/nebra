@@ -59,6 +59,16 @@ public sealed class ProjectDirectoryTests : IDisposable
         Assert.Contains("unexpected argument 'other'", _workspace.Fail("app/packages/new", "init", "other").Errors);
     }
 
+    [Fact]
+    public void InitIgnoresItsDirectoriesNextToSimilarNames()
+    {
+        _workspace.Write("new/.gitignore", "layout/\nmy_nebra_modules/");
+
+        _workspace.Succeed("new", "init");
+
+        Assert.Equal(["layout/", "my_nebra_modules/", "out/", "nebra_modules/"], _workspace.Read("new/.gitignore").Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
     [Theory]
     [InlineData("compile", "/p/src", "/p", "--out bin/app", "--out src/bin/app")]
     [InlineData("compile", "/p/src", "/p", "--name bin/app", "--name bin/app")]
