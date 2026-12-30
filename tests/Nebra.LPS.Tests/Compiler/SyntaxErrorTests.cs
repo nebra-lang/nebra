@@ -107,6 +107,8 @@ public sealed class SyntaxErrorTests
     [InlineData("class A\n    operator plus(o: A): A return self end\nend\n", 2, "`operator` is followed by a symbol, not by a name", OperatorHelp)]
     [InlineData("extend string\n    x: number = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     [InlineData("extend string\n    x = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
+    [InlineData("for i = 1, 3 do\n    guard i < 2 else break end\n    print(i)\nend\n", 2, "the `else` of a `guard` is followed by a value", "it is what the function returns; write `if not (...) then ... end` to run statements")]
+    [InlineData("function f(x: number?): nil\n    guard x ~= nil else\n        return\n    end\n    print(x)\nend\n", 2, "the `else` of a `guard` is followed by a value", "it is what the function returns; write `if not (...) then ... end` to run statements")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

@@ -33,6 +33,17 @@ public sealed class TypeMessageTests
         Assert.Equal(help, error.Help);
     }
 
+    [Theory]
+    [InlineData("local size: number = 5\nprint(match size case 0 then 1 case n when n > 1 then n case _ then 2 end)\n", "write `case n: number` to give the matched value this name")]
+    [InlineData("local size: any = 5\nmatch size\n    case found then print(found)\nend\n", "write `case found: any` to give the matched value this name")]
+    public void ANameInAPatternThatWasMeantToBindIsExplained(string source, string help)
+    {
+        var error = Only(source);
+
+        Assert.Equal(DiagnosticCode.ErrUndeclaredSymbol, error.Code);
+        Assert.Equal(help, error.Help);
+    }
+
     [Fact]
     public void InstanceofNamesTheTypeItCannotTest()
     {

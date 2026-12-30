@@ -111,7 +111,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
             ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
-            ?? IncrementOfValue(parser, token)) is { } mistake) return mistake;
+            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -311,6 +311,18 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>Statements behind the <c>else</c> of a <c>guard</c>, which takes the value to return.</summary>
+    private static SyntaxMistake? StatementsOfGuard(Parser parser, IToken token)
+    {
+        if (token.Type != NebraParser.ELSE) return null;
+
+        var previous = PreviousToken(parser, token);
+        while (previous?.Line == token.Line && previous.Type != NebraParser.GUARD) previous = PreviousToken(parser, previous);
+        return previous?.Line == token.Line
+            ? Unexpected("the `else` of a `guard` is followed by a value", "it is what the function returns; write `if not (...) then ... end` to run statements")
+            : null;
     }
 
     /// <summary>Type arguments written behind the class of a <c>new</c>, as in other languages.</summary>

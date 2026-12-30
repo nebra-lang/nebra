@@ -13,6 +13,10 @@ public sealed partial class InferTypesPass
     /// </summary>
     private readonly Dictionary<NameExpr, PassContext> _unresolvedNames = [];
 
+    /// <summary>Those that are the whole pattern of a <c>case</c>, with the type of the matched value.</summary>
+    private readonly Dictionary<NameExpr, string> _patternNames = [];
+
+    private const int LongestTypeInHelp = 40;
 
     /// <summary>
     /// The type of a name without a declaration in scope: the enum it was read as a member of, or
@@ -73,14 +77,24 @@ public sealed partial class InferTypesPass
         EnumMemberFor(pc, bin.Left, right);
     }
 
-    /// <summary>Reports every name without a declaration that no enum was expected for.</summary>
+    /// <summary>
+    /// Reports every name without a declaration that no enum was expected for. One that is a pattern
+    /// was meant to name the matched value, so its uses are not reported as well.
+    /// </summary>
     private void ReportUnresolvedNames()
     {
-        foreach (var (name, pc) in _unresolvedNames)
+        var unknown = _unresolvedNames.Where(entry => entry.Key.Enum == null).ToList();
+        var bindings = unknown.Where(entry => _patternNames.ContainsKey(entry.Key)).Select(entry => (entry.Value, entry.Key.Name.Name)).ToHashSet();
+        foreach (var (name, pc) in unknown)
         {
-            if (name.Enum == null) ResolveNamesPass.ReportUndeclared(pc, name.Name, name.ID);
+            var text = name.Name.Name;
+            if (_patternNames.TryGetValue(name, out var matched))
+                pc.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol, $"write `case {text}: {matched}` to give the matched value this name", null, text);
+            else if (!bindings.Contains((pc, text)))
+                ResolveNamesPass.ReportUndeclared(pc, name.Name, name.ID);
         }
 
         _unresolvedNames.Clear();
+        _patternNames.Clear();
     }
 }
