@@ -280,6 +280,10 @@ public sealed class WorkspaceSnapshot
     /// <summary>Whether <paramref name="path"/> was compiled from its last parsable version rather than its current text.</summary>
     public bool IsStale(string path) => _staleFiles.Contains(Path.GetFullPath(path));
 
+    /// <summary>The files compiled from their last parsable version, with that version.</summary>
+    public IEnumerable<(string Path, string Text)> ParsedInstead =>
+        _staleFiles.Where(_files.ContainsKey).Select(path => (path, _files[path].File.Content));
+
     /// <summary>
     /// The view of <paramref name="path"/> in this snapshot, or null when the file is not part of
     /// the compilation. Covers source files as well as declaration files the compiler loaded.

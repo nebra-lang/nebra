@@ -40,7 +40,10 @@ public static class EditCheck
     {
         var path = Path.GetFullPath(result.FilePath);
         var config = result.Snapshot.Config.Clone();
-        config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, SourcePaths.Comparer) { [path] = text };
+        var overrides = new Dictionary<string, string>(config.SourceOverrides, SourcePaths.Comparer);
+        foreach (var (file, parsed) in result.Snapshot.ParsedInstead) overrides[file] = parsed;
+        overrides[path] = text;
+        config.SourceOverrides = overrides;
 
         var snapshot = WorkspaceSnapshot.Build(0, config, [new SourceDocument(path, text, result.Uri)], new Dictionary<string, string>(), isWorkspace: false);
         return snapshot.Failure == null ? snapshot.GetResult(path) : null;
@@ -68,10 +71,13 @@ public static class EditCheck
     {
         private readonly Dictionary<string, int> _calls = new();
         private readonly HashSet<string> _operators = [];
+        private readonly DeclaredTypeNames _names;
+
+        private Choices(DeclaredTypeNames names) => _names = names;
 
         public static Choices Of(AnalysisResult result, string? added)
         {
-            var choices = new Choices();
+            var choices = new Choices(new DeclaredTypeNames(result.Types));
             foreach (var node in NodeTree.Index(result.Hir).Values) choices.Add(node, result, added);
             return choices;
         }
@@ -128,10 +134,10 @@ public static class EditCheck
         private void AddCall(string call) => _calls[call] = _calls.GetValueOrDefault(call) + 1;
 
         /// <summary>The parameter types that tell the overload a call picks from the others of its name.</summary>
-        private static string ParametersOf(Expr callee, AnalysisResult result)
+        private string ParametersOf(Expr callee, AnalysisResult result)
         {
             var called = callee is NameExpr { CallsResolvedOverload: true } name && result.Syms.GetByID(name.Name.Sym, out var overload) ? overload.Type : callee.Type;
-            return result.Types.GetByID(called, out var type) && type is FunctionType function ? OverloadSignature.Key(function, false) : "";
+            return result.Types.GetByID(called, out var type) && type is FunctionType function ? OverloadSignature.Key(function, false, _names.Of) : "";
         }
     }
 }

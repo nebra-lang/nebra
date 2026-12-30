@@ -34,9 +34,15 @@ public static class OverloadSignature
     /// does not show its signature, a table not its fields and an object of a generic class not its
     /// type arguments.
     /// </summary>
-    public static string Key(FunctionType function, bool hasSelf)
+    public static string Key(FunctionType function, bool hasSelf) => Key(function, hasSelf, NameById);
+
+    /// <summary>
+    /// The key of <paramref name="function"/> with <paramref name="nameOf"/> naming the declared types in it,
+    /// to compare functions of two compilations, where ids mean nothing.
+    /// </summary>
+    public static string Key(FunctionType function, bool hasSelf, Func<TypID, string> nameOf)
     {
-        var parameters = function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(KeyOf);
+        var parameters = function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(parameter => KeyOf(parameter, nameOf));
         return string.Join(", ", function.IsVararg ? parameters.Append("...") : parameters);
     }
 
@@ -49,7 +55,7 @@ public static class OverloadSignature
         var shared = inherited.ParamTypes.Count;
         if (inherited.IsVararg || method.ParamTypes.Count < shared || method.MinParamCount > shared || !TakesCallbackOf(method, inherited)) return false;
 
-        return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => KeyOf(pair.First) == KeyOf(pair.Second));
+        return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => KeyOf(pair.First, NameById) == KeyOf(pair.Second, NameById));
     }
 
     /// <summary>
@@ -101,16 +107,18 @@ public static class OverloadSignature
         return overloads;
     }
 
-    private static string KeyOf(Type type) => type switch
+    private static string NameById(TypID id) => "#" + id.Value;
+
+    private static string KeyOf(Type type, Func<TypID, string> nameOf) => type switch
     {
-        ClassType classType => "#" + classType.Definition.ID.Value,
-        InterfaceType interfaceType => "#" + interfaceType.Definition.ID.Value,
-        EnumType enumType => "#" + enumType.ID.Value,
+        ClassType classType => nameOf(classType.Definition.ID),
+        InterfaceType interfaceType => nameOf(interfaceType.Definition.ID),
+        EnumType enumType => nameOf(enumType.ID),
         LiteralType literal => literal.Value.Text,
-        TypeParameterType { BelongsToFunction: true } own => $"<{own.Index} {own.ExtendsBound?.Value} {string.Join(" ", own.ImplementsBounds.Select(bound => bound.Value))}>",
+        TypeParameterType { BelongsToFunction: true } own => $"<{own.Index} {(own.ExtendsBound is { } extended ? nameOf(extended) : "")} {string.Join(" ", own.ImplementsBounds.Select(nameOf))}>",
         TypeParameterType ofType => ofType.Name,
-        TableArrayType array => KeyOf(array.ElementType) + "[]",
-        UnionType union => "(" + string.Join(" | ", union.Types.Select(KeyOf).Order(StringComparer.Ordinal)) + ")",
+        TableArrayType array => KeyOf(array.ElementType, nameOf) + "[]",
+        UnionType union => "(" + string.Join(" | ", union.Types.Select(member => KeyOf(member, nameOf)).Order(StringComparer.Ordinal)) + ")",
         FunctionType => nameof(TypeKind.PrimitiveFunction),
         _ => type.Kind.ToString(),
     };
