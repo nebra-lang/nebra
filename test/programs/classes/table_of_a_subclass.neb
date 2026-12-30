@@ -1,0 +1,16 @@
+interface Named name: string end
+contract K v: Animal end
+class Animal implements Named name: string = "n" end
+class Dog extends Animal end
+class Box value: number = 1 get twice(): number return 2 end end
+class Crate extends Box end
+local value: any = Dog
+print(typeof Dog, typeof value, value is Animal, value instanceof Animal, typeof Animal, (Animal as any) is Animal)    --> table	table	false	false	table	false
+match value case x: Animal then print("matched") case _ then print("no") end    --> no
+function f(x: Animal): string return "Animal" end
+function f(x: table): string return "table" end
+print(f(value), f(Animal as any))    --> table	table
+print((Dog as any) is Named, (new Dog() as any) is Named)    --> false	true
+print(({ v = Dog } as any) is K, ({ v = new Dog() } as any) is K)    --> false	true
+local crate: any = Crate
+print(typeof crate, crate is Box, crate instanceof Box, (new Crate() as any) is Box, typeof (new Crate() as any))    --> table	false	false	true	Crate

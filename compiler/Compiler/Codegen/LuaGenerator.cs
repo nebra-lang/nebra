@@ -1028,11 +1028,14 @@ public sealed class LuaGenerator(Config config)
 
     #region Type Test Helpers
 
-    /// <summary>A helper returning the class of an object, or <c>nil</c> for a value without one.</summary>
+    /// <summary>
+    /// A helper returning the class of an object, or <c>nil</c> for a value without one. That is what the table of a class
+    /// is as well: it is its own <c>__index</c>, and its metatable leads to the class it extends.
+    /// </summary>
     private string GetClassOfHelper()
     {
         return RequireHelper("class_of", name =>
-            $"local function {name}(v) if type(v) ~= \"table\" then return nil end " +
+            $"local function {name}(v) if type(v) ~= \"table\" or rawequal(rawget(v, \"__index\"), v) then return nil end " +
             $"local mt = getmetatable(v) " +
             $"if type(mt) == \"table\" then return rawget(mt, \"__class\") or mt end end");
     }
