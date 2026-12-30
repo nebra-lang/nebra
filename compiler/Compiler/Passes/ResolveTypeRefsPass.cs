@@ -618,14 +618,13 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 }
                 foreach (var classConstructor in classDecl.Constructors)
                 {
-                    ResolveParameterTypes(tt, classConstructor.Parameters);
-                    ResolveStmtListTypes(tt, classConstructor.Body, classConstructor.ReturnStmt);
+                    ResolveMethodTypes(tt, $"constructor:{classDecl.Name.Name}", classConstructor.TypeParams,
+                        classConstructor.Parameters, null, classConstructor.Body, classConstructor.ReturnStmt);
                 }
                 foreach (var accessor in classDecl.Accessors)
                 {
-                    ResolveParameterTypes(tt, accessor.Parameters);
-                    if (accessor.ReturnType != null) ResolveTypeRef(tt, accessor.ReturnType);
-                    ResolveStmtListTypes(tt, accessor.Body, accessor.ReturnStmt);
+                    ResolveMethodTypes(tt, $"accessor:{classDecl.Name.Name}.{accessor.Name.Name}", accessor.TypeParams,
+                        accessor.Parameters, accessor.ReturnType, accessor.Body, accessor.ReturnStmt);
                 }
                 _currentScope = prev;
                 break;
@@ -762,7 +761,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 break;
             case InstanceOfExpr instOf:
                 ResolveExprTypes(tt, instOf.Inner);
-                if (instOf.TargetType != null) ResolveTestedType(tt, instOf.TargetType);
+                if (instOf.TargetType != null) ResolveInstanceOfTarget(tt, instOf.TargetType, instOf.ClassName);
                 break;
             case TableConstructorExpr tableConstructorExpr:
                 foreach (var field in tableConstructorExpr.Fields)
@@ -852,6 +851,21 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// resolved. There a generic class named without type arguments asks for the class alone.
     /// </summary>
     private bool _resolvingTestedType;
+
+    /// <summary>Resolves the class or interface an <c>instanceof</c> names, reporting a name that stands for something else.</summary>
+    private void ResolveInstanceOfTarget(TypeTable tt, TypeRef target, NameRef name)
+    {
+        if (target is not (NamedTypeRef or GenericTypeRef)) return;
+
+        var scope = _currentScope != ScopeID.Invalid ? _currentScope : _pkg.Root;
+        var isKnown = LookupTypeName(scope, name.Name, out var found);
+        var isValue = isKnown && _pkg.Syms.GetByID(found, out var symbol) && symbol.Type == TypID.Invalid;
+        if (isKnown && !isValue) ResolveTestedType(tt, target);
+        else target.ResolvedType = tt.PrimAny.ID;
+
+        if (isValue || (tt.GetByID(target.ResolvedType, out var type) && type is not (ClassType or InterfaceType) && type.Kind != TypeKind.PrimitiveAny))
+            _ctx.Diag.Report(target.Span, Nebra.Diagnostics.DiagnosticCode.ErrInstanceOfNonClass, name.Name);
+    }
 
     private void ResolveTestedType(TypeTable tt, TypeRef type)
     {

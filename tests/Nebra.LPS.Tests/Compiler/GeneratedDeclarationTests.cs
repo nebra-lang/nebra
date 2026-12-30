@@ -63,7 +63,7 @@ public sealed class GeneratedDeclarationTests
         Assert.EndsWith(Lines(
             "declare module \"lib/b\"",
             "    import type { Box, Item as Item2 } from \"lib/a\"",
-            "    @compiled(\"b\")",
+            "    @compiled(\"b\", \"qualified\")",
             "    class Item",
             "        first: Item2 | nil",
             "    end",

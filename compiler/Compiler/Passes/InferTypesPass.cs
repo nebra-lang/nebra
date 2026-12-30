@@ -14,11 +14,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     public const string PassName = "InferTypes";
     private int _asyncDepth;
 
-    /// <summary>
-    /// The <c>super(...)</c> calls written as statements of the constructor being resolved, the
-    /// only place one may appear; <see cref="CheckSuperCall"/> checks where among them it stands.
-    /// </summary>
-    private HashSet<SuperCallExpr> _constructorSuperCalls = [];
+    /// <summary>The constructor whose body is being resolved, of a class with or without a base class.</summary>
+    private ClassConstructorNode? _currentConstructor;
 
     /// <summary>The target of the assignment being typed, which may be a property with only a setter.</summary>
     private Expr? _assignmentTarget;
@@ -1290,19 +1287,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         List<(ClassMethodNode Method, Type ReturnType)> methodBodies)
     {
         using var classTypeParams = FixTypeParams(cd.TypeParams);
+        var enclosingConstructor = _currentConstructor;
+        _currentConstructor = null;
         ResolveFieldDefaults(pc, cd, classType);
         foreach (var constructor in cd.Constructors)
         {
             foreach (var defer in DeferStmt.In(constructor.Body))
                 pc.Diag.Report(defer.Span, DiagnosticCode.ErrDeferInConstructor);
             if (!cd.IsDeclare) CheckSuperCall(pc, cd, classType, constructor);
-            var outerConstructorSuperCalls = _constructorSuperCalls;
-            _constructorSuperCalls = constructor.Body
-                .Select(stmt => stmt is ExprStmt { Expression: SuperCallExpr superCall } ? superCall : null)
-                .OfType<SuperCallExpr>()
-                .ToHashSet();
+            _currentConstructor = constructor;
             ResolveFunctionBody(pc, constructor.Body, constructor.ReturnStmt);
-            _constructorSuperCalls = outerConstructorSuperCalls;
+            _currentConstructor = null;
         }
 
         foreach (var (method, returnType) in methodBodies)
@@ -1322,6 +1317,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         foreach (var accessor in cd.Accessors)
             ResolveFunctionBody(pc, accessor.Body, accessor.ReturnStmt, accessor.ReturnType?.ResolvedType);
 
+        _currentConstructor = enclosingConstructor;
         ReportUninitializedFields(pc, cd, classType);
 
         _openTypeParamDepth++;
@@ -1440,6 +1436,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
+    /// Reports a <c>super(...)</c> that is not the first statement of a constructor. Everything
+    /// before it would run before <c>self</c> exists, and a second one would construct it again.
+    /// </summary>
+    private void CheckSuperPosition(PassContext pc, SuperCallExpr superCall)
+    {
+        if (_currentConstructor == null || _currentClass?.BaseClass == null)
+            pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperOutsideConstructor);
+        else if (_currentConstructor.Body[0] is not ExprStmt { Expression: SuperCallExpr first } || first != superCall)
+            pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperNotFirst);
+    }
+
+    /// <summary>
     /// Checks the arguments of a <c>super(...)</c> against the constructor of the base class it
     /// runs, the nearest one up the chain.
     /// </summary>
@@ -1486,27 +1494,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Checks the <c>super()</c> rules for a class that declares its own constructor. Codegen
     /// falls back to an argument-less <c>Base.new()</c> when no super call is present, which is
     /// only correct while the inherited constructor needs no arguments; anything else leaves the
-    /// base half of the object unset. A super call that is not the first statement is equally
-    /// broken, since everything before it runs before <c>self</c> exists.
+    /// base half of the object unset.
     /// </summary>
     private void CheckSuperCall(PassContext pc, ClassDecl cd, ClassType classType, ClassConstructorNode ctor)
     {
-        var superIndex = ctor.Body.FindIndex(s => s is ExprStmt { Expression: SuperCallExpr });
-
-        if (classType.BaseClass == null)
-        {
-            if (superIndex >= 0)
-                pc.Diag.Report(ctor.Body[superIndex].Span, Diagnostics.DiagnosticCode.ErrSuperOutsideConstructor);
-            return;
-        }
-
-        if (superIndex > 0)
-        {
-            pc.Diag.Report(ctor.Body[superIndex].Span, Diagnostics.DiagnosticCode.ErrSuperNotFirst);
-            return;
-        }
-
-        if (superIndex == 0 || HasArgumentlessConstructor(classType.BaseClass)) return;
+        if (classType.BaseClass == null || HasArgumentlessConstructor(classType.BaseClass)) return;
+        if (ctor.Body.Any(statement => NodeTree.Index(statement).Values.Any(node => node is SuperCallExpr))) return;
 
         pc.Diag.Report(ctor.Span, Diagnostics.DiagnosticCode.ErrMissingSuperCall, cd.Name.Name);
     }
@@ -2163,7 +2156,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (narrowedPath != null && !KeepsNarrowing(pc, narrowedPath, assigned)) _narrowed.Remove(narrowedPath);
 
             CheckAssignableTarget(pc, target);
-            ReportClassReplacement(pc, target);
+            if (ReportsClassReplacement(pc, target)) continue;
             if (target is IndexAccessExpr indexTarget && TryNewIndexOperator(pc, indexTarget, assigned)) continue;
 
             _assignmentTarget = target;
@@ -2519,8 +2512,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 FlushPendingLiterals(pc, newExpr.Arguments);
                 break;
             case SuperCallExpr superCall:
-                if (!_constructorSuperCalls.Contains(superCall))
-                    pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperOutsideConstructor);
+                CheckSuperPosition(pc, superCall);
                 CheckSuperArguments(pc, superCall, superCall.Arguments.Select(arg => SynthesizeArgument(pc, arg)).ToList());
                 FlushPendingLiterals(pc, superCall.Arguments);
                 result = tt.PrimAny.ID;
@@ -2923,7 +2915,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (classTypId == TypID.Invalid || !pc.Types.GetByID(classTypId, out var rawType) || rawType is not ClassType classType)
         {
-            if (classTypId != TypID.Invalid)
+            if (newExpr.ClassName.Sym != SymID.Invalid)
                 pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrNewNonClass, newExpr.ClassName.Name);
             return pc.Types.PrimAny.ID;
         }

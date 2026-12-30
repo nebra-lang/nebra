@@ -1,0 +1,39 @@
+class A
+    n: number = 0
+    constructor(x: number) self.n = x end
+end
+class B extends A
+    constructor()
+        super(1)
+        super(2)    --!! E400B
+    end
+end
+class C extends A
+    constructor()
+        super(1)
+        if self.n > 0 then super(2) end    --!! E400B
+        local f = function() super(3) end    --!! E400B
+    end
+end
+class D extends A
+    constructor()
+        if true then super(2) end    --!! E400B
+    end
+end
+class F
+    constructor()
+        super()    --!! E4002
+    end
+    function m(): nil super() end    --!! E4002
+end
+class G extends A
+    constructor()
+        super(1)
+        class Inner extends A
+            constructor()
+                super(2)
+            end
+            function m(): nil super(1) end    --!! E4002
+        end
+    end
+end

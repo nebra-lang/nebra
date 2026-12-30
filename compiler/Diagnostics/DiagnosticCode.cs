@@ -797,7 +797,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("'instanceof' requires a class or interface type, but got '{0}'")]
+    [Format("'instanceof' requires a class or interface, but '{0}' is neither")]
+    [Help("'is' tests any type, such as 'value is number'")]
     ErrInstanceOfNonClass = 0x4026,
 
     [Level(DiagnosticLevel.Error)]

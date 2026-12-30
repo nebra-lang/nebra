@@ -57,16 +57,18 @@ public sealed partial class InferTypesPass
     /// Reports an assignment that replaces a class compiled from Nebra source, <c>A = ...</c>, or
     /// one of its methods or its constructor, <c>A.new = ...</c>. Static fields stay assignable.
     /// </summary>
-    private void ReportClassReplacement(PassContext pc, Expr target)
+    private bool ReportsClassReplacement(PassContext pc, Expr target)
     {
         switch (target)
         {
             case NameExpr name when IsClassReference(pc, name):
                 pc.Diag.Report(target.Span, DiagnosticCode.ErrAssignToClass, $"the class '{name.Name.Name}'");
-                break;
+                return true;
             case DotAccessExpr { Object: NameExpr owner } dot when IsClassReference(pc, owner) && IsClassFunction(pc, owner, dot.FieldName.Name):
                 pc.Diag.Report(target.Span, DiagnosticCode.ErrAssignToClass, $"'{owner.Name.Name}.{dot.FieldName.Name}'");
-                break;
+                return true;
+            default:
+                return false;
         }
     }
 

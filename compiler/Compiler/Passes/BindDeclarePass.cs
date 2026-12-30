@@ -295,7 +295,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         DeclareStaticMembers(declaration, classScope);
 
         foreach (var constructor in declaration.Constructors)
-            BindFunction(null, classScope, [], constructor.Parameters, null, constructor.Body, constructor.ReturnStmt, declaration.ID);
+            BindFunction(null, classScope, constructor.TypeParams, constructor.Parameters, null, constructor.Body, constructor.ReturnStmt, declaration.ID);
         foreach (var method in declaration.Methods)
         {
             BindFunction(null, classScope, method.TypeParams, method.Parameters, method.ReturnType, method.Body, method.ReturnStmt,
@@ -303,7 +303,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         }
 
         foreach (var accessor in declaration.Accessors)
-            BindFunction(null, classScope, [], accessor.Parameters, accessor.ReturnType, accessor.Body, accessor.ReturnStmt, declaration.ID);
+            BindFunction(null, classScope, accessor.TypeParams, accessor.Parameters, accessor.ReturnType, accessor.Body, accessor.ReturnStmt, declaration.ID);
         foreach (var field in declaration.Fields) BindExpression(field.DefaultValue, classScope);
     }
 

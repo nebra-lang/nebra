@@ -159,6 +159,9 @@ public sealed class ClassConstructorNode(
     public List<Annotation> Annotations { get; set; } = [];
     public Nebra.Doc.DocComment? Doc { get; set; }
 
+    /// <summary>Type parameters the source declares although a constructor takes none, so that types naming them resolve.</summary>
+    public List<TypeParamDef> TypeParams { get; init; } = [];
+
     /// <summary>Written <c>local constructor</c>: instances are created only inside the class itself.</summary>
     public bool IsLocal { get; init; }
 }
@@ -171,6 +174,9 @@ public sealed class ClassAccessorNode(
     List<Stmt> body, ReturnStmt? returnStmt,
     bool isOverride, TextSpan span)
 {
+    /// <summary>Type parameters the source declares although an accessor takes none, so that types naming them resolve.</summary>
+    public List<TypeParamDef> TypeParams { get; init; } = [];
+
     public AccessorKind Kind { get; } = kind;
     public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;

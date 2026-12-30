@@ -1,0 +1,13 @@
+enum E
+    A
+end
+local x: any = 5
+local n = 5
+print(x instanceof E)    --!! E4026
+print(x instanceof number)    --!! E4026
+print(x instanceof print)    --!! E4026
+print(x instanceof n)    --!! E4026
+print(x instanceof Nope)    --!! E1002
+print(x instanceof { a: number })    --!! E4026
+local any: any = 5
+print(any instanceof any)    --!! E4026

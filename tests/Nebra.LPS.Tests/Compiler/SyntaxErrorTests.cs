@@ -4,6 +4,8 @@ namespace Nebra.LPS.Tests.Compiler;
 
 public sealed class SyntaxErrorTests
 {
+    private const string SuperHelp = "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`";
+
     private static Diagnostic Error(string source) => Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
 
     /// <summary>
@@ -48,6 +50,13 @@ public sealed class SyntaxErrorTests
     [InlineData("function f(a?: number) end\n", 1, "unexpected `?`", "the `?` belongs to the type: `name: type?`")]
     [InlineData("if true then end end\n", 1, "unexpected `end`", "there is no open block it could close")]
     [InlineData("declare module Foo end\n", 1, "unexpected `Foo`", "expected a string here")]
+    [InlineData("class B extends A\n    get x(): number return super.x end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    function f(): any return super end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    function f(): nil super.x = 5 end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    override operator ==(o: A): boolean return true end\nend\n", 2, "an operator takes no `override`", "declaring the operator again is enough to override the one of the base class")]
+    [InlineData("class B\n    override operator <(o: B): boolean return true end\nend\n", 2, "an operator takes no `override`", "declaring the operator again is enough to override the one of the base class")]
+    [InlineData("class B\n    static operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `static`", "an operator always belongs to the instances of its class and is public")]
+    [InlineData("class B\n    local operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `local`", "an operator always belongs to the instances of its class and is public")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

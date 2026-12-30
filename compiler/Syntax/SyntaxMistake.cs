@@ -76,7 +76,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
     {
         var previous = PreviousToken(parser, token);
-        if ((ExportList(parser.Context) ?? TypeAlias(parser, token)) is { } mistake) return mistake;
+        if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? OperatorModifier(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -123,6 +123,32 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             var keyword = parser.TokenStream.Get(index);
             if (keyword.Text == "type" && keyword.Line == token.Line && Regex.IsMatch(TextBehind(keyword), @"^[ \t]+[A-Za-z_]\w*[ \t]*(=(?!=)|<)"))
                 return Unexpected("Nebra has no type aliases", "describe a table with an `interface`, or write the type where it is used") with { Token = keyword };
+        }
+
+        return null;
+    }
+
+    /// <summary>A <c>super</c> that is neither <c>super(...)</c> nor <c>super:method()</c>.</summary>
+    private static SyntaxMistake? SuperAsValue(IToken token, IToken? previous)
+    {
+        if (previous?.Type != NebraParser.SUPER || token.Type is NebraParser.LPAREN or NebraParser.COLON) return null;
+
+        return Unexpected("`super` is not a value",
+            "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`") with { Token = previous };
+    }
+
+    /// <summary>An operator declared with a word that belongs to methods, such as <c>override operator +</c>.</summary>
+    private static SyntaxMistake? OperatorModifier(Parser parser, IToken token)
+    {
+        for (var keyword = PreviousToken(parser, token); keyword?.Line == token.Line; keyword = PreviousToken(parser, keyword))
+        {
+            if (keyword.Text != "operator") continue;
+            if (PreviousToken(parser, keyword) is not { Type: NebraParser.OVERRIDE or NebraParser.STATIC or NebraParser.LOCAL or NebraParser.PROTECTED } modifier) return null;
+
+            var help = modifier.Type == NebraParser.OVERRIDE
+                ? "declaring the operator again is enough to override the one of the base class"
+                : "an operator always belongs to the instances of its class and is public";
+            return Unexpected($"an operator takes no `{modifier.Text}`", help) with { Token = modifier };
         }
 
         return null;

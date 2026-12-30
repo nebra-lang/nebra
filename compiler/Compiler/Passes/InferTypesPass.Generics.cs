@@ -67,15 +67,18 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Notes an <c>is</c> or <c>instanceof</c> check against an instantiation. Arguments that are
     /// type parameters are not known at runtime, so such a check only tests the class and says so.
+    /// Inside of <c>Box&lt;T&gt;</c>, a <c>Box&lt;T&gt;</c> is the class itself.
     /// </summary>
     private void NoteGenericTypeCheck(PassContext pc, TypeRef? target, TextSpan span)
     {
         if (target == null || !pc.Types.GetByID(target.ResolvedType, out var type)) return;
 
-        var arguments = type switch
+        List<Nebra.IR.Type>? arguments = type switch
         {
             ClassType { GenericDefinition: not null } classType => classType.TypeArguments,
             InterfaceType { GenericDefinition: not null } interfaceType => interfaceType.TypeArguments,
+            ClassType { TypeParams.Count: > 0 } enclosing => [.. enclosing.TypeParams],
+            InterfaceType { TypeParams.Count: > 0 } enclosing => [.. enclosing.TypeParams],
             _ => null,
         };
         if (arguments == null) return;
