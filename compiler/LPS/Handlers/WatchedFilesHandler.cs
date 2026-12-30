@@ -1,4 +1,5 @@
 using MediatR;
+using Nebra.PackageManager;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Workspace;
@@ -7,8 +8,9 @@ namespace Nebra.LPS.Handlers;
 
 /// <summary>
 /// Picks up changes made outside the editor - a checkout, a generator run, an edited
-/// <c>nebra.toml</c> or a file it extends - which the workspace would otherwise only notice after
-/// the next edit.
+/// <c>nebra.toml</c> or a file it extends, installed packages - which the workspace would otherwise
+/// only notice after the next edit. An installation puts a link for each package into
+/// <c>nebra_modules</c>, and changes the lockfile only when the versions are other ones.
 /// </summary>
 public sealed class WatchedFilesHandler(NebraWorkspace workspace) : DidChangeWatchedFilesHandlerBase
 {
@@ -25,7 +27,10 @@ public sealed class WatchedFilesHandler(NebraWorkspace workspace) : DidChangeWat
         {
             Watchers = new Container<OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher>(
                 Watch("**/*.neb"),
-                Watch("**/*.toml"))
+                Watch("**/*.toml"),
+                Watch("**/" + Lockfile.FileName),
+                Watch("**/" + ProjectFiles.ModulesDirectory + "/*"),
+                Watch("**/" + ProjectFiles.ModulesDirectory + "/@*/*"))
         };
     }
 
