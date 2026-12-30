@@ -311,9 +311,10 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
                 .Append(field.Name.Name).Append(": ").Append(fieldType).Append('\n');
         }
 
-        foreach (var constructor in declaration.Constructors)
+        foreach (var (index, constructor) in declaration.Constructors.Index())
         {
-            WriteHeader(text, indent, constructor.Doc, constructor.Annotations);
+            WriteHeader(text, indent, constructor.Doc, constructor.Annotations,
+                OverloadMark(OverloadNames.Constructor, type.ConstructorNames.ElementAtOrDefault(index), type.ConstructorOverloads.ElementAtOrDefault(index), hasSelf: false));
             text.Append(indent).Append(constructor.IsLocal ? "local " : "").Append("constructor").Append(Signature(package, constructor.Parameters)).Append('\n');
         }
 
@@ -322,7 +323,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         {
             var overload = written.GetValueOrDefault((method.Name.Name, method.IsStatic));
             written[(method.Name.Name, method.IsStatic)] = overload + 1;
-            WriteMethod(text, indent, package, method, MethodType(type, method, overload));
+            WriteMethod(text, indent, package, method, MethodType(type, method, overload), OverloadNames.Of(type, method.Name.Name, overload, method.IsStatic));
         }
 
         foreach (var accessor in declaration.Accessors)
@@ -349,9 +350,9 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// Writes a method. One only its class may call is declared without its types, enough to tell
     /// a use of it elsewhere from a member that does not exist.
     /// </summary>
-    private void WriteMethod(StringBuilder text, string indent, PackageContext package, ClassMethodNode method, FunctionType? type)
+    private void WriteMethod(StringBuilder text, string indent, PackageContext package, ClassMethodNode method, FunctionType? type, string? luaName)
     {
-        WriteHeader(text, indent, method.Doc, method.Annotations);
+        WriteHeader(text, indent, method.Doc, method.Annotations, OverloadMark(method.Name.Name, luaName, method.IsLocal ? null : type, !method.IsStatic));
         text.Append(indent);
         if (method.IsOperator)
         {
@@ -391,7 +392,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             var overload = written.GetValueOrDefault(method.Name.Name);
             written[method.Name.Name] = overload + 1;
             var signature = type.MethodOverloads.GetValueOrDefault(method.Name.Name)?.ElementAtOrDefault(overload) ?? type.Methods.GetValueOrDefault(method.Name.Name);
-            WriteHeader(text, indent, method.Doc, method.Annotations, DefaultMark(declaration, method));
+            WriteHeader(text, indent, method.Doc, method.Annotations, DefaultMark(package, method));
             text.Append(indent).Append(method.IsAsync ? "async " : "").Append(method.IsMethod ? "method " : "function ").Append(method.Name.Name)
                 .Append(TypeParameters(method.TypeParams)).Append(Signature(package, method.Parameters)).Append(signature != null ? Returning(signature) : "").Append('\n');
         }
@@ -476,13 +477,36 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// The mark of a method classes need not implement, with the name its module exports the
     /// default implementation by.
     /// </summary>
-    private static string? DefaultMark(InterfaceDecl declaration, InterfaceMethodNode method)
+    private static string? DefaultMark(PackageContext package, InterfaceMethodNode method)
     {
         var export = method.IsDefault
-            ? ModuleEmitter.DefaultExportName(declaration.Name.Name, declaration.Methods, method)
+            ? DefaultExportNames.Of(package.Files.First(file => file.Filename == method.Name.Span.File), method)
             : BuiltinAnnotations.ExtractCompiled(method.Annotations);
         return export == null ? null : $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(export)})";
     }
+
+    /// <summary>
+    /// The mark of an overload held by the Lua function <paramref name="luaName"/>, where that is not
+    /// the name the parameter types of <paramref name="written"/> give in this block. Nothing is
+    /// known of one declared without its types.
+    /// </summary>
+    private string? OverloadMark(string name, string? luaName, FunctionType? written, bool hasSelf)
+    {
+        if (luaName == null) return null;
+        if (written != null && written.ParamTypes.All(KeepsItsName) && OverloadSignature.VariantName(name, written, hasSelf) == luaName) return null;
+
+        return $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(luaName)})";
+    }
+
+    private bool KeepsItsName(Type type) => type switch
+    {
+        ClassType declared => NameOf(declared, declared.Name) == declared.Name,
+        InterfaceType declared => NameOf(declared, declared.Name) == declared.Name,
+        EnumType declared => NameOf(declared, declared.Name) == declared.Name,
+        TableArrayType array => KeepsItsName(array.ElementType),
+        UnionType union => union.Types.All(KeepsItsName),
+        _ => true,
+    };
 
     private static List<Annotation> AnnotationsOf(Decl declaration) => declaration switch
     {

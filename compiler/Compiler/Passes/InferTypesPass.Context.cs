@@ -130,14 +130,13 @@ public sealed partial class InferTypesPass
                 return true;
         }
 
+        if (value is not (FunctionDefExpr or TableConstructorExpr))
+            return IsTypeAssignable(pc, type.ID, LiteralValue.Of(value) is { } literal ? pc.Types.LiteralOf(literal).ID : FirstValue(pc, Probe(pc, value)));
         if (type is UnionType union) return union.Types.Any(member => CouldFit(pc, value, member.ID));
 
-        return value switch
-        {
-            FunctionDefExpr function => type.Kind == TypeKind.PrimitiveFunction || type is FunctionType signature && CouldTake(pc, function, signature),
-            TableConstructorExpr table => CouldBuild(pc, table, type),
-            _ => IsTypeAssignable(pc, type.ID, LiteralValue.Of(value) is { } literal ? pc.Types.LiteralOf(literal).ID : Probe(pc, value)),
-        };
+        return value is TableConstructorExpr table
+            ? CouldBuild(pc, table, type)
+            : type.Kind == TypeKind.PrimitiveFunction || type is FunctionType signature && CouldTake(pc, (FunctionDefExpr)value, signature);
     }
 
     /// <summary>Whether a value of <paramref name="type"/> may be left out.</summary>

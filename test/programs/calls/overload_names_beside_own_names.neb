@@ -1,0 +1,51 @@
+local f__number = "mine"
+function f(x: number): string return "n" end
+function f(x: string): string return "s" end
+print(f(1), f("a"), f__number)    --> n	s	mine
+local g: any = f
+print(g(1), g("a"))    --> n	s
+
+function lit(x: "a"): number return 1 end
+function lit(x: "b"): number return 2 end
+print(lit("a"), lit("b"))    --> 1	2
+
+do
+    local lit__literal_2 = "own"
+    local function inner(x: number): string return "inner n" end
+    local function inner(x: string): string return "inner s" end
+    print(inner(1), inner("x"), lit__literal_2)    --> inner n	inner s	own
+end
+
+class P
+    static m__number: string = "static field"
+    m__string: string = "field"
+    function m(x: number): string return "m number" end
+    function m(x: string): string return "m string" end
+    static function s(x: number): string return "s number" end
+    static function s(x: string): string return "s string" end
+    static function s__string(): string return "s__string" end
+end
+class Q extends P
+    function m__boolean(): string return "own m__boolean" end
+    function m(x: boolean): string return "m boolean" end
+end
+local q = new Q()
+print(q:m(1), q:m("a"), q:m(true), q:m__boolean(), q.m__string, P.m__number)    --> m number	m string	m boolean	own m__boolean	field	static field
+print(P.s(1), P.s("a"), P.s__string())    --> s number	s string	s__string
+local loose: any = q
+print(loose:m(1), loose:m("a"), loose:m(true))    --> m number	m string	m boolean
+
+class R
+    kind: string
+    new__string: string = "field"
+    constructor(x: number) self.kind = "number" end
+    constructor(x: string) self.kind = "string" end
+    static function new__number(): string return "static" end
+end
+class S extends R
+    constructor(x: boolean) super("s") end
+    static function new__boolean(): string return "S static" end
+    constructor(x: number) super(x) end
+end
+print(new R(1).kind, new R("a").kind, new R("a").new__string, R.new__number())    --> number	string	field	static
+print(new S(true).kind, new S(1).kind, S.new__boolean())    --> string	number	S static

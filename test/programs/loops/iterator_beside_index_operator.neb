@@ -1,0 +1,34 @@
+class Queue
+    items: number[] = { 4, 5 }
+    operator [](k: number): number return self.items[k + 1] end
+    function iterator(): () -> number?
+        local i = -1
+        return function(): number? i++ return self.items[i] end
+    end
+end
+class Countdown
+    left: number = 2
+    operator [](k: number): number return self.left + k end
+    operator ()(): number?
+        self.left = self.left - 1
+        if self.left < 0 then return nil end
+        return self.left
+    end
+end
+local queue: any = new Queue()
+for x in queue do print(x) end
+--> 4
+--> 5
+local countdown: any = new Countdown()
+for x in countdown do print(x) end
+--> 1
+--> 0
+class Plain
+    function iterator(): () -> number?
+        local done = false
+        return function(): number? if done then return nil end done = true return 7 end
+    end
+end
+class Derived extends Plain end
+local derived: any = new Derived()
+for x in derived do print(x) end    --> 7

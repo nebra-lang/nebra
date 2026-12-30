@@ -1,0 +1,29 @@
+class V
+    x: number
+    constructor(x: number) self.x = x end
+    operator -(o: string): string return "s" end
+    operator -(o: V): V return new V(self.x - o.x) end
+    operator *(o: V): V return new V(self.x * o.x) end
+    operator <(o: V): boolean return self.x < o.x end
+    operator ..(o: V): string return "vv" end
+end
+class N
+    n: number = 4
+    operator -(o: V): N return self end
+    operator *(o: V): number return 5 end
+    operator <(o: V): boolean return true end
+    operator ..(o: V): number return 7 end
+end
+local d: any = new N()
+local v = new V(2)
+print((d - v).n)    --> 4
+print((d * v) + 1)    --> 6
+print((d .. v) + 1)    --> 8
+local less: boolean = d < v
+print(less)    --> true
+local e: any = new V(5)
+print((e - v).x)    --> 3
+print((v - v).x)    --> 0
+local t: { meta __add: (any, any) -> string } = setmetatable({}, { __add = function(a: any, b: any): string return "t" end }) as any
+local u: any = setmetatable({}, { __add = function(a: any, b: any): number return 1 end })
+print(u + t + 1)    --> 2

@@ -133,7 +133,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
 - `string.match` captures are `string?`, and `tonumber` accepts them.
-- Functions may be overloaded by parameter types, not by return type alone.
+- Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Lua code calls the plain name, never `name__number`.
 - A function returning `never` must not reach its end.
 - Top-level functions and classes are hoisted, but code that runs while the file loads must come after the definitions it reaches. After 0.5.25 this also holds for enums, imports and the definitions of blocks and functions, and types can be declared in blocks.
 - A local is known from the statement after its declaration on. Functions written above it cannot use it.
@@ -397,7 +397,7 @@ main()
 - There is no promise object: a call without `await` starts the function and gives no value. In versions after 0.5.25 using that value is an error (`E2043`); up to 0.5.25 it compiles and is `nil` at runtime.
 - To get the result in a plain function, pass a function after the arguments: `load(1, function(item: string): nil print(item) end)`. It stands behind the last parameter, so write `nil` for optional ones left out. This does not work for an async function taking `...`. After 0.5.25 anything else at this place is an error.
 - A parameter holding an async function to await is typed with its callback: `task: (number, (string) -> nil) -> nil`, then `await task(1)`.
-- Errors of an awaited function are raised at the `await`. Versions after 0.5.25 check the arguments of an awaited call and only take the first call of a callback; earlier ones do neither.
+- Errors of an awaited function are raised at the `await`. Versions after 0.5.25 check the arguments of an awaited call and only take the first call of a callback; earlier ones do neither. Up to 0.5.25 do not end the arguments of an awaited call with a call giving several results: `await f((g()))`.
 
 ## 11. Declaration files
 
@@ -583,6 +583,8 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E406A | assignment to an enum or a member of it | a table for values that change |
 | E406B | interface extending a class, an enum or a contract | extend an interface |
 | E406C | `declare type` with a name of your own; there are no type aliases | `declare interface`, or write the type out |
+| E4078 | overloads whose parameter types are the same at runtime | different names, or one parameter with a union |
+| E4079 | member named like the Lua function of an overload of the library class it extends | rename the member |
 | E5008 | annotation argument is a name or a calculation | write a literal |
 | E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |

@@ -1,0 +1,15 @@
+--! [rules]
+--! strict_nil = true
+local function ov(x: number): string return "n" end
+local function ov(x: string): string return "s" end
+local function one(): string? return nil end
+local v: string? = nil
+print(ov(one() ?? "a"), ov(v ?? "a"), ov(v or "a"))    --> s	s	s
+local function two(x: number | boolean): string return "nb" end
+local function two(x: string): string return "s" end
+local w: number | boolean | nil = nil
+print(two(w ?? 1), two(w or true))    --> nb	nb
+local function opt(x: string?, y: number): string return "sn" end
+local function opt(x: number?, y: string): string return "ns" end
+local z: string? = nil
+print(opt(match 1 case 1 then z case _ then "a" end, 3))    --> sn

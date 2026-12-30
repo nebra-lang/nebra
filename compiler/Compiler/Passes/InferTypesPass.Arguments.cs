@@ -53,7 +53,7 @@ public sealed partial class InferTypesPass
             if (TakesTypeFromContext(written[i]))
             {
                 _waiting.Add(written[i]);
-                types.Add(LiteralValue.Of(written[i]) is { } literal ? pc.Types.LiteralOf(literal).ID : pc.Types.PrimAny.ID);
+                types.Add(LiteralOr(pc, written[i], pc.Types.PrimAny.ID));
                 continue;
             }
 

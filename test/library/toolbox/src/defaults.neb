@@ -1,0 +1,15 @@
+--- Default methods whose names among the exports read the same.
+local tag = "default "
+
+export interface Reader
+    path: string
+    method open(): string return tag .. "Reader.open" end
+    method open(mode: number): string return tag .. "Reader.open(number)" end
+    method open_2(): string return tag .. "Reader.open_2" end
+    method file_close(): string return tag .. "Reader.file_close" end
+end
+
+export interface Reader_file
+    path: string
+    method close(): string return tag .. "Reader_file.close" end
+end

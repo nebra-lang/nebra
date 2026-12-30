@@ -1,0 +1,12 @@
+async function save(name: string): string return name end
+async function pair(): (string, string) return "a", "b" end
+local function trailing(url: string, callback: (string) -> nil, ...: any): nil callback(url) end
+async function main(): nil
+    await save("x", function(s: string): nil end)    --!! E2004
+    await save("x", "y")    --!! E2004
+    await trailing("x", 1)    --!! E2004
+    print(await save(await pair()), await save(await save("q")))    --> a	q
+    local g = save
+    print(await g?("x"))    --> x
+end
+main()

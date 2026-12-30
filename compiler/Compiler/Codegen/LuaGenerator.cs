@@ -402,6 +402,9 @@ public sealed class LuaGenerator(Config config)
             : name;
     }
 
+    /// <summary>Whether the file uses <paramref name="name"/> itself.</summary>
+    public bool IsUserName(string name) => _userNames.Contains(name);
+
     /// <summary>A name for a variable generated code declares, changed when the file uses it too.</summary>
     public string InternalName(string name)
     {
@@ -468,12 +471,20 @@ public sealed class LuaGenerator(Config config)
 
     /// <summary>
     /// A function a loop over a value of unknown type starts through: a table with an
-    /// <c>iterator()</c> method is iterated through it, anything else is used as it is.
+    /// <c>iterator()</c> method is iterated through it, anything else is used as it is. The method is
+    /// looked up beside the <c>operator []</c> of a class, which knows no such key.
     /// </summary>
     public string GetIterateHelper()
     {
-        return RequireHelper("iterate", name =>
-            $"local function {name}(v) if type(v) == \"table\" and type(v.iterator) == \"function\" then return v:iterator() end return v end");
+        var classOf = GetClassOfHelper();
+        return RequireHelper("iterate", name => string.Join("\n",
+            $"local function {name}(v)",
+            "  if type(v) ~= \"table\" then return v end",
+            $"  local class, iterator = {classOf}(v), rawget(v, \"iterator\")",
+            "  if iterator == nil then iterator = (class and class.__op_index and class or v).iterator end",
+            "  if type(iterator) == \"function\" then return iterator(v) end",
+            "  return v",
+            "end"));
     }
 
     /// <summary>An <c>ipairs</c> counting from the configured index base, for uses other than the header of a loop.</summary>
@@ -636,7 +647,7 @@ public sealed class LuaGenerator(Config config)
             "  elseif not result[1] and swallow then result = { n = 1, true } end",
             "  if finalizer then finalizer(...) end",
             "  if not result[1] then error(result[2], 0) end",
-            $"  if result[2] == {marker} then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
+            $"  if rawequal(result[2], {marker}) then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
             "end"));
     }
 
@@ -667,7 +678,7 @@ public sealed class LuaGenerator(Config config)
             $"  local result = {pack}(pcall(body, ...))",
             "  if close then close(value, not result[1] and result[2] or nil) end",
             "  if not result[1] then error(result[2], 0) end",
-            $"  if result[2] == {marker} then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
+            $"  if rawequal(result[2], {marker}) then return {{ n = result.n - 2, {UnpackFunction}(result, 3, result.n) }} end",
             "  return result[2]",
             "end"));
     }
@@ -728,7 +739,7 @@ public sealed class LuaGenerator(Config config)
             "      if answered then return end",
             "      answered = true",
             "      if calling then result = { n = select(\"#\", ...), ... }",
-            $"      elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
+            $"      elseif rawequal((...), {steps}) then return advance(coroutine.resume(thread, false, (select(2, ...))))",
             "      else return advance(coroutine.resume(thread, true, ...)) end",
             "    end",
             $"    {steps}[step] = true",
@@ -738,7 +749,7 @@ public sealed class LuaGenerator(Config config)
             "    calling, answered = false, answered or not called",
             "    if not called then return advance(coroutine.resume(thread, false, problem)) end",
             "    if result == nil then return end",
-            $"    if result[1] == {steps} then return advance(coroutine.resume(thread, false, result[2])) end",
+            $"    if rawequal(result[1], {steps}) then return advance(coroutine.resume(thread, false, result[2])) end",
             $"    return advance(coroutine.resume(thread, true, {UnpackFunction}(result, 1, result.n)))",
             "  end",
             "  return advance(coroutine.resume(thread, ...))",
@@ -762,6 +773,25 @@ public sealed class LuaGenerator(Config config)
             $"  if done == nil or not {steps}[done] then return {async}(nil, body, ...) end",
             "  local arguments = { ... }",
             $"  return {async}(done, body, {UnpackFunction}(arguments, 1, n - 1))",
+            "end"));
+    }
+
+    /// <summary>
+    /// A helper for functions that pick among async functions with different numbers of parameters.
+    /// It returns the number of its arguments, the callback of an awaiting caller, which comes behind
+    /// them, or <c>nil</c>, and the arguments without that callback.
+    /// </summary>
+    public string GetCallbackArgumentHelper()
+    {
+        var steps = GetAsyncStepsHelper();
+        return RequireHelper("callback_argument", name => string.Join("\n",
+            $"local function {name}(...)",
+            "  local n = select(\"#\", ...)",
+            "  local done",
+            "  if n > 0 then done = select(n, ...) end",
+            $"  if done == nil or not {steps}[done] then return n, nil, ... end",
+            "  local arguments = { ... }",
+            $"  return n - 1, done, {UnpackFunction}(arguments, 1, n - 1)",
             "end"));
     }
 
@@ -967,9 +997,9 @@ public sealed class LuaGenerator(Config config)
     {
         return RequireHelper("base_of", name =>
             $"local function {name}(c) local index = rawget(c, \"__index\") " +
-            $"if type(index) == \"table\" and index ~= c then return index end " +
+            $"if type(index) == \"table\" and not rawequal(index, c) then return index end " +
             $"local mt = getmetatable(c) index = type(mt) == \"table\" and rawget(mt, \"__index\") " +
-            $"if type(index) == \"table\" and index ~= c then return index end end");
+            $"if type(index) == \"table\" and not rawequal(index, c) then return index end end");
     }
 
     private string RequireClassWalk(string key, string parameters, string check, string otherwise)
@@ -1000,11 +1030,11 @@ public sealed class LuaGenerator(Config config)
     /// class itself need not be in scope. Classes of the same name carry an id as well.
     /// </summary>
     public string GetClassCheckHelper() =>
-        RequireClassWalk("is_class", ", className, id", "if rawget(c, \"__name\") == className and rawget(c, \"__nebra_id\") == id then return true end", "false");
+        RequireClassWalk("is_class", ", className, id, mayLackId", "if rawget(c, \"__name\") == className and (rawget(c, \"__nebra_id\") or mayLackId and id) == id then return true end", "false");
 
     /// <summary>A helper telling whether a value is an instance of a class or of a class extending it.</summary>
     public string GetInstanceOfHelper() =>
-        RequireClassWalk("instanceof", ", cls", "if c == cls then return true end", "false");
+        RequireClassWalk("instanceof", ", cls", "if rawequal(c, cls) then return true end", "false");
 
     /// <summary>A helper telling whether a value is one of the values of an enum's table.</summary>
     public string GetEnumCheckHelper()

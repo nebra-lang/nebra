@@ -1,0 +1,19 @@
+--! [rules]
+--! strict_nil = true
+async function two(name: string): (string, string) return name, "2" end
+local function ask(name: string, callback: (string) -> nil): nil callback(name .. "?") end
+local several = math.huge > 1 and two or nil
+local asking = math.huge > 1 and ask or nil
+async function main(): nil
+    local a, b = await several?("y")
+    print(a ?? "", b ?? "")    --> y	2
+    local c: string? = await several?("z")
+    print(c)    --> z
+    local d = await asking?("w")
+    print(d ?? "none")    --> w?
+    local e: string = await asking?("v")    --!! E2001
+end
+local x, y = (function(): (string, number) return "k", 1 end)?()
+local z: string? = x
+print(z, (y ?? 0) + 1)    --> k	2
+main()

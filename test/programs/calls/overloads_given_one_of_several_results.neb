@@ -1,0 +1,29 @@
+local function ov(x: number): string return "n" end
+local function ov(x: string): string return "s" end
+local function ov(x: { a: number }): string return "t" end
+local function pair(): (number, string) return 1, "x" end
+local function maybe(): (string?, number) return nil, 2 end
+class C
+    v: string
+    constructor(x: number) self.v = "n" end
+    constructor(x: string) self.v = "s" end
+    function m(x: number): string return "n" end
+    function m(x: string): string return "s" end
+    static function s(x: number): string return "n" end
+    static function s(x: string): string return "s" end
+end
+local c = new C(1)
+print(ov(pair() ?? 0), ov(pair() or 0), ov(maybe() ?? "a"), ov(maybe() or "a"))    --> n	n	s	s
+print(ov(match 1 case 1 then pair() case _ then 0 end))    --> n
+print(ov((pair() ?? 0)), ov(pair() and "a"))    --> n	s
+print(new C(pair() ?? 0).v, c:m(pair() ?? 0), C.s(maybe() ?? "b"))    --> n	n	s
+match 1
+    case pair() then print("one")    --> one
+    case _ then print("other")
+end
+print(match "x" case maybe() ?? "x" then "same" case _ then "not" end)    --> same
+print(ov(pair()!), c:m(maybe() ?? "z"))    --> n	s
+if maybe() then print("no") else print("nil") end    --> nil
+local t: { [string]: number } = { [string.rep("a", 2)] = pair() }
+print(t["aa"])    --> 1
+print(-pair(), not maybe(), #string.gsub("abc", "b", ""))    --> -1	true	2

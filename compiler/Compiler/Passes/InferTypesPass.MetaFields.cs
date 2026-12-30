@@ -42,6 +42,11 @@ public sealed partial class InferTypesPass
     {
         var owner = Array.Find(operands, operand => MetamethodOf(pc, operand.Type, name) != null);
         if (owner.Value == null) return false;
+        if (operands[0].Type == pc.Types.PrimAny.ID)
+        {
+            if (!answersCondition) result = pc.Types.PrimAny.ID;
+            return true;
+        }
 
         EnsureNotNil(pc, owner.Value.Span, owner.Type);
         var metamethod = MetamethodOf(pc, owner.Type, name)!;

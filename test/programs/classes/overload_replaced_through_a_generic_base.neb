@@ -1,0 +1,34 @@
+class Box<T>
+    function put(value: T): string return "box" end
+    function put(value: T, times: number): string return "box " .. tostring(times) end
+    static function of<U>(value: U): string return "box of" end
+    static function of<U>(value: U, times: number): string return "box of " .. tostring(times) end
+end
+class NumberBox extends Box<number>
+    override function put(value: number): string return "number " .. tostring(value) end
+end
+local box: Box<number> = new NumberBox()
+print(box:put(1), box:put(1, 2), new NumberBox():put(3))    --> number 1	box 2	number 3
+print(NumberBox.of(1), NumberBox.of(1, 2))    --> box of	box of 2
+
+class Reader
+    function read<T>(value: T): string return "any" end
+    function read(value: number, times: number): string return "number" end
+end
+class LoudReader extends Reader
+    override function read<Value>(value: Value): string return "loud " .. super:read(value) end
+end
+local reader: Reader = new LoudReader()
+print(reader:read("a"), reader:read(1, 2), new LoudReader():read(true))    --> loud any	number	loud any
+
+class Base
+    function m(x: number): string return "base number" end
+    function m(x: string): string return "base string" end
+end
+class Derived extends Base
+    m__number: string = "a field"
+    function m__string(): string return "a method" end
+end
+local derived = new Derived()
+local base: Base = derived
+print(base:m(1), base:m("a"), derived:m(1), derived.m__number, derived:m__string())    --> base number	base string	base number	a field	a method

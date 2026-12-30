@@ -36,14 +36,14 @@ public sealed partial class InferTypesPass
     /// Renders a method's declared parameter types and side as a comparable key. Two methods sharing
     /// it are the same overload, not two of them.
     /// </summary>
-    private string MethodKey(PassContext pc, ClassMethodNode method)
+    private static string MethodKey(PassContext pc, ClassMethodNode method)
     {
         var parameters = method.Parameters.Select(parameter =>
         {
             var type = parameter.TypeAnnotation != null && parameter.TypeAnnotation.ResolvedType != TypID.Invalid
-                ? TypeName(pc, parameter.TypeAnnotation.ResolvedType)
-                : "any";
-            return parameter.IsVararg ? "..." + type : type;
+                ? parameter.TypeAnnotation.ResolvedType
+                : pc.Types.PrimAny.ID;
+            return (parameter.IsVararg ? "..." : "") + type.Value;
         });
         return $"({string.Join(", ", parameters)}) @{BuiltinAnnotations.ExtractSide(method.Annotations)}";
     }
@@ -55,6 +55,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void CheckInheritedMembers(PassContext pc, ClassDecl cd, ClassType classType)
     {
+        ReportOverloadNamesTaken(pc, cd, classType);
         foreach (var field in cd.Fields)
         {
             if (ReplacedMember(pc, cd, classType, field.Name, MemberKind.Field, field.IsStatic) is { } replaced)
@@ -134,8 +135,8 @@ public sealed partial class InferTypesPass
         var inherited = OverloadSignature.VisibleOverloads(baseClass, name, method.IsStatic);
         if (!method.IsOverride)
         {
-            var suffix = OverloadSignature.Suffix(function, hasSelf);
-            if (!method.IsAbstract && !(method.IsStatic && cd.IsDeclare) && inherited.Any(overload => OverloadSignature.Suffix(overload.Function, hasSelf) == suffix))
+            var key = OverloadSignature.Key(function, hasSelf);
+            if (!method.IsAbstract && !(method.IsStatic && cd.IsDeclare) && inherited.Any(overload => OverloadSignature.Key(overload.Function, hasSelf) == key))
                 pc.Diag.Report(method.Span, DiagnosticCode.WarnMissingShadowOverride, name, baseClass.Name);
             return;
         }
@@ -153,7 +154,7 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        var (owner, declared) = replaced[0];
+        var (owner, declared, _) = replaced[0];
         if (function.IsAsync != declared.IsAsync)
         {
             pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideAsync, name, cd.Name.Name, $"method of class '{owner.Name}'");
@@ -176,7 +177,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool ReplacesOverload(PassContext pc, FunctionType method, FunctionType inherited, bool hasSelf, bool only)
     {
-        var sameParameters = OverloadSignature.Suffix(method, hasSelf) == OverloadSignature.Suffix(inherited, hasSelf);
+        var sameParameters = OverloadSignature.Key(method, hasSelf) == OverloadSignature.Key(inherited, hasSelf);
         if (!sameParameters && !(only && OverloadSignature.AddsOptionalParameters(method, inherited, hasSelf))) return false;
         if (inherited.DefaultParams.Any(index => index < method.ParamTypes.Count && NeedsArgument(pc, method, index))) return false;
 

@@ -72,7 +72,7 @@ public static class MissingMembers
 
         return (declaration.IsAbstract ? [] : AbstractMethods(classType)).Concat(ofInterfaces)
             .Where(method => !own.Contains(method.Name))
-            .DistinctBy(method => (method.Name, OverloadSignature.Suffix(method.Type, method.Type.ParamNames is ["self", ..])))
+            .DistinctBy(method => (method.Name, OverloadSignature.Key(method.Type, method.Type.ParamNames is ["self", ..])))
             .Select(method => Stub(context, classType, method));
     }
 

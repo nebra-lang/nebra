@@ -1,0 +1,46 @@
+--- Overloads whose names in the generated Lua need care: their types read the same, or a member has the name already.
+export class A
+end
+export class B
+end
+export class A_B
+end
+
+export class Store
+    put__number: string = "a field"
+
+    function put(key: "first"): string return "first" end
+    function put(key: "second"): string return "second" end
+    function put(key: number): string return "number " .. tostring(key) end
+    function put(one: A, other: B): string return "A, B" end
+    function put(both: A_B): string return "A_B" end
+
+    static function make(kind: "small"): string return "small" end
+    static function make(kind: "large"): string return "large" end
+    static function make__literal(): string return "a method" end
+end
+
+export class Shape
+    text: string
+    new__number: string = "a field"
+
+    constructor(size: number) self.text = "size " .. tostring(size) end
+    constructor(name: "round") self.text = "round" end
+    constructor(name: "square") self.text = "square" end
+end
+
+export class Box<T>
+    function hold(value: T): string return "box" end
+    function hold(value: T, times: number): string return "box " .. tostring(times) end
+end
+
+class Hidden
+    local tag: string = "hidden"
+    function show(): string return self.tag end
+end
+export local function hidden(): Hidden return new Hidden() end
+
+export class Viewer
+    function view(value: Hidden): string return "view " .. value:show() end
+    function view(value: string): string return "view text " .. value end
+end

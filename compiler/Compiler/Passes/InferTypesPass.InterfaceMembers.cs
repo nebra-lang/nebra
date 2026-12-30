@@ -30,10 +30,10 @@ public sealed partial class InferTypesPass
             var nodes = contract.MethodOverloadNodes[name];
             var sides = contract.MethodOverloadSides[name];
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var isOnly = overloads.Select(overload => OverloadSignature.Suffix(overload, false)).Distinct().Count() == 1;
+            var isOnly = overloads.Select(overload => OverloadSignature.Key(overload, false)).Distinct().Count() == 1;
             for (var i = 0; i < overloads.Count; i++)
             {
-                if (seen.Add(OverloadSignature.Suffix(overloads[i], false)))
+                if (seen.Add(OverloadSignature.Key(overloads[i], false)))
                     yield return new ContractMethod(contract, name, overloads[i], nodes[i], sides[i], isOnly);
             }
         }
@@ -58,8 +58,8 @@ public sealed partial class InferTypesPass
 
     private void TakeOverDefault(PassContext pc, ClassType classType, ContractMethod method)
     {
-        var suffix = OverloadSignature.Suffix(method.Signature, false);
-        if (classType.InheritedDefaults.Find(taken => taken.Name == method.Name && OverloadSignature.Suffix(taken.Signature, !taken.IsStatic) == suffix) is { } chosen)
+        var key = OverloadSignature.Key(method.Signature, false);
+        if (classType.InheritedDefaults.Find(taken => taken.Name == method.Name && OverloadSignature.Key(taken.Signature, !taken.IsStatic) == key) is { } chosen)
         {
             if (IsMoreSpecific(pc, classType, chosen, method)) ReplaceDefault(pc, classType, chosen, method);
             return;
@@ -162,7 +162,7 @@ public sealed partial class InferTypesPass
         {
             foreach (var method in MethodsOf(contract))
             {
-                if (seen.Add((method.Name, OverloadSignature.Suffix(method.Signature, false)))) CheckImplementedMethod(pc, cd, classType, method);
+                if (seen.Add((method.Name, OverloadSignature.Key(method.Signature, false)))) CheckImplementedMethod(pc, cd, classType, method);
             }
 
             foreach (var (name, field) in contract.Fields)

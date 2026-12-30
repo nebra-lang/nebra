@@ -15,7 +15,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Picks the overload that takes the arguments: the first that does in the order the dispatcher
-    /// tries them too, see <see cref="OverloadOrder"/>. Overloads the side of the file cannot reach,
+    /// tries them too, see <see cref="OverloadOrder"/>. Where each of them drops some values the last
+    /// argument gives, it is one that drops the fewest. Overloads the side of the file cannot reach,
     /// given by <paramref name="sides"/>, are left out, and so is the callback <c>await</c> passes
     /// where the call <paramref name="isAwaited"/>. <c>null</c> when none fits.
     /// </summary>
@@ -27,14 +28,23 @@ public sealed partial class InferTypesPass
             .Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask))
             .Where(index => Takes(pc, overloads[index], arguments))
             .ToList();
-        var takingAll = fitting.Where(index => overloads[index].IsVararg || arguments.Types.Count <= overloads[index].ParamTypes.Count).ToList();
-        if (takingAll.Count > 0) fitting = takingAll;
+        var most = fitting.Select(index => overloads[index].ParamTypes.Count).DefaultIfEmpty().Max();
+        var takingAll = fitting.Where(index => TakesAll(overloads[index])).ToList();
+        fitting = takingAll.Count > 0 ? takingAll : fitting.Where(index => overloads[index].ParamTypes.Count == most).ToList();
         var takingNil = fitting.Where(index => TakesNil(pc, overloads[index], arguments, type => type.Kind == TypeKind.PrimitiveNil)).ToList();
         if (takingNil.Count > 0) fitting = takingNil;
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
         return new PickedOverload(declared[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil());
+
+        bool TakesAll(FunctionType function)
+        {
+            var further = arguments.Types.Count - function.ParamTypes.Count;
+            return function.IsVararg || further <= 0 || further == 1 && function.IsAsync && MayBeCallback(TypeAlone(pc, arguments, arguments.Types.Count - 1));
+        }
+
+        bool MayBeCallback(TypID type) => MembersOf(pc, type).Any(member => member.Kind is TypeKind.Function or TypeKind.PrimitiveFunction or TypeKind.PrimitiveAny);
 
         bool DependsOnNil() => !TakesNil(pc, overloads[picked], arguments, MayBeNil) && fitting.Any(index => TakesNil(pc, overloads[index], arguments, MayBeNil));
 

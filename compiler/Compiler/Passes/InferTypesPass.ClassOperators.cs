@@ -11,8 +11,9 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Types a binary operator that a class of one of its operands declares. The operator belongs to
     /// its left operand, which for <c>a &gt; b</c> and <c>a &gt;= b</c> is <c>b</c>, as Lua
-    /// evaluates them as <c>b &lt; a</c> and <c>b &lt;= a</c>. Runs before the string concatenation
-    /// shortcut, since a class may accept a string operand.
+    /// evaluates them as <c>b &lt; a</c> and <c>b &lt;= a</c>. Beside a left operand of unknown type,
+    /// which may bring an operator of its own, only the kind of a comparison is known. Runs before
+    /// the string concatenation shortcut, since a class may accept a string operand.
     /// </summary>
     private bool TryClassBinaryOperator(PassContext pc, BinaryExpr binary, TypID left, TypID right, out TypID result)
     {
@@ -34,17 +35,17 @@ public sealed partial class InferTypesPass
             if (ReportsOperatorOfClass(pc, receiver, receiverType)) return true;
 
             EnsureNotNil(pc, receiver.Span, receiverType);
-            var arguments = new CallArguments(binary.Span, [argument], [StripNil(pc, receiverType), argumentType], receivers: 1);
+            var arguments = new CallArguments(binary.Span, [argument], [StripNil(pc, receiverType), LiteralOr(pc, argument, argumentType)], receivers: 1);
             result = ApplyOperator(pc, declared.Class, metamethod, arguments) ?? result;
             if (IsOrder(binary.Op)) result = pc.Types.PrimBool.ID;
             return true;
         }
 
-        var operand = new CallArguments(binary.Span, [argument], [argumentType]);
+        var operand = new CallArguments(binary.Span, [argument], [LiteralOr(pc, argument, argumentType)]);
         if (TryUnionOperator(pc, receiver, receiverType, metamethod, operand, member => BuiltinResult(pc, binary.Op, member, argumentType), out result)) return true;
 
         if (IsTextOperator(pc, binary, left, right)) return false;
-        if (OperatorsOf(pc, argumentType, metamethod) is not { Overloads: [.., var other] } owner || receiverType == pc.Types.PrimNever.ID)
+        if (OperatorsOf(pc, argumentType, metamethod) is not { Overloads.Count: > 0 } owner || receiverType == pc.Types.PrimNever.ID)
         {
             if (!IsMissingOperator(pc, receiverType, argumentType, metamethod, out var classType)) return false;
 
@@ -56,17 +57,26 @@ public sealed partial class InferTypesPass
             return true;
         }
 
-        if (receiverType != pc.Types.PrimAny.ID)
+        if (receiverType == pc.Types.PrimAny.ID)
+        {
+            result = IsOrder(binary.Op) ? pc.Types.PrimBool.ID : pc.Types.PrimAny.ID;
+        }
+        else
         {
             var symbol = OperatorSymbol(metamethod);
             pc.Diag.ReportWithHelp(receiver.Span, DiagnosticCode.ErrTypeMismatch,
                 $"'operator {symbol}' of '{owner.Class.Name}' needs an instance of it on its left side{(isSwapped ? $", and 'a {symbol.Replace('<', '>')} b' is 'b {symbol} a'" : "")}",
                 null, TypeName(pc, owner.Class.ID), TypeName(pc, receiverType));
+            var results = owner.Overloads.Select(overload => overload.ReturnType.ID).Distinct().ToList();
+            result = IsOrder(binary.Op) ? pc.Types.PrimBool.ID : results is [var only] ? only : pc.Types.PrimAny.ID;
         }
 
-        result = IsOrder(binary.Op) ? pc.Types.PrimBool.ID : other.ReturnType.ID;
         return true;
     }
+
+    /// <summary>The type of a literal written as an operand or argument, such as <c>"a"</c>, which a parameter may ask for, and <paramref name="type"/> for anything else.</summary>
+    private static TypID LiteralOr(PassContext pc, Expr written, TypID type) =>
+        LiteralValue.Of(written) is { } literal ? pc.Types.LiteralOf(literal).ID : type;
 
     /// <summary>
     /// Whether <paramref name="receiver"/> is an instance of a class without the operator
@@ -77,6 +87,8 @@ public sealed partial class InferTypesPass
         classType = OperatorsOf(pc, receiver, metamethod)?.Class!;
         return classType != null && MetamethodOf(pc, receiver, metamethod) == null && MetamethodOf(pc, argument, metamethod) == null;
     }
+
+    private static bool IsComparison(BinaryOp op) => op is BinaryOp.Eq or BinaryOp.Neq || IsOrder(op);
 
     private static bool IsOrder(BinaryOp op) => op is BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte;
 

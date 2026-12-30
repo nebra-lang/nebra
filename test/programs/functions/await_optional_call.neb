@@ -1,0 +1,18 @@
+async function save(name: string): string return name end
+async function two(name: string): (string, string) return name, "2" end
+local missing = math.huge < 1 and save or nil
+local present = math.huge > 1 and save or nil
+local several = math.huge > 1 and two or nil
+local box = { load = save }
+async function main(): nil
+    print(await missing?("x"))    --> nil
+    print(await present?("x"))    --> x
+    print(await several?("x"))    --> x	2
+    local a, b = await several?("y")
+    print(a, b)    --> y	2
+    await missing?("x")
+    await present?("x")
+    print((await missing?("x")) ?? "none")    --> none
+    print("end")    --> end
+end
+main()

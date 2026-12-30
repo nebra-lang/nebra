@@ -908,6 +908,18 @@ public sealed class ClassType(
     public Dictionary<string, List<Side>> StaticMethodOverloadSides { get; } = new();
 
     /// <summary>
+    /// The names of the Lua functions holding the overloads of <see cref="MethodOverloads"/>, at the
+    /// same index, for every name with several; see <see cref="OverloadNames"/>.
+    /// </summary>
+    public Dictionary<string, List<string>> MethodOverloadNames { get; } = new();
+
+    /// <summary>The same for <see cref="StaticMethodOverloads"/>.</summary>
+    public Dictionary<string, List<string>> StaticMethodOverloadNames { get; } = new();
+
+    /// <summary>The names of the Lua functions holding <see cref="ConstructorOverloads"/>, such as <c>new__string</c>, where there are several.</summary>
+    public List<string> ConstructorNames { get; } = [];
+
+    /// <summary>
     /// Per-member side masks. Names that match the corresponding member table
     /// (e.g. <see cref="Methods"/>) carry a <see cref="Side"/>; absence in this
     /// dictionary means the member inherits the wildcard <see cref="Side.All"/>.
@@ -1154,6 +1166,9 @@ public sealed class TypeParameterType(
     public int Index { get; } = index;
     public TypID? ExtendsBound { get; set; } = extendsBound;
     public List<TypID> ImplementsBounds { get; } = implementsBounds ?? new List<TypID>();
+
+    /// <summary>Whether a function or method declares the type parameter, and not a class or interface.</summary>
+    public bool BelongsToFunction { get; set; }
 
     protected override TypeKey GenerateNewKey()
     {

@@ -338,6 +338,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     {
         var sink = new List<TypeParameterType>();
         MaterializeTypeParams(pkg, defs, ownerKey, sink, declScope);
+        foreach (var typeParameter in sink) typeParameter.BelongsToFunction = true;
     }
 
     private void MaterializeTypeParams(PackageContext pkg, List<TypeParamDef> defs, string ownerKey, List<TypeParameterType> sink, ScopeID declScope)

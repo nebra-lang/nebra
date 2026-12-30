@@ -1,0 +1,46 @@
+class A end
+class B end
+class A_B end
+
+function on(event: "open"): string return "opened" end
+function on(event: "close"): string return "closed" end
+function on(both: A_B): string return "A_B" end
+function on(one: A, other: B): string return "A, B" end
+function on(lists: A_B[]): string return "A_B[]" end
+print(on("open"), on("close"), on(new A_B()), on(new A(), new B()), on({ new A_B() }))    --> opened	closed	A_B	A, B	A_B[]
+
+class Door
+    function on(event: "open"): string return "opened" end
+    function on(event: "close"): string return "closed" end
+    function on(both: A_B): string return "A_B" end
+    function on(one: A, other: B): string return "A, B" end
+    static function named(name: 1): string return "one" end
+    static function named(name: 2): string return "two" end
+    operator +(other: "a"): string return "plus a" end
+    operator +(other: "b"): string return "plus b" end
+end
+local door = new Door()
+print(door:on("open"), door:on("close"), door:on(new A_B()), door:on(new A(), new B()))    --> opened	closed	A_B	A, B
+print(Door.named(1), Door.named(2), door + "a", door + "b")    --> one	two	plus a	plus b
+
+class Window
+    text: string
+    constructor(state: "open") self.text = "opened" end
+    constructor(state: "close") self.text = "closed" end
+end
+print(new Window("open").text, new Window("close").text)    --> opened	closed
+
+class Revolving extends Door
+    override function on(event: "close"): string return "turned " .. super:on("close") end
+end
+local revolving = new Revolving()
+local plain: Door = revolving
+print(revolving:on("open"), revolving:on("close"), plain:on("close"), plain:on(new A_B()))    --> opened	turned closed	turned closed	A_B
+
+interface Named
+    method called(name: "first"): string return "first" end
+    method called(name: "second"): string return "second" end
+end
+class Person implements Named
+end
+print(new Person():called("first"), new Person():called("second"))    --> first	second

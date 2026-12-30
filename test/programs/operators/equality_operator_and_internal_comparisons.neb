@@ -1,0 +1,45 @@
+class V
+    x: number
+    constructor(x: number) self.x = x end
+    operator ==(o: V): boolean print("eq") return self.x == o.x end
+end
+interface Shape name: string end
+class W implements Shape
+    name: string = "w"
+    operator ==(o: W): boolean print("eq") return true end
+    operator [](k: number): string return "i" .. (k + 1) end
+end
+local function first(v: V): V
+    try
+        return v
+    catch (e)
+        print(e)
+    end
+    return v
+end
+print(first(new V(3)).x)    --> 3
+async function get(): V return new V(1) end
+async function pair(): (V, W) return new V(2), new W() end
+async function fails(): V error(new V(7)) end
+local resume: ((V) -> nil)? = nil
+local function later(callback: (V) -> nil): nil resume = callback end
+async function main(): nil
+    local v = await get()
+    print(v.x)    --> 1
+    local a, b = await pair()
+    print(a.x, b.name)    --> 2	w
+    local c = await later()
+    print(c.x)    --> 9
+end
+main()
+resume!(new V(9))
+local w: any = new W()
+print(w is Shape, w is V, w is W)    --> true	false	true
+local v: any = new V(1)
+match v
+    case x: W then print("w")
+    case x: V then print("v", x.x)    --> v	1
+end
+local n: any = new V(5)
+print((n ?? 3).x)    --> 5
+print(typeof n)    --> V

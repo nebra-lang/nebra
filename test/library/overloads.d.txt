@@ -1,0 +1,55 @@
+declare module "toolbox/overloads"
+    --- Overloads whose names in the generated Lua need care: their types read the same, or a member has the name already.
+    @compiled("overloads")
+    class A
+    end
+    @compiled("overloads")
+    class B
+    end
+    @compiled("overloads")
+    class A_B
+    end
+    @compiled("overloads")
+    class Store
+        put__number: string
+        function put(key: "first"): string
+        @compiled("put__literal_2")
+        function put(key: "second"): string
+        @compiled("put__number_2")
+        function put(key: number): string
+        function put(one: A, other: B): string
+        @compiled("put__A_B_2")
+        function put(both: A_B): string
+        @compiled("make__literal_2")
+        static function make(kind: "small"): string
+        @compiled("make__literal_3")
+        static function make(kind: "large"): string
+        static function make__literal(): string
+    end
+    @compiled("overloads", "qualified")
+    class Shape
+        text: string
+        new__number: string
+        @compiled("new__number_2")
+        constructor(size: number)
+        constructor(name: "round")
+        @compiled("new__literal_2")
+        constructor(name: "square")
+    end
+    @compiled("overloads", "qualified")
+    class Box<T>
+        function hold(value: T): string
+        function hold(value: T, times: number): string
+    end
+    function hidden(): Hidden
+    @compiled("overloads")
+    class Viewer
+        function view(value: Hidden): string
+        function view(value: string): string
+    end
+    @compiled("overloads", "qualified")
+    local class Hidden
+        local tag: any
+        function show(): string
+    end
+end

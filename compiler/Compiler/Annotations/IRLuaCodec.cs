@@ -54,6 +54,7 @@ public sealed partial class IRLuaCodec
         "EnumMember",
         "Enum",
         "CallbackPosition",
+        "CalleeHasVarargs",
         "CallsIteratorMethod",
         "ChecksIteratorAtRuntime",
         nameof(ExtensionMethodNode.LuaName),

@@ -73,6 +73,8 @@ internal sealed partial class ModuleEmitter
                 return LowerInstanceOf(instanceOf);
             case MatchExpr match:
                 return LowerMatch(match, destination);
+            case AwaitExpr { Expression: var awaited } wait when Unwrap(awaited) is FunctionCallExpr { IsOptional: true } call:
+                return LowerOptionalCall(wait, call, destination, isOpen);
             case AwaitExpr wait:
                 return LowerAwait(wait);
             case NewExpr creation:
@@ -271,9 +273,9 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerCall(FunctionCallExpr call, Destination? destination, bool isOpen)
     {
         if (LowerReflectOf(call) is { } reflected) return reflected;
-        if (call.IsOptional) return LowerOptionalCall(call, destination, isOpen);
+        if (call.IsOptional) return LowerOptionalCall(call, call, destination, isOpen);
         if (call.Extension != null)
-            return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. OpenList(call.Arguments)]));
+            return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
 
         if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
             && !_gen.Features.HasPairsMetamethod && IsExternal(name) && DeclaresOperator(iterated, "__pairs"))
@@ -281,7 +283,7 @@ internal sealed partial class ModuleEmitter
 
         var callee = CalleeOf(call.Callee);
         var receivers = _gen.Isolate(() => LowerInOrder(callee.Operands), out var before);
-        var arguments = LowerArguments(call.Arguments, out var statements, out var early);
+        var arguments = LowerArguments(call.Arguments, call.CallbackPosition, out var statements, out var early);
         if (before != null) _gen.Prerequisite(before);
 
         var function = callee.Write(receivers).AtLeast(Precedence.Prefix);
@@ -298,24 +300,27 @@ internal sealed partial class ModuleEmitter
     /// Lowers the arguments of a call, which Lua evaluates after it looked the function up. The
     /// <paramref name="statements"/> they need, if any, have the <paramref name="early"/> effects.
     /// </summary>
-    private LuaCode[] LowerArguments(List<Expr> arguments, out OutputBuffer? statements, out Effects early)
+    private LuaCode[] LowerArguments(List<Expr> arguments, int callbackPosition, out OutputBuffer? statements, out Effects early)
     {
         var last = -1;
-        var codes = _gen.Isolate(() => LowerInOrder(OpenList(arguments), out last), out statements);
+        var codes = _gen.Isolate(() => LowerInOrder(ArgumentsOfCall(arguments, callbackPosition), out last), out statements);
         early = EffectsOf(arguments.Take(last + 1));
         return codes;
     }
 
-    /// <summary>Calls a function that may be missing. Its arguments are only evaluated when it is not.</summary>
-    private LuaCode LowerOptionalCall(FunctionCallExpr call, Destination? destination, bool isOpen)
+    /// <summary>
+    /// Calls a function that may be missing. Its arguments are only evaluated when it is not.
+    /// <paramref name="expression"/> is the call itself, or the <c>await</c> of it.
+    /// </summary>
+    private LuaCode LowerOptionalCall(Expr expression, FunctionCallExpr call, Destination? destination, bool isOpen)
     {
         if (destination == null || !CanDeclareFirst(destination, call))
         {
-            if (isOpen && MayGiveSeveralValues(call)) return LowerInFunction(call);
+            if (isOpen && MayGiveSeveralValues(expression)) return LowerInFunction(expression);
             if (!MayBeFalse(TypeOf(call.Callee)))
             {
                 var function = StableCallee(call);
-                return LowerShortCircuit(() => function, () => CallPresent(call, function), isOr: false, destination, [call]);
+                return LowerShortCircuit(() => function, () => CallPresent(expression, call, function), isOr: false, destination, [expression]);
             }
 
             destination = NewTemporary();
@@ -323,16 +328,16 @@ internal sealed partial class ModuleEmitter
 
         var callee = StableCallee(call);
         Claim(destination);
-        EmitOptionalCall(call, callee, destination);
+        EmitOptionalCall(expression, call, callee, destination);
         return destination.Result;
     }
 
-    private void EmitOptionalCall(FunctionCallExpr call, LuaCode callee, Destination? destination)
+    private void EmitOptionalCall(Expr expression, FunctionCallExpr call, LuaCode callee, Destination? destination)
     {
         var condition = LuaCode.Join(Precedence.Comparison, callee, " ~= nil");
         void WriteCall() => _gen.Statement(() =>
         {
-            var code = CallPresent(call, callee);
+            var code = CallPresent(expression, call, callee);
             _gen.Write(destination?.Store(code) ?? code);
         }, keepsScope: true);
 
@@ -350,9 +355,11 @@ internal sealed partial class ModuleEmitter
         return EffectsOf([call.Callee]).ConflictsWith(EffectsOf(call.Arguments)) ? Spill(callee) : callee;
     }
 
-    private LuaCode CallPresent(FunctionCallExpr call, LuaCode callee)
+    private LuaCode CallPresent(Expr expression, FunctionCallExpr call, LuaCode callee)
     {
-        var arguments = LowerInOrder(OpenList(call.Arguments));
+        if (expression is AwaitExpr wait) return LowerAwait(wait, callee);
+
+        var arguments = LowerInOrder(ArgumentsOfCall(call.Arguments, call.CallbackPosition));
         return call.Extension != null ? Call(ResolveExtension(call.Extension), [callee, .. arguments]) : Call(callee, arguments);
     }
 
@@ -360,12 +367,12 @@ internal sealed partial class ModuleEmitter
     {
         if (call.Extension == null && !call.IsSuper && TypeOf(call.Object) is not (ClassType or { Kind: TypeKind.PrimitiveString })) return LowerCallOfField(call);
 
-        var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. OpenList(call.Arguments)]);
+        var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]);
         if (call.Extension != null) return Call(ResolveExtension(call.Extension), codes);
         if (call.IsSuper && !CallsHostMethod(call)) return Call($"{_superClassName}.{CalledMethod(call)}", codes);
 
-        var receiver = call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0];
-        return Call(LuaCode.Join(Precedence.Prefix, receiver, ":", CalledMethod(call)), codes[1..]);
+        var owner = call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0];
+        return Call(LuaCode.Join(Precedence.Prefix, owner, ":", CalledMethod(call)), codes[1..]);
     }
 
     /// <summary>
@@ -375,7 +382,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerCallOfField(MethodCallExpr call)
     {
         var receiver = Lower(call.Object).AtLeast(Precedence.Prefix);
-        var arguments = LowerArguments(call.Arguments, out var statements, out var early);
+        var arguments = LowerArguments(call.Arguments, call.CallbackPosition, out var statements, out var early);
         if (statements == null) return Call(LuaCode.Join(Precedence.Prefix, receiver, ":", CalledMethod(call)), arguments);
 
         if (!early.RunsCode && !early.WritesTables)
@@ -409,7 +416,10 @@ internal sealed partial class ModuleEmitter
                 EmitStep(step);
                 break;
             case FunctionCallExpr { IsOptional: true } call:
-                EmitOptionalCall(call, StableCallee(call), null);
+                EmitOptionalCall(call, call, StableCallee(call), null);
+                break;
+            case AwaitExpr { Expression: var awaited } wait when Unwrap(awaited) is FunctionCallExpr { IsOptional: true } call:
+                EmitOptionalCall(wait, call, StableCallee(call), null);
                 break;
             case FunctionCallExpr or MethodCallExpr or NewExpr or AwaitExpr when Lower(Unwrap(expression)) is { IsName: false } code:
                 _gen.Write(code);

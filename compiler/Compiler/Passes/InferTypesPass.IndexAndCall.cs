@@ -16,6 +16,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryIndexOperator(PassContext pc, IndexAccessExpr idx, Type objectType, TypID key, out TypID result)
     {
+        key = LiteralOr(pc, idx.Index, key);
         var written = new CallArguments(idx.Index.Span, [idx.Index], [key]);
         if (HasOperator(pc, objectType, IndexOperator) && ReportsOperatorOfClass(pc, idx.Object, objectType.ID))
         {
@@ -48,6 +49,7 @@ public sealed partial class InferTypesPass
 
         if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
 
+        key = LiteralOr(pc, target.Index, key);
         if (HasOperator(pc, type, NewIndexOperator) && ReportsOperatorOfClass(pc, target.Object, type.ID)) return true;
         if (TryUnionIndexOperator(pc, target, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _)) return true;
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
@@ -108,10 +110,21 @@ public sealed partial class InferTypesPass
         if (PickOperator(pc, classType, name, passed) is { } picked)
             result = CompleteCall(pc, picked, passed);
         else if (overloads.Count == 1)
-            result = CompleteCall(pc, overloads[0], passed);
+            result = CompleteCall(pc, overloads[0], NamedByBaseType(pc, overloads[0], passed));
         else
             ReportNoMatchingOverload(pc, $"operator {OperatorSymbol(name)}", overloads, passed, skipSelf: true);
         return true;
+    }
+
+    /// <summary>
+    /// <paramref name="arguments"/> as a message should name them where <paramref name="function"/>
+    /// does not take them: a literal by its base type, unless literals are what is asked for.
+    /// </summary>
+    private CallArguments NamedByBaseType(PassContext pc, FunctionType function, CallArguments arguments)
+    {
+        var types = arguments.Types.Select((type, position) =>
+            ParameterAt(function, position) is { } parameter && LiteralBase(parameter) == null && !IsTypeAssignable(pc, parameter.ID, type) ? WithoutLiterals(pc, type) : type);
+        return new CallArguments(arguments.Span, arguments.Written, types.ToList(), arguments.Rest, arguments.Receivers);
     }
 
     /// <summary>

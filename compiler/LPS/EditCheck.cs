@@ -85,10 +85,10 @@ public static class EditCheck
                 case FunctionCallExpr { Callee: NameExpr callee } when callee.Name.Name == added:
                     break;
                 case FunctionCallExpr call:
-                    AddCall($"({ParametersOf(call.Callee, result)}) {call.Extension?.LuaName}");
+                    AddCall($"({ParametersOf(call.Callee, result)}) {call.Extension?.LuaName} {call.CallbackPosition}");
                     break;
                 case MethodCallExpr call:
-                    AddCall($":{call.MethodName.Name} {call.OverloadName} {call.Extension?.LuaName}");
+                    AddCall($":{call.MethodName.Name} {call.OverloadName} {call.Extension?.LuaName} {call.CallbackPosition}");
                     break;
                 case NewExpr creation:
                     AddCall($"new {creation.ClassName.Name} {creation.OverloadName}");
@@ -127,7 +127,7 @@ public static class EditCheck
         private static string ParametersOf(Expr callee, AnalysisResult result)
         {
             var called = callee is NameExpr { CallsResolvedOverload: true } name && result.Syms.GetByID(name.Name.Sym, out var overload) ? overload.Type : callee.Type;
-            return result.Types.GetByID(called, out var type) && type is FunctionType function ? OverloadSignature.Suffix(function, false) : "";
+            return result.Types.GetByID(called, out var type) && type is FunctionType function ? OverloadSignature.Key(function, false) : "";
         }
     }
 }

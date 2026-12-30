@@ -214,7 +214,7 @@ internal sealed partial class ModuleEmitter
 
         bool EmitSplit(string name)
         {
-            if (current.Type == null || !OverloadSignature.IsSplit(current.Type, name, isStatic)) return false;
+            if (current.Type == null || !OverloadNames.IsSplit(current.Type, name, isStatic)) return false;
             if (split.Add(name)) EmitSplitMethods(current, current.Type, name, isStatic);
             return true;
         }
@@ -274,12 +274,11 @@ internal sealed partial class ModuleEmitter
     private void EmitConstructors(EmittedClass current)
     {
         var constructors = current.Declaration.Constructors;
-        var overloads = current.Type?.ConstructorOverloads ?? [];
         var (name, separator) = current.IsCreatedByHost ? ("Constructor", ":") : current.HasInitializer ? (Initializer, ":") : ("new", ".");
         var variants = new List<string>();
         _fieldDefaultNames = NamesReadByFieldDefaults(current.Declaration);
 
-        if (constructors.Count < 2 || overloads.Count != constructors.Count || !OverloadSignature.AreDistinct(overloads, false))
+        if (constructors.Count < 2 || current.Type?.ConstructorNames.Count != constructors.Count)
         {
             EmitConstructor(current, current.Declaration.Constructor, name);
         }
@@ -288,10 +287,10 @@ internal sealed partial class ModuleEmitter
             var branches = new List<OverloadBranch>();
             for (var i = 0; i < constructors.Count; i++)
             {
-                var variant = OverloadSignature.VariantName(name, overloads[i], false);
+                var variant = name + current.Type.ConstructorNames[i][OverloadNames.Constructor.Length..];
                 variants.Add(variant);
                 EmitConstructor(current, constructors[i], variant);
-                branches.Add(new OverloadBranch(overloads[i], false, $"{current.Name}.{variant}({(separator == ":" ? "self, " : "")}...)"));
+                branches.Add(new OverloadBranch(current.Type.ConstructorOverloads[i], false, $"{current.Name}.{variant}", separator == ":" ? "self, " : ""));
             }
 
             EmitOverloadDispatcher($"function {current.Name}{separator}{name}", current.HasInitializer ? "new" : name, branches);

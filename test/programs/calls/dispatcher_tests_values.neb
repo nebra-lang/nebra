@@ -1,0 +1,43 @@
+enum Mode
+    Fast
+    Slow
+end
+enum Word
+    Yes = "yes"
+    No = "no"
+end
+function f(x: "a" | "b"): string return "lit" end
+function f(x: string): string return "string" end
+function f(x: 1): string return "one" end
+function f(x: number): string return "number" end
+local a: any = f
+print(a("a"), a("zz"), a(1), a(2))    --> lit	string	one	number
+
+function m(x: string): string return "string" end
+function m(x: Word): string return "word" end
+function m(x: Mode): string return "mode" end
+function m(x: number): string return "number" end
+function m(x: true): string return "true" end
+function m(x: boolean): string return "boolean" end
+local b: any = m
+print(b("yes"), b("maybe"), b(0), b(7), b(true), b(false))    --> word	string	mode	number	true	boolean
+print(m(Word.Yes), m("maybe"), m(Mode.Slow), m(7), m(true), m(false))    --> word	string	mode	number	true	boolean
+
+function g(x: number): string return "one" end
+function g(x: number, y: string): string return "two" end
+local c: any = g
+print(c(1), c(1, "a"), c(1, true), c(1, "a", 3))    --> one	two	one	two
+function pair(): (number, string, boolean) return 1, "a", true end
+function odd(): (number, boolean) return 1, true end
+print(g(pair()), g(odd()), c(pair()), c(odd()))    --> two	one	two	one
+
+function h(x: number): string return "one" end
+function h(...: any): string return "rest " .. tostring(select("#", ...)) end
+local d: any = h
+print(d(1), d(1, 2), d(), d("a"))    --> one	rest 2	rest 0	rest 1
+print(h(1), h(1, 2), h(), h("a"))    --> one	rest 2	rest 0	rest 1
+
+function o(x: "a"): string return "literal" end
+function o(x: string, y: number = 1): string return "string " .. tostring(y) end
+local e: any = o
+print(e("a"), e("a", 2), e("b"), e("a", "x"), e("b", 3, 4))    --> literal	string 2	string 1	literal	string 3

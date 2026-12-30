@@ -1,0 +1,15 @@
+export async function load(id: number): string
+    return "number " .. tostring(id)
+end
+export async function load(name: string, times: number = 2): string
+    return name .. " " .. tostring(times)
+end
+
+export function plain(id: number, done: (string) -> void) done("plain " .. tostring(id)) end
+
+export class Loader
+    async function load(id: number): string return "method " .. tostring(id) end
+    async function load(name: string, times: number, more: number = 1): string return name .. tostring(times) .. tostring(more) end
+    static async function all(...: number): string return "all " .. tostring(select("#", ...)) end
+    static async function all(name: string): string return "all of " .. name end
+end

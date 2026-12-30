@@ -51,29 +51,13 @@ internal sealed partial class ModuleEmitter
         {
             TypeKind.PrimitiveNil => LuaCode.Join(Precedence.Comparison, value.AtLeast(Precedence.Comparison), " == nil"),
             TypeKind.PrimitiveAny or TypeKind.TypeParameter => LuaCode.Join(Precedence.Comparison, value.AtLeast(Precedence.Comparison), " ~= nil"),
-            _ when LuaTypeName(type) is { } name => TestLuaType(value, name),
+            _ when RuntimeValues.LuaTypeOf(type) is { } name => TestLuaType(value, name),
             _ => new LuaCode("false", Precedence.Literal),
         };
     }
 
     private LuaCode TestLuaType(LuaCode value, string name) =>
         LuaCode.Join(Precedence.Comparison, Call(_gen.Global("type"), value), $" == \"{name}\"");
-
-    /// <summary>What <c>type</c> returns for every value of <paramref name="type"/>, or <c>null</c> if that is not one answer.</summary>
-    private static string? LuaTypeName(Type type) => type.Kind switch
-    {
-        TypeKind.PrimitiveNumber => "number",
-        TypeKind.PrimitiveString => "string",
-        TypeKind.PrimitiveBool => "boolean",
-        TypeKind.PrimitiveThread => "thread",
-        TypeKind.PrimitiveUserdata => "userdata",
-        TypeKind.Function or TypeKind.PrimitiveFunction => "function",
-        _ when IsTableValue(type) => "table",
-        _ => null,
-    };
-
-    private static bool IsTableValue(Type type) => type.Kind is TypeKind.Class or TypeKind.Interface
-        or TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct or TypeKind.Tuple;
 
     /// <summary>The part of a union written in the source that names <paramref name="member"/>.</summary>
     private static TypeRef? WrittenMember(TypeRef? written, Type member) => written switch
@@ -86,9 +70,19 @@ internal sealed partial class ModuleEmitter
 
     private static string InterfaceName(InterfaceType type) => LuaString.Quote(type.RuntimeName ?? type.Name);
 
-    /// <summary>What tells a class apart where the class itself is not in scope: its name, and its id when it is not the only one of that name.</summary>
-    private static string ClassNames(ClassType type) =>
-        type is { SharesName: true, ReflectionId: { } id } ? $"{LuaString.Quote(type.Name)}, {LuaString.Quote(id)}" : LuaString.Quote(type.Name);
+    /// <summary>
+    /// What tells a class apart where the class itself is not in scope: its name, and its id when it
+    /// is not the only one of that name. A package installed with its sources was compiled on its own,
+    /// so whether its Lua has the id depends on classes this build may not know.
+    /// </summary>
+    private static string ClassNames(ClassType type)
+    {
+        var name = LuaString.Quote(type.Name);
+        if (type.ReflectionId is not { } id) return name;
+        if (type is { IsCompiledFromSource: true, DeclaredAt.Span.File: { } file } && SourcePaths.IsInstalled(file)) return $"{name}, {LuaString.Quote(id)}, true";
+
+        return type.SharesName ? $"{name}, {LuaString.Quote(id)}" : name;
+    }
 
     private LuaCode TestClass(ClassType classType, string? reference, LuaCode value)
     {
@@ -159,7 +153,7 @@ internal sealed partial class ModuleEmitter
         var name = declaredName ?? type?.Kind switch
         {
             TypeKind.PrimitiveNil => "nil",
-            TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool => LuaTypeName(type),
+            TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool => RuntimeValues.LuaTypeOf(type),
             _ => null,
         };
         if (name == null) return Call(_gen.GetTypeOfHelper(), Lower(typeOf.Inner));
@@ -180,7 +174,7 @@ internal sealed partial class ModuleEmitter
     /// A Lua condition for code at the top of the chunk, testing that <paramref name="value"/>
     /// holds a <paramref name="type"/>, or <c>null</c> when nothing can be tested at runtime.
     /// Classes and interfaces are only told apart from other tables when
-    /// <paramref name="precise"/>, and literal types from their base type when
+    /// <paramref name="precise"/>, and literal types and enums from their base type when
     /// <paramref name="testsLiterals"/>.
     /// </summary>
     private string? RuntimeCheck(Type type, string value, bool precise, bool testsLiterals = false)
@@ -195,6 +189,8 @@ internal sealed partial class ModuleEmitter
             }
             case LiteralType literal:
                 return testsLiterals ? $"{value} == {literal.Value.Text}" : RuntimeCheck(literal.BaseType, value, precise);
+            case KeyOfType keys when testsLiterals && RuntimeValues.NamesOf(keys) is { Count: > 0 } names:
+                return "(" + string.Join(" or ", names.Select(name => $"{value} == {LuaString.Quote(name)}")) + ")";
             case KeyOfType:
                 return $"{_gen.Global("type")}({value}) == \"string\"";
             case ClassType { NearestIsTemplate: not null }:
@@ -206,12 +202,14 @@ internal sealed partial class ModuleEmitter
                 return $"{ContractValidator(contract)}({value})";
             case InterfaceType interfaceType when precise:
                 return $"{_gen.GetImplementsHelper()}({value}, {InterfaceName(interfaceType)})";
+            case EnumType { IsDeclared: false } enumeration when testsLiterals:
+                return EnumCheck(enumeration, value);
             case EnumType enumeration:
                 return RuntimeCheck(enumeration.BaseType, value, precise);
         }
 
         if (type.Kind == TypeKind.PrimitiveNil) return $"{value} == nil";
-        return LuaTypeName(type) is { } name ? $"{_gen.Global("type")}({value}) == \"{name}\"" : null;
+        return RuntimeValues.LuaTypeOf(type) is { } name ? $"{_gen.Global("type")}({value}) == \"{name}\"" : null;
     }
 
     #region Type Arguments

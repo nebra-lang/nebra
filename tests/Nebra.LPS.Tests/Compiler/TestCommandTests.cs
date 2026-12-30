@@ -176,6 +176,22 @@ public sealed class TestCommandTests
         Assert.True(exitCode == 0, output);
     }
 
+    [Fact]
+    public void ObjectsWithAnIndexOperatorAreComparedByTheirFields()
+    {
+        var (exitCode, output, _) = RunTests("""
+            class Row
+                cells: number[]
+                constructor(cells: number[]) self.cells = cells end
+                operator [](k: number): number return self.cells[k + 1] end
+            end
+            test("equal", function(): nil expect(new Row({ 1 })):toEqual(new Row({ 1 })) end)
+            test("different", function(): nil expect(new Row({ 1 })):toNotEqual(new Row({ 2 })) end)
+            """);
+
+        Assert.True(exitCode == 0, output);
+    }
+
     private const string Filtered = """
         describe("math", function(): nil
             test("addition", function(): nil end)

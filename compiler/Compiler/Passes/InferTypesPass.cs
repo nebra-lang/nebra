@@ -635,28 +635,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
     }
 
-    /// <summary>
-    /// Reports the function <paramref name="name"/> declares when an overload declared before it in
-    /// the same scope has the same parameter types and is reachable from the same side.
-    /// </summary>
-    private void ReportIndistinguishableFunction(PassContext pc, NameRef name)
-    {
-        if (name.Overloads is not { Count: > 1 } overloads) return;
-        if (!pc.Pkg!.Syms.GetByID(name.Sym, out var symbol)) return;
-        if (!pc.Types.GetByID(symbol.Type, out var type) || type is not FunctionType function) return;
-
-        var suffix = OverloadSignature.Suffix(function, false);
-        foreach (var other in overloads.TakeWhile(other => other != name.Sym))
-        {
-            if (!pc.Pkg.Syms.GetByID(other, out var earlier) || (earlier.Side & symbol.Side) == 0) continue;
-            if (!pc.Types.GetByID(earlier.Type, out var earlierType) || earlierType is not FunctionType earlierFunction) continue;
-            if (OverloadSignature.Suffix(earlierFunction, false) != suffix) continue;
-
-            pc.Diag.Report(name.Span, DiagnosticCode.ErrIndistinguishableOverload, name.Name, ParameterList(pc, function, false));
-            return;
-        }
-    }
-
     private void ResolveDecl(PassContext pc, Decl decl)
     {
         switch (decl)
@@ -674,14 +652,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     if (!isReplacement) AssignFunction(pc, fd, target, function);
                 }
 
-                if (fd.NamePath.Count == 1 && fd.MethodName == null) ReportIndistinguishableFunction(pc, fd.NamePath[0]);
+                if (fd.NamePath.Count == 1 && fd.MethodName == null) ReportFunctionAlike(pc, fd.NamePath[0]);
                 break;
             }
             case LocalFunctionDecl lfd:
                 using (EnterFunction(lfd.IsAsync))
                 using (FixTypeParams(lfd.TypeParams))
                     ResolveFunctionLike(pc, lfd.TypeParams, lfd.Parameters, lfd.ReturnType, lfd.Body, lfd.ReturnStmt, lfd.Name, lfd.IsAsync);
-                ReportIndistinguishableFunction(pc, lfd.Name);
+                ReportFunctionAlike(pc, lfd.Name);
                 break;
             case LocalDecl ld:
                 ResolveLocalDecl(pc, ld);
@@ -761,7 +739,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     /// <summary>
     /// Types the members of all <paramref name="classes"/>, a base class before those extending it,
-    /// and then gives each the default methods it takes over from its interfaces.
+    /// then gives each the default methods it takes over from its interfaces, and names the
+    /// functions of its overloads.
     /// </summary>
     private void DeclareClassMembers(IEnumerable<(PassContext Context, ClassDecl Declaration)> classes)
     {
@@ -775,6 +754,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             TakeOverDefaults(context, type!);
             _declaredClasses.Add((context, declaration, type!));
         }
+
+        NameOverloads(ordered.Select(entry => (entry.Declaration, entry.Type!)).ToList());
     }
 
     private static int InheritanceDepth(ClassType classType)
@@ -891,7 +872,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         foreach (var parameter in cd.Constructors.SelectMany(constructor => constructor.Parameters).Where(parameter => parameter.DefaultValue != null))
             SynthesizeExpr(pc, parameter.DefaultValue!);
         RegisterConstructors(pc, cd, classType);
-        ReportDuplicateConstructors(pc, cd, classType);
+        ReportConstructorsAlike(pc, cd, classType);
 
         var methodBodies = new List<(ClassMethodNode Method, Type ReturnType)>();
         var staticOverloads = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -959,6 +940,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
+        ReportMethodsAlike(pc, cd, classType);
         classType.HasInitializer = cd.IsDeclare && Annotations.BuiltinAnnotations.IsCompiledWith(cd.Annotations, Annotations.BuiltinAnnotations.Initializer);
 
         foreach (var accessor in cd.Accessors)
@@ -1717,7 +1699,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var waits = TakesTypeFromContext(value);
             if (waits) _waiting.Add(value);
-            valueTypes.Add(waits ? pc.Types.PrimAny.ID : SynthesizeExpr(pc, value));
+            valueTypes.Add(waits ? LiteralOr(pc, value, pc.Types.PrimAny.ID) : SynthesizeExpr(pc, value));
         }
 
         valueTypes = ExpandTrailingTuple(pc, stmt.Values, valueTypes, stmt.Targets.Count);
@@ -2046,7 +2028,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = LiteralValue.Of(un) != null ? LiteralTypeOf(pc, un, tt.PrimNumber) : InferUnary(pc, un);
                 break;
             case NonNilAssertExpr nna:
-                result = StripNil(pc, SynthesizeExpr(pc, nna.Inner));
+                result = StripNil(pc, SynthesizeOne(pc, nna.Inner));
                 break;
             case IncDecExpr incDec:
                 result = InferIncDec(pc, incDec);
@@ -2758,7 +2740,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var result = InferCallee(pc, call, isAwaited, out called);
         SynthesizeWaiting(pc, call.Arguments);
         result = LibraryResult(pc, call, result);
-        return call.IsOptional ? MakeNullable(pc, result) : result;
+        return call.IsOptional ? NullableResults(pc, result) : result;
     }
 
     private TypID InferCallee(PassContext pc, FunctionCallExpr call, bool isAwaited, out CheckedCall? called)
@@ -2796,7 +2778,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 if (receiverTyp is ClassType receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
                 if (picked.IsCertain && isClassRef && receiverTyp is ClassType staticOwner)
-                    dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, declared[picked.Index]);
+                    dotForOverload.OverloadName = OverloadNameOf(staticOwner, fname, picked.Index, isStatic: true);
                 return CompleteCall(pc, picked.Function, arguments, isAwaited, out called);
             }
         }
@@ -2924,7 +2906,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (PickOverload(pc, mcFns, mcSides, passed, isAwaited) is { } picked)
             {
                 if (picked.IsCertain && objType is ClassType overloadReceiver)
-                    mc.OverloadName = InstanceOverloadName(overloadReceiver, mc.MethodName.Name, picked.Function);
+                    mc.OverloadName = OverloadNameOf(overloadReceiver, mc.MethodName.Name, picked.Index, isStatic: false);
                 return CompleteCall(pc, picked.Function, passed, isAwaited, out called);
             }
 
@@ -3117,46 +3099,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             return;
         }
-    }
-
-    /// <summary>
-    /// The name of the Lua function holding the overload <paramref name="picked"/> of the instance
-    /// method <paramref name="name"/> called on a <paramref name="receiver"/>, or <c>null</c> when
-    /// the class declaring it keeps the overload under the method's plain name. On an
-    /// instantiation such as <c>Box&lt;number&gt;</c> the name comes from the generic definition's
-    /// signature, which is the one the class is emitted with.
-    /// </summary>
-    private static string? InstanceOverloadName(ClassType receiver, string name, FunctionType picked)
-    {
-        for (var current = receiver; current != null; current = current.BaseClass)
-        {
-            if (!current.MethodOverloads.TryGetValue(name, out var overloads)) continue;
-
-            var index = overloads.IndexOf(picked);
-            if (index < 0) continue;
-
-            var owner = current.Definition;
-            if (!OverloadSignature.IsSplit(owner, name, false) || !owner.MethodOverloads.TryGetValue(name, out var declared) || index >= declared.Count) return null;
-            return OverloadSignature.VariantName(name, declared[index], true);
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The name of the Lua function holding the overload <paramref name="picked"/> of the static
-    /// method <paramref name="name"/> reached through <paramref name="receiver"/>, or <c>null</c>
-    /// when the class declaring it keeps the overload under the method's plain name.
-    /// </summary>
-    private static string? StaticOverloadName(ClassType receiver, string name, FunctionType picked)
-    {
-        for (var owner = receiver; owner != null; owner = owner.BaseClass)
-        {
-            if (!owner.StaticMethodOverloads.TryGetValue(name, out var overloads) || !overloads.Contains(picked)) continue;
-            return OverloadSignature.IsSplit(owner, name, true) ? OverloadSignature.VariantName(name, picked, false) : null;
-        }
-
-        return null;
     }
 
     /// <summary>Whether what exists on <paramref name="side"/> exists everywhere the current file runs.</summary>

@@ -1,0 +1,13 @@
+local tag = "t "
+export local __default_A_m = "an export"
+export interface A
+    x: number
+    method m(): string return tag .. "A.m" end
+    method m(value: number): string return tag .. "A.m number" end
+    method m_2(): string return tag .. "A.m_2" end
+    method b_c(): string return tag .. "A.b_c" end
+end
+export interface A_b
+    x: number
+    method c(): string return tag .. "A_b.c" end
+end

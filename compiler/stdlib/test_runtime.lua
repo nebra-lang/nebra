@@ -1,7 +1,7 @@
 local M = {}
 
-local dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, setmetatable, tostring, type, xpcall =
-    dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, setmetatable, tostring, type, xpcall
+local dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, rawget, setmetatable, tostring, type, xpcall =
+    dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, rawget, setmetatable, tostring, type, xpcall
 local print, error, traceback = print, error, debug.traceback
 
 local GREEN = "\27[32m"
@@ -169,7 +169,7 @@ end
 local function compareKeys(a, b)
     if type(a) == "number" and type(b) == "number" then return a < b end
     if type(a) ~= type(b) then return type(a) < type(b) end
-    return tostring(a) < tostring(b)
+    return state.errorText(a) < state.errorText(b)
 end
 
 local function sortedKeys(value)
@@ -208,7 +208,7 @@ local function fmt(value, enclosing)
         elseif type(key) == "string" and string.find(key, "^[%a_][%w_]*$") then
             text = key .. " = " .. text
         else
-            text = "[" .. (type(key) == "string" and quoted(key) or tostring(key)) .. "] = " .. text
+            text = "[" .. (type(key) == "string" and quoted(key) or state.errorText(key)) .. "] = " .. text
         end
         parts[#parts + 1] = text
     end
@@ -216,6 +216,15 @@ local function fmt(value, enclosing)
     enclosing.depth = enclosing.depth - 1
 
     return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+local function entriesOf(value)
+    local metatable = getmetatable(value)
+    if type(metatable) ~= "table" or rawget(metatable, "__pairs") == nil then return value end
+
+    local entries = {}
+    for key, entry in pairs(value) do entries[key] = entry end
+    return entries
 end
 
 local function deepEqual(a, b, compared)
@@ -227,11 +236,12 @@ local function deepEqual(a, b, compared)
     if compared[a][b] then return true end
     compared[a][b] = true
 
-    for key, value in pairs(a) do
-        if not deepEqual(value, b[key], compared) then return false, key end
+    local left, right = entriesOf(a), entriesOf(b)
+    for key, value in next, left do
+        if not deepEqual(value, rawget(right, key), compared) then return false, key end
     end
-    for key in pairs(b) do
-        if a[key] == nil then return false, key end
+    for key in next, right do
+        if rawget(left, key) == nil then return false, key end
     end
     return true
 end

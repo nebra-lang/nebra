@@ -1,30 +1,43 @@
 namespace Nebra.IR;
 
 /// <summary>
-/// Names the overloads of a function or method by their parameter types. Every overload of a
-/// name that has several is emitted as its own Lua function under such a name, so a call whose
-/// overload is known at compile time reaches it directly, while the plain name keeps a
+/// Tells the overloads of a function or method apart by their parameter types. Every overload of a
+/// name that has several is emitted as its own Lua function, see <see cref="OverloadNames"/>, so a
+/// call whose overload is known at compile time reaches it directly, while the plain name keeps a
 /// dispatcher that picks the overload from the arguments at runtime.
 /// </summary>
 public static class OverloadSignature
 {
     /// <summary>
     /// The name of the Lua function holding the overload <paramref name="function"/> of
-    /// <paramref name="name"/>, such as <c>put__number</c> or <c>draw__Vector2_string</c>.
-    /// The implicit <c>self</c> of an instance method is not part of it.
+    /// <paramref name="name"/>, such as <c>put__number</c> or <c>draw__Vector2_string</c>, where
+    /// nothing else has that name. The implicit <c>self</c> of an instance method is not part of it.
     /// </summary>
     public static string VariantName(string name, FunctionType function, bool hasSelf) =>
         name + "__" + Suffix(function, hasSelf);
 
     /// <summary>
-    /// The parameter types of <paramref name="function"/> written as an identifier, which two
-    /// overloads share exactly when they cannot be told apart.
+    /// The parameter types of <paramref name="function"/> written as an identifier. Different types
+    /// may read the same: <c>"a"</c> and <c>"b"</c> are both a <c>literal</c>, and two modules can
+    /// each have an <c>Item</c>.
     /// </summary>
     public static string Suffix(FunctionType function, bool hasSelf)
     {
         var parameters = function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(TypeName).ToList();
         if (function.IsVararg) parameters.Add("varargs");
         return parameters.Count == 0 ? "none" : string.Join("_", parameters);
+    }
+
+    /// <summary>
+    /// The parameter types of <paramref name="function"/> as far as generated code can tell them
+    /// apart: two overloads of the same key take the same arguments at runtime, where a function
+    /// does not show its signature, a table not its fields and an object of a generic class not its
+    /// type arguments.
+    /// </summary>
+    public static string Key(FunctionType function, bool hasSelf)
+    {
+        var parameters = function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(KeyOf);
+        return string.Join(", ", function.IsVararg ? parameters.Append("...") : parameters);
     }
 
     /// <summary>
@@ -38,7 +51,7 @@ public static class OverloadSignature
         if (method.IsVararg || inherited.IsVararg || method.ParamTypes.Count <= shared || method.MinParamCount > shared) return false;
         if (method.ParamTypes.Skip(shared).Any(IsUntyped)) return false;
 
-        return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => TypeName(pair.First) == TypeName(pair.Second));
+        return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => KeyOf(pair.First) == KeyOf(pair.Second));
     }
 
     private static bool IsUntyped(Type type) =>
@@ -46,54 +59,43 @@ public static class OverloadSignature
 
     /// <summary>
     /// The overloads of the instance or static method <paramref name="name"/> that
-    /// <paramref name="classType"/> declares or inherits, each with the class declaring it. An
-    /// overload a class declares hides the one of the same parameter types it inherits.
+    /// <paramref name="classType"/> declares or inherits, each with the class declaring it. The
+    /// overloads a class declares hide those of the same parameter types it inherits.
     /// </summary>
-    public static List<(ClassType Owner, FunctionType Function)> VisibleOverloads(ClassType classType, string name, bool isStatic)
+    public static List<VisibleOverload> VisibleOverloads(ClassType classType, string name, bool isStatic)
     {
-        var overloads = new List<(ClassType Owner, FunctionType Function)>();
-        var suffixes = new HashSet<string>(StringComparer.Ordinal);
-        for (var current = classType; current != null; current = current.BaseClass)
+        var overloads = new List<VisibleOverload>();
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var current in Type.ClassChainOf(classType))
         {
-            if (!DeclaredOverloads(current, isStatic).TryGetValue(name, out var functions)) continue;
+            if (!OverloadNames.Declared(current, isStatic).TryGetValue(name, out var functions)) continue;
 
-            foreach (var function in functions)
-            {
-                if (suffixes.Add(Suffix(function, !isStatic))) overloads.Add((current, function));
-            }
+            var visible = Enumerable.Range(0, functions.Count).Where(index => !hidden.Contains(Key(functions[index], !isStatic))).ToList();
+            overloads.AddRange(visible.Select(index => new VisibleOverload(current, functions[index], OverloadNames.Of(current, name, index, isStatic))));
+            hidden.UnionWith(functions.Select(function => Key(function, !isStatic)));
         }
 
         return overloads;
     }
 
-    /// <summary>
-    /// Whether <paramref name="owner"/> emits its own overloads of <paramref name="name"/> under
-    /// their variant names: it is compiled from Nebra source, more than one overload is visible
-    /// on it, and the ones it declares itself can all be told apart.
-    /// </summary>
-    public static bool IsSplit(ClassType owner, string name, bool isStatic)
+    private static string KeyOf(Type type) => type switch
     {
-        return owner.IsCompiledFromSource
-            && DeclaredOverloads(owner, isStatic).TryGetValue(name, out var declared)
-            && AreDistinct(declared, !isStatic)
-            && VisibleOverloads(owner, name, isStatic).Count > 1;
-    }
-
-    private static Dictionary<string, List<FunctionType>> DeclaredOverloads(ClassType classType, bool isStatic) =>
-        isStatic ? classType.StaticMethodOverloads : classType.MethodOverloads;
-
-    /// <summary>Whether no two of <paramref name="functions"/> share their parameter types.</summary>
-    public static bool AreDistinct(IEnumerable<FunctionType> functions, bool hasSelf)
-    {
-        var suffixes = new HashSet<string>(StringComparer.Ordinal);
-        return functions.All(function => suffixes.Add(Suffix(function, hasSelf)));
-    }
+        ClassType classType => "#" + classType.Definition.ID.Value,
+        InterfaceType interfaceType => "#" + interfaceType.Definition.ID.Value,
+        EnumType enumType => "#" + enumType.ID.Value,
+        LiteralType literal => literal.Value.Text,
+        TypeParameterType { BelongsToFunction: true } own => $"<{own.Index} {own.ExtendsBound?.Value} {string.Join(" ", own.ImplementsBounds.Select(bound => bound.Value))}>",
+        TypeParameterType ofType => ofType.Name,
+        TableArrayType array => KeyOf(array.ElementType) + "[]",
+        UnionType union => "(" + string.Join(" | ", union.Types.Select(KeyOf).Order(StringComparer.Ordinal)) + ")",
+        FunctionType => nameof(TypeKind.PrimitiveFunction),
+        _ => type.Kind.ToString(),
+    };
 
     private static string TypeName(Type type)
     {
         var name = type switch
         {
-            { SharesName: true, ReflectionId: { } id } => id,
             ClassType classType => classType.Name,
             InterfaceType interfaceType => interfaceType.Name,
             EnumType enumType => enumType.Name,
@@ -120,3 +122,9 @@ public static class OverloadSignature
         return new string(name.Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray());
     }
 }
+
+/// <summary>
+/// An overload of a method a class has, the class declaring it, and the name of its Lua function;
+/// <c>null</c> for one that has the plain name of the method.
+/// </summary>
+public readonly record struct VisibleOverload(ClassType Owner, FunctionType Function, string? LuaName);

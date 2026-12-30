@@ -1,0 +1,38 @@
+class Point
+    x: number
+    constructor(x: number) self.x = x end
+    operator ==(other: Point): boolean return true end
+end
+async function same(a: Point, b: Point): boolean return a == b end
+async function two(): (Point, Point) return new Point(1), new Point(2) end
+function pair(): (Point, Point, string) return new Point(1), new Point(2), "extra" end
+
+class Loader
+    name: string = "loader"
+    async function get(id: number, more: number = 5): string return self.name .. tostring(id) .. tostring(more) end
+    async function get(key: "all"): string return self.name .. "all" end
+    async function get(key: string): string return self.name .. key end
+end
+class Fast extends Loader
+    override async function get(id: number, more: number = 6): string return "fast " .. (await super:get(id, more)) end
+end
+extend string
+    async function later(times: number): string return self:rep(times) end
+end
+async function main()
+    print(await same(pair()))    --> true
+    print(await same(await two()))    --> true
+    local loader: Loader = new Fast()
+    print(await loader:get(1), await loader:get("all"), await loader:get("x"))    --> fast loader16	loaderall	loaderx
+    print(await loader:get(("x"):gsub("x", "y")))    --> loadery
+    print(await loader:get(string.find("abc", "b")))    --> fast loader22
+    print(await ("ab"):later(string.find("abc", "b")))    --> abab
+    local loose: any = loader
+    print(await loader:get(loose.name), await loader:get(loose.missing ?? 3, 4))    --> loaderloader	fast loader34
+    local calls: ((number, (string) -> nil) -> nil)[] = { function(id: number, done: (string) -> nil) done("item " .. tostring(id)) end }
+    print(await calls[0](string.find("abc", "c")))    --> item 3
+end
+main()
+local loader: any = new Loader()
+local ok, message = pcall(function() loader:get(loader) end)
+print(ok, (tostring(message):gsub("^.-:%d+: ", "")))    --> false	no overload of 'get' takes these arguments

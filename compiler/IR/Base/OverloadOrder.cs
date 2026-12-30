@@ -8,9 +8,10 @@ public static class OverloadOrder
 {
     /// <summary>
     /// <paramref name="overloads"/> with the closer ones first: parameter by parameter from the left,
-    /// a subclass comes before the class it extends, a literal before its base type, and a type before
-    /// a union holding it or <c>any</c>. Of two that agree so far the one with fewer parameters is first, those taking any
-    /// number of arguments are last, and the order of declaration decides what is left.
+    /// a subclass comes before the class it extends, a literal before an enum and both before their
+    /// base type, and a type before a union holding it or <c>any</c>. Of two that agree so far the
+    /// one with fewer parameters is first, those taking any number of arguments are last, and the
+    /// order of declaration decides what is left.
     /// </summary>
     public static List<T> Sort<T>(IEnumerable<T> overloads, Func<T, FunctionType> functionOf, Func<T, bool> hasSelf)
     {
@@ -40,7 +41,8 @@ public static class OverloadOrder
         ClassType classType => 20 + Type.ClassChainOf(classType).Count(),
         InterfaceType interfaceType => 6 + Math.Min(Type.BaseInterfacesOf(interfaceType).Count(), 10),
         UnionType union => union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).Select(SpecificityOf).DefaultIfEmpty(0).Min() - 1,
-        LiteralType => 5,
+        LiteralType => 7,
+        EnumType or KeyOfType => 5,
         _ when type.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter => 0,
         _ => 3,
     };

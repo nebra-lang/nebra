@@ -177,7 +177,7 @@ internal sealed partial class ModuleEmitter
             _gen.BeginBlock($"if {callee} ~= nil then");
             var function = optional.Extension != null ? ResolveExtension(optional.Extension) : callee.ToString();
             var receiver = optional.Extension != null ? ", " + callee : "";
-            _gen.Statement(() => WriteDeferral(list, function + receiver, [], optional.Arguments, codes => codes));
+            _gen.Statement(() => WriteDeferral(list, function + receiver, [], ArgumentsOfCall(optional.Arguments, optional.CallbackPosition), codes => codes));
             _gen.EndBlock();
             _gen.CloseScope(isOpen);
             return;
@@ -188,21 +188,21 @@ internal sealed partial class ModuleEmitter
             switch (defer.Call)
             {
                 case FunctionCallExpr call when call.Extension != null:
-                    WriteDeferral(list, ResolveExtension(call.Extension), [new Operand(call.Callee)], call.Arguments, codes => codes);
+                    WriteDeferral(list, ResolveExtension(call.Extension), [new Operand(call.Callee)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
                 case FunctionCallExpr call:
-                    WriteDeferral(list, null, [new Operand(call.Callee)], call.Arguments, codes => codes);
+                    WriteDeferral(list, null, [new Operand(call.Callee)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
                 case MethodCallExpr { Extension: { } extension } call:
-                    WriteDeferral(list, ResolveExtension(extension), [new Operand(call.Object)], call.Arguments, codes => codes);
+                    WriteDeferral(list, ResolveExtension(extension), [new Operand(call.Object)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
                 case MethodCallExpr { IsSuper: true } call when !CallsHostMethod(call):
-                    WriteDeferral(list, $"{_superClassName}.{CalledMethod(call)}", [new Operand(call.Object)], call.Arguments, codes => codes);
+                    WriteDeferral(list, $"{_superClassName}.{CalledMethod(call)}", [new Operand(call.Object)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
                 case MethodCallExpr call:
                 {
                     var suffix = call.IsSuper ? ".Super" : "";
-                    WriteDeferral(list, null, [new Operand(call.Object, Precedence.Prefix)], call.Arguments, codes =>
+                    WriteDeferral(list, null, [new Operand(call.Object, Precedence.Prefix)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes =>
                     {
                         var receiver = Repeatable(LuaCode.Join(Precedence.Prefix, codes[0], suffix));
                         return [LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. codes[1..]];
@@ -216,9 +216,9 @@ internal sealed partial class ModuleEmitter
         }, _isLast);
     }
 
-    private void WriteDeferral(string list, string? function, Operand[] receiver, List<Expr> arguments, Func<LuaCode[], LuaCode[]> arrange)
+    private void WriteDeferral(string list, string? function, Operand[] receiver, Operand[] arguments, Func<LuaCode[], LuaCode[]> arrange)
     {
-        var codes = arrange(LowerInOrder([.. receiver, .. OpenList(arguments)]));
+        var codes = arrange(LowerInOrder([.. receiver, .. arguments]));
         _gen.Write($"{_gen.GetDeferHelper()}({list}");
         if (function != null) _gen.Write(", " + function);
         foreach (var code in codes)

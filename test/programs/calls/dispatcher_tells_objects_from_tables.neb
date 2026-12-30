@@ -1,0 +1,41 @@
+class Animal
+    x: number = 1
+end
+interface Named
+    method name(): string
+end
+class Dog extends Animal implements Named
+    function name(): string return "dog" end
+end
+enum Mode
+    One
+    Two
+end
+
+function count(items: number[]): string return "list" end
+function count(item: Animal?, ...: any): string return "Animal" end
+function fields(item: { x: number }): string return "struct" end
+function fields(item: Animal?, ...: any): string return "Animal" end
+function others(item: { y: number }): string return "struct" end
+function others(item: Animal?, ...: any): string return "Animal" end
+function add(mode: Mode, items: Animal[] | Dog): string return "Mode, list or Dog" end
+function add(mode: number, item: Animal): string return "number, Animal" end
+function add(mode: number, item: Named, last: string): string return "number, Named, string" end
+
+local animal = new Animal()
+local dog = new Dog()
+print(count(animal), count({ 1 }), fields(animal), others(animal), others({ y = 1 }))    --> Animal	list	struct	Animal	struct
+print(add(Mode.One, { animal }), add(Mode.One, animal), add(Mode.One, dog), add(Mode.One, dog, "x"))    --> Mode, list or Dog	number, Animal	Mode, list or Dog	number, Named, string
+
+local looseAnimal: any = animal
+local looseDog: any = dog
+local mode: any = Mode.One
+print(count(looseAnimal), count({ 1 } as any), fields(looseAnimal), others(looseAnimal), others({ y = 1 } as any))    --> Animal	list	struct	Animal	struct
+print(add(mode, { animal } as any), add(mode, looseAnimal), add(mode, looseDog), add(mode, looseDog, "x"))    --> Mode, list or Dog	number, Animal	Mode, list or Dog	number, Named, string
+
+function dump(items: any[]): string return "list" end
+function dump(value: any): string return "any" end
+function whole(items: table): string return "table" end
+function whole(item: Animal?, ...: any): string return "Animal" end
+print(dump(animal), dump({ 1 }), whole(animal))    --> any	list	table
+print(dump(looseAnimal), dump({ 1 } as any), whole(looseAnimal))    --> any	list	table

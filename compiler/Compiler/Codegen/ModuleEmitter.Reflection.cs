@@ -27,7 +27,7 @@ internal sealed partial class ModuleEmitter
             local id = idOf(mt) or type(mt) == "table" and idOf(rawget(mt, "__class")) or idOf(v)
             if id and R[id] then return R[id] end
             if type(v) == "table" then
-              for _, d in pairs(R) do if d.kind == "enum" and d.ref == v then return d end end
+              for _, d in pairs(R) do if d.kind == "enum" and rawequal(d.ref, v) then return d end end
             end
             return { kind = "primitive", name = type(v) }
           end
@@ -353,7 +353,7 @@ internal sealed partial class ModuleEmitter
     {
         TypeKind.PrimitiveNil => "nil",
         TypeKind.PrimitiveNever => "never",
-        _ => LuaTypeName(type) ?? "any",
+        _ => RuntimeValues.LuaTypeOf(type) ?? "any",
     };
 
     /// <summary>

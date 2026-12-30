@@ -1,5 +1,4 @@
 using Nebra.IR;
-using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Codegen;
 
@@ -8,11 +7,8 @@ internal sealed partial class ModuleEmitter
     private readonly Dictionary<SymID, string> _overloadVariants = [];
     private readonly Dictionary<Stmt, OverloadGroup> _overloadGroups = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>
-    /// One overload a dispatcher can pick: its signature and the Lua call, written with <c>...</c>
-    /// for the arguments, that reaches it.
-    /// </summary>
-    private sealed record OverloadBranch(FunctionType Function, bool HasSelf, string Call);
+    /// <summary>The names of the functions holding overloads, each with the name of the function picking among them.</summary>
+    private readonly Dictionary<string, string> _variantNames = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The functions of one name declared in the same block, in the order they are declared, the
@@ -58,8 +54,9 @@ internal sealed partial class ModuleEmitter
     /// <summary>
     /// Names the Lua function of every overload in <paramref name="group"/> after the first one's
     /// emitted name, which the dispatcher takes, and lets the names that refer to an overload mean
-    /// the dispatcher. Those for different sides may share their parameter types, and are numbered then.
-    /// Returns <c>null</c> when the type checker did not see the functions.
+    /// the dispatcher. A name that something else has already is numbered: another overload, whose
+    /// parameter types may read the same, or a variable of the file. Returns <c>null</c> when the
+    /// type checker did not see the functions.
     /// </summary>
     private OverloadGroup? RegisterOverloadVariants(List<Stmt> group)
     {
@@ -71,14 +68,18 @@ internal sealed partial class ModuleEmitter
         var variants = new List<string>();
         for (var i = 0; i < names.Count; i++)
         {
-            var variant = OverloadSignature.VariantName(dispatcher, functions[i]!, false);
-            if (variants.Contains(variant)) variant += $"_{i + 1}";
+            var name = OverloadSignature.VariantName(dispatcher, functions[i]!, false);
+            var variant = name;
+            for (var number = 2; IsTaken(variant); number++) variant = $"{name}_{number}";
+            _variantNames[variant] = dispatcher;
             _overloadVariants[names[i].Sym] = variant;
             _renamed[names[i].Sym] = dispatcher;
             variants.Add(variant);
         }
 
         return new OverloadGroup(group, dispatcher, variants, group.All(IsGlobalFunction));
+
+        bool IsTaken(string name) => variants.Contains(name) || _gen.IsUserName(name) || _variantNames.GetValueOrDefault(name, dispatcher) != dispatcher;
     }
 
     private FunctionType? FunctionTypeOf(NameRef name) =>
@@ -112,7 +113,7 @@ internal sealed partial class ModuleEmitter
         if (index > 0) return;
 
         var branches = group.Statements
-            .Select((overload, position) => new OverloadBranch(FunctionTypeOf(FunctionName(overload)!)!, false, variants[position] + "(...)"))
+            .Select((overload, position) => new OverloadBranch(FunctionTypeOf(FunctionName(overload)!)!, false, variants[position], ""))
             .ToList();
         EmitOverloadDispatcher("function " + group.Dispatcher, FunctionName(statement)!.Name, branches);
     }
@@ -129,96 +130,25 @@ internal sealed partial class ModuleEmitter
         var functions = isStatic ? classType.StaticMethodOverloads[name] : classType.MethodOverloads[name];
         var declared = current.Declaration.Methods.Where(method => method.IsStatic == isStatic && method.Name.Name == name).ToList();
         for (var i = 0; i < declared.Count; i++)
-            EmitMethod($"function {current.Name}{separator}{OverloadSignature.VariantName(name, functions[i], !isStatic)}", declared[i]);
+            EmitMethod($"function {current.Name}{separator}{OverloadNames.Of(classType, name, i, isStatic)}", declared[i]);
 
         foreach (var inherited in DefaultsOf(current, isStatic).Where(inherited => inherited.Name == name))
-            EmitDefaultMethod(current, inherited, OverloadSignature.VariantName(name, inherited.Signature, !isStatic));
+            EmitDefaultMethod(current, inherited, OverloadNames.Of(classType, name, functions.LastIndexOf(inherited.Signature), isStatic)!);
 
         var branches = OverloadSignature.VisibleOverloads(classType, name, isStatic)
-            .Select(overload => new OverloadBranch(overload.Function, !isStatic, OverloadCall(overload.Owner, current, name, overload.Function, isStatic)))
+            .Select(overload => new OverloadBranch(overload.Function, !isStatic, FunctionOf(overload, current, name), isStatic ? "" : "self, "))
             .ToList();
         EmitOverloadDispatcher($"function {current.Name}{separator}{name}", name, branches);
     }
 
     /// <summary>
-    /// The call the dispatcher of a class makes for an overload declared by it or by a class it
-    /// extends. It names the class, not the object, so a <c>super</c> call going through the
+    /// The Lua function the dispatcher of a class calls for an overload declared by it or by a class
+    /// it extends. It names the class, not the object, so a <c>super</c> call going through the
     /// dispatcher does not come back to the method it was made in: a subclass overriding the
-    /// overload has a dispatcher of its own. An owner whose method is not split keeps it under the
-    /// plain name, which is reached through the base class.
+    /// overload has a dispatcher of its own. One that has the plain name is reached through
+    /// the base class.
     /// </summary>
-    private static string OverloadCall(ClassType owner, EmittedClass current, string name, FunctionType function, bool isStatic)
-    {
-        var arguments = isStatic ? "..." : "self, ...";
-        return OverloadSignature.IsSplit(owner, name, isStatic) || current.BaseName == null
-            ? $"{current.Name}.{OverloadSignature.VariantName(name, function, !isStatic)}({arguments})"
-            : $"{current.BaseName}.{name}({arguments})";
-    }
+    private static string FunctionOf(VisibleOverload overload, EmittedClass current, string name) =>
+        overload.LuaName != null ? $"{current.Name}.{overload.LuaName}" : $"{current.BaseName}.{name}";
 
-    /// <summary>
-    /// Writes a function starting with <paramref name="header"/> that calls the first of
-    /// <paramref name="branches"/> whose parameters fit the arguments it receives, testing the
-    /// more specific overloads first.
-    /// </summary>
-    private void EmitOverloadDispatcher(string header, string name, List<OverloadBranch> branches)
-    {
-        var ordered = OverloadOrder.Sort(branches, branch => branch.Function, branch => branch.HasSelf);
-        var arity = ordered.Max(branch => ParametersOf(branch).Count);
-        var count = _gen.InternalName("__n");
-
-        _gen.Write(header);
-        WriteFunction("...", () =>
-        {
-            _gen.WriteStatement($"local {count} = {_gen.Global("select")}(\"#\", ...)");
-            if (arity > 0) _gen.WriteStatement($"local {string.Join(", ", Enumerable.Range(0, arity).Select(ArgumentName))} = ...");
-
-            for (var i = 0; i < ordered.Count; i++)
-            {
-                _gen.BeginBlock((i == 0 ? "if " : "elseif ") + BranchCondition(ordered, i, count) + " then");
-                _gen.WriteStatement("return " + ordered[i].Call);
-                _gen.Dedent();
-            }
-
-            _gen.WriteStatement("end");
-            _gen.WriteStatement($"{_gen.Global("error")}({LuaString.Quote($"no overload of '{name}' takes these arguments")}, 2)");
-        });
-        _gen.EndStatement();
-    }
-
-    private string ArgumentName(int position) => _gen.InternalName($"__a{position + 1}");
-
-    private static List<Type> ParametersOf(OverloadBranch branch) =>
-        branch.Function.ParamTypes.Skip(branch.HasSelf ? 1 : 0).ToList();
-
-    private string BranchCondition(List<OverloadBranch> branches, int index, string count)
-    {
-        var branch = branches[index];
-        var parameters = ParametersOf(branch);
-        var required = branch.Function.MinParamCount - (branch.HasSelf ? 1 : 0);
-        var maximum = parameters.Count + (branch.Function.IsAsync ? 1 : 0);
-
-        var conditions = new List<string>();
-        if (branch.Function.IsVararg)
-            conditions.Add($"{count} >= {required}");
-        else if (required == maximum)
-            conditions.Add($"{count} == {required}");
-        else
-            conditions.Add($"{count} >= {required} and {count} <= {maximum}");
-
-        for (var position = 0; position < parameters.Count; position++)
-        {
-            var precise = branches.Where((_, other) => other != index)
-                .Any(other => position < ParametersOf(other).Count && HoldsTable(ParametersOf(other)[position]));
-            var argument = ArgumentName(position);
-            var check = RuntimeCheck(parameters[position], argument, precise);
-            if (check == null) continue;
-
-            var mayBeNil = branch.Function.DefaultParams.Contains(position + (branch.HasSelf ? 1 : 0));
-            conditions.Add(mayBeNil && !check.Contains($"{argument} == nil") ? $"({argument} == nil or {check})" : check);
-        }
-
-        return string.Join(" and ", conditions);
-    }
-
-    private static bool HoldsTable(Type type) => type is UnionType union ? union.Types.Any(HoldsTable) : IsTableValue(type);
 }

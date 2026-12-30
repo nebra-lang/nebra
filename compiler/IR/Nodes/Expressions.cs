@@ -188,6 +188,13 @@ public sealed class FunctionCallExpr(NodeID id, TextSpan span, Expr callee, List
     /// the extension, called with the callee and the arguments.
     /// </summary>
     public ExtensionMethodNode? Extension { get; set; }
+
+    /// <summary>
+    /// Set by type inference where the call runs an async function without <c>await</c>: how many
+    /// arguments come before the callback, which a further value of the last one is not. <c>-1</c>
+    /// for every other call.
+    /// </summary>
+    public int CallbackPosition { get; set; } = -1;
 }
 
 public sealed class MethodCallExpr(NodeID id, TextSpan span, Expr @object, NameRef methodName, List<Expr> arguments) : Expr(id, span)
@@ -210,6 +217,13 @@ public sealed class MethodCallExpr(NodeID id, TextSpan span, Expr @object, NameR
     /// the name of the Lua function holding that overload.
     /// </summary>
     public string? OverloadName { get; set; }
+
+    /// <summary>
+    /// Set by type inference where the call runs an async function without <c>await</c>: how many
+    /// arguments come before the callback, which a further value of the last one is not. <c>-1</c>
+    /// for every other call.
+    /// </summary>
+    public int CallbackPosition { get; set; } = -1;
 }
 
 public sealed class NonNilAssertExpr(NodeID id, TextSpan span, Expr inner) : Expr(id, span)

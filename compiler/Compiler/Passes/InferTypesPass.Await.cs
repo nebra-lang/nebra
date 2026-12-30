@@ -18,14 +18,21 @@ public sealed partial class InferTypesPass
             ? last as FunctionType
             : null;
 
-    /// <summary><paramref name="function"/> as it is called through <c>await</c>, which passes the callback at its end.</summary>
+    /// <summary>
+    /// <paramref name="function"/> as it is called through <c>await</c>, which passes the callback
+    /// behind the last argument: no other callback, and no values for varargs behind it.
+    /// </summary>
     private FunctionType WithoutCallback(PassContext pc, FunctionType function)
     {
-        if (CallbackOf(pc, function) == null) return function;
+        if (!function.IsAsync && CallbackOf(pc, function) == null) return function;
 
-        var count = function.ParamTypes.Count - 1;
-        return function.With(function.ParamTypes.Take(count), function.ParamNames.Take(count), function.ReturnType, function.VarargType,
-            function.DefaultParams.Where(index => index < count), function.Predicate);
+        var count = function.ParamTypes.Count - (function.IsAsync ? 0 : 1);
+        return new FunctionType(function.ParamTypes.Take(count), function.ParamNames.Take(count).ToList(), function.ReturnType,
+            function.IsAsync && function.IsVararg, function.VarargType, function.DefaultParams.Where(index => index < count).ToList())
+        {
+            Predicate = function.Predicate,
+            TypeParams = function.TypeParams,
+        };
     }
 
     /// <summary>The name of the parameter <see cref="WithResultCallback"/> adds, which no declaration can write.</summary>
@@ -66,11 +73,19 @@ public sealed partial class InferTypesPass
     {
         var isDiscarded = ReferenceEquals(call, _discardedCall);
         var result = InferCall(pc, call, isAwaited: false, out var called);
-        if (called is not { Function: { IsAsync: true } function }) return result;
+        if (called is not { Function: { IsAsync: true } function, Arguments: var arguments }) return result;
+
+        SetCallbackPosition(call, function.IsVararg ? -1 : function.ParamTypes.Count - arguments.Receivers);
         if (isDiscarded || function.ReturnType.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny) return pc.Types.PrimNil.ID;
 
         pc.Diag.Report(call.Span, DiagnosticCode.ErrMissingAwait, DescribeCallee(call));
         return pc.Types.PrimAny.ID;
+    }
+
+    private static void SetCallbackPosition(Expr call, int position)
+    {
+        if (call is MethodCallExpr method) method.CallbackPosition = position;
+        else ((FunctionCallExpr)call).CallbackPosition = position;
     }
 
     private TypID InferCall(PassContext pc, Expr call, bool isAwaited, out CheckedCall? called) => call is MethodCallExpr method
@@ -111,7 +126,16 @@ public sealed partial class InferTypesPass
         }
 
         awaitExpr.CallbackPosition = function.ParamTypes.Count - 1 - arguments.Receivers;
-        return Specialized(pc, function, ValuesPassedTo(pc, callback), arguments);
+        var received = Specialized(pc, function, ValuesPassedTo(pc, callback), arguments);
+        return inner is FunctionCallExpr { IsOptional: true } ? NullableResults(pc, received) : received;
+    }
+
+    /// <summary>What a call that may not happen gives: every one of the values, or <c>nil</c> in its place.</summary>
+    private TypID NullableResults(PassContext pc, TypID results)
+    {
+        if (!pc.Types.GetByID(results, out var type) || type is not TupleType { Fields.Count: > 0 } tuple) return MakeNullable(pc, results);
+
+        return pc.Types.TupleOf(tuple.Fields.Select(field => field.Type is VariadicType ? field : new TupleType.Field(field.Name, GetType(pc, MakeNullable(pc, field.Type.ID)))));
     }
 
     private void ReportMisplacedAwait(PassContext pc, AwaitExpr awaitExpr)

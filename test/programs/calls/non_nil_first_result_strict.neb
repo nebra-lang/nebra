@@ -1,0 +1,22 @@
+--! [rules]
+--! strict_nil = true
+local a = string.find("abc", "b")!
+print(a + 1)    --> 3
+local s: string = ("abcd"):match("(b)(c)")!
+print(s)    --> b
+print(("abcd"):match("(b)(c)")!)    --> b
+local t = { string.find("abc", "b")! }
+print(#t)    --> 1
+local function maybe(): (string?, number?) return "x", 1 end
+local x, y = maybe()!, 5
+print(x .. y)    --> x5
+local function one(): string return maybe()! end
+print(one())    --> x
+async function get(): (string?, number) return "g", 1 end
+async function main(): nil
+    local g: string = (await get())!
+    local h: string = (await get())!
+    print(g, h)    --> g	g
+end
+main()
+print(maybe()!:upper())    --> X

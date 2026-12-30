@@ -1,0 +1,37 @@
+import { A, B, A_B, Store, Shape, Box, Viewer, hidden } from "toolbox/overloads"
+import { Reader, Reader_file } from "toolbox/defaults"
+
+local store = new Store()
+print(store:put("first"), store:put("second"), store:put(5), store.put__number)
+print(store:put(new A(), new B()), store:put(new A_B()))
+print(Store.make("small"), Store.make("large"), Store.make__literal())
+print(new Shape(3).text, new Shape("round").text, new Shape("square").text, new Shape(1).new__number)
+
+class NumberBox extends Box<number>
+    override function hold(value: number): string return "number " .. tostring(value) end
+end
+local box: Box<number> = new NumberBox()
+print(box:hold(1), box:hold(1, 2))
+
+class SpecialStore extends Store
+    override function put(key: "second"): string return "special" end
+    function put(key: boolean): string return "boolean" end
+end
+local special = new SpecialStore()
+local plain: Store = special
+print(special:put("first"), special:put("second"), special:put(true), special:put(7), plain:put("second"), plain:put(new A_B()))
+
+class Square extends Shape
+    constructor() super("square") end
+end
+print(new Square().text)
+print(new Viewer():view(hidden()), new Viewer():view("x"))
+
+class Text implements Reader
+    path: string = "text"
+end
+class Closed implements Reader_file
+    path: string = "closed"
+end
+local text = new Text()
+print(text:open(), text:open(1), text:open_2(), text:file_close(), new Closed():close())

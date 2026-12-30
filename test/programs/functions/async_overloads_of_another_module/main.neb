@@ -1,0 +1,18 @@
+import { load, Loader } from "./tasks"
+
+async function main()
+    local number: any = 5
+    local text: any = "five"
+    print(await load(5), await load("a"), await load("a", 3))    --> number 5	a 2	a 3
+    print(await load(number), await load(text), await load(text, 3))    --> number 5	five 2	five 3
+    local loader = new Loader()
+    print(await loader:load(5), await loader:load("a", 1), await loader:load("a", 1, 2))    --> method 5	a11	a12
+    print(await loader:load(number), await loader:load(text, 1), await loader:load(text, 1, 2))    --> method 5	five11	five12
+    print(await Loader.all(1, 2, 3), await Loader.all("x"), await Loader.all(text), await Loader.all(number, 2), await Loader.all())    --> all 3	all of x	all of five	all 2	all 0
+end
+main()
+load(5, function(result: string) print("callback", result) end)    --> callback	number 5
+load("b", 4, function(result: string) print("callback", result) end)    --> callback	b 4
+local dispatch: any = load
+dispatch(5, function(result: string) print("dispatched", result) end)    --> dispatched	number 5
+dispatch("b", 4, function(result: string) print("dispatched", result) end)    --> dispatched	b 4

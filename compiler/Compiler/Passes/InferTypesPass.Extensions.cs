@@ -90,7 +90,7 @@ public sealed partial class InferTypesPass
         return first.Name.Name == second.Name.Name
             && first.Kind == ExtensionMemberKind.Operator == (second.Kind == ExtensionMemberKind.Operator)
             && (first.Kind != ExtensionMemberKind.Operator
-                || OverloadSignature.Suffix(first.Signature!, true) == OverloadSignature.Suffix(second.Signature!, true));
+                || OverloadSignature.Key(first.Signature!, true) == OverloadSignature.Key(second.Signature!, true));
     }
 
     /// <summary>

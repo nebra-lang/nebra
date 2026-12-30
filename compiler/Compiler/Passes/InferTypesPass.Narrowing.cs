@@ -671,7 +671,7 @@ public sealed partial class InferTypesPass
 
         if (pattern.ValueExpr is not { } value) return null;
 
-        var valueType = SynthesizeFor(pc, value, FirstValue(pc, scrutinee.Type));
+        var valueType = SynthesizeOne(pc, value, FirstValue(pc, scrutinee.Type));
         if (value is NameExpr { IsUnresolved: true, Enum: null } name) _patternNames[name] = TypeName(pc, declared) is { Length: <= LongestTypeInHelp } matched ? matched : "any";
         if (!TryComparePattern(pc, pattern, scrutinee, value) && Unparen(value) is not NilLiteralExpr) CheckPatternFits(pc, declared, valueType, value.Span);
         return EqualityTest(pc, Unparen(value));

@@ -29,17 +29,6 @@ public sealed partial class InferTypesPass
         classType.ConstructorType = classType.ConstructorOverloads.Count > 0 ? classType.ConstructorOverloads[0] : null;
     }
 
-    /// <summary>Reports a constructor taking the same parameter types as one declared before it.</summary>
-    private void ReportDuplicateConstructors(PassContext pc, ClassDecl cd, ClassType classType)
-    {
-        var suffixes = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 0; i < classType.ConstructorOverloads.Count; i++)
-        {
-            if (!suffixes.Add(OverloadSignature.Suffix(classType.ConstructorOverloads[i], false)))
-                pc.Diag.Report(cd.Constructors[i].Span, DiagnosticCode.ErrDuplicateConstructor, cd.Name.Name);
-        }
-    }
-
     /// <summary>
     /// The constructors a <c>new</c> on <paramref name="classType"/> may run, with the class that
     /// declares them: its own, or else those of the nearest base class declaring any.
@@ -78,12 +67,7 @@ public sealed partial class InferTypesPass
         }
 
         CheckConstructorSide(pc, owner, picked.Index, arguments.Span);
-        var definition = owner.Definition;
-        var index = picked.Index;
-        if (picked.IsCertain && definition.IsCompiledFromSource && index < definition.ConstructorOverloads.Count
-            && OverloadSignature.AreDistinct(definition.ConstructorOverloads, false))
-            overloadName = OverloadSignature.VariantName("new", definition.ConstructorOverloads[index], false);
-
+        if (picked.IsCertain) overloadName = owner.Definition.ConstructorNames.ElementAtOrDefault(picked.Index);
         return picked.Function;
     }
 

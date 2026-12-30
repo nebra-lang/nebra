@@ -1,0 +1,4 @@
+import { pick, first, Mode } from "./overloads"
+
+print(pick("a"), pick("zz"), pick(1), pick(2), pick(Mode.Slow), pick(nil))    --> literal	string	one	number	mode	nil
+print(first(("a"):gsub("a", "b")), first(string.find("abc", "b")))    --> string	number

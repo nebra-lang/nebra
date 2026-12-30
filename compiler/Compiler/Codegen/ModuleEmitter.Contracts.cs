@@ -48,7 +48,7 @@ internal sealed partial class ModuleEmitter
     {
         var others = names.Select(name => $"k ~= {LiteralValue.Of(name).Text}").ToList();
         body.Append(others.Count > 0
-            ? $"  for k in {_gen.Global("pairs")}(v) do if {string.Join(" and ", others)} then return false end end\n"
+            ? $"  for k in {_gen.Global("next")}, v do if {string.Join(" and ", others)} then return false end end\n"
             : $"  if {_gen.Global("next")}(v) ~= nil then return false end\n");
     }
 

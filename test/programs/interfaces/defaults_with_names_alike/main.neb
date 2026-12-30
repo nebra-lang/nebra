@@ -1,0 +1,11 @@
+import { A, A_b, __default_A_m } from "./contracts"
+
+class First implements A
+    x: number = 1
+end
+class Second implements A_b
+    x: number = 1
+end
+local first = new First()
+print(first:m(), first:m(1), first:m_2(), first:b_c())    --> t A.m	t A.m number	t A.m_2	t A.b_c
+print(new Second():c(), __default_A_m)    --> t A_b.c	an export

@@ -10,17 +10,6 @@ internal sealed partial class ModuleEmitter
     private readonly record struct DefaultExport(string Name, InterfaceMethodNode Method);
 
     /// <summary>
-    /// The name a module exports the default <paramref name="method"/> of an interface by, for
-    /// classes elsewhere that cannot hold a copy of its body. Overloads after the first are
-    /// numbered in the order the interface declares <paramref name="methods"/> in.
-    /// </summary>
-    public static string DefaultExportName(string interfaceName, IEnumerable<InterfaceMethodNode> methods, InterfaceMethodNode method)
-    {
-        var position = methods.Where(candidate => candidate.Name.Name == method.Name.Name).ToList().IndexOf(method);
-        return $"__default_{interfaceName}_{method.Name.Name}" + (position > 0 ? $"_{position + 1}" : "");
-    }
-
-    /// <summary>
     /// The default methods the module exports beside the names the source does: those of its
     /// exported interfaces and of the interfaces of the file these extend, which classes in other
     /// files take over. A body is left out when every such class can copy it.
@@ -40,8 +29,7 @@ internal sealed partial class ModuleEmitter
         return declared.Where(declaration => offered.Contains(declaration.Name))
             .SelectMany(declaration => declaration.Methods
                 .Where(method => method.IsDefault && (ctx.Config.GenerateDeclarations || !StandsAlone(file, method)))
-                .Select(method => new DefaultExport(DefaultExportName(declaration.Name.Name, declaration.Methods, method), method)))
-            .DistinctBy(export => export.Name)
+                .Select(method => new DefaultExport(DefaultExportNames.Of(file, method), method)))
             .ToList();
     }
 
@@ -107,7 +95,7 @@ internal sealed partial class ModuleEmitter
         if (ctx.Pkgs.SelectMany(package => package.Files).FirstOrDefault(candidate => candidate.Filename == declaringFile) is not { } source) return null;
         if (StandsAlone(source, node) || _names.PathOf(declaringFile, file.Filename!) is not { } path) return null;
 
-        return (path, DefaultExportName(inherited.Contract.Name, inherited.Contract.MethodOverloadNodes[node.Name.Name], node));
+        return (path, DefaultExportNames.Of(source, node));
     }
 
     /// <summary>

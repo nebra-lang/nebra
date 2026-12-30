@@ -1,0 +1,11 @@
+class V
+    pos: { x: number }
+    constructor(x: number) self.pos = { x = x } end
+    operator ==(o: V): boolean return self.pos.x == o.pos.x end
+end
+async function get(): V return new V(1) end
+async function main(): nil
+    local v = await get()
+    print(v.pos.x)    --> 1
+end
+main()

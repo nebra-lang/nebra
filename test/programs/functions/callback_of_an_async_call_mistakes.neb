@@ -38,6 +38,6 @@ async function main(): nil
     await get("a", 1, 2)    --!! E2004
     await get("a", 1, function(text) end)    --!! E2004
     await loader:load(1, 2)    --!! E2004
-    await untyped(1, 2)    --!! E2004
+    print(await untyped(1, 2))
 end
 main()

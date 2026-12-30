@@ -1,0 +1,30 @@
+function run(callback: (number) -> nil): string return "number" end
+function run(callback: (string) -> nil): string return "string" end    --!! E4078
+
+function same(value: number): string return "number" end
+function same(other: number): string return "again" end    --!! E1010
+
+class Box<T>
+end
+
+class Runner
+    text: string = ""
+    constructor(callback: (number) -> nil) end
+    constructor(callback: (string) -> nil) end    --!! E4078
+    constructor(value: number) end
+    constructor(value: number) end    --!! E1011
+
+    function run(callback: (number) -> nil): string return "number" end
+    function run(callback: (string) -> nil): string return "string" end    --!! E4078
+    function open(box: Box<number>): string return "number" end
+    function open(box: Box<string>): string return "string" end    --!! E4078
+    static function make(options: { size: number }): string return "size" end
+    static function make(options: { name: string }): string return "name" end    --!! E4078
+    operator +(callback: () -> number): number return 1 end
+    operator +(callback: () -> string): number return 2 end    --!! E4078
+
+    function kept(first: number, callback: (number) -> nil): string return "number" end
+    function kept(first: string, callback: (string) -> nil): string return "string" end
+    function counted(callback: (number) -> nil): string return "one" end
+    function counted(callback: (string) -> nil, more: number): string return "two" end
+end

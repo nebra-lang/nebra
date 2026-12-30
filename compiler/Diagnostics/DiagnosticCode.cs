@@ -517,6 +517,18 @@ public enum DiagnosticCode
     ErrDuplicateClassMember = 0x4009,
 
     [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the overload '{0}({1})' takes the same arguments at runtime as '{0}({2})'")]
+    [Help("a function does not carry the types of its parameters at runtime, a table not those of its fields and a generic object not its type arguments; give one of the two another name")]
+    ErrOverloadAlikeAtRuntime = 0x4078,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is the name of the Lua function holding an overload of '{1}'")]
+    [Help("choose another name for the member")]
+    ErrMemberNamedLikeOverload = 0x4079,
+
+    [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Constructor parameter count mismatch for class '{0}': expected {1}, but got {2}")]
     ErrConstructorParamMismatch = 0x400A,

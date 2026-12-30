@@ -339,13 +339,15 @@ internal sealed partial class ModuleEmitter
     /// <summary>
     /// Writes an <c>await</c> as a call of the await helper with the function to call and its
     /// arguments. The callback is added at the end, so optional arguments left out are filled in.
+    /// <paramref name="function"/> is the variable holding the function called where that is
+    /// evaluated already.
     /// </summary>
-    private LuaCode LowerAwait(AwaitExpr wait)
+    private LuaCode LowerAwait(AwaitExpr wait, LuaCode? function = null)
     {
-        if (!MayLeaveOutParameters(wait)) return LowerAwait(wait, codes => Call(_gen.GetAwaitHelper(), codes));
+        if (!MayLeaveOutParameters(wait)) return LowerAwait(wait, function, codes => Call(_gen.GetAwaitHelper(), codes));
 
         var receivers = Unwrap(wait.Expression) is MethodCallExpr or FunctionCallExpr { Extension: not null } ? 1 : 0;
-        return LowerAwait(wait, codes => Call(_gen.GetAwaitVarargsHelper(), [(wait.CallbackPosition + receivers + 1).ToString(), .. codes]));
+        return LowerAwait(wait, function, codes => Call(_gen.GetAwaitVarargsHelper(), [(wait.CallbackPosition + receivers + 1).ToString(), .. codes]));
     }
 
     /// <summary>
@@ -364,20 +366,20 @@ internal sealed partial class ModuleEmitter
             _ => [],
         };
 
-    private LuaCode LowerAwait(AwaitExpr wait, Func<LuaCode[], LuaCode> write)
+    private LuaCode LowerAwait(AwaitExpr wait, LuaCode? function, Func<LuaCode[], LuaCode> write)
     {
         switch (Unwrap(wait.Expression))
         {
             case FunctionCallExpr { Extension: null } call:
             {
-                var callee = CalleeOf(call.Callee);
-                var codes = LowerInOrder([.. callee.Operands, .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                var callee = function is { } known ? new Place([], _ => known) : CalleeOf(call.Callee);
+                var codes = LowerAwaited(wait, call.Arguments, callee.Operands);
                 var receivers = callee.Operands.Length;
                 return write([callee.Write(codes[..receivers]), .. codes[receivers..]]);
             }
             case MethodCallExpr call:
             {
-                var codes = LowerInOrder([new Operand(call.Object, Precedence.Prefix), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                var codes = LowerAwaited(wait, call.Arguments, new Operand(call.Object, Precedence.Prefix));
                 var arguments = codes[1..];
                 if (call.Extension != null) return write([ResolveExtension(call.Extension), codes[0], .. arguments]);
                 if (call.IsSuper && !CallsHostMethod(call)) return write([$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
@@ -387,7 +389,7 @@ internal sealed partial class ModuleEmitter
             }
             case FunctionCallExpr { Extension: { } extension } call:
             {
-                var codes = LowerInOrder([new Operand(call.Callee), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
+                var codes = LowerAwaited(wait, call.Arguments, function is { } known ? new Operand(call.Callee, Write: () => known) : new Operand(call.Callee));
                 return write([ResolveExtension(extension), codes[0], .. codes[1..]]);
             }
             case var other:
@@ -395,32 +397,91 @@ internal sealed partial class ModuleEmitter
         }
     }
 
+    /// <summary>The function of an awaited call, given by <paramref name="callee"/>, and the arguments passed before its callback.</summary>
+    private LuaCode[] LowerAwaited(AwaitExpr wait, List<Expr> arguments, params Operand[] callee)
+    {
+        var codes = LowerInOrder([.. callee, .. ArgumentsBeforeCallback(wait, arguments)]);
+        return wait.CallbackPosition < 0 || wait.CalleeHasVarargs ? codes : codes[..Math.Min(codes.Length, callee.Length + wait.CallbackPosition)];
+    }
+
     /// <summary>
     /// The arguments of an awaited call, as many as its callback comes after where that has a
-    /// fixed place: those left out are the further values of the last one written, or <c>nil</c>.
-    /// A function with varargs takes every value of the last one.
+    /// fixed place: those left out are the further values of the last one written, or <c>nil</c>,
+    /// and those beyond it are only evaluated. A function with varargs takes every value of the
+    /// last one.
     /// </summary>
     private Operand[] ArgumentsBeforeCallback(AwaitExpr wait, List<Expr> arguments)
     {
-        var operands = OpenList(arguments, wait.CallbackPosition < 0 || wait.CalleeHasVarargs);
+        if (wait.CallbackPosition < 0 || wait.CalleeHasVarargs && (arguments.Count > wait.CallbackPosition || MayLeaveOutParameters(wait)))
+            return OpenList(arguments);
+        if (arguments.Count > wait.CallbackPosition)
+            return [.. arguments.Take(wait.CallbackPosition).Select(FirstValueOf), .. arguments.Skip(wait.CallbackPosition).Where(RunsCode).Select(Dropped)];
+
         var missing = wait.CallbackPosition - arguments.Count;
-        if (missing <= 0 || MayLeaveOutParameters(wait)) return operands;
-
         if (arguments.Count == 0 || !MayGiveSeveralValues(arguments[^1]))
-            return [.. operands, .. Enumerable.Repeat(new Operand(new NilLiteralExpr(NodeID.Invalid, wait.Span)), missing)];
+            return [.. OpenList(arguments), .. Enumerable.Repeat(new Operand(new NilLiteralExpr(NodeID.Invalid, wait.Span)), missing)];
 
-        operands[^1] = operands[^1] with
-        {
-            Write = () =>
-            {
-                var values = Lower(arguments[^1], isOpen: true);
-                var names = string.Join(", ", Enumerable.Range(0, missing + 1).Select(_ => _gen.FreshTemp()));
-                _gen.DeclareBefore(names, values);
-                return names;
-            },
-        };
-        return operands;
+        return [.. arguments.SkipLast(1).Select(argument => new Operand(argument)), ValuesOf(arguments[^1], missing + 1)];
     }
+
+    /// <summary>
+    /// The arguments of a call that is not awaited. Values the last one gives beyond the parameters
+    /// of an async function would be taken for its callback, so they are dropped.
+    /// </summary>
+    private Operand[] ArgumentsOfCall(List<Expr> arguments, int callbackPosition)
+    {
+        var missing = callbackPosition - arguments.Count;
+        if (arguments.Count == 0 || missing < 0 || !MayGiveMoreValuesThan(arguments[^1], missing + 1)) return OpenList(arguments);
+
+        return [.. arguments.SkipLast(1).Select(argument => new Operand(argument)), ValuesOf(arguments[^1], missing + 1)];
+    }
+
+    /// <summary>The first <paramref name="count"/> values of <paramref name="expression"/>, which may give fewer or more.</summary>
+    private Operand ValuesOf(Expr expression, int count)
+    {
+        if (count == 1) return FirstValueOf(expression);
+
+        return new Operand(expression, Write: () =>
+        {
+            var values = Lower(expression, isOpen: true);
+            var names = string.Join(", ", Enumerable.Range(0, count).Select(_ => _gen.FreshTemp()));
+            _gen.DeclareBefore(names, values);
+            return names;
+        });
+    }
+
+    /// <summary>The first value of <paramref name="expression"/> even at the end of a list, <c>nil</c> where it gives none.</summary>
+    private Operand FirstValueOf(Expr expression) => IsCall(expression) && MayGiveSeveralValues(expression)
+        ? new Operand(expression, Write: () => CutToOneValue(expression, Lower(expression)))
+        : new Operand(expression, IsOpen: true);
+
+    /// <summary>An argument that is evaluated where it stands, for what it does.</summary>
+    private Operand Dropped(Expr expression) => new(expression, Write: () =>
+    {
+        Spill(Lower(expression));
+        return "nil";
+    });
+
+    /// <summary>
+    /// Whether <paramref name="expression"/> may give more than <paramref name="count"/> values at the
+    /// end of a list. Parentheses, casts and assertions leave one.
+    /// </summary>
+    private bool MayGiveMoreValuesThan(Expr expression, int count)
+    {
+        return IsCall(expression) && (TypeOf(expression) is not { } type || MayHoldMore(type));
+
+        bool MayHoldMore(IR.Type type) => type switch
+        {
+            UnionType union => union.Types.Any(MayHoldMore),
+            TupleType tuple => tuple.Fields.Count > count || tuple.Fields is [.., { Type: VariadicType }],
+            VariadicType => true,
+            _ => type.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter,
+        };
+    }
+
+    private static bool IsCall(Expr expression) => expression is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr;
+
+    private bool RunsCode(Expr expression) => EffectsOf([expression]).RunsCode;
 
     #endregion
 }

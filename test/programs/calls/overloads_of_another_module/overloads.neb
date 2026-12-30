@@ -1,0 +1,13 @@
+export enum Mode
+    Fast = "fast"
+    Slow = "slow"
+end
+export function pick(value: "a" | "b"): string return "literal" end
+export function pick(value: string): string return "string" end
+export function pick(value: 1): string return "one" end
+export function pick(value: number): string return "number" end
+export function pick(value: Mode): string return "mode" end
+export function pick(value: nil): string return "nil" end
+
+export function first(value: number): string return "number" end
+export function first(value: string): string return "string" end

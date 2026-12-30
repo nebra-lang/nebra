@@ -1,0 +1,74 @@
+local function two(): (string, number) return "a", 1 end
+local function three(): (string, number, boolean) return "a", 1, true end
+local function nothing(): nil end
+local function unknown(...) return ... end
+local function calls(): (string, (string) -> nil) return "c", function(s: string): nil print("called with " .. s) end end
+async function save(name: string): string return "saved " .. name end
+async function pair(name: string, count: number?): string return `{name}{count}` end
+async function many(first: string, ...: any): string return `{first}{select("#", ...)}` end
+async function plain(x) return x end
+local function fetch(url: string, callback: (string) -> nil): nil callback("body " .. url) end
+local function options(url: string, limit: number?, callback: (string) -> nil): nil callback(`{url}{limit}`) end
+local function trailing(url: string, callback: (string) -> nil, ...: any): nil callback(url .. select("#", ...)) end
+local note = function(x: number): number print("note " .. x) return x end
+class Store
+    prefix: string = "s"
+    async function get(key: string): string return self.prefix .. key end
+    async function load(key: string, limit: number?): string return `{self.prefix}{key}{limit}` end
+    static async function open(key: string): string return "o" .. key end
+    function ask(key: string, callback: (string) -> nil): nil callback("ask " .. key) end
+end
+class Cache extends Store
+    override async function get(key: string): string return "c" .. await super:get(two()) end
+    async function both(): string return await super:load(three()) end
+end
+extend string
+    async function shout(mark: string): string return self .. mark end
+end
+local function over(x: number, callback: (string) -> nil): nil callback("n" .. x) end
+local function over(x: string, callback: (string) -> nil): nil callback("s" .. x) end
+async function work(id: number): string return "n" .. id end
+async function work(id: string): string return "s" .. id end
+local value = async function(name: string): string return "v" .. name end
+local box = { run = async function(name: string): string return "b" .. name end }
+async function main(): nil
+    print(await save(two()), await save((two())))    --> saved a	saved a
+    print(await save(("a b"):gsub(" ", "_")))    --> saved a_b
+    print(await pair(two()), await pair(three()), await pair("x"))    --> a1	a1	xnil
+    print(await pair("x", nothing()), await pair("y", nil))    --> xnil	ynil
+    print(await many(two()), await many(three()), await many("z", unknown(1, 2)))    --> a1	a2	z2
+    print(await plain(1), await plain(unknown(4, 5)), await plain(unknown()))    --> 1	4	nil
+    print(await plain(1, note(2), 3))
+    --> note 2
+    --> 1
+    print(await fetch(two()), await options(three()), await options(unknown("q")))    --> body a	a1	qnil
+    print(await trailing(two()))    --> a0
+    local store = new Store()
+    print(await store:get(two()), await store:load(three()), await Store.open(two()), await store:ask(two()))    --> sa	sa1	oa	ask a
+    local cache = new Cache()
+    print(await cache:get(two()), await cache:both())    --> csa	sa1
+    print(await ("w"):shout(two()))    --> wa
+    print(await over(two()), await work(two()), await over(unknown("u", 2)))    --> sa	sa	su
+    print(await value(two()), await box.run(two()))    --> va	ba
+end
+main()
+save(calls())
+save(two())
+pair(calls(), 2)
+pair("k", unknown(1, print))
+Store.open(calls())
+new Store():get(calls())
+print(("w"):upper())    --> W
+local w = "w"
+w:shout(calls())
+work(calls())
+value(calls())
+box.run(calls())
+save("x", function(s: string): nil print(s) end)    --> saved x
+local maybe = math.huge > 1 and value or nil
+maybe?(calls())
+do
+    local function run(): nil defer save(calls()) end
+    run()
+end
+print("end")    --> end

@@ -1,0 +1,9 @@
+first	second	number 5	a field
+A, B	A_B
+small	large	a method
+size 3	round	square	a field
+number 1	box 2
+first	special	boolean	number 7	special	A_B
+square
+view hidden	view text x
+default Reader.open	default Reader.open(number)	default Reader.open_2	default Reader.file_close	default Reader_file.close
