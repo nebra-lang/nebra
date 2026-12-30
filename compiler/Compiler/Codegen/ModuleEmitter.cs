@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Nebra.Compiler.Declarations;
 using Nebra.Compiler.Passes;
+using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Codegen;
@@ -71,6 +72,22 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
         file.GeneratedLua = _gen.Finish();
         file.GeneratedLineSources = _gen.SourceLineMap();
+        CheckLimits(file.GeneratedLua, file.GeneratedLineSources);
+    }
+
+    /// <summary>
+    /// Reports Lua that would not load because of too many variables. <see cref="Passes.CheckLocalsPass"/>
+    /// has reported the variables of the author by now, so what is one too many here is often one the compiler added.
+    /// </summary>
+    private void CheckLimits(string lua, int[] sourceLines)
+    {
+        if (LuaLimits.Find(lua, _gen.Features) is not { } excess) return;
+
+        var line = Math.Max(sourceLines.ElementAtOrDefault(excess.Line), 1);
+        var text = file.Content.Split('\n').ElementAtOrDefault(line - 1)?.TrimEnd() ?? "";
+        var span = new TextSpan(file.Filename, line, text.Length - text.TrimStart().Length + 1, line, text.Length + 1);
+        if (excess.IsUpvalue) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyUpvalues, _gen.Features.MostUpvalues);
+        else ctx.Diag.Report(span, DiagnosticCode.ErrTooManyLocals, _usage.Declared.FirstOrDefault(name => EmittedName(name) == excess.Name) is { } name ? $"'{name.Name}'" : "a variable the compiler needs here");
     }
 
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*")]

@@ -64,4 +64,31 @@ public sealed class CrowdedFileTests
 
         Assert.Empty(LuaProgram.Of(("main.neb", main)).Check("5.4"));
     }
+
+    private static string FunctionWith(int variables, string body) =>
+        "local function outer()\n" + Repeat(variables, i => $"    local v{i} = 1\n") + body + "end\nouter()\n";
+
+    private static string Sum(int variables) => string.Join(" + ", Enumerable.Range(0, variables).Select(i => $"v{i}"));
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void VariablesTheCompilerAddsCountToo(string target)
+    {
+        var print = $"    print({Sum(200)})";
+
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(200, $"{print}    --> 200\n"))).Check(target));
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(200, $"{print}\n    print(v1++)    --!! E4059\n"))).Check(target));
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(198, $"    for i = 1, 2 do print(i) end    --!! E4059\n    print({Sum(198)})\n"))).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void AFunctionUsingTooManyVariablesAroundItIsReportedWhereLuaRejectsIt(string target)
+    {
+        var (most, marker) = target is "5.1" or "jit" ? (60, "    --!! E4068") : (62, "");
+
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(60, $"    local inner = function() return {Sum(60)} end\n    print(inner())    --> 60\n"))).Check(target));
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(most + 1, $"    local inner = function() return {Sum(most + 1)} end{marker}\n    print(inner()){(marker == "" ? "    --> 63" : "")}\n"))).Check(target));
+        Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(60, $"    local inner = function()\n        try\n            print({Sum(60)}){(marker == "" ? "    --> 60" : marker)}\n        catch (e)\n        end\n    end\n    inner()\n"))).Check(target));
+    }
 }

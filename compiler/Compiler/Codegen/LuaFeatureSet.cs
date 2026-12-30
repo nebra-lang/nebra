@@ -39,6 +39,9 @@ public sealed class LuaFeatureSet
     /// <summary>Whether a hexadecimal number may have a fraction or an exponent, which Lua 5.1 does not read.</summary>
     public bool HasHexadecimalFloats { get; init; } = true;
 
+    /// <summary>Whether globals are fields of the variable <c>_ENV</c>, which then counts as one a function uses. Lua 5.1 and LuaJIT have none.</summary>
+    public bool HasEnvironmentVariable { get; init; } = true;
+
     /// <summary>How many variables of the functions around it a function can use.</summary>
     public int MostUpvalues { get; init; } = 255;
 
@@ -49,6 +52,7 @@ public sealed class LuaFeatureSet
             LuaVersion.Lua51 => new LuaFeatureSet
             {
                 HasHexadecimalFloats = false,
+                HasEnvironmentVariable = false,
                 MostUpvalues = 60,
                 HasGoto = false,
                 HasFloorDiv = false,
@@ -104,6 +108,7 @@ public sealed class LuaFeatureSet
             },
             LuaVersion.LuaJIT => new LuaFeatureSet
             {
+                HasEnvironmentVariable = false,
                 MostUpvalues = 60,
                 HasGoto = true,
                 HasFloorDiv = false,

@@ -48,7 +48,7 @@ public sealed class CheckLocalsPass() : Pass(PassName, PassScope.PerFile)
                 if (active <= MostLocals || _isReported) continue;
 
                 _isReported = true;
-                _context.Diag.Report(name.Span, DiagnosticCode.ErrTooManyLocals, name.Name);
+                _context.Diag.Report(name.Span, DiagnosticCode.ErrTooManyLocals, $"'{name.Name}'");
             }
 
             foreach (var block in NodeTree.BlocksOf(statement)) CheckBlock(block, active);
