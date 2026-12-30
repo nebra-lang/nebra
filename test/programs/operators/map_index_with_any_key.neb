@@ -1,0 +1,8 @@
+local source: any = { a = 5 }
+local copy: { [string]: any } = {}
+for k, v in pairs(source) do copy[k] = v end
+print(copy.a)    --> 5
+local other: any = {}
+local k: any = "a"
+other[k] = 1
+print(other.a)    --> 1

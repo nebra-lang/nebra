@@ -1,0 +1,13 @@
+--! [reflection]
+--! mode = "annotated"
+@reflectable
+class A
+end
+class B extends A
+end
+@reflectable
+class C extends B
+end
+local b: any = new B()
+local c: any = new C()
+print(reflect.typeOf(b).name, reflect.typeOf(c).name, reflect.typeOf(new A()).name)    --> table	C	A

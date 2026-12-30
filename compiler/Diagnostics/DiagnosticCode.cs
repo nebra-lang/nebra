@@ -552,7 +552,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Method '{0}' on class '{1}' is marked 'override' but takes ({2}), while class '{3}' declares it with ({4})")]
-    [Help("an override takes the same parameter types and may only add optional ones; remove 'override' to add an overload instead")]
+    [Help("an override takes the same parameter types, keeps optional ones optional and may only add optional ones; remove 'override' to add an overload instead")]
     ErrOverrideParameters = 0x404D,
 
     [Level(DiagnosticLevel.Error)]
@@ -563,7 +563,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("The override of '{0}' on class '{1}' and the method of class '{2}' have to be both 'async' or neither")]
+    [Format("Method '{0}' on class '{1}' and the {2} have to be both 'async' or neither")]
     [Help("a caller either awaits the method or does not, whichever class it gets")]
     ErrOverrideAsync = 0x404F,
 
@@ -605,6 +605,36 @@ public enum DiagnosticCode
     [Format("'goto {0}' jumps into the scope of the local '{1}'")]
     [Help("declare the local above the 'goto', or put it and the code using it in a 'do' block")]
     ErrGotoIntoLocal = 0x4056,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is a {1} of '{2}', so '{3}' cannot declare a {4} of that name")]
+    [Help("choose another name; an instance has one place for each name, whichever class declares it")]
+    ErrInheritedMemberClash = 0x4060,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("Field '{0}' on class '{1}' is '{2}', but class '{3}' declares '{4}'")]
+    [Help("code using a '{3}' relies on '{4}'; a field declared again can only narrow the type")]
+    ErrFieldRedeclaredWithOtherType = 0x4061,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is declared with '{1}' in the interface '{2}', so '{3}' has to implement it as {4}")]
+    [Help("a 'method' is called with ':' and receives 'self', a 'function' is called with '.' and does not; change the interface if it uses the wrong one")]
+    ErrInterfaceMemberKind = 0x4062,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is a {1} of the instances of '{2}', the class itself does not have it")]
+    [Help("use it on an instance, or declare it 'static'")]
+    ErrInstanceMemberOfClass = 0x4063,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' of '{1}' is declared with '{2}' and receives no 'self', so it is called with '.'")]
+    [Help("write '{3}.{0}(...)'")]
+    ErrFunctionCalledWithColon = 0x4064,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

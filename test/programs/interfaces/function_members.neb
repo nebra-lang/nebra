@@ -1,0 +1,20 @@
+interface Shape
+    function describe(p: string): string
+    function mk(x: number): string return "mk" .. x end
+    method area(): number
+end
+class A implements Shape
+    static function describe(p: string): string return p .. "!" end
+    function area(): number return 1 end
+end
+local s: Shape = new A()
+print(s.describe("x"), s.mk(1), s:area())    --> x!	mk1	1
+print(A.describe("y"), A.mk(2))    --> y!	mk2
+class B implements Shape
+    function describe(p: string): string return p .. "!" end    --!! E4062
+    function area(): number return 1 end
+end
+class C implements Shape
+    static function describe(p: string): string return p .. "!" end
+    static function area(): number return 1 end    --!! E4062
+end

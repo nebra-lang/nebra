@@ -1,0 +1,73 @@
+local function show(name: string, a: V, b: V): string return name .. tostring(a.n) .. tostring(b.n) end
+class V
+    n: number
+    constructor(n: number) self.n = n end
+    operator +(o: V): string return show("add", self, o) end
+    operator -(o: V): string return show("sub", self, o) end
+    operator *(o: V): string return show("mul", self, o) end
+    operator /(o: V): string return show("div", self, o) end
+    operator //(o: V): string return show("idiv", self, o) end
+    operator %(o: V): string return show("mod", self, o) end
+    operator ^(o: V): string return show("pow", self, o) end
+    operator ..(o: V): string return show("concat", self, o) end
+    operator &(o: V): string return show("band", self, o) end
+    operator |(o: V): string return show("bor", self, o) end
+    operator ~(o: V): string return show("bxor", self, o) end
+    operator <<(o: V): string return show("shl", self, o) end
+    operator >>(o: V): string return show("shr", self, o) end
+    operator -(): string return "unm" .. self.n end
+    operator ~(): string return "bnot" .. self.n end
+    operator #(): number return self.n end
+    operator ==(o: V): boolean return self.n == o.n end
+    operator <(o: V): boolean return self.n < o.n end
+    operator <=(o: V): boolean return self.n <= o.n end
+    operator [](key: string): string return "get " .. key .. tostring(self.n) end
+    operator []=(key: string, value: number) print("set", key, value, self.n) end
+    operator ()(a: number, b: number): (number, number) return a + self.n, b + self.n end
+end
+class W extends V end
+local function all(a: V, b: V): nil
+    print(a + b, a - b, a * b, a / b, a // b, a % b, a ^ b, a .. b)
+    print(a & b, a | b, a ~ b, a << b, a >> b)
+    print(-a, ~a, #a)
+    print(a == b, a ~= b, a < b, a <= b, a > b, a >= b)
+    print(a["key"], a(1, 2))
+    a["key"] = 5
+end
+all(new V(1), new V(2))
+all(new W(1), new W(1))
+all(new V(3), new W(2))
+all(new W(3), new V(3))
+local function bound<T extends V>(a: T, b: T): nil
+    print(a + b, a // b, #a, a < b, a > b, a == b)
+end
+bound(new W(1), new V(2))
+local maybe: V? = nil
+local some: V? = new V(4)
+print(maybe == some, some == maybe, some == new V(4), maybe ~= some, maybe == nil, some == nil)
+--> add12	sub12	mul12	div12	idiv12	mod12	pow12	concat12
+--> band12	bor12	bxor12	shl12	shr12
+--> unm1	bnot1	1
+--> false	true	true	true	false	false
+--> get key1	2	3
+--> set	key	5	1
+--> add11	sub11	mul11	div11	idiv11	mod11	pow11	concat11
+--> band11	bor11	bxor11	shl11	shr11
+--> unm1	bnot1	1
+--> true	false	false	true	false	true
+--> get key1	2	3
+--> set	key	5	1
+--> add32	sub32	mul32	div32	idiv32	mod32	pow32	concat32
+--> band32	bor32	bxor32	shl32	shr32
+--> unm3	bnot3	3
+--> false	true	false	false	true	true
+--> get key3	4	5
+--> set	key	5	3
+--> add33	sub33	mul33	div33	idiv33	mod33	pow33	concat33
+--> band33	bor33	bxor33	shl33	shr33
+--> unm3	bnot3	3
+--> true	false	false	true	false	true
+--> get key3	4	5
+--> set	key	5	3
+--> add12	idiv12	1	true	false	false
+--> false	false	true	true	true	false

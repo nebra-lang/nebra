@@ -1,0 +1,10 @@
+class V
+    x: number = 1
+    operator ==(o: number): boolean return self.x == o end
+end
+print(new V() == 1, new V() ~= 1, new V() == 2)    --> true	false	false
+class W
+    x: number = 1
+    operator ==(o: any): boolean return o == 1 end
+end
+print(new W() == 1, new W() == nil)    --> true	false

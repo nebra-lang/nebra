@@ -24,7 +24,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private Expr? _assignmentTarget;
 
     /// <summary>The interface whose default each class took for a method it does not declare itself.</summary>
-    private readonly Dictionary<(ClassType, string), InterfaceType> _defaultSources = [];
 
     /// <summary>
     /// Tracks class/interface decl nodes we've already resolved so the
@@ -34,6 +33,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedClassDecls = [];
     private readonly Dictionary<NodeID, List<(ClassMethodNode Method, Type ReturnType)>> _pendingClassBodies = [];
+    private readonly Dictionary<NodeID, List<(InterfaceMethodNode Method, Type ReturnType)>> _pendingDefaultBodies = [];
     private readonly HashSet<ClassMethodNode> _methodsInferringReturn = [];
     private readonly HashSet<(NodeID, DiagnosticsBag)> _resolvedInterfaceDecls = [];
     private readonly HashSet<NodeID> _resolvedExtendDecls = [];
@@ -147,26 +147,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        foreach (var pkg in ordered)
-        {
-            foreach (var file in pkg.Files)
-            {
-                var fileCtx = MakeFileContext(context, pkg, file);
-                _narrowed.Clear();
-                foreach (var cd in ClassDeclsIn(file.Hir.Body))
-                    DeclareClassMembers(fileCtx, cd);
-            }
-        }
-
-        foreach (var pkg in ordered)
-        {
-            foreach (var file in pkg.Files)
-            {
-                var fileCtx = MakeFileContext(context, pkg, file);
-                _narrowed.Clear();
-                ResolveTypeUniverseDecls(fileCtx, file.Hir.Body);
-            }
-        }
+        _narrowed.Clear();
+        DeclareClassMembers(ordered.SelectMany(pkg => pkg.Files, (pkg, file) => MakeFileContext(context, pkg, file))
+            .SelectMany(fileCtx => ClassDeclsIn(fileCtx.File!.Hir.Body), (fileCtx, declaration) => (fileCtx, declaration)));
 
         // Every extension in the build is registered before any body is resolved, so a use may
         // precede the `extend` block that declares it, and a use in a module that does not import
@@ -187,6 +170,16 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 var fileCtx = MakeFileContext(context, pkg, file);
                 _narrowed.Clear();
+                ResolveTypeUniverseDecls(fileCtx, file.Hir.Body);
+            }
+        }
+
+        foreach (var pkg in ordered)
+        {
+            foreach (var file in pkg.Files)
+            {
+                var fileCtx = MakeFileContext(context, pkg, file);
+                _narrowed.Clear();
                 ResolveStmts(fileCtx, file.Hir.Body, file.Hir.Return);
             }
 
@@ -194,6 +187,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         ReportUnresolvedNames();
+        ChooseInitializers();
         return true;
     }
 
@@ -487,15 +481,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             switch (stmt)
             {
                 case InterfaceDecl id:
-                    ResolveInterfaceDecl(pc, id);
+                    DeclareInterfaceMembers(pc, id);
                     break;
                 case ExportStmt { Declaration: InterfaceDecl eid }:
-                    ResolveInterfaceDecl(pc, eid);
+                    DeclareInterfaceMembers(pc, eid);
                     break;
                 case DeclareModuleDecl dmd:
                     foreach (var member in dmd.Members)
                     {
-                        if (member is InterfaceDecl mid) ResolveInterfaceDecl(pc, mid);
+                        if (member is InterfaceDecl mid) DeclareInterfaceMembers(pc, mid);
                     }
                     break;
             }
@@ -514,19 +508,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         ResolveSignatures(pc, stmts);
         ResolveClassSignatures(pc, stmts);
         ResolveInterfaceUniverseDecls(pc, stmts);
-        foreach (var declaration in ClassDeclsIn(stmts)) DeclareClassMembers(pc, declaration);
+        DeclareClassMembers(ClassDeclsIn(stmts).Select(declaration => (pc, declaration)));
         ResolveTypeUniverseDecls(pc, stmts);
     }
 
     /// <summary>
     /// Pre-phase: visit every declaration that contributes type info to the
-    /// symbol table (class/interface members, declare-variable types,
+    /// symbol table (declared classes, declare-variable types,
     /// declare-function signatures, declare-module members). Without this,
     /// e.g. `declare Steam: SteamStatic` in a freshly-loaded .d.neb file
-    /// would not have its symbol typed until that file's normal walk —
+    /// would not have its symbol typed until that file's normal walk,
     /// which might happen AFTER a consumer file uses `Steam.X` and falls
-    /// through to `any`. Body resolution on classes/interfaces happens here
-    /// too; the re-entry guard skips it in Phase 2.
+    /// through to `any`.
     /// </summary>
     private void ResolveTypeUniverseDecls(PassContext pc, List<Stmt> stmts)
     {
@@ -536,12 +529,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 case ClassDecl { IsDeclare: true } cd:
                     ResolveClassDecl(pc, cd);
-                    break;
-                case InterfaceDecl id:
-                    ResolveInterfaceDecl(pc, id);
-                    break;
-                case ExtendDecl ed:
-                    ResolveExtendDecl(pc, ed);
                     break;
                 case DeclareVariableDecl dvd:
                     ResolveDecl(pc, dvd);
@@ -553,7 +540,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     switch (es.Declaration)
                     {
                         case ClassDecl { IsDeclare: true } ecd: ResolveClassDecl(pc, ecd); break;
-                        case InterfaceDecl eid: ResolveInterfaceDecl(pc, eid); break;
                         case DeclareVariableDecl edvd: ResolveDecl(pc, edvd); break;
                         case DeclareFunctionDecl edfd: ResolveDecl(pc, edfd); break;
                     }
@@ -564,10 +550,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                         switch (member)
                         {
                             case ClassDecl mcd: ResolveClassDecl(pc, mcd); break;
-                            case InterfaceDecl mid: ResolveInterfaceDecl(pc, mid); break;
                             case DeclareVariableDecl mdvd: ResolveDecl(pc, mdvd); break;
                             case DeclareFunctionDecl mdfd: ResolveDecl(pc, mdfd); break;
-                            case ExtendDecl med: ResolveExtendDecl(pc, med); break;
                         }
                     }
                     break;
@@ -1042,6 +1026,37 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
+    /// Types the members of all <paramref name="classes"/>, a base class before those extending it,
+    /// and then gives each the default methods it takes over from its interfaces.
+    /// </summary>
+    private void DeclareClassMembers(IEnumerable<(PassContext Context, ClassDecl Declaration)> classes)
+    {
+        var ordered = classes.Select(entry => (entry.Context, entry.Declaration, Type: ClassTypeOf(entry.Context, entry.Declaration)))
+            .Where(entry => entry.Type != null)
+            .OrderBy(entry => InheritanceDepth(entry.Type!))
+            .ToList();
+        foreach (var (context, declaration, _) in ordered) DeclareClassMembers(context, declaration);
+        foreach (var (context, declaration, type) in ordered)
+        {
+            TakeOverDefaults(context, type!);
+            _declaredClasses.Add((context, declaration, type!));
+        }
+    }
+
+    private static int InheritanceDepth(ClassType classType)
+    {
+        var depth = 0;
+        for (var current = classType.BaseClass?.Definition; current != null; current = current.BaseClass?.Definition) depth++;
+        return depth;
+    }
+
+    private static ClassType? ClassTypeOf(PassContext pc, ClassDecl declaration)
+    {
+        if (!pc.Pkg!.Syms.GetByID(declaration.Name.Sym, out var symbol) || !pc.Types.GetByID(symbol.Type, out var type)) return null;
+        return type as ClassType;
+    }
+
+    /// <summary>
     /// Types the members of a class ahead of its bodies, so a body anywhere in the build can call
     /// a method of a class declared further down. <see cref="ResolveClassDecl"/> resolves the
     /// bodies later.
@@ -1128,7 +1143,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             classType.InstanceFields[field.Name.Name] = new StructType.Field(field.Name, fieldType);
             classType.MemberDeclarations.TryAdd(field.Name.Name, field.Name);
             if (field.IsStatic)
+            {
+                classType.StaticFields.Add(field.Name.Name);
                 SetStaticMemberType(pc, cd, field.Name.Name, 0, fieldType);
+            }
             if (field.IsProtected)
                 classType.ProtectedMembers.Add(field.Name.Name);
             if (field.IsLocal)
@@ -1216,7 +1234,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             classType.MemberDeclarations.TryAdd(method.Name.Name, method.Name);
 
             if (method.IsAbstract)
+            {
                 classType.AbstractMethods.Add(method.Name.Name);
+                if (!classType.AbstractOverloads.TryGetValue(method.Name.Name, out var abstractOverloads))
+                    classType.AbstractOverloads[method.Name.Name] = abstractOverloads = [];
+                abstractOverloads.Add(ft);
+            }
 
             if (method.IsProtected)
                 classType.ProtectedMembers.Add(method.Name.Name);
@@ -1224,29 +1247,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsLocal)
                 classType.PrivateMembers.Add(method.Name.Name);
 
-            if (method.IsOverride)
-            {
-                // `override` is valid against a base class method or an implemented interface
-                // method (including a default), since overriding an interface default is an override.
-                var hasParent = (classType.BaseClass != null && ParentHasMethod(classType.BaseClass, method.Name.Name))
-                    || InterfaceHasMethod(classType, method.Name.Name);
-                if (!hasParent)
-                    pc.Diag.Report(method.Span, Diagnostics.DiagnosticCode.ErrOverrideNoParent, method.Name.Name);
-            }
-
-            if (!method.IsOperator && !method.IsOverride && !method.IsAbstract && classType.BaseClass != null
-                && ParentHasMethod(classType.BaseClass, method.Name.Name)
-                && (method.IsStatic || ParentHasOverload(classType.BaseClass, method.Name.Name, ft)))
-            {
-                pc.Diag.Report(method.Span, Diagnostics.DiagnosticCode.WarnMissingShadowOverride, method.Name.Name, classType.BaseClass.Name);
-            }
-
             if (!method.IsAbstract && !cd.IsDeclare)
                 methodBodies.Add((method, retType));
             if (method.IsAsync) _asyncDepth--;
         }
 
         classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
+        classType.HasInitializer = cd.IsDeclare && Annotations.BuiltinAnnotations.HasInitializer(cd.Annotations);
 
         foreach (var accessor in cd.Accessors)
         {
@@ -1269,19 +1276,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 accessor.Kind == AccessorKind.Getter ? classType.GetterSides : classType.SetterSides,
                 accessor.Name.Name);
             classType.MemberDeclarations.TryAdd(accessor.Name.Name, accessor.Name);
-
-            if (accessor.IsOverride && classType.BaseClass != null)
-            {
-                var hasParent = accessor.Kind == AccessorKind.Getter
-                    ? ParentHasGetter(classType.BaseClass, accessor.Name.Name)
-                    : ParentHasSetter(classType.BaseClass, accessor.Name.Name);
-                if (!hasParent)
-                    pc.Diag.Report(accessor.Span, Diagnostics.DiagnosticCode.ErrOverrideNoParent, accessor.Name.Name);
-            }
-            else if (accessor.IsOverride && classType.BaseClass == null)
-            {
-                pc.Diag.Report(accessor.Span, Diagnostics.DiagnosticCode.ErrOverrideNoParent, accessor.Name.Name);
-            }
         }
 
         pc.Types.CompleteMembers(classType);
@@ -1335,7 +1329,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             CheckInterfaceImplementation(pc, cd, classType);
             CheckAbstractImplementation(pc, cd, classType);
-            CheckOverrides(pc, cd, classType);
+            CheckInheritedMembers(pc, cd, classType);
             CheckHostInheritedMembers(pc, cd, classType);
         }
         finally
@@ -1344,59 +1338,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         pc.Types.CompleteMembers(classType);
-    }
-
-    /// <summary>
-    /// Reports members a class declares more than once. Fields and accessors collide on their
-    /// name alone; methods do not, because a class may carry several overloads of one name. Two
-    /// methods only collide when they agree on both their signature and their <c>@side</c>, which
-    /// is what makes one of them unreachable at every call site.
-    /// </summary>
-    private void CheckDuplicateMembers(PassContext pc, ClassDecl cd)
-    {
-        var fieldNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in cd.Fields)
-        {
-            if (fieldNames.Add(field.Name.Name)) continue;
-
-            pc.Diag.Report(field.Name.Span, Diagnostics.DiagnosticCode.ErrDuplicateClassMember, field.Name.Name);
-        }
-
-        var accessorKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var accessor in cd.Accessors)
-        {
-            if (accessorKeys.Add(accessor.Kind + " " + accessor.Name.Name)) continue;
-
-            pc.Diag.Report(accessor.Name.Span, Diagnostics.DiagnosticCode.ErrDuplicateClassMember, accessor.Name.Name);
-        }
-
-        var methodKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var method in cd.Methods)
-        {
-            var side = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations, (_, _) => { });
-            var key = $"{(method.IsStatic ? "static " : "")}{method.Name.Name}({MethodParamKey(pc, method)}) @{side}";
-            if (methodKeys.Add(key)) continue;
-
-            pc.Diag.Report(method.Name.Span, Diagnostics.DiagnosticCode.ErrDuplicateClassMember, method.Name.Name);
-        }
-    }
-
-    /// <summary>
-    /// Renders a method's declared parameter types as a comparable key. Two methods sharing it are
-    /// the same overload, not two of them.
-    /// </summary>
-    private string MethodParamKey(PassContext pc, ClassMethodNode method)
-    {
-        var parts = new List<string>();
-        foreach (var p in method.Parameters)
-        {
-            var typ = p.TypeAnnotation != null && p.TypeAnnotation.ResolvedType != TypID.Invalid
-                ? TypeName(pc, p.TypeAnnotation.ResolvedType)
-                : "any";
-            parts.Add(p.IsVararg ? "..." + typ : typ);
-        }
-
-        return string.Join(", ", parts);
     }
 
     /// <summary>
@@ -1609,200 +1550,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return false;
     }
 
-    private static bool ParentHasMethod(ClassType cls, string name)
-    {
-        var cur = cls;
-        while (cur != null)
-        {
-            if (cur.Methods.ContainsKey(name) || cur.AbstractMethods.Contains(name)) return true;
-            cur = cur.BaseClass;
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="cls"/> or a class it extends declares <paramref name="name"/> with
-    /// the parameter types of <paramref name="method"/>; a method of other parameter types adds an
-    /// overload instead of hiding the inherited one.
-    /// </summary>
-    private static bool ParentHasOverload(ClassType cls, string name, FunctionType method)
-    {
-        var suffix = OverloadSignature.Suffix(method, true);
-        return OverloadSignature.InstanceOverloads(cls, name)
-            .Any(overload => OverloadSignature.Suffix(overload.Function, true) == suffix);
-    }
-
-    private string ParameterList(PassContext pc, FunctionType function, bool hasSelf) =>
-        string.Join(", ", function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(type => TypeName(pc, type.ID)));
-
-    private static bool ParentHasGetter(ClassType cls, string name)
-    {
-        var cur = cls;
-        while (cur != null)
-        {
-            if (cur.Getters.ContainsKey(name)) return true;
-            cur = cur.BaseClass;
-        }
-        return false;
-    }
-
-    private static bool ParentHasSetter(ClassType cls, string name)
-    {
-        var cur = cls;
-        while (cur != null)
-        {
-            if (cur.Setters.ContainsKey(name)) return true;
-            cur = cur.BaseClass;
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// Reports every interface member <paramref name="classType"/> is required to declare but
-    /// does not, and materialises the interface defaults it inherits (including those declared
-    /// on transitively-extended interfaces). A method carrying a default is never a missing
-    /// requirement, since the class inherits its body.
-    /// <para>
-    /// A <c>declare class</c> is exempt from the requirement: it describes an externally
-    /// implemented type, so the members it takes from an interface are provided by that
-    /// implementation and need not be restated. Member lookup reaches them through
-    /// <see cref="ResolveInterfaceMethodOnClass"/> instead.
-    /// </para>
-    /// </summary>
-    private void CheckInterfaceImplementation(PassContext pc, ClassDecl cd, ClassType classType)
-    {
-        foreach (var ifaceType in classType.Interfaces)
-        {
-            foreach (var (name, ft) in ifaceType.Methods)
-            {
-                var implemented = ResolveClassChainMethod(classType, name);
-                var takenFromDefault = _defaultSources.ContainsKey((classType, name));
-                if (implemented != null && (!takenFromDefault || !ifaceType.DefaultMethods.Contains(name)))
-                {
-                    CheckImplementedMethodSignature(pc, cd, ifaceType, name, ft, implemented);
-                    continue;
-                }
-
-                if (ifaceType.DefaultMethods.Contains(name))
-                {
-                    InjectDefault(pc, classType, ifaceType, name, ft);
-                    continue;
-                }
-
-                if (cd.IsDeclare) continue;
-
-                pc.Diag.Report(cd.Span, Diagnostics.DiagnosticCode.ErrMissingInterfaceMember, cd.Name.Name, name, ifaceType.Name);
-            }
-
-            foreach (var (name, ifaceField) in ifaceType.Fields)
-            {
-                var classField = ResolveClassChainField(classType, name);
-                if (classField != null)
-                {
-                    CheckImplementedFieldType(pc, cd, ifaceType, name, ifaceField, classField);
-                    continue;
-                }
-
-                if (cd.IsDeclare) continue;
-
-                pc.Diag.Report(cd.Span, Diagnostics.DiagnosticCode.ErrMissingInterfaceMember, cd.Name.Name, name, ifaceType.Name);
-            }
-
-            foreach (var baseIface in Type.BaseInterfacesOf(ifaceType))
-            {
-                foreach (var name in baseIface.DefaultMethods)
-                {
-                    if (classType.Methods.ContainsKey(name) && !_defaultSources.ContainsKey((classType, name))) continue;
-                    if (!baseIface.Methods.TryGetValue(name, out var bft)) continue;
-
-                    InjectDefault(pc, classType, baseIface, name, bft);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Materialises an interface default into <paramref name="classType"/>: registers the
-    /// method type (with a synthetic <c>self</c> so instance calls type-check) and records the
-    /// body node for codegen — unless a base class already supplies the method.
-    /// </summary>
-    private void InjectDefault(PassContext pc, ClassType classType, InterfaceType iface, string name, FunctionType ft)
-    {
-        if (_defaultSources.TryGetValue((classType, name), out var chosen))
-        {
-            ChooseBetweenDefaults(pc, classType, chosen, iface, name, ft);
-            return;
-        }
-
-        if (classType.Methods.ContainsKey(name)) return;
-        if (classType.BaseClass != null && ParentHasMethod(classType.BaseClass, name)) return;
-
-        classType.Methods[name] = WithSelfParam(pc, classType, ft);
-        _defaultSources[(classType, name)] = iface;
-
-        if (iface.DefaultMethodNodes.TryGetValue(name, out var node))
-            classType.DefaultsToEmit[name] = node;
-    }
-
-    /// <summary>
-    /// Settles a default <paramref name="name"/> that <paramref name="candidate"/> offers after
-    /// <paramref name="chosen"/> already supplied one. An interface extending the other is the more
-    /// specific and wins, the same body reached twice is no conflict, and two unrelated bodies are
-    /// reported, since nothing says which one the class runs.
-    /// </summary>
-    private void ChooseBetweenDefaults(PassContext pc, ClassType classType, InterfaceType chosen, InterfaceType candidate,
-        string name, FunctionType ft)
-    {
-        if (chosen == candidate || InterfaceExtendsInterface(chosen, candidate)) return;
-
-        var chosenBody = chosen.DefaultMethodNodes.GetValueOrDefault(name);
-        var candidateBody = candidate.DefaultMethodNodes.GetValueOrDefault(name);
-        if (chosenBody == candidateBody) return;
-
-        if (InterfaceExtendsInterface(candidate, chosen))
-        {
-            classType.Methods[name] = WithSelfParam(pc, classType, ft);
-            _defaultSources[(classType, name)] = candidate;
-            if (candidateBody != null) classType.DefaultsToEmit[name] = candidateBody;
-            return;
-        }
-
-        if (classType.IsCompiledFromSource && classType.DeclaredAt is { } declaration)
-            pc.Diag.Report(declaration.Span, Diagnostics.DiagnosticCode.ErrAmbiguousDefaultMethod,
-                classType.Name, name, chosen.Name, candidate.Name);
-    }
-
-    /// <summary>
-    /// Finds the method that satisfies an interface requirement: the one the class declares, or
-    /// else the nearest one it inherits from a base class. A class implements an interface with
-    /// everything it has, not only with what it restates. Deliberately does not fall back to the
-    /// implemented interfaces the way <see cref="ResolveMethodOnType"/> does, since an interface
-    /// requirement cannot be satisfied by the requirement itself.
-    /// </summary>
-    private static FunctionType? ResolveClassChainMethod(ClassType classType, string name)
-    {
-        for (var cur = classType; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.Methods.TryGetValue(name, out var ft)) return ft;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The field counterpart of <see cref="ResolveClassChainMethod"/>: an inherited field
-    /// satisfies an interface field just as a declared one does.
-    /// </summary>
-    private static StructType.Field? ResolveClassChainField(ClassType classType, string name)
-    {
-        for (var cur = classType; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.InstanceFields.TryGetValue(name, out var field)) return field;
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// Copies the parameter defaults an implemented interface declares onto a class method that
     /// omits them, so the promise the interface makes to its callers holds for this
@@ -1875,58 +1622,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Compares the method that satisfies an interface requirement against the signature the
-    /// interface declares. Parameters are contravariant and the return type covariant, which is
-    /// what keeps a call routed through the interface sound: the caller passes the interface's
-    /// parameter types and expects its return type back. The stored class signature carries a
-    /// synthetic <c>self</c> the interface signature does not, so the comparison skips it.
-    /// A member inherited from a base class has no declaration in this class, so the mismatch is
-    /// reported on the class header, where the <c>implements</c> promise was made.
-    /// </summary>
-    private void CheckImplementedMethodSignature(PassContext pc, ClassDecl cd, InterfaceType ifaceType,
-        string name, FunctionType ifaceFt, FunctionType classFt)
-    {
-        var method = cd.Methods.FirstOrDefault(m => !m.IsStatic && !m.IsLocal && m.Name.Name == name);
-        var span = method?.Name.Span ?? cd.Name.Span;
-        classFt = WithTypeParametersOf(pc, classFt, ifaceFt);
-        var offset = StartsWithSelfParam(classFt) ? 1 : 0;
-        var classParamCount = classFt.ParamTypes.Count - offset;
-        var ifaceParamCount = ifaceFt.ParamTypes.Count;
-
-        if (classParamCount < ifaceParamCount || HasRequiredParamsBeyond(classFt, offset, ifaceParamCount))
-        {
-            pc.Diag.Report(span, Diagnostics.DiagnosticCode.ErrInterfaceMethodArity,
-                name, cd.Name.Name, classParamCount, ifaceType.Name, ifaceParamCount);
-            return;
-        }
-
-        for (var i = 0; i < ifaceParamCount; i++)
-        {
-            var ifaceParam = ifaceFt.ParamTypes[i];
-            var classParam = classFt.ParamTypes[i + offset];
-            if (IsTypeAssignable(pc, classParam.ID, ifaceParam.ID)) continue;
-
-            pc.Diag.Report(span, Diagnostics.DiagnosticCode.ErrInterfaceMethodParamType,
-                classFt.ParamNames[i + offset], name, cd.Name.Name, TypeName(pc, classParam.ID),
-                ifaceType.Name, TypeName(pc, ifaceParam.ID));
-        }
-
-        if (ifaceFt.IsVararg && !classFt.IsVararg)
-        {
-            pc.Diag.Report(span, Diagnostics.DiagnosticCode.ErrInterfaceMethodVararg,
-                name, cd.Name.Name, ifaceType.Name);
-        }
-
-        var promisesNoValue = ifaceFt.ReturnType.ID == pc.Types.PrimNil.ID && method is { ReturnType: null };
-        if (!promisesNoValue && !IsTypeAssignable(pc, ifaceFt.ReturnType.ID, classFt.ReturnType.ID))
-        {
-            pc.Diag.Report(span, Diagnostics.DiagnosticCode.ErrInterfaceMethodReturnType,
-                name, cd.Name.Name, TypeName(pc, classFt.ReturnType.ID),
-                ifaceType.Name, TypeName(pc, ifaceFt.ReturnType.ID));
-        }
-    }
-
-    /// <summary>
     /// Reports whether the class signature demands an argument the interface knows nothing about,
     /// which a call routed through the interface could never supply. Extra parameters are fine as
     /// long as every one of them is optional.
@@ -1938,31 +1633,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!classFt.DefaultParams.Contains(i)) return true;
         }
 
-        return false;
-    }
-
-    /// <summary>
-    /// Compares a field the class declares against the interface field it implements. Fields are
-    /// read and written through the interface, so the types have to match in both directions.
-    /// </summary>
-    private void CheckImplementedFieldType(PassContext pc, ClassDecl cd, InterfaceType ifaceType,
-        string name, StructType.Field ifaceField, StructType.Field classField)
-    {
-        if (IsTypeAssignable(pc, ifaceField.Type.ID, classField.Type.ID)
-            && IsTypeAssignable(pc, classField.Type.ID, ifaceField.Type.ID)) return;
-
-        var field = cd.Fields.FirstOrDefault(f => !f.IsLocal && f.Name.Name == name);
-        pc.Diag.Report(field?.Name.Span ?? cd.Span, Diagnostics.DiagnosticCode.ErrInterfaceFieldType,
-            name, cd.Name.Name, TypeName(pc, classField.Type.ID),
-            ifaceType.Name, TypeName(pc, ifaceField.Type.ID));
-    }
-
-    private static bool InterfaceHasMethod(ClassType classType, string name)
-    {
-        foreach (var iface in Type.ImplementedInterfaces(classType))
-        {
-            if (iface.Methods.ContainsKey(name)) return true;
-        }
         return false;
     }
 
@@ -1991,117 +1661,27 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Compares every member marked <c>override</c> with the one it replaces, so code holding the
-    /// base class can use it unchanged. A method with other parameter types would not replace
-    /// anything: it becomes an overload next to the inherited one, which stays reachable.
+    /// Resolves an interface declaration: types its members, and checks the bodies of its default
+    /// methods, with everything the build declares known to them.
     /// </summary>
-    private void CheckOverrides(PassContext pc, ClassDecl cd, ClassType classType)
+    private void ResolveInterfaceDecl(PassContext pc, InterfaceDecl id)
     {
-        if (cd.IsDeclare || classType.BaseClass == null) return;
+        DeclareInterfaceMembers(pc, id);
+        if (!_pendingDefaultBodies.Remove(id.ID, out var defaultBodies)) return;
 
-        var overloadIndexes = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var method in cd.Methods.Where(method => !method.IsStatic))
+        using var interfaceTypeParams = FixTypeParams(id.TypeParams);
+        foreach (var (method, returnType) in defaultBodies)
         {
-            var name = method.Name.Name;
-            var index = overloadIndexes.GetValueOrDefault(name);
-            overloadIndexes[name] = index + 1;
-            if (method.IsOverride) CheckMethodOverride(pc, cd, classType.BaseClass, method, classType.MethodOverloads[name][index]);
+            using (FixTypeParams(method.TypeParams))
+                ResolveMethodBody(pc, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
         }
-
-        foreach (var accessor in cd.Accessors.Where(accessor => accessor.IsOverride))
-        {
-            CheckAccessorOverride(pc, cd, classType, accessor);
-        }
-    }
-
-    private void CheckMethodOverride(PassContext pc, ClassDecl cd, ClassType baseClass, ClassMethodNode method, FunctionType function)
-    {
-        var name = method.Name.Name;
-        var inherited = OverloadSignature.InstanceOverloads(baseClass, name);
-        if (inherited.Count == 0) return;
-
-        var replaced = inherited
-            .Where(overload => ReplacesOverload(pc, WithTypeParametersOf(pc, function, overload.Function), overload.Function, inherited.Count == 1))
-            .ToList();
-        if (replaced.Count == 0)
-        {
-            pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideParameters, name, cd.Name.Name,
-                ParameterList(pc, function, true), inherited[0].Owner.Name,
-                string.Join(") or (", inherited.Select(overload => ParameterList(pc, overload.Function, true))));
-            return;
-        }
-
-        var (owner, declared) = replaced[0];
-        if (function.IsAsync != declared.IsAsync)
-        {
-            pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideAsync, name, cd.Name.Name, owner.Name);
-            return;
-        }
-
-        if (method.ReturnType == null) return;
-
-        var returned = WithTypeParametersOf(pc, function, declared).ReturnType;
-        if (declared.ReturnType.ID == pc.Types.PrimNil.ID || IsTypeAssignable(pc, declared.ReturnType.ID, returned.ID)) return;
-
-        pc.Diag.Report(method.ReturnType.Span, DiagnosticCode.ErrOverrideType, name, cd.Name.Name,
-            TypeName(pc, returned.ID), owner.Name, TypeName(pc, declared.ReturnType.ID));
     }
 
     /// <summary>
-    /// Whether <paramref name="method"/> takes the place of <paramref name="inherited"/> at
-    /// runtime and accepts every argument it accepts. Optional parameters may only be added to the
-    /// <paramref name="only"/> overload of a name, as calls reach one of several by its exact types.
+    /// Types the members of an interface ahead of the bodies of its default methods, which
+    /// <see cref="ResolveInterfaceDecl"/> checks later.
     /// </summary>
-    private bool ReplacesOverload(PassContext pc, FunctionType method, FunctionType inherited, bool only)
-    {
-        var sameParameters = OverloadSignature.Suffix(method, true) == OverloadSignature.Suffix(inherited, true);
-        if (!sameParameters && !(only && OverloadSignature.AddsOptionalParameters(method, inherited))) return false;
-
-        return inherited.ParamTypes.Zip(method.ParamTypes).Skip(1)
-            .All(pair => IsTypeAssignable(pc, pair.Second.ID, pair.First.ID));
-    }
-
-    private void CheckAccessorOverride(PassContext pc, ClassDecl cd, ClassType classType, ClassAccessorNode accessor)
-    {
-        var isGetter = accessor.Kind == AccessorKind.Getter;
-        var name = accessor.Name.Name;
-        for (var owner = classType.BaseClass; owner != null; owner = owner.BaseClass)
-        {
-            if (!(isGetter ? owner.Getters : owner.Setters).TryGetValue(name, out var declared)) continue;
-
-            var own = (isGetter ? classType.Getters : classType.Setters)[name];
-            if (!isGetter && (own.ParamTypes.Count == 0 || declared.ParamTypes.Count == 0)) return;
-
-            var ownType = isGetter ? own.ReturnType : own.ParamTypes[^1];
-            var declaredType = isGetter ? declared.ReturnType : declared.ParamTypes[^1];
-            var fits = isGetter
-                ? IsTypeAssignable(pc, declaredType.ID, ownType.ID)
-                : IsTypeAssignable(pc, ownType.ID, declaredType.ID);
-            if (!fits)
-                pc.Diag.Report(accessor.Name.Span, DiagnosticCode.ErrOverrideType, name, cd.Name.Name,
-                    TypeName(pc, ownType.ID), owner.Name, TypeName(pc, declaredType.ID));
-            return;
-        }
-    }
-
-    private void CheckAbstractImplementation(PassContext pc, ClassDecl cd, ClassType classType)
-    {
-        if (cd.IsAbstract || classType.BaseClass == null) return;
-
-        var visited = new HashSet<ClassType>();
-        var cur = classType.BaseClass;
-        while (cur != null && visited.Add(cur))
-        {
-            foreach (var abstractMethod in cur.AbstractMethods)
-            {
-                if (!classType.Methods.ContainsKey(abstractMethod))
-                    pc.Diag.Report(cd.Span, Diagnostics.DiagnosticCode.ErrMissingAbstractMember, cd.Name.Name, abstractMethod, cur.Name);
-            }
-            cur = cur.BaseClass;
-        }
-    }
-
-    private void ResolveInterfaceDecl(PassContext pc, InterfaceDecl id)
+    private void DeclareInterfaceMembers(PassContext pc, InterfaceDecl id)
     {
         if (!_resolvedInterfaceDecls.Add((id.ID, pc.Diag))) return;
         ReportReservedMemberNames(pc, id);
@@ -2182,6 +1762,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             AppendOverload(ifaceType.Methods, ifaceType.MethodOverloads,
                 ifaceType.MethodOverloadSides, method.Name.Name, ifaceFt, methodSide);
             ifaceType.MethodNodes[method.Name.Name] = method;
+            if (!ifaceType.MethodOverloadNodes.TryGetValue(method.Name.Name, out var overloadNodes))
+                ifaceType.MethodOverloadNodes[method.Name.Name] = overloadNodes = [];
+            overloadNodes.Add(method);
             ifaceType.MemberDeclarations.TryAdd(method.Name.Name, method.Name);
             StampMemberSide(pc, method.Annotations, ifaceType.MethodSides, method.Name.Name);
 
@@ -2190,18 +1773,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsDefault || Annotations.BuiltinAnnotations.ExtractCompiled(method.Annotations) != null)
             {
                 ifaceType.DefaultMethods.Add(method.Name.Name);
-                ifaceType.DefaultMethodNodes[method.Name.Name] = method;
                 if (method.IsDefault) defaultBodies.Add((method, retType));
             }
         }
 
         pc.Types.CompleteMembers(ifaceType);
-        using var interfaceTypeParams = FixTypeParams(id.TypeParams);
-        foreach (var (method, returnType) in defaultBodies)
-        {
-            using (FixTypeParams(method.TypeParams))
-                ResolveMethodBody(pc, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
-        }
+        if (defaultBodies.Count > 0) _pendingDefaultBodies[id.ID] = defaultBodies;
     }
 
     /// <summary>
@@ -2634,31 +2211,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Rejects an assignment to a property that only declares a getter. The write would be
-    /// dropped: codegen routes the read through <c>__get_name</c> and has no setter to route the
-    /// write to. A property declaring both an accessor and a plain field of the same name is left
-    /// alone, since the field carries the value.
-    /// </summary>
-    private void CheckAssignableTarget(PassContext pc, Expr target)
-    {
-        if (target is not DotAccessExpr dot) return;
-
-        var objTyp = SynthesizeExpr(pc, dot.Object);
-        if (!pc.Pkg!.Types.GetByID(objTyp, out var objType)) return;
-        if (objType is not ClassType classType) return;
-
-        var name = dot.FieldName.Name;
-        for (var cur = classType; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.InstanceFields.ContainsKey(name) || cur.Setters.ContainsKey(name)) return;
-            if (!cur.Getters.ContainsKey(name)) continue;
-
-            pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrWriteToReadonly, name);
-            return;
-        }
-    }
-
-    /// <summary>
     /// Lua-style multi-assignment unpacks the LAST expression's multi-returns
     /// across any extra LHS slots. A function returning <c>(string, number,
     /// boolean)</c> consumed by <c>local a, b, c = f()</c> binds each element
@@ -3026,8 +2578,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (TryExtensionOperator(pc, bin, l, r, out var extensionResult)) return extensionResult;
 
-        var metaName = BinaryOpToMetamethod(bin.Op);
-        if (metaName != null && TryClassBinaryOperator(pc, bin, metaName, l, r, out var classResult)) return classResult;
+        if (TryClassBinaryOperator(pc, bin, l, r, out var classResult)) return classResult;
 
         if (bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, l) || IsText(pc, r)))
         {
@@ -3037,7 +2588,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return tt.PrimString.ID;
         }
 
-        if (metaName != null)
+        if (BinaryOpToMetamethod(bin.Op) is { } metaName)
         {
             var metaReturn = TryGetMetamethodReturn(pc, l, metaName) ?? TryGetMetamethodReturn(pc, r, metaName);
             if (metaReturn != null) return metaReturn.Value;
@@ -3182,8 +2733,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var t = FirstValue(pc, SynthesizeExpr(pc, un.Operand));
         if (TryExtensionOperator(pc, un, t, out var extensionResult)) return extensionResult;
 
-        var metaName = UnaryOpToMetamethod(un.Op);
-        if (metaName != null)
+        if (TryClassUnaryOperator(pc, un, t, out var classResult)) return classResult;
+        if (UnaryOpToMetamethod(un.Op) is { } metaName)
         {
             var metaReturn = TryGetMetamethodReturn(pc, t, metaName);
             if (metaReturn != null) return metaReturn.Value;
@@ -3222,6 +2773,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return tt.PrimNumber.ID;
         }
 
+        CheckAssignableTarget(pc, incDec.Target);
+        if (incDec.Target is IndexAccessExpr element) TryNewIndexOperator(pc, element, tt.PrimNumber.ID);
         EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
         return tt.PrimNumber.ID;
     }
@@ -3504,7 +3057,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         var baseTyp = SynthesizeExpr(pc, dot.Object);
 
-        if (!dot.IsOptional)
+        if (!dot.IsOptional && !ReferenceEquals(dot, _assignmentTarget))
         {
             var path = GetAccessPath(dot);
             if (path != null && _narrowed.TryGetValue(path, out var narrowed))
@@ -3570,85 +3123,20 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
             case InterfaceType ift:
             {
-                var fname = dot.FieldName.Name;
-                if (ift.Fields.TryGetValue(fname, out var ifield))
+                if (InterfaceMember(ift, dot.FieldName.Name) is not { } member)
                 {
-                    resultType = ifield.Type.ID;
+                    pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, ift.Name, dot.FieldName.Name);
+                    return pc.Types.PrimAny.ID;
                 }
-                else if (ift.Methods.TryGetValue(fname, out var imethod))
-                {
-                    resultType = imethod.ID;
-                }
-                else
-                {
-                    var found = false;
-                    var visited = new HashSet<InterfaceType>();
-                    var queue = new Queue<InterfaceType>(ift.BaseInterfaces);
-                    while (!found && queue.TryDequeue(out var bi))
-                    {
-                        if (!visited.Add(bi)) continue;
-                        if (bi.Fields.TryGetValue(fname, out var bf)) { resultType = bf.Type.ID; found = true; break; }
-                        if (bi.Methods.TryGetValue(fname, out var bm)) { resultType = bm.ID; found = true; break; }
-                        foreach (var nbi in bi.BaseInterfaces) queue.Enqueue(nbi);
-                    }
-                    if (!found)
-                    {
-                        pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, ift.Name, fname);
-                        return pc.Types.PrimAny.ID;
-                    }
-                }
+
+                resultType = member.Type.ID;
                 break;
             }
             case ClassType ct:
             {
-                var fname = dot.FieldName.Name;
-                var isClassRef = dot.Object is NameExpr cre
-                    && pc.Pkg!.Syms.GetByID(cre.Name.Sym, out var cSym)
-                    && cSym.Kind == SymbolKind.Class;
-                if (isClassRef)
-                {
-                    for (var cur = ct; cur != null; cur = cur.BaseClass)
-                    {
-                        if (cur.StaticMethods.TryGetValue(fname, out var sm))
-                        {
-                            resultType = sm.ID;
-                            goto classDotDone;
-                        }
-                    }
-                }
-                if (ct.InstanceFields.TryGetValue(fname, out var field))
-                {
-                    CheckProtectedAccess(pc, dot.FieldName.Span, ct, fname);
-                    resultType = field.Type.ID;
-                }
-                else if (ct.Methods.TryGetValue(fname, out var method))
-                {
-                    CheckProtectedAccess(pc, dot.FieldName.Span, ct, fname);
-                    resultType = method.ID;
-                }
-                else if (ct.Getters.TryGetValue(fname, out var getter))
-                {
-                    resultType = getter.ReturnType.ID;
-                }
-                else if (ct.StaticMethods.TryGetValue(fname, out var staticMethod))
-                {
-                    resultType = staticMethod.ID;
-                }
-                else
-                {
-                    var found = false;
-                    var cur = ct.BaseClass;
-                    while (cur != null && !found)
-                    {
-                        if (cur.InstanceFields.TryGetValue(fname, out var pf)) { CheckProtectedAccess(pc, dot.FieldName.Span, ct, fname); resultType = pf.Type.ID; found = true; }
-                        else if (cur.Methods.TryGetValue(fname, out var pm)) { CheckProtectedAccess(pc, dot.FieldName.Span, ct, fname); resultType = pm.ID; found = true; }
-                        else if (cur.Getters.TryGetValue(fname, out var pg)) { resultType = pg.ReturnType.ID; found = true; }
-                        else if (cur.StaticMethods.TryGetValue(fname, out var psm)) { resultType = psm.ID; found = true; }
-                        cur = cur.BaseClass;
-                    }
-                    if (!found) resultType = ResolveUndeclaredMember(pc, ct, dot);
-                }
-                classDotDone:
+                var isAssigned = ReferenceEquals(dot, _assignmentTarget);
+                resultType = UseClassMember(pc, ct, dot.FieldName.Name, dot.FieldName.Span, IsClassName(pc, dot.Object), isAssigned)?.ID
+                    ?? ResolveUndeclaredMember(pc, ct, dot);
                 break;
             }
             case { Kind: TypeKind.PrimitiveAny }:
@@ -3660,56 +3148,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         return dot.IsOptional ? MakeNullable(pc, resultType) : resultType;
-    }
-
-    /// <summary>
-    /// Reports an access to a protected member from outside the hierarchy that declares it. The
-    /// member may be declared anywhere up the chain, and the access is legal from the declaring
-    /// class and from any class below it.
-    /// </summary>
-    private void CheckProtectedAccess(PassContext pc, TextSpan span, ClassType classType, string memberName)
-    {
-        var privateOwner = FindPrivateOwner(classType, memberName);
-        if (privateOwner != null)
-        {
-            if (_currentClass?.Definition != privateOwner.Definition)
-                pc.Diag.Report(span, DiagnosticCode.ErrPrivateAccess, memberName, privateOwner.Name);
-            return;
-        }
-
-        var owner = FindProtectedOwner(classType, memberName);
-        if (owner == null) return;
-        if (_currentClass != null && DerivesFrom(_currentClass, owner)) return;
-
-        pc.Diag.Report(span, DiagnosticCode.ErrProtectedAccess, memberName, owner.Name);
-    }
-
-    /// <summary>
-    /// Finds the class in <paramref name="classType"/>'s chain that declares
-    /// <paramref name="memberName"/> private, or <c>null</c> when none does.
-    /// </summary>
-    private static ClassType? FindPrivateOwner(ClassType classType, string memberName)
-    {
-        for (var cur = classType; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.PrivateMembers.Contains(memberName)) return cur;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Finds the class in <paramref name="classType"/>'s chain that declares
-    /// <paramref name="memberName"/> protected, or <c>null</c> when none does.
-    /// </summary>
-    private static ClassType? FindProtectedOwner(ClassType classType, string memberName)
-    {
-        for (var cur = classType; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.ProtectedMembers.Contains(memberName)) return cur;
-        }
-
-        return null;
     }
 
     private static bool DerivesFrom(ClassType candidate, ClassType target)
@@ -3735,6 +3173,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (!pc.Pkg!.Types.GetByID(baseTyp, out var baseType))
         {
             return pc.Types.PrimAny.ID;
+        }
+
+        if (MemberByKey(pc, idx, baseType, ReferenceEquals(idx, _assignmentTarget)) is { } memberType)
+        {
+            return memberType;
         }
 
         if (TryIndexOperator(pc, idx, baseType, indexTyp, out var operatorResult))
@@ -3783,9 +3226,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (!pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, callee.Object), out var receiverType)) return false;
 
-        var isClassReference = callee.Object is NameExpr className
-            && pc.Pkg.Syms.GetByID(className.Name.Sym, out var classSymbol)
-            && classSymbol.Kind == SymbolKind.Class;
+        var isClassReference = IsClassName(pc, callee.Object);
         var name = callee.FieldName.Name;
         var receiverName = callee.Object is NameExpr receiverExpr ? receiverExpr.Name.Name : "obj";
         var candidates = receiverType is UnionType union ? union.Types : [receiverType];
@@ -3810,9 +3251,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private static bool IsInstanceMethodOf(ClassType classType, string name)
     {
-        return classType.Methods.ContainsKey(name)
-            && !classType.StaticMethods.ContainsKey(name)
-            && !name.StartsWith("__");
+        if (name.StartsWith("__", StringComparison.Ordinal)) return false;
+
+        var members = classType.MembersNamed(name).ToList();
+        return members is [{ Kind: MemberKind.Method }, ..] && !members.Exists(member => member.IsStatic);
     }
 
     private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call)
@@ -3838,9 +3280,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, dotForOverload.Object), out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
-            var isClassRef = dotForOverload.Object is NameExpr cre
-                && pc.Pkg!.Syms.GetByID(cre.Name.Sym, out var cSym)
-                && cSym.Kind == SymbolKind.Class;
+            var isClassRef = IsClassName(pc, dotForOverload.Object);
             var (ovFns, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
             if (ovFns.Count > 1)
             {
@@ -3852,6 +3292,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var picked = PickOverload(pc, ovFns, ovSides, WithLiteralTypes(pc, call.Arguments, argTypes), prefixSelf: false, out var certain);
                 if (picked != null)
                 {
+                    if (receiverTyp is ClassType receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
                     if (certain && isClassRef && receiverTyp is ClassType staticOwner)
                         dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, picked);
                     AdoptArguments(pc, picked, call.Arguments, argTypes, 0);
@@ -4101,6 +3542,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return pc.Types.PrimAny.ID;
         }
 
+        if (ReportsNeedlessColon(pc, mc, objType)) return pc.Types.PrimAny.ID;
+        if (objType is ClassType receiverClass) UseClassMember(pc, receiverClass, mc.MethodName.Name, mc.MethodName.Span, throughClass: false, isAssigned: false);
+
         // Overload dispatch for `receiver:method(...)`. The args here are the
         // explicit args at the call site — `self` is implicit, so for class
         // instance methods we have to account for it when scoring (the stored
@@ -4156,11 +3600,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return pc.Types.PrimAny.ID;
         }
 
-        if (objType is ClassType receiverClass)
-        {
-            CheckProtectedAccess(pc, mc.MethodName.Span, receiverClass, mc.MethodName.Name);
-        }
-
         var prefixSelf = objType is ClassType || StartsWithSelfParam(methodFn);
         if (!prefixSelf && objType is StructType)
         {
@@ -4196,16 +3635,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
         if (baseType is InterfaceType ift)
         {
-            if (ift.Methods.TryGetValue(methodName, out var direct)) return direct;
-            var visited = new HashSet<InterfaceType>();
-            var queue = new Queue<InterfaceType>(ift.BaseInterfaces);
-            while (queue.TryDequeue(out var bi))
-            {
-                if (!visited.Add(bi)) continue;
-                if (bi.Methods.TryGetValue(methodName, out var inherited)) return inherited;
-                foreach (var nbi in bi.BaseInterfaces) queue.Enqueue(nbi);
-            }
-            return null;
+            return InterfaceMember(ift, methodName) is { Kind: MemberKind.Method } member ? (FunctionType)member.Type : null;
         }
         if (baseType is StructType st)
         {
@@ -4229,62 +3659,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             if (iface.Methods.TryGetValue(methodName, out var ft))
             {
-                return WithSelfParam(pc, classType, ft);
+                return WithReceiver(pc, classType, ft);
             }
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// Resolves a member read (<c>receiver.member</c>) on a class receiver against the
-    /// interfaces it implements, covering the members a <c>declare class</c> inherits without
-    /// restating them. Returns <c>any</c> when no implemented interface declares the name.
-    /// </summary>
-    /// <summary>
-    /// Resolves a member a class and its bases do not declare themselves: one an implemented
-    /// interface declares, a setter, or an extension method. Anything else is not part of the
-    /// class, and reading or writing it is reported rather than let through as <c>any</c>.
-    /// </summary>
-    private TypID ResolveUndeclaredMember(PassContext pc, ClassType classType, DotAccessExpr dot)
-    {
-        var name = dot.FieldName.Name;
-        var fromInterface = ResolveInterfaceMemberOnClass(pc, classType, name);
-        if (fromInterface != pc.Types.PrimAny.ID) return fromInterface;
-
-        for (var current = classType; current != null; current = current.BaseClass)
-        {
-            if (current.Setters.TryGetValue(name, out var setter))
-            {
-                if (!ReferenceEquals(dot, _assignmentTarget))
-                    pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrWriteOnlyProperty, name);
-                return setter.ParamTypes.Count > 1 ? setter.ParamTypes[^1].ID : pc.Types.PrimAny.ID;
-            }
-        }
-
-        var (extension, _) = Type.ResolveExtension(classType, name, pc.Types.PrimFunction);
-        if (extension != null) return extension.ID;
-
-        pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, classType.Name, name);
-        return pc.Types.PrimAny.ID;
-    }
-
-    private TypID ResolveInterfaceMemberOnClass(PassContext pc, ClassType classType, string memberName)
-    {
-        foreach (var iface in Type.ImplementedInterfaces(classType))
-        {
-            if (iface.Fields.TryGetValue(memberName, out var field))
-            {
-                return field.Type.ID;
-            }
-
-            if (iface.Methods.TryGetValue(memberName, out var method))
-            {
-                return WithSelfParam(pc, classType, method).ID;
-            }
-        }
-
-        return pc.Types.PrimAny.ID;
     }
 
     /// <summary>
@@ -4374,7 +3753,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             foreach (var fn in list)
             {
-                fns.Add(WithSelfParam(pc, classType, fn));
+                fns.Add(WithReceiver(pc, classType, fn));
             }
 
             if (iface.MethodOverloadSides.TryGetValue(methodName, out var ifaceSides))
@@ -5455,52 +4834,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return type.Kind is TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct;
     }
 
-    /// <summary>
-    /// Types a binary operator whose left operand is an instance of a class declaring it: the
-    /// overload whose parameter takes the right operand, reported when none does. Runs before the
-    /// string concatenation shortcut, since a class may accept a string operand.
-    /// </summary>
-    private bool TryClassBinaryOperator(PassContext pc, BinaryExpr bin, string metamethod, TypID left, TypID right, out TypID result)
-    {
-        result = pc.Types.PrimAny.ID;
-        if (!pc.Pkg!.Types.GetByID(left, out var leftType) || leftType is not ClassType classType) return false;
-
-        var (overloads, sides) = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false);
-        if (overloads.Count == 0) return false;
-
-        var picked = PickOverload(pc, overloads, sides, [right], prefixSelf: true);
-        if (picked == null)
-        {
-            var accepted = overloads.Where(overload => overload.ParamTypes.Count > 1)
-                .Select(overload => TypeName(pc, overload.ParamTypes[1].ID)).Distinct();
-            pc.Diag.Report(bin.Right.Span, DiagnosticCode.ErrTypeMismatch, string.Join(" or ", accepted), TypeName(pc, right));
-            return true;
-        }
-
-        result = SpecializedReturn(pc, picked, [left, right]);
-        return true;
-    }
-
+    /// <summary>What an operator gives for a table whose type declares the metamethod it calls.</summary>
     private TypID? TryGetMetamethodReturn(PassContext pc, TypID operandType, string metamethodName)
     {
         if (!pc.Pkg!.Types.GetByID(operandType, out var t)) return null;
-        if (t is StructType st)
-        {
-            var metaField = st.Fields.FirstOrDefault(f => f.IsMeta && f.Name.Name == metamethodName);
-            if (metaField?.Type is FunctionType ft) return ft.ReturnType.ID;
-            return null;
-        }
-        if (t is ClassType ct)
-        {
-            var cur = ct;
-            while (cur != null)
-            {
-                if (cur.Methods.TryGetValue(metamethodName, out var fn)) return fn.ReturnType.ID;
-                cur = cur.BaseClass;
-            }
-            return null;
-        }
-        return null;
+        return t is StructType shape && shape.Fields.FirstOrDefault(field => field.IsMeta && field.Name.Name == metamethodName)?.Type is FunctionType metamethod
+            ? metamethod.ReturnType.ID
+            : null;
     }
 
     private static string? BinaryOpToMetamethod(BinaryOp op) => op switch
@@ -5513,9 +4853,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         BinaryOp.Mod => "__mod",
         BinaryOp.Pow => "__pow",
         BinaryOp.Concat => "__concat",
-        BinaryOp.Eq => "__eq",
-        BinaryOp.Lt => "__lt",
-        BinaryOp.Lte => "__le",
+        BinaryOp.Eq or BinaryOp.Neq => "__eq",
+        BinaryOp.Lt or BinaryOp.Gt => "__lt",
+        BinaryOp.Lte or BinaryOp.Gte => "__le",
         BinaryOp.BitwiseAnd => "__band",
         BinaryOp.BitwiseOr => "__bor",
         BinaryOp.BitwiseXor => "__bxor",

@@ -1,0 +1,30 @@
+abstract class Widget
+    label: string
+    constructor()
+        self.label = self:text()
+    end
+    abstract function text(): string
+end
+class Button extends Widget
+    override function text(): string return "button" end
+end
+print((new Button()).label)    --> button
+class A
+    log: string = ""
+    constructor()
+        self.x = 5
+    end
+    set x(v: number) self.log = self.log .. "A" .. v end
+    get x(): number return 1 end
+end
+class B extends A
+    override set x(v: number) self.log = self.log .. "B" .. v end
+end
+print((new B()).log)    --> B5
+class C extends B
+    constructor()
+        super()
+        self.x = 6
+    end
+end
+print((new C()).log, new C() is B)    --> B5B6	true

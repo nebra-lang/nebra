@@ -1,0 +1,12 @@
+class A
+    function d(x: number = 1): number return x end
+    function e(x: number?): number return 1 end
+    function g(x: number = 1): number return x end
+    function h(x: number?): number return 1 end
+end
+class B extends A
+    override function d(x: number): number return x * 10 end    --!! E404D
+    override function e(x: number): number return x end    --!! E404D
+    override function g(x: number = 5): number return x end
+    override function h(x: number?): number return 1 end
+end

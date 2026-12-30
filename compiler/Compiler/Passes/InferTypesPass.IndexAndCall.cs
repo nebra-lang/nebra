@@ -38,6 +38,8 @@ public sealed partial class InferTypesPass
         var objectType = StripNil(pc, SynthesizeExpr(pc, target.Object));
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
+        if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
+
         var key = SynthesizeExpr(pc, target.Index);
         if (TryClassOperator(pc, type, NewIndexOperator, [key, value], target.Span, out _))
         {
@@ -60,17 +62,15 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types calling a value through <c>operator ()</c>, declared by its class or by an extension
-    /// of its type. Calling a class itself stays an error; instances are created with <c>new</c>.
+    /// of its type, or through a method <c>__call</c>, which Lua calls the same way. Calling a class itself stays an error; instances are created with <c>new</c>.
     /// </summary>
     private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, List<TypID> arguments, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
-        var isClassReference = call.Callee is NameExpr name
-            && pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol)
-            && symbol.Kind == SymbolKind.Class;
-        if (isClassReference) return false;
+        if (IsClassName(pc, call.Callee)) return false;
 
         if (TryClassOperator(pc, calleeType, CallOperator, arguments, call.Span, out result)) return true;
+        if (TryClassOperator(pc, calleeType, "__call", arguments, call.Span, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, call.Span, out var extension, out result)) return false;
 
         call.Extension = extension;
@@ -90,7 +90,7 @@ public sealed partial class InferTypesPass
         var (overloads, sides) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
         if (overloads.Count == 0) return false;
 
-        var picked = PickOverload(pc, overloads, sides, arguments, prefixSelf: true);
+        var picked = PickOperator(pc, overloads, sides, arguments);
         if (picked == null)
         {
             pc.Diag.Report(span, DiagnosticCode.ErrFuncParamMismatch, $"operator {OperatorSymbol(name)}", arguments.Count);

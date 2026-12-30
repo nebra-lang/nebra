@@ -1,0 +1,10 @@
+class P
+    a: number = 1
+    function __pairs()
+        return function(t: any, k: any): any
+            if k == nil then return "x", 1 end
+            return nil
+        end, self, nil
+    end
+end
+for k, v in pairs(new P()) do print(k, v) end    --> x	1

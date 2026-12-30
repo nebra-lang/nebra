@@ -1,0 +1,4 @@
+enum Color
+    Red
+    Red    --!! E4052
+end

@@ -1,0 +1,11 @@
+interface O
+    w: number
+end
+class X implements O
+    _w: number = 1
+    get w(): number return self._w end
+    set w(x: number) self._w = x end
+end
+local o: O = new X()
+o.w = 5
+print(o.w)    --> 5

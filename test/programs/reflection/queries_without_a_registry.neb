@@ -1,0 +1,8 @@
+--! [reflection]
+--! mode = "none"
+class A
+end
+print(reflect.get("main::A"))    --!! W7001
+print(#reflect.classes())    --!! W7001
+--> nil
+--> 0

@@ -1,0 +1,26 @@
+import { Leaf, Named, Base as Root } from "./lib"
+import * as lib from "./lib"
+local leaf = new Leaf()
+print(leaf:title(), leaf.join("a", "b"), leaf:show(1), leaf:show("x"))
+print(Leaf.count, Root.count, lib.Leaf.count, Leaf.twice(2), Root.twice(4), lib.Leaf.twice(3))
+local named: Named = leaf
+print(named:title(), named.join("c", "d"), named:show(2), named:show("y"))
+print(leaf.id, leaf["id"], leaf["name"](leaf), Leaf["count"], Leaf["twice"](5))
+class Own extends Leaf
+    override function show(x: string): string return "own " .. super:show(x) end
+end
+local own = new Own()
+print(own:show(1), own:show("z"), own.join("e", "f"), Own.join("g", "h"))
+class Direct implements Named
+    static function join(a: string, b: string): string return b .. a end
+    function name(): string return "direct" end
+    function show(x: number): string return "d" .. x end
+end
+local direct: Named = new Direct()
+print(direct:title(), direct.join("a", "b"), direct:show(1), direct:show("x"))
+--> title of leaf made made	a+b	n1	sx!
+--> 3	3	3	4	8	6
+--> title of leaf made made	c+d	n2	sy!
+--> 1	1	leaf made made	3	10
+--> n1	own sz!	e+f	g+h
+--> title of direct	ba	d1	sx!

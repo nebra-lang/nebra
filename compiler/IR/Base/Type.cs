@@ -764,6 +764,12 @@ public sealed class ClassType(
     /// <summary>Declared <c>sealed</c>: no class may extend it.</summary>
     public bool IsSealed { get; set; }
 
+    /// <summary>
+    /// Whether the table of the class has a function constructing an instance it is given, next to
+    /// <c>new</c>, which creates one. A class extending this one calls it with an instance of its own.
+    /// </summary>
+    public bool HasInitializer { get; set; }
+
     /// <summary>Every constructor is <c>local</c>: instances are created only inside the class itself.</summary>
     public bool HasLocalConstructor { get; set; }
 
@@ -775,7 +781,11 @@ public sealed class ClassType(
 
     /// <summary>The constructors of <see cref="ConstructorOverloads"/> written <c>local constructor</c>.</summary>
     public HashSet<FunctionType> LocalConstructors { get; } = [];
+    /// <summary>The fields of the class, static ones included.</summary>
     public Dictionary<string, StructType.Field> InstanceFields { get; } = new();
+
+    /// <summary>The names among <see cref="InstanceFields"/> that belong to the class instead of its instances.</summary>
+    public HashSet<string> StaticFields { get; } = new();
     public Dictionary<string, FunctionType> Methods { get; } = new();
     /// <summary>
     /// The name each member was declared under, keyed by member name. The name carries its span,
@@ -787,6 +797,9 @@ public sealed class ClassType(
     public Dictionary<string, FunctionType> Setters { get; } = new();
     public FunctionType? ConstructorType { get; set; }
     public HashSet<string> AbstractMethods { get; } = new();
+
+    /// <summary>The signatures declared <c>abstract</c> for each name in <see cref="AbstractMethods"/>.</summary>
+    public Dictionary<string, List<FunctionType>> AbstractOverloads { get; } = new();
     public HashSet<string> ProtectedMembers { get; } = new();
 
     /// <summary>
@@ -797,12 +810,12 @@ public sealed class ClassType(
     public List<TypeParameterType> TypeParams { get; } = new();
 
     /// <summary>
-    /// Interface default methods this class inherits and that codegen must materialise on
-    /// the class table (name → the interface method node whose body is copied). Populated
-    /// when the class implements an interface with a default it neither overrides nor
-    /// inherits a concrete implementation of from a base class.
+    /// The interface default methods this class takes over, which codegen writes on the class
+    /// table: those it neither overrides nor inherits an implementation of from a base class. They
+    /// follow the overloads the class declares itself in <see cref="MethodOverloads"/> and
+    /// <see cref="StaticMethodOverloads"/>.
     /// </summary>
-    public Dictionary<string, InterfaceMethodNode> DefaultsToEmit { get; } = new();
+    public List<InheritedDefault> InheritedDefaults { get; } = [];
 
     /// <summary>
     /// All overloads for each method name (instance + static). Insertion-ordered;
@@ -978,18 +991,20 @@ public sealed class InterfaceType(
     public HashSet<string> DefaultMethods { get; } = new();
 
     /// <summary>
-    /// The AST node for each default method, keyed by name — the source of the body that
-    /// codegen copies into implementing classes that do not override it.
-    /// </summary>
-    public Dictionary<string, InterfaceMethodNode> DefaultMethodNodes { get; } = new();
-
-    /// <summary>
     /// The AST node for every method, keyed by name (the last overload wins, mirroring
     /// <see cref="Methods"/>). Implementing classes read it to adopt the parameter defaults this
-    /// interface promises, which <see cref="DefaultMethodNodes"/> cannot cover because it only
-    /// holds the methods that carry a body.
+    /// interface promises.
     /// </summary>
     public Dictionary<string, InterfaceMethodNode> MethodNodes { get; } = new();
+
+    /// <summary>The AST node of every overload, in the order of <see cref="MethodOverloads"/>.</summary>
+    public Dictionary<string, List<InterfaceMethodNode>> MethodOverloadNodes { get; } = new();
+
+    /// <summary>
+    /// Whether the member <paramref name="name"/> is written with <c>function</c>: it receives no
+    /// <c>self</c>, is called with a dot, and a class implements it with a static method.
+    /// </summary>
+    public bool IsFunctionMember(string name) => MethodNodes.TryGetValue(name, out var node) && !node.IsMethod;
 
     /// <summary>
     /// All overloads per method name; the entry in <see cref="Methods"/> mirrors
@@ -1029,6 +1044,16 @@ public sealed class InterfaceType(
             ? $"interface<{QualifiedName}>"
             : $"interface<{QualifiedName}<{string.Join(", ", TypeArguments.Select(argument => argument.Key.Value))}>>";
     }
+}
+
+/// <summary>
+/// The default method <paramref name="Name"/> a class takes over from <paramref name="Contract"/>,
+/// with the signature it has on the class.
+/// </summary>
+public sealed record InheritedDefault(string Name, InterfaceMethodNode Method, FunctionType Signature, InterfaceType Contract)
+{
+    /// <summary>Whether the method has no receiver, as one written with <c>function</c>.</summary>
+    public bool IsStatic => !Method.IsMethod;
 }
 
 /// <summary>

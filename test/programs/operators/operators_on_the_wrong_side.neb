@@ -1,0 +1,21 @@
+class V
+    n: number = 1
+    operator *(o: number): number return self.n * o end
+    operator <(o: V): boolean return self.n < o.n end
+    operator //(o: V): number return 1 end
+end
+class U end
+local v = new V()
+local x: any = v
+local maybe: V? = nil
+print(2 * v)         --!! E2001
+print(v * v)         --!! E2001
+print(5 < v)         --!! E2001
+print(v < 5)         --!! E2001
+print(v > 5)         --!! E2001
+print(5 > v)         --!! E2001
+print(new U() // v)  --!! E2001
+print(v <= v)        --!! E2001 E2001
+print(maybe * 2)     --!! E2001
+print(x * v, x < v)
+print(#v)            --!! E2001

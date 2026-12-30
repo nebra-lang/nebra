@@ -1,0 +1,3 @@
+import { Shape as Form } from "types"
+local form: Form = { x = 1 }
+print(form.x)    --> 1

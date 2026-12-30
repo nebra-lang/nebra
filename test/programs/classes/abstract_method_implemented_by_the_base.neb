@@ -1,0 +1,11 @@
+abstract class A
+    abstract function d(): string
+end
+class B extends A
+    override function d(): string
+        return "b"
+    end
+end
+class C extends B
+end
+print(new C():d())    --> b

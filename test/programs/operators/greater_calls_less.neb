@@ -1,0 +1,15 @@
+class A
+    n: number
+    constructor(n: number) self.n = n end
+    operator <(o: A): boolean return self.n < o.n end
+    operator <=(o: A): boolean return self.n <= o.n end
+end
+class B extends A
+end
+print(new A(1) > new A(2), new A(1) >= new A(2), new A(3) > new A(2))    --> false	false	true
+print(new B(1) > new A(2), new A(5) >= new B(2), new B(3) > new B(2))    --> false	true	true
+class N
+    n: number = 3
+    operator <(o: number): boolean return self.n < o end
+end
+print(5 > new N(), new N() < 1)    --> true	false

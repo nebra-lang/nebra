@@ -27,6 +27,9 @@ public sealed class LuaFeatureSet
     /// <summary>Whether <c>#</c> calls the <c>__len</c> of a table, which Lua 5.1 and LuaJIT do not.</summary>
     public bool HasLengthMetamethod { get; init; } = true;
 
+    /// <summary>Whether <c>pairs</c> calls the <c>__pairs</c> of its argument, which Lua 5.1 and LuaJIT do not.</summary>
+    public bool HasPairsMetamethod { get; init; } = true;
+
     /// <summary>Whether <c>==</c> calls the <c>__eq</c> of either operand. Before Lua 5.3 both have to share it.</summary>
     public bool EqualityCallsAnyOperand { get; init; } = true;
 
@@ -50,6 +53,7 @@ public sealed class LuaFeatureSet
                 HasTableUnpack = false,
                 CanYieldAcrossPcall = false,
                 HasLengthMetamethod = false,
+                HasPairsMetamethod = false,
                 EqualityCallsAnyOperand = false,
                 OrderCallsAnyOperand = false,
             },
@@ -102,6 +106,7 @@ public sealed class LuaFeatureSet
                 HasCloseLocal = false,
                 HasTableUnpack = false,
                 HasLengthMetamethod = false,
+                HasPairsMetamethod = false,
                 EqualityCallsAnyOperand = false,
                 OrderCallsAnyOperand = false,
             },

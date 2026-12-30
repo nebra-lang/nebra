@@ -1,0 +1,19 @@
+class Store
+    data: { [string]: number } = {}
+    operator [](key: string): number return self.data[key] ?? 0 end
+    operator []=(key: string, value: number) self.data[key] = value end
+    function get(key: string): number return self.data[key] ?? -1 end
+end
+local s = new Store()
+for _, key in ipairs({ "new", "__index", "__newindex", "__name", "__nebra_fields", "__interfaces", "__op_index", "x" }) do
+    s[key] = #key
+    print(key, s[key], s:get(key))
+end
+--> new	3	3
+--> __index	7	7
+--> __newindex	10	10
+--> __name	6	6
+--> __nebra_fields	14	14
+--> __interfaces	12	12
+--> __op_index	10	10
+--> x	1	1

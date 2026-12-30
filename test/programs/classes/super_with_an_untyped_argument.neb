@@ -1,0 +1,18 @@
+class A
+    function f(x: string): string return "s" .. x end
+    function f(...: any): string return "v" .. select("#", ...) end
+end
+class B extends A
+    override function f(...: any): string return "B" .. super:f(...) end
+end
+print((new B()):f(true))    --> Bv1
+class D
+    function f(x: number): string return "n" .. x end
+end
+class E extends D
+    function f(x: string): string return "s" .. x end
+end
+class F extends E
+    override function f(x: number): string return "F" .. super:f(x) end
+end
+print((new F()):f(1), (new F()):f("a"))    --> Fn1	sa

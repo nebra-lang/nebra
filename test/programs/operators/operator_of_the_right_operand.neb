@@ -1,0 +1,5 @@
+class V
+    x: number = 1
+    operator *(o: number): number return self.x * o end
+end
+print(2 * new V())    --!! E2001

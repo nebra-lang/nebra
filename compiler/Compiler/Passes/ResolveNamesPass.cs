@@ -53,7 +53,9 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
                 break;
             case InterfaceDecl declaration:
                 foreach (var extended in declaration.BaseInterfaces) ResolveName(extended, declaration.ID);
-                break;
+                ResolveMembers(declaration, "a 'function' member, which is called with '.'",
+                    declaration.Methods.Where(method => !method.IsMethod).Select(method => (method.Body ?? [], method.ReturnStmt)));
+                return;
             case ClassDecl declaration:
                 ResolveClass(declaration);
                 return;
@@ -78,13 +80,20 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         if (declaration.BaseClass != null) ResolveName(declaration.BaseClass, declaration.ID);
         foreach (var implemented in declaration.Interfaces) ResolveName(implemented, declaration.ID);
 
-        var staticBodies = declaration.Methods.Where(method => method.IsStatic)
-            .SelectMany(method => method.ReturnStmt == null ? method.Body : method.Body.Append(method.ReturnStmt))
-            .ToHashSet<Node>();
+        ResolveMembers(declaration, "a static function", declaration.Methods.Where(method => method.IsStatic).Select(method => (method.Body, method.ReturnStmt)));
+    }
+
+    /// <summary>
+    /// Resolves the members of a class or interface. Those with <paramref name="bodiesWithoutSelf"/>
+    /// have no instance, and <paramref name="kind"/> says what they are when one uses <c>self</c>.
+    /// </summary>
+    private void ResolveMembers(Decl declaration, string kind, IEnumerable<(List<Stmt> Body, ReturnStmt? Return)> bodiesWithoutSelf)
+    {
+        var withoutSelf = bodiesWithoutSelf.SelectMany(function => function.Return == null ? function.Body : function.Body.Append(function.Return)).ToHashSet<Node>();
         var enclosing = _selfUnavailableIn;
         foreach (var child in NodeTree.Children(declaration))
         {
-            _selfUnavailableIn = staticBodies.Contains(child) ? "a static function" : null;
+            _selfUnavailableIn = withoutSelf.Contains(child) ? kind : null;
             Resolve(child);
         }
 

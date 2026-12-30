@@ -1,0 +1,13 @@
+class A
+    local x: number = 1
+    local function bump(): string return "A" end
+    function run(): string return self:bump() .. self.x end
+end
+class B extends A
+    local x: string = "s"    --!! E4060
+    local function bump(): string return "B" end    --!! E4060
+end
+class C extends A
+    x: number = 1    --!! E4060
+    function bump(): string return "B" end    --!! E4060
+end

@@ -1,0 +1,22 @@
+class A
+    _x: number = 1
+    get x(): number return self._x end
+    set x(v: number) self._x = v end
+end
+class B extends A
+    override get x(): number return self._x + 100 end
+end
+local b = new B()
+b.x = 5
+print(b.x)    --> 105
+class C extends A
+    override set x(v: number) self._x = v * 2 end
+end
+local c = new C()
+c.x = 5
+print(c.x)    --> 10
+class D extends B
+end
+local d = new D()
+d.x = 1
+print(d.x)    --> 101

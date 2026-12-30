@@ -1,0 +1,27 @@
+extend string
+    function wrap(): string return "<" .. self .. ">" end
+    function twice(): string return self:wrap() .. self:later() end
+end
+extend string
+    function later(): string return self:wrap() .. self.size end
+    get size(): number return #self end
+end
+print(("x"):twice())    --> <x><x>1
+class A
+    n: number = 2
+end
+extend A
+    get double(): number return self.n * 2 end
+    function quad(): number return self.double * 2 end
+end
+interface Named
+    name: string
+end
+extend Named
+    get upper(): string return string.upper(self.name) end
+    function shout(): string return self.upper .. "!" end
+end
+class B implements Named
+    name: string = "b"
+end
+print((new A()):quad(), (new B()):shout())    --> 8	B!

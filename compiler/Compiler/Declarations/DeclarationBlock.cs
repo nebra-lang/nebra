@@ -240,7 +240,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         if (TypeOf(package, declaration.Name) is not ClassType type) return;
 
-        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare));
+        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare, type.HasInitializer));
         text.Append(_indent).Append(prefix);
         if (declaration.IsAbstract) text.Append("abstract ");
         if (declaration.IsSealed) text.Append("sealed ");
@@ -402,12 +402,13 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// The mark of a type whose Lua is written by Nebra, with the name reflection knows its module
     /// by, or the one it was declared with.
     /// </summary>
-    private string? CompiledMark(Decl declaration, bool isDeclared)
+    private string? CompiledMark(Decl declaration, bool isDeclared, bool hasInitializer = false)
     {
         var module = isDeclared
             ? BuiltinAnnotations.ExtractCompiled(AnnotationsOf(declaration))
             : ReflectionRegistry.Namespace(context, declaration.Span.File);
-        return module == null ? null : $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(module)})";
+        var initializer = hasInitializer ? ", " + LuaString.Quote(BuiltinAnnotations.Initializer) : "";
+        return module == null ? null : $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(module)}{initializer})";
     }
 
     /// <summary>
@@ -417,7 +418,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     private static string? DefaultMark(InterfaceDecl declaration, InterfaceMethodNode method)
     {
         var export = method.IsDefault
-            ? ModuleEmitter.DefaultExportName(declaration.Name.Name, method.Name.Name)
+            ? ModuleEmitter.DefaultExportName(declaration.Name.Name, declaration.Methods, method)
             : BuiltinAnnotations.ExtractCompiled(method.Annotations);
         return export == null ? null : $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(export)})";
     }

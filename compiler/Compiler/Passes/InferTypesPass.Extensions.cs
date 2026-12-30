@@ -325,11 +325,13 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types <paramref name="bin"/> as a call of an extension operator of the left operand's type
-    /// whose operand takes the right one.
+    /// whose operand takes the right one. <c>a &gt; b</c> is <c>b &lt; a</c>, so there the operands
+    /// change places.
     /// </summary>
     private bool TryExtensionOperator(PassContext pc, BinaryExpr bin, TypID left, TypID right, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
+        if (bin.Op is BinaryOp.Gt or BinaryOp.Gte) (left, right) = (right, left);
         var metamethod = BinaryOpToMetamethod(bin.Op);
         if (metamethod == null || !pc.Types.GetByID(left, out var leftType) || leftType.Kind == TypeKind.PrimitiveAny) return false;
 
@@ -340,7 +342,7 @@ public sealed partial class InferTypesPass
 
         UseExtension(pc, extension, bin.Span, leftType);
         bin.Extension = extension;
-        result = extension.Signature!.ReturnType.ID;
+        result = bin.Op == BinaryOp.Neq ? pc.Types.PrimBool.ID : extension.Signature!.ReturnType.ID;
         return true;
     }
 

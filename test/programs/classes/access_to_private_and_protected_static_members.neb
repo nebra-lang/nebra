@@ -1,0 +1,19 @@
+class A
+    local static function hidden(): number return 1 end
+    protected static function shared(): number return 2 end
+    local static secret: number = 3
+    protected static guarded: number = 4
+    local x: number = 1
+    static function run(): number return A.hidden() + A.shared() + A.secret + A.guarded end
+end
+class B extends A
+    static function use(): number return A.shared() + A.guarded end
+    static function bad(): number return A.hidden() end    --!! E402F
+end
+print(A.hidden(), A.shared())    --!! E402F E4011
+local f = A.hidden    --!! E402F
+print(A.secret, A.guarded)    --!! E402F E4011
+local a = new A()
+print(a["x"])    --!! E402F
+print(A["hidden"]())    --!! E402F
+print(A.run(), B.use())

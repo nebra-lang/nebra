@@ -119,24 +119,25 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Writes the instance or static method <paramref name="name"/> of a class whose overloads are
-    /// split: each overload the class declares under its variant name, then a dispatcher under the
-    /// plain name covering every overload visible on the class, inherited ones included.
+    /// split: each overload the class declares or takes over from an interface under its variant
+    /// name, then a dispatcher under the plain name covering every overload visible on the class,
+    /// inherited ones included.
     /// </summary>
-    private void EmitSplitMethods(ClassDecl declaration, ClassType classType, string className, string? baseName, string name, bool isStatic)
+    private void EmitSplitMethods(EmittedClass current, ClassType classType, string name, bool isStatic)
     {
-        var declared = declaration.Methods.Where(method => method.IsStatic == isStatic && method.Name.Name == name).ToList();
-        var functions = isStatic ? classType.StaticMethodOverloads[name] : classType.MethodOverloads[name];
         var separator = isStatic ? "." : ":";
+        var functions = isStatic ? classType.StaticMethodOverloads[name] : classType.MethodOverloads[name];
+        var declared = current.Declaration.Methods.Where(method => method.IsStatic == isStatic && method.Name.Name == name).ToList();
         for (var i = 0; i < declared.Count; i++)
-            EmitMethod($"function {className}{separator}{OverloadSignature.VariantName(name, functions[i], !isStatic)}", declared[i]);
+            EmitMethod($"function {current.Name}{separator}{OverloadSignature.VariantName(name, functions[i], !isStatic)}", declared[i]);
 
-        var branches = isStatic
-            ? functions.Select(function => new OverloadBranch(function, false,
-                $"{className}.{OverloadSignature.VariantName(name, function, false)}(...)")).ToList()
-            : OverloadSignature.InstanceOverloads(classType, name)
-                .Select(overload => new OverloadBranch(overload.Function, true, OverloadCall(overload.Owner, className, baseName, name, overload.Function)))
-                .ToList();
-        EmitOverloadDispatcher($"function {className}{separator}{name}", name, branches);
+        foreach (var inherited in DefaultsOf(current, isStatic).Where(inherited => inherited.Name == name))
+            EmitDefaultMethod(current, inherited, OverloadSignature.VariantName(name, inherited.Signature, !isStatic));
+
+        var branches = OverloadSignature.VisibleOverloads(classType, name, isStatic)
+            .Select(overload => new OverloadBranch(overload.Function, !isStatic, OverloadCall(overload.Owner, current, name, overload.Function, isStatic)))
+            .ToList();
+        EmitOverloadDispatcher($"function {current.Name}{separator}{name}", name, branches);
     }
 
     /// <summary>
@@ -146,11 +147,12 @@ internal sealed partial class ModuleEmitter
     /// overload has a dispatcher of its own. An owner whose method is not split keeps it under the
     /// plain name, which is reached through the base class.
     /// </summary>
-    private static string OverloadCall(ClassType owner, string className, string? baseName, string name, FunctionType function)
+    private static string OverloadCall(ClassType owner, EmittedClass current, string name, FunctionType function, bool isStatic)
     {
-        return OverloadSignature.IsSplit(owner, name, false) || baseName == null
-            ? $"{className}.{OverloadSignature.VariantName(name, function, true)}(self, ...)"
-            : $"{baseName}.{name}(self, ...)";
+        var arguments = isStatic ? "..." : "self, ...";
+        return OverloadSignature.IsSplit(owner, name, isStatic) || current.BaseName == null
+            ? $"{current.Name}.{OverloadSignature.VariantName(name, function, !isStatic)}({arguments})"
+            : $"{current.BaseName}.{name}({arguments})";
     }
 
     /// <summary>

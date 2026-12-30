@@ -85,6 +85,12 @@ public sealed class BinaryExpr(NodeID id, TextSpan span, BinaryOp op, Expr left,
     public bool JoinsText { get; set; }
 
     /// <summary>
+    /// Set by type inference for a comparison with <c>operator ==</c> whose right operand may be no
+    /// table. Lua compares such values by itself, so the operator is called as a method.
+    /// </summary>
+    public bool CallsOperatorDirectly { get; set; }
+
+    /// <summary>
     /// Set by type inference when the operator is an extension of the left operand's type: the
     /// extension it lowers to, called with both operands.
     /// </summary>

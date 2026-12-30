@@ -338,7 +338,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         foreach (var method in declaration.Methods)
         {
             BindFunction(null, interfaceScope, method.TypeParams, method.Parameters, method.ReturnType, method.Body, method.ReturnStmt,
-                method.IsDefault ? declaration.ID : null);
+                method is { IsDefault: true, IsMethod: true } ? declaration.ID : null);
         }
     }
 

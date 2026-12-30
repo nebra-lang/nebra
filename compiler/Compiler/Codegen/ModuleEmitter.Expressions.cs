@@ -252,6 +252,10 @@ internal sealed partial class ModuleEmitter
         if (call.Extension != null)
             return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. OpenList(call.Arguments)]));
 
+        if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
+            && !_gen.Features.HasPairsMetamethod && IsExternal(name) && DeclaresOperator(iterated, "__pairs"))
+            return Call(_gen.GetPairsHelper(), LowerInOrder(new Operand(iterated)));
+
         var callee = CalleeOf(call.Callee);
         var codes = LowerInOrder([.. callee.Operands, .. OpenList(call.Arguments)]);
         var receivers = callee.Operands.Length;

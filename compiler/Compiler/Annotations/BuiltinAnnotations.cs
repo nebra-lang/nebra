@@ -27,9 +27,14 @@ public static class BuiltinAnnotations
     /// <summary>
     /// Written into generated declarations: Nebra compiled the Lua of the class, interface or enum,
     /// so code using it is compiled the way it is beside its source. On a method of an interface it
-    /// names the export holding the default implementation.
+    /// names the export holding the default implementation. On a class, a second argument
+    /// <see cref="Initializer"/> tells that it has a <see cref="ClassType.HasInitializer">function
+    /// constructing a given instance</see>.
     /// </summary>
     public const string Compiled = "compiled";
+
+    /// <summary>The second argument of <c>@compiled</c> on a class.</summary>
+    public const string Initializer = "initializer";
 
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
 
@@ -172,6 +177,10 @@ public static class BuiltinAnnotations
     {
         return ExtractTemplate(annotations, Compiled);
     }
+
+    /// <summary>Whether <c>@compiled</c> marks a class whose instances a class extending it creates.</summary>
+    public static bool HasInitializer(List<Annotation> annotations) =>
+        annotations.Any(annotation => annotation is { Name.Name: Compiled, Args: [_, { Value: StringLiteralExpr { Value: Initializer } }] });
 
     private static string? ExtractTemplate(List<Annotation>? annotations, string annotationName)
     {
