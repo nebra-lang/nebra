@@ -51,6 +51,16 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitBlock([NotNull] NebraParser.BlockContext context);
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.interpolatedCode"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterInterpolatedCode([NotNull] NebraParser.InterpolatedCodeContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.interpolatedCode"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitInterpolatedCode([NotNull] NebraParser.InterpolatedCodeContext context);
+	/// <summary>
 	/// Enter a parse tree produced by the <c>EmptyStat</c>
 	/// labeled alternative in <see cref="NebraParser.stmt"/>.
 	/// </summary>
@@ -422,18 +432,6 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitSuperCallStat([NotNull] NebraParser.SuperCallStatContext context);
-	/// <summary>
-	/// Enter a parse tree produced by the <c>SuperMethodStat</c>
-	/// labeled alternative in <see cref="NebraParser.stmt"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void EnterSuperMethodStat([NotNull] NebraParser.SuperMethodStatContext context);
-	/// <summary>
-	/// Exit a parse tree produced by the <c>SuperMethodStat</c>
-	/// labeled alternative in <see cref="NebraParser.stmt"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void ExitSuperMethodStat([NotNull] NebraParser.SuperMethodStatContext context);
 	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.doBlock"/>.
 	/// </summary>
@@ -912,6 +910,16 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitClassAccessorMember([NotNull] NebraParser.ClassAccessorMemberContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.classField"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterClassField([NotNull] NebraParser.ClassFieldContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.classField"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitClassField([NotNull] NebraParser.ClassFieldContext context);
 	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.operatorKeyword"/>.
 	/// </summary>
@@ -1413,6 +1421,18 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitExportExtend([NotNull] NebraParser.ExportExtendContext context);
 	/// <summary>
+	/// Enter a parse tree produced by the <c>ExportDeclare</c>
+	/// labeled alternative in <see cref="NebraParser.exportStat"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterExportDeclare([NotNull] NebraParser.ExportDeclareContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>ExportDeclare</c>
+	/// labeled alternative in <see cref="NebraParser.exportStat"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitExportDeclare([NotNull] NebraParser.ExportDeclareContext context);
+	/// <summary>
 	/// Enter a parse tree produced by the <c>ExportFrom</c>
 	/// labeled alternative in <see cref="NebraParser.exportStat"/>.
 	/// </summary>
@@ -1424,6 +1444,16 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitExportFrom([NotNull] NebraParser.ExportFromContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.exportFromStat"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterExportFromStat([NotNull] NebraParser.ExportFromStatContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.exportFromStat"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitExportFromStat([NotNull] NebraParser.ExportFromStatContext context);
 	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.matchStat"/>.
 	/// </summary>
@@ -1547,6 +1577,18 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitDeclareEnum([NotNull] NebraParser.DeclareEnumContext context);
 	/// <summary>
+	/// Enter a parse tree produced by the <c>DeclareExtend</c>
+	/// labeled alternative in <see cref="NebraParser.declareBody"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterDeclareExtend([NotNull] NebraParser.DeclareExtendContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>DeclareExtend</c>
+	/// labeled alternative in <see cref="NebraParser.declareBody"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitDeclareExtend([NotNull] NebraParser.DeclareExtendContext context);
+	/// <summary>
 	/// Enter a parse tree produced by the <c>DeclareClass</c>
 	/// labeled alternative in <see cref="NebraParser.declareBody"/>.
 	/// </summary>
@@ -1643,6 +1685,16 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitDeclareClassAccessorMember([NotNull] NebraParser.DeclareClassAccessorMemberContext context);
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.declareFieldName"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterDeclareFieldName([NotNull] NebraParser.DeclareFieldNameContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.declareFieldName"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitDeclareFieldName([NotNull] NebraParser.DeclareFieldNameContext context);
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.funcSignature"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
@@ -1652,6 +1704,26 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitFuncSignature([NotNull] NebraParser.FuncSignatureContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.signatureParamList"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterSignatureParamList([NotNull] NebraParser.SignatureParamListContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.signatureParamList"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitSignatureParamList([NotNull] NebraParser.SignatureParamListContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.signatureParam"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterSignatureParam([NotNull] NebraParser.SignatureParamContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.signatureParam"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitSignatureParam([NotNull] NebraParser.SignatureParamContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>PredicateReturn</c>
 	/// labeled alternative in <see cref="NebraParser.funcReturn"/>.
@@ -1696,6 +1768,162 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitDeclareEnumMember([NotNull] NebraParser.DeclareEnumMemberContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>NameConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterNameConstant([NotNull] NebraParser.NameConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>NameConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitNameConstant([NotNull] NebraParser.NameConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>ConcatConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterConcatConstant([NotNull] NebraParser.ConcatConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>ConcatConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitConcatConstant([NotNull] NebraParser.ConcatConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>MultiplicativeConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterMultiplicativeConstant([NotNull] NebraParser.MultiplicativeConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>MultiplicativeConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitMultiplicativeConstant([NotNull] NebraParser.MultiplicativeConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>BitwiseAndConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterBitwiseAndConstant([NotNull] NebraParser.BitwiseAndConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>BitwiseAndConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitBitwiseAndConstant([NotNull] NebraParser.BitwiseAndConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>BitShiftConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterBitShiftConstant([NotNull] NebraParser.BitShiftConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>BitShiftConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitBitShiftConstant([NotNull] NebraParser.BitShiftConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>ParenConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterParenConstant([NotNull] NebraParser.ParenConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>ParenConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitParenConstant([NotNull] NebraParser.ParenConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>PowerConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterPowerConstant([NotNull] NebraParser.PowerConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>PowerConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitPowerConstant([NotNull] NebraParser.PowerConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>BitwiseXorConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterBitwiseXorConstant([NotNull] NebraParser.BitwiseXorConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>BitwiseXorConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitBitwiseXorConstant([NotNull] NebraParser.BitwiseXorConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>NumberConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterNumberConstant([NotNull] NebraParser.NumberConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>NumberConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitNumberConstant([NotNull] NebraParser.NumberConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>AdditiveConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterAdditiveConstant([NotNull] NebraParser.AdditiveConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>AdditiveConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitAdditiveConstant([NotNull] NebraParser.AdditiveConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>BitwiseOrConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterBitwiseOrConstant([NotNull] NebraParser.BitwiseOrConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>BitwiseOrConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitBitwiseOrConstant([NotNull] NebraParser.BitwiseOrConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>StringConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterStringConstant([NotNull] NebraParser.StringConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>StringConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitStringConstant([NotNull] NebraParser.StringConstantContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>UnaryConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterUnaryConstant([NotNull] NebraParser.UnaryConstantContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>UnaryConstant</c>
+	/// labeled alternative in <see cref="NebraParser.constant"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitUnaryConstant([NotNull] NebraParser.UnaryConstantContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>ModuleDeclareFunction</c>
 	/// labeled alternative in <see cref="NebraParser.declareModuleMember"/>.
@@ -1768,6 +1996,40 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitModuleDeclareExtend([NotNull] NebraParser.ModuleDeclareExtendContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>ModuleDeclareImport</c>
+	/// labeled alternative in <see cref="NebraParser.declareModuleMember"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterModuleDeclareImport([NotNull] NebraParser.ModuleDeclareImportContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>ModuleDeclareImport</c>
+	/// labeled alternative in <see cref="NebraParser.declareModuleMember"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitModuleDeclareImport([NotNull] NebraParser.ModuleDeclareImportContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>ModuleDeclareExportFrom</c>
+	/// labeled alternative in <see cref="NebraParser.declareModuleMember"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterModuleDeclareExportFrom([NotNull] NebraParser.ModuleDeclareExportFromContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>ModuleDeclareExportFrom</c>
+	/// labeled alternative in <see cref="NebraParser.declareModuleMember"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitModuleDeclareExportFrom([NotNull] NebraParser.ModuleDeclareExportFromContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.declareFuncName"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterDeclareFuncName([NotNull] NebraParser.DeclareFuncNameContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.declareFuncName"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitDeclareFuncName([NotNull] NebraParser.DeclareFuncNameContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>DeclareExtendFunctionMember</c>
 	/// labeled alternative in <see cref="NebraParser.declareExtendMethod"/>.
@@ -2253,6 +2515,16 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitStructField([NotNull] NebraParser.StructFieldContext context);
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.metaModifier"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterMetaModifier([NotNull] NebraParser.MetaModifierContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.metaModifier"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitMetaModifier([NotNull] NebraParser.MetaModifierContext context);
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.fieldName"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
@@ -2635,6 +2907,18 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitVarargExpr([NotNull] NebraParser.VarargExprContext context);
 	/// <summary>
+	/// Enter a parse tree produced by the <c>LuaJitNumberLiteral</c>
+	/// labeled alternative in <see cref="NebraParser.expr"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterLuaJitNumberLiteral([NotNull] NebraParser.LuaJitNumberLiteralContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>LuaJitNumberLiteral</c>
+	/// labeled alternative in <see cref="NebraParser.expr"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitLuaJitNumberLiteral([NotNull] NebraParser.LuaJitNumberLiteralContext context);
+	/// <summary>
 	/// Enter a parse tree produced by the <c>NilLiteral</c>
 	/// labeled alternative in <see cref="NebraParser.expr"/>.
 	/// </summary>
@@ -2993,101 +3277,109 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitSuperMethodVarOrExp([NotNull] NebraParser.SuperMethodVarOrExpContext context);
 	/// <summary>
-	/// Enter a parse tree produced by the <c>NumberVarOrExp</c>
-	/// labeled alternative in <see cref="NebraParser.varOrExp"/>.
+	/// Enter a parse tree produced by <see cref="NebraParser.suffix"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void EnterNumberVarOrExp([NotNull] NebraParser.NumberVarOrExpContext context);
+	void EnterSuffix([NotNull] NebraParser.SuffixContext context);
 	/// <summary>
-	/// Exit a parse tree produced by the <c>NumberVarOrExp</c>
-	/// labeled alternative in <see cref="NebraParser.varOrExp"/>.
+	/// Exit a parse tree produced by <see cref="NebraParser.suffix"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void ExitNumberVarOrExp([NotNull] NebraParser.NumberVarOrExpContext context);
+	void ExitSuffix([NotNull] NebraParser.SuffixContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>DotSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void EnterDotSuffix([NotNull] NebraParser.DotSuffixContext context);
 	/// <summary>
 	/// Exit a parse tree produced by the <c>DotSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitDotSuffix([NotNull] NebraParser.DotSuffixContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>OptDotSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void EnterOptDotSuffix([NotNull] NebraParser.OptDotSuffixContext context);
 	/// <summary>
 	/// Exit a parse tree produced by the <c>OptDotSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitOptDotSuffix([NotNull] NebraParser.OptDotSuffixContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>IndexSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void EnterIndexSuffix([NotNull] NebraParser.IndexSuffixContext context);
 	/// <summary>
 	/// Exit a parse tree produced by the <c>IndexSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitIndexSuffix([NotNull] NebraParser.IndexSuffixContext context);
 	/// <summary>
-	/// Enter a parse tree produced by the <c>MethodCallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void EnterMethodCallSuffix([NotNull] NebraParser.MethodCallSuffixContext context);
-	/// <summary>
-	/// Exit a parse tree produced by the <c>MethodCallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void ExitMethodCallSuffix([NotNull] NebraParser.MethodCallSuffixContext context);
-	/// <summary>
-	/// Enter a parse tree produced by the <c>CallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void EnterCallSuffix([NotNull] NebraParser.CallSuffixContext context);
-	/// <summary>
-	/// Exit a parse tree produced by the <c>CallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void ExitCallSuffix([NotNull] NebraParser.CallSuffixContext context);
-	/// <summary>
-	/// Enter a parse tree produced by the <c>OptCallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void EnterOptCallSuffix([NotNull] NebraParser.OptCallSuffixContext context);
-	/// <summary>
-	/// Exit a parse tree produced by the <c>OptCallSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
-	/// </summary>
-	/// <param name="context">The parse tree.</param>
-	void ExitOptCallSuffix([NotNull] NebraParser.OptCallSuffixContext context);
-	/// <summary>
 	/// Enter a parse tree produced by the <c>NonNilSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void EnterNonNilSuffix([NotNull] NebraParser.NonNilSuffixContext context);
 	/// <summary>
 	/// Exit a parse tree produced by the <c>NonNilSuffix</c>
-	/// labeled alternative in <see cref="NebraParser.suffix"/>.
+	/// labeled alternative in <see cref="NebraParser.access"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitNonNilSuffix([NotNull] NebraParser.NonNilSuffixContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>MethodCallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterMethodCallSuffix([NotNull] NebraParser.MethodCallSuffixContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>MethodCallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitMethodCallSuffix([NotNull] NebraParser.MethodCallSuffixContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>CallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterCallSuffix([NotNull] NebraParser.CallSuffixContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>CallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitCallSuffix([NotNull] NebraParser.CallSuffixContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>OptCallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterOptCallSuffix([NotNull] NebraParser.OptCallSuffixContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>OptCallSuffix</c>
+	/// labeled alternative in <see cref="NebraParser.invocation"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitOptCallSuffix([NotNull] NebraParser.OptCallSuffixContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.methodCall"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterMethodCall([NotNull] NebraParser.MethodCallContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.methodCall"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitMethodCall([NotNull] NebraParser.MethodCallContext context);
 	/// <summary>
 	/// Enter a parse tree produced by <see cref="NebraParser.memberName"/>.
 	/// </summary>
@@ -3098,6 +3390,16 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitMemberName([NotNull] NebraParser.MemberNameContext context);
+	/// <summary>
+	/// Enter a parse tree produced by <see cref="NebraParser.nameAfterValue"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterNameAfterValue([NotNull] NebraParser.NameAfterValueContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="NebraParser.nameAfterValue"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitNameAfterValue([NotNull] NebraParser.NameAfterValueContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>NameVar</c>
 	/// labeled alternative in <see cref="NebraParser.var"/>.
@@ -3135,29 +3437,41 @@ public interface INebraListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitIndexVar([NotNull] NebraParser.IndexVarContext context);
 	/// <summary>
-	/// Enter a parse tree produced by the <c>DirectCall</c>
+	/// Enter a parse tree produced by the <c>CallChain</c>
 	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void EnterDirectCall([NotNull] NebraParser.DirectCallContext context);
+	void EnterCallChain([NotNull] NebraParser.CallChainContext context);
 	/// <summary>
-	/// Exit a parse tree produced by the <c>DirectCall</c>
+	/// Exit a parse tree produced by the <c>CallChain</c>
 	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void ExitDirectCall([NotNull] NebraParser.DirectCallContext context);
+	void ExitCallChain([NotNull] NebraParser.CallChainContext context);
 	/// <summary>
-	/// Enter a parse tree produced by the <c>MethodCall</c>
+	/// Enter a parse tree produced by the <c>NumberCallChain</c>
 	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void EnterMethodCall([NotNull] NebraParser.MethodCallContext context);
+	void EnterNumberCallChain([NotNull] NebraParser.NumberCallChainContext context);
 	/// <summary>
-	/// Exit a parse tree produced by the <c>MethodCall</c>
+	/// Exit a parse tree produced by the <c>NumberCallChain</c>
 	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
-	void ExitMethodCall([NotNull] NebraParser.MethodCallContext context);
+	void ExitNumberCallChain([NotNull] NebraParser.NumberCallChainContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>SuperMethodCall</c>
+	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterSuperMethodCall([NotNull] NebraParser.SuperMethodCallContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>SuperMethodCall</c>
+	/// labeled alternative in <see cref="NebraParser.functionCall"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitSuperMethodCall([NotNull] NebraParser.SuperMethodCallContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>ParenArgs</c>
 	/// labeled alternative in <see cref="NebraParser.args"/>.
@@ -3330,6 +3644,18 @@ public interface INebraListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitHexFloatLit([NotNull] NebraParser.HexFloatLitContext context);
+	/// <summary>
+	/// Enter a parse tree produced by the <c>MalformedLit</c>
+	/// labeled alternative in <see cref="NebraParser.number"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterMalformedLit([NotNull] NebraParser.MalformedLitContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>MalformedLit</c>
+	/// labeled alternative in <see cref="NebraParser.number"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitMalformedLit([NotNull] NebraParser.MalformedLitContext context);
 	/// <summary>
 	/// Enter a parse tree produced by the <c>DoubleQuotedStr</c>
 	/// labeled alternative in <see cref="NebraParser.str"/>.
