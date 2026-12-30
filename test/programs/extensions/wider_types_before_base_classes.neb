@@ -1,0 +1,49 @@
+interface Named
+    name: string
+end
+
+class Base end
+
+class Bag<T> extends Base implements Named
+    name: string = "n"
+end
+
+extend Base
+    function describe(): string return "base" end
+    get kind(): string return "base" end
+end
+
+extend Named
+    function title(): string return "named" end
+end
+
+extend Bag<any>
+    function describe(): string return "bag" end
+    get kind(): string return "bag" end
+    function title(): string return "bag" end
+end
+
+local bag: Bag<number> = new Bag()
+print(bag:describe(), bag.kind, bag:title())    --> bag	bag	bag
+print(new Base():describe(), new Base().kind)    --> base	base
+
+class Animal end
+class Dog extends Animal end
+class Cat extends Animal end
+class Bird extends Animal end
+
+extend Animal
+    function sound(): string return "animal" end
+end
+
+extend Dog | Cat
+    function sound(): string return "pet" end
+end
+
+extend Dog?
+    function sound(): string return "maybe" end
+    function only(): string return "maybe" end
+end
+
+local pet: Dog | Cat = new Cat()
+print(new Dog():sound(), new Cat():sound(), new Bird():sound(), pet:sound(), new Dog():only())    --> pet	pet	animal	pet	maybe

@@ -10,17 +10,23 @@ public static class TypeExtensions
     /// The extension members that apply to a value of type <paramref name="receiver"/>, nearest
     /// first: those of the type itself, of its base classes and interfaces, and then those of the
     /// other types it fits into, such as <c>string?</c> for a <c>string</c>, the most specific one
-    /// first and <c>any</c> last. A name may appear more than once.
+    /// first and <c>any</c> last. One of the others that a base class or interface takes as a whole, such as
+    /// <c>Dog | Cat</c> for <c>Animal</c>, comes before that. A name may appear more than once.
     /// </summary>
     public static IEnumerable<ExtensionMethodNode> Of(Type receiver, TypeTable types)
     {
         if (types.ExtendedTypes.Count == 0) yield break;
 
         var nearest = NearestTargets(receiver, types).ToList();
-        foreach (var member in nearest.SelectMany(target => target.Extensions)) yield return member;
+        var others = MostSpecificFirst(types.ExtendedTypes.Where(target => !nearest.Contains(target) && Takes(target, receiver, types)).ToList(), types).ToList();
+        foreach (var target in nearest.Where(target => target.Extensions.Count > 0))
+        {
+            var closer = target == receiver ? [] : others.FindAll(other => Takes(target, other, types) && !Takes(other, target, types));
+            others.RemoveAll(closer.Contains);
+            foreach (var member in closer.Append(target).SelectMany(type => type.Extensions)) yield return member;
+        }
 
-        var wider = types.ExtendedTypes.Where(target => !nearest.Contains(target) && Takes(target, receiver, types)).ToList();
-        foreach (var member in MostSpecificFirst(wider, types).SelectMany(target => target.Extensions)) yield return member;
+        foreach (var member in others.SelectMany(target => target.Extensions)) yield return member;
     }
 
     /// <summary>The nearest extension member of <paramref name="receiver"/> called <paramref name="name"/>.</summary>
