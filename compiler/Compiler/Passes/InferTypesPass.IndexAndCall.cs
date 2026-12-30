@@ -65,10 +65,7 @@ public sealed partial class InferTypesPass
     private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, CallArguments arguments, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
-        var isClassReference = call.Callee is NameExpr name
-            && pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol)
-            && symbol.Kind == SymbolKind.Class;
-        if (isClassReference) return false;
+        if (ClassReference.IsClass(pc.Pkg!, call.Callee)) return false;
 
         if (TryClassOperator(pc, calleeType, CallOperator, arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;

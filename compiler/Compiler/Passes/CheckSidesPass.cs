@@ -216,6 +216,7 @@ public sealed class CheckSidesPass()
                 break;
             case DotAccessExpr dot:
                 VisitExpr(ctx, dot.Object, fileMask);
+                if (ClassReference.MemberOfModule(ctx.Pkg!, dot) is { } exported) CheckSide(ctx, exported, dot.FieldName, fileMask);
                 break;
             case IndexAccessExpr idx:
                 VisitExpr(ctx, idx.Object, fileMask);
@@ -357,7 +358,11 @@ public sealed class CheckSidesPass()
     {
         if (name.Sym == SymID.Invalid) return;
         var pkg = ctx.Pkg!;
-        if (!pkg.Syms.GetByID(name.Sym, out var sym)) return;
+        if (pkg.Syms.GetByID(name.Sym, out var sym)) CheckSide(ctx, sym, name, fileMask);
+    }
+
+    private static void CheckSide(PassContext ctx, Symbol sym, NameRef name, Side fileMask)
+    {
         if (sym.Kind == SymbolKind.TypeParam) return;
         if (sym.Side == Side.All) return;
         if (sym.Side.IsAccessibleFrom(fileMask)) return;

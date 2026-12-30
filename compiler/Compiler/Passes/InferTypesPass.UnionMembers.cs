@@ -93,6 +93,16 @@ public sealed partial class InferTypesPass
         return pc.Types.PrimAny.ID;
     }
 
+    /// <summary>Reports reading a name off a whole module that it does not export, as importing that name would.</summary>
+    private static bool ReportsMissingExport(PassContext pc, DotAccessExpr dot)
+    {
+        if (ClassReference.ModuleOf(pc.Pkg!, dot.Object) is not { } module) return false;
+
+        var code = module.Exports.Declares(dot.FieldName.Name) ? DiagnosticCode.ErrSymbolNotExported : DiagnosticCode.ErrSymbolNotFound;
+        pc.Diag.Report(dot.FieldName.Span, code, dot.FieldName.Name, module.Name);
+        return true;
+    }
+
     private static TypID JoinTypes(PassContext pc, IEnumerable<Type> types)
     {
         var distinct = types.DistinctBy(type => type.ID).ToList();

@@ -33,6 +33,14 @@ public static class MemberResolver
         };
     }
 
+    /// <summary>The export <paramref name="access"/> reads from a module imported as a whole, or null for any other access.</summary>
+    public static Symbol? FindExport(AnalysisResult result, MemberAccess access)
+    {
+        return access.Receiver is NameExpr module && result.Syms.GetByID(module.Name.Sym, out var symbol)
+            ? symbol.Module?.Members.GetValueOrDefault(access.Member.Name)
+            : null;
+    }
+
     /// <summary>
     /// Returns the name the member <paramref name="memberName"/> of <paramref name="receiverType"/>
     /// was declared under, or null when the type has no such member or it has no source.

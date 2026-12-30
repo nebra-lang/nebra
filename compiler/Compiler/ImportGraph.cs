@@ -33,6 +33,9 @@ public sealed record ModuleExports(PackageContext Package, ScopeID Scope, IReadO
     public bool Declares(string name) => Package.Scopes.Lookup(Scope, name, out _);
 }
 
+/// <summary>A module imported as a whole under the path <paramref name="Name"/>, with the exports that exist at runtime.</summary>
+public sealed record ImportedModule(string Name, ModuleExports Exports, IReadOnlyDictionary<string, Symbol> Members);
+
 /// <summary>
 /// The imports of a build in the order types have to travel through them: an import follows the
 /// re-exports its names come from. A name passed on by several modules is then complete in one

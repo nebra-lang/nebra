@@ -77,6 +77,36 @@ public sealed partial class InferTypesPass
         return picked.Function;
     }
 
+    /// <summary>
+    /// The constructor <paramref name="access"/> reads as a function of its class. <c>new</c> takes the
+    /// name of a class, so this is how objects of a class are created whose module is imported as a
+    /// whole: <c>shapes.Circle.new(1)</c>. Anywhere else it is reported, <c>new Circle(1)</c> does it.
+    /// </summary>
+    private TypID ConstructorValue(PassContext pc, ClassType classType, DotAccessExpr access)
+    {
+        if (ClassReference.MemberOfModule(pc.Pkg!, access.Object as DotAccessExpr) == null || classType.CtorTemplate != null)
+        {
+            pc.Diag.ReportWithHelp(access.FieldName.Span, DiagnosticCode.ErrNoSuchField, $"create an object with 'new {classType.Name}(...)'", null, classType.Name, "new");
+            return pc.Types.PrimAny.ID;
+        }
+
+        if (classType.IsAbstract) pc.Diag.Report(access.Span, DiagnosticCode.ErrInstantiateAbstract, classType.Name);
+
+        var typeParameters = classType.TypeParams.ToDictionary(own => own.ID, own => (Type)pc.Types.TypeParamOf(own.Name, own.OwnerKey + ".new", own.Index, own.ExtendsBound, own.ImplementsBounds));
+        var created = pc.Types.Instantiate(classType, typeParameters.Values.ToList());
+        var constructors = ResolveConstructorOverloads(classType);
+        if (constructors == null) return pc.Types.DeclareType(new FunctionType([], [], created, false, null, null)).ID;
+
+        var callable = constructors.Value.Overloads.Where(constructor => !constructors.Value.Owner.LocalConstructors.Contains(constructor)).ToList();
+        if (callable.Count == 0) pc.Diag.Report(access.Span, DiagnosticCode.ErrLocalConstructor, classType.Name);
+
+        var values = callable
+            .Select(constructor => (FunctionType)pc.Types.Substitute(constructor, typeParameters))
+            .Select(constructor => (FunctionType)pc.Types.DeclareType(new FunctionType(constructor.ParamTypes, constructor.ParamNames, created, constructor.IsVararg, constructor.VarargType, constructor.DefaultParams)))
+            .ToList();
+        return ValueOfOverloads(pc, values) ?? values.FirstOrDefault()?.ID ?? pc.Types.PrimAny.ID;
+    }
+
     /// <summary>Whether the base class of a class with its own constructor can be created without arguments.</summary>
     private static bool HasArgumentlessConstructor(ClassType classType)
     {

@@ -1,4 +1,5 @@
 ﻿using Nebra.IR;
+using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Passes;
 
@@ -292,9 +293,55 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
                 LinkImportedOverloads(ctx, import, exports, exported, importName);
             }
 
-            if (import.Import.Alias is { } alias && import.DeclaredModule is { } module)
-                CopySymbolType(import.SourcePackage, module.ModuleName.Sym, import.Package, alias.Sym);
+            if (import.Import.Alias is not { } alias) continue;
+            if (import.DeclaredModule is { } module) CopySymbolType(import.SourcePackage, module.ModuleName.Sym, import.Package, alias.Sym);
+            TypeModuleValue(ctx, import, exports, alias);
         }
+    }
+
+    /// <summary>
+    /// Types the name bound to a whole module: what the module returns, otherwise the table with
+    /// everything it exports. A default import of a module that is only declared keeps no type, since
+    /// its declarations do not tell whether it returns a table of them or a single value.
+    /// </summary>
+    private static void TypeModuleValue(PassContext ctx, ResolvedImport import, ModuleExports exports, NameRef alias)
+    {
+        var file = import.Module.File!;
+        if (file.HasSyntaxErrors || !import.Package.Syms.GetByID(alias.Sym, out var symbol)) return;
+
+        var isDeclared = import.DeclaredModule != null || file.IsDeclarationFile;
+        if (!isDeclared && file.Hir.Return is { } returned)
+        {
+            if (returned.Values is [NameExpr value]) CopySymbolType(exports.Package, value.Name.Sym, import.Package, alias.Sym);
+            else if (returned.Values is [var first, ..]) symbol.Type = first.Type;
+            return;
+        }
+
+        if (isDeclared && import.Import.Kind == ImportKind.Default) return;
+
+        var members = new Dictionary<string, Symbol>(StringComparer.Ordinal);
+        var fields = new List<StructType.Field>();
+        foreach (var (name, exported) in exports.Symbols)
+        {
+            if (!exports.Package.Syms.GetByID(exported, out var member) || (member.ImportedKind ?? member.Kind) == SymbolKind.Interface) continue;
+
+            members[name] = member;
+            fields.Add(new StructType.Field(new NameRef(name, member.Span), TypeOfExport(ctx, exports.Package, member)));
+        }
+
+        symbol.Module = new ImportedModule(import.Import.Module.Name, exports, members);
+        symbol.Type = ctx.Types.DeclareType(new StructType(fields)).ID;
+    }
+
+    /// <summary>The type of <paramref name="exported"/> as a value, which takes the arguments of any overload where it is several functions.</summary>
+    private static Type TypeOfExport(PassContext ctx, PackageContext package, Symbol exported)
+    {
+        var overloads = package.Scopes.LookupInScope(exported.Owner, exported.Name)
+            .Select(overload => package.Syms.GetByID(overload, out var symbol) && ctx.Types.GetByID(symbol.Type, out var type) ? type : null)
+            .OfType<FunctionType>().DistinctBy(function => function.ID).ToList();
+        if (overloads.Count > 1) return ctx.Types.DeclareType(FunctionType.Overloaded(overloads));
+
+        return ctx.Types.GetByID(exported.Type, out var exportedType) ? exportedType : ctx.Types.PrimAny;
     }
 
     private static ModuleExports? ExportsOf(ResolvedImport import)

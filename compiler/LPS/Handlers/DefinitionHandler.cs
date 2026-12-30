@@ -100,18 +100,18 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
         if (!result.Types.GetByID(access.Receiver.Type, out var receiverType))
             return null;
 
-        var declaration = MemberResolver.FindDeclaration(receiverType, access.Member.Name);
-        if (declaration == null)
+        var span = MemberResolver.FindExport(result, access)?.Span ?? MemberResolver.FindDeclaration(receiverType, access.Member.Name)?.Span;
+        if (span == null)
             return null;
 
-        var file = string.IsNullOrEmpty(declaration.Span.File) ? result.FilePath : declaration.Span.File;
+        var file = string.IsNullOrEmpty(span.File) ? result.FilePath : span.File;
         if (!File.Exists(file))
             return null;
 
         return new LocationOrLocationLinks(new Location
         {
             Uri = DocumentUri.FromFileSystemPath(file),
-            Range = NebraWorkspace.SpanToRange(declaration.Span)
+            Range = NebraWorkspace.SpanToRange(span)
         });
     }
 

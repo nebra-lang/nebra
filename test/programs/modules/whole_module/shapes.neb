@@ -1,0 +1,47 @@
+export class Circle
+    radius: number
+
+    constructor(radius: number)
+        self.radius = radius
+    end
+
+    static function unit(): Circle
+        return new Circle(1)
+    end
+
+    function area(): number
+        return 3 * self.radius * self.radius
+    end
+end
+
+export class Pair<T>
+    first: T
+    second: T
+
+    constructor(first: T, second: T)
+        self.first = first
+        self.second = second
+    end
+end
+
+export class Dot extends Circle end
+
+export enum Unit Meter Mile end
+
+export interface Named
+    name: string
+end
+
+export local count: number = 2
+
+export function describe(value: number): string
+    return "number " .. value
+end
+
+export function describe(value: string): number
+    return #value
+end
+
+export async function load(name: string): string
+    return "loaded " .. name
+end

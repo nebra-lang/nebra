@@ -1,0 +1,13 @@
+import * as shapes from "shapes"
+import whole from "shapes"
+
+local wrong: number = shapes.describe(1) --!! E2001
+shapes.describe("one") --!! E2001
+print(whole.describe()) --!! E2004
+print(shapes.missing) --!! E3003
+print(shapes.hidden()) --!! E3002
+print(shapes.Circle.area()) --!! E2033
+print(shapes.Circle.new(1)) --!! E2004
+print(shapes.Shape.new()) --!! E400D
+print(shapes.Circle.new().size) --!! E2012
+print(wrong)

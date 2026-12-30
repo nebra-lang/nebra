@@ -1,0 +1,34 @@
+import * as shapes from "shapes"
+import whole from "shapes"
+import settings from "settings"
+import Player from "player"
+
+local circle = shapes.Circle.new(2)
+print(circle.radius + 1, circle:area())    --> 3	12
+print(shapes.Circle.unit():area())    --> 3
+print(shapes.Dot.new(3).radius)    --> 3
+print(shapes.Pair.new("a", "b").second:upper())    --> B
+print(shapes.Unit.Mile == shapes.Unit.Meter)    --> false
+print(whole.describe(5):upper(), whole.describe("five") + 1)    --> NUMBER 5	5
+
+shapes.count = shapes.count + 1
+print(shapes.count)    --> 3
+
+local describe = shapes.describe
+print(describe("abc") - 1)    --> 2
+
+print(settings.width + 2, settings.title:len())    --> 82	5
+print(Player.called("ann"):greet())    --> hello ann
+
+async function run(): nil
+    local loaded = await shapes.load("x")
+    print(loaded:upper())
+end
+
+run(function() print("done") end)
+--> LOADED X
+--> done
+
+local names: { [string]: boolean } = {}
+for name in pairs(shapes) do names[name] = true end
+print(names["Circle"], names["Named"])    --> true	nil

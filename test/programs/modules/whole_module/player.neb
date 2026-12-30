@@ -1,0 +1,15 @@
+class Player
+    name: string = "nobody"
+
+    static function called(name: string): Player
+        local player = new Player()
+        player.name = name
+        return player
+    end
+
+    function greet(): string
+        return "hello " .. self.name
+    end
+end
+
+return Player

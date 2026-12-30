@@ -3125,6 +3125,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var field = st.Fields.FirstOrDefault(f => f.Name.Name == dot.FieldName.Name);
                 if (field == null)
                 {
+                    if (ReportsMissingExport(pc, dot)) return pc.Types.PrimAny.ID;
+
                     pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseTyp), $"'{dot.FieldName.Name}'",
                         string.Join(", ", st.Fields.Where(candidate => !candidate.IsMeta).Select(candidate => $"'{candidate.Name.Name}'")));
                     return pc.Types.PrimAny.ID;
@@ -3191,9 +3193,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case ClassType ct:
             {
                 var fname = dot.FieldName.Name;
-                var isClassRef = dot.Object is NameExpr cre
-                    && pc.Pkg!.Syms.GetByID(cre.Name.Sym, out var cSym)
-                    && cSym.Kind == SymbolKind.Class;
+                var isClassRef = ClassReference.IsClass(pc.Pkg!, dot.Object);
                 if (isClassRef)
                 {
                     for (var cur = ct; cur != null; cur = cur.BaseClass)
@@ -3385,9 +3385,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (!pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, callee.Object), out var receiverType)) return false;
 
-        var isClassReference = callee.Object is NameExpr className
-            && pc.Pkg.Syms.GetByID(className.Name.Sym, out var classSymbol)
-            && classSymbol.Kind == SymbolKind.Class;
+        var isClassReference = ClassReference.IsClass(pc.Pkg, callee.Object);
         var name = callee.FieldName.Name;
         var receiverName = callee.Object is NameExpr receiverExpr ? receiverExpr.Name.Name : "obj";
         var candidates = receiverType is UnionType union ? union.Types : [receiverType];
@@ -3416,9 +3414,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool ReportsMissingInstance(PassContext pc, Expr callee, CallArguments arguments)
     {
-        if (callee is not DotAccessExpr { Object: NameExpr className, FieldName: var method }) return false;
-        if (!pc.Pkg!.Syms.GetByID(className.Name.Sym, out var symbol) || symbol.Kind != SymbolKind.Class) return false;
-        if (!pc.Types.GetByID(className.Type, out var type) || type is not ClassType classType || !IsInstanceMethodOf(classType, method.Name)) return false;
+        if (callee is not DotAccessExpr { Object: var owner, FieldName: var method } || !ClassReference.IsClass(pc.Pkg!, owner)) return false;
+        if (!pc.Types.GetByID(owner.Type, out var type) || type is not ClassType classType || !IsInstanceMethodOf(classType, method.Name)) return false;
         if (arguments.Rest != null || arguments.Types is [var first, ..] && IsTypeAssignable(pc, classType.ID, first)) return false;
 
         pc.Diag.Report(method.Span, DiagnosticCode.ErrInstanceMethodOnClass, method.Name, classType.Name);
@@ -3465,9 +3462,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, dotForOverload.Object), out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
-            var isClassRef = dotForOverload.Object is NameExpr cre
-                && pc.Pkg!.Syms.GetByID(cre.Name.Sym, out var cSym)
-                && cSym.Kind == SymbolKind.Class;
+            var isClassRef = ClassReference.IsClass(pc.Pkg!, dotForOverload.Object);
             var (ovFns, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
             if (ovFns.Count > 1)
             {
@@ -3755,6 +3750,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         var (extension, _) = Type.ResolveExtension(classType, name, pc.Types.PrimFunction);
         if (extension != null) return extension.ID;
+
+        if (name == "new" && ClassReference.IsClass(pc.Pkg!, dot.Object)) return ConstructorValue(pc, classType, dot);
 
         pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, classType.Name, name);
         return pc.Types.PrimAny.ID;
