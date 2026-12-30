@@ -130,13 +130,20 @@ internal sealed partial class ModuleEmitter
         var target = CanStoreFirst(destination, right) ? destination! : NewTemporary();
         var first = Lower(left, target);
         if (!target.IsUsed) StoreBefore(target, first);
-        _gen.Prerequisite(() => EmitWhen(LuaCode.Join(Precedence.Comparison, target.Result, " == nil"), () =>
+        var rest = right;
+        for (; Unwrap(rest) is BinaryExpr { Op: BinaryOp.NilCoalesce, Extension: null } next && TakesStatements(next); rest = next.Right) StoreIfNil(next.Left);
+        StoreIfNil(rest);
+        return target.Result;
+
+        void StoreIfNil(Expr value) => _gen.Prerequisite(() => EmitWhen(LuaCode.Join(Precedence.Comparison, target.Result, " == nil"), () =>
         {
             target.HoldsNil = true;
-            EmitStore(target, right);
+            EmitStore(target, value);
         }));
-        return target.Result;
     }
+
+    /// <summary>Whether <c>a ?? b</c> has to compare <c>a</c> with <c>nil</c>, as <c>or</c> would drop a <c>false</c>.</summary>
+    private bool TakesStatements(BinaryExpr fallback) => !_folder.TryFold(fallback.Left, out _) && MayBeFalse(TypeOf(fallback.Left));
 
     private static bool IsOptionalBoolean(IR.Type? type) =>
         type is UnionType union && union.Types.All(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveBool);

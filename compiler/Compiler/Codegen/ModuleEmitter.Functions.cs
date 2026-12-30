@@ -377,7 +377,7 @@ internal sealed partial class ModuleEmitter
     private void EmitLocal(LocalDecl declaration)
     {
         var names = declaration.Variables.Select(variable => ResolveName(variable.Name)).ToList();
-        var isDeclared = declaration.Variables.Any(variable => _declaredByLoop.Contains(variable.Name.Sym));
+        var isDeclared = declaration.Variables.Any(variable => _declaredByLoop.Contains(variable.Name.Sym) || _table.Contains(variable.Name));
         var targets = string.Join(", ", names);
         if (declaration.Values.Count == 0)
         {

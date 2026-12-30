@@ -34,6 +34,9 @@ internal sealed partial class LuaProgram
     /// <summary>The program made of one file with the text <paramref name="source"/>.</summary>
     public static LuaProgram Of(string source) => Create([("main.neb", source)]);
 
+    /// <summary>The program made of <paramref name="files"/>, which starts with <c>main.neb</c>.</summary>
+    public static LuaProgram Of(params (string Name, string Source)[] files) => Create([.. files]);
+
     private static LuaProgram Create(List<(string Name, string Source)> files)
     {
         var header = files.First(file => file.Name == "main.neb").Source.Split('\n').TakeWhile(line => line.StartsWith("--! ", StringComparison.Ordinal));

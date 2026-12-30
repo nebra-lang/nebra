@@ -4,6 +4,13 @@ namespace Nebra.Compiler.Codegen;
 
 internal sealed partial class ModuleEmitter
 {
+    /// <summary><paramref name="number"/> as it is written in the source, unless the target cannot read it that way.</summary>
+    private string NumberText(NumberLiteralExpr number)
+    {
+        if (number.Kind != NumberKind.HexFloat || _gen.Features.HasHexadecimalFloats) return number.Raw;
+        return _folder.Fold(number)?.ToString() ?? "1e999";
+    }
+
     /// <summary>
     /// The Lua for <paramref name="expr"/>. Statements it needs are written before the statement
     /// it is part of. If <paramref name="destination"/> is given, they may store the value there;
@@ -20,7 +27,7 @@ internal sealed partial class ModuleEmitter
             case BoolLiteralExpr boolean:
                 return new LuaCode(boolean.Value ? "true" : "false", Precedence.Literal);
             case NumberLiteralExpr number:
-                return new LuaCode(number.Raw, Precedence.Literal);
+                return new LuaCode(NumberText(number), Precedence.Literal);
             case StringLiteralExpr text:
                 return new LuaCode(LuaString.Quote(text.Value), Precedence.Literal);
             case VarargExpr:

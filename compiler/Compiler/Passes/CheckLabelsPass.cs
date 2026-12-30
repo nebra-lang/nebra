@@ -38,41 +38,11 @@ public sealed class CheckLabelsPass() : Pass(PassName, PassScope.PerFile)
 
         _context = context;
         CheckFunction(context.File.Hir.Body, context.File.Hir.Return);
-        foreach (var node in NodeTree.Index(context.File.Hir).Values) CheckFunctionsOf(node);
+        foreach (var function in NodeTree.Index(context.File.Hir).Values.SelectMany(NodeTree.FunctionsOf)) CheckFunction(function.Body, function.Return);
         return true;
     }
 
-    private void CheckFunctionsOf(Node node)
-    {
-        switch (node)
-        {
-            case FunctionDecl function:
-                CheckFunction(function.Body, function.ReturnStmt);
-                break;
-            case LocalFunctionDecl function:
-                CheckFunction(function.Body, function.ReturnStmt);
-                break;
-            case FunctionDefExpr function:
-                CheckFunction(function.Body, function.ReturnStmt);
-                break;
-            case DeferStmt { Block: { } deferred }:
-                CheckFunction(deferred);
-                break;
-            case ClassDecl declaration:
-                foreach (var constructor in declaration.Constructors) CheckFunction(constructor.Body, constructor.ReturnStmt);
-                foreach (var method in declaration.Methods) CheckFunction(method.Body, method.ReturnStmt);
-                foreach (var accessor in declaration.Accessors) CheckFunction(accessor.Body, accessor.ReturnStmt);
-                break;
-            case InterfaceDecl declaration:
-                foreach (var method in declaration.Methods.Where(method => method.IsDefault)) CheckFunction(method.Body!, method.ReturnStmt);
-                break;
-            case ExtendDecl extend:
-                foreach (var method in extend.Methods) CheckFunction(method.Body, method.ReturnStmt);
-                break;
-        }
-    }
-
-    private void CheckFunction(List<Stmt> body, ReturnStmt? returnStatement = null) => CheckBlock(new Block(body, returnStatement == null, null));
+    private void CheckFunction(List<Stmt> body, ReturnStmt? returnStatement) => CheckBlock(new Block(body, returnStatement == null, null));
 
     private void CheckBlock(Block block)
     {
@@ -81,22 +51,9 @@ public sealed class CheckLabelsPass() : Pass(PassName, PassScope.PerFile)
             var statement = block.Statements[block.Current];
             if (statement is LabelStmt label) CheckDeclaration(label, block);
             if (statement is GotoStmt jump) CheckJump(jump, block);
-            foreach (var nested in BlocksOf(statement)) CheckBlock(new Block(nested, statement is not RepeatStmt, block));
+            foreach (var nested in NodeTree.BlocksOf(statement)) CheckBlock(new Block(nested, statement is not RepeatStmt, block));
         }
     }
-
-    private static IEnumerable<List<Stmt>> BlocksOf(Stmt statement) => statement switch
-    {
-        DoBlockStmt block => [block.Body],
-        WhileStmt loop => [loop.Body],
-        RepeatStmt loop => [loop.Body],
-        NumericForStmt loop => [loop.Body],
-        GenericForStmt loop => [loop.Body],
-        IfStmt branch => [branch.Body, .. branch.ElseIfs.Select(clause => clause.Body), .. branch.ElseBody is { } otherwise ? [otherwise] : (List<Stmt>[])[]],
-        MatchStmt match => match.Arms.Select(arm => arm.Body),
-        TryStmt tryStatement => tryStatement.Blocks,
-        _ => [],
-    };
 
     /// <summary>
     /// Reports a label its block declares already. Lua 5.4 does not let a block inside of one take

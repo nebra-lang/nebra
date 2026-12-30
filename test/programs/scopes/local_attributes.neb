@@ -1,0 +1,4 @@
+local a <const> = 1
+local b <foo> = 2    --!! E000A
+local c <close>, d <close> = nil, nil    --!! E4058
+print(a, b)

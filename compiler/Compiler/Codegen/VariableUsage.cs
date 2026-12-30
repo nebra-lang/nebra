@@ -107,6 +107,16 @@ public sealed class VariableUsage
         _ => [],
     };
 
+    /// <summary>The names <paramref name="node"/> itself refers to, without those of the nodes beneath it.</summary>
+    public static IEnumerable<NameRef> NamesUsedBy(Node node) => node switch
+    {
+        NameExpr name => [name.Name],
+        FunctionDecl { NamePath: [var name, ..] } => [name],
+        NewExpr creation => [creation.ClassName],
+        InstanceOfExpr test => [test.ClassName],
+        _ => [],
+    };
+
     /// <summary>
     /// Whether the code beneath <paramref name="node"/> runs in a function of its own. The members
     /// of a class count as one, which only makes the variables around the class shared.

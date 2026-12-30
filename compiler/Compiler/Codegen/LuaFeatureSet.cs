@@ -33,12 +33,20 @@ public sealed class LuaFeatureSet
     /// <summary>Whether <c>&lt;</c> calls the <c>__lt</c> of either operand. In Lua 5.1 and LuaJIT both have to share it.</summary>
     public bool OrderCallsAnyOperand { get; init; } = true;
 
+    /// <summary>Whether a hexadecimal number may have a fraction or an exponent, which Lua 5.1 does not read.</summary>
+    public bool HasHexadecimalFloats { get; init; } = true;
+
+    /// <summary>How many variables of the functions around it a function can use.</summary>
+    public int MostUpvalues { get; init; } = 255;
+
     public static LuaFeatureSet For(LuaVersion version)
     {
         return version switch
         {
             LuaVersion.Lua51 => new LuaFeatureSet
             {
+                HasHexadecimalFloats = false,
+                MostUpvalues = 60,
                 HasGoto = false,
                 HasFloorDiv = false,
                 HasBitwise = false,
@@ -92,6 +100,7 @@ public sealed class LuaFeatureSet
             },
             LuaVersion.LuaJIT => new LuaFeatureSet
             {
+                MostUpvalues = 60,
                 HasGoto = true,
                 HasFloorDiv = false,
                 HasBitwise = true,

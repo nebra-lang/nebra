@@ -6,9 +6,9 @@ namespace Nebra.LPS.Tests.Compiler;
 
 public sealed class SourceMapTests
 {
-    private static ProjectBuild Build(string source)
+    private static ProjectBuild Build(string source, params (string Name, string Source)[] others)
     {
-        return ProjectBuild.Run(config => config.SourceMaps = true, ("src/main.neb", source));
+        return ProjectBuild.Run(config => config.SourceMaps = true, others.Append(("src/main.neb", source)).ToArray());
     }
 
     private static int[] MapOf(ProjectBuild build)
@@ -31,6 +31,19 @@ public sealed class SourceMapTests
         Assert.Empty(build.Errors);
         Assert.Equal(1, SourceLineOf(build, "print(1)"));
         Assert.Equal(4, SourceLineOf(build, "print(2)"));
+    }
+
+    [Fact]
+    public void AnImportMapsToItsOwnLine()
+    {
+        var build = Build("local before = tostring(1)\n\nimport { first, second, third } from \"lib\"\nprint(before, first(), third())\n",
+            ("src/lib.neb", "export function first() end\nexport function second() end\nexport function third() end\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Equal(1, SourceLineOf(build, "local before"));
+        Assert.Equal(3, SourceLineOf(build, "require(\"lib\")"));
+        Assert.Equal(3, SourceLineOf(build, "local third"));
+        Assert.Equal(4, SourceLineOf(build, "print(before"));
     }
 
     [Fact]

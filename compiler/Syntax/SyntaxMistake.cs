@@ -80,6 +80,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
+        if (parser.Context is NebraParser.FromKeywordContext) return Unexpected("missing `from`", $"insert `from` before {found}");
         var expected = error is NoViableAltException ? new IntervalSet() : parser.GetExpectedTokens();
         var startsLine = previous == null || previous.Line < token.Line;
 
@@ -114,6 +115,13 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>The import that <paramref name="context"/> is a part of, if any.</summary>
+    public static ParserRuleContext? ImportAround(ParserRuleContext? context)
+    {
+        while (context is not (null or NebraParser.ImportStatContext)) context = context.Parent as ParserRuleContext;
+        return context;
     }
 
     private static SyntaxMistake? TypeAlias(Parser parser, IToken token)

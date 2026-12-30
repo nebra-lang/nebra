@@ -48,6 +48,8 @@ public sealed class SyntaxErrorTests
     [InlineData("function f(a?: number) end\n", 1, "unexpected `?`", "the `?` belongs to the type: `name: type?`")]
     [InlineData("if true then end end\n", 1, "unexpected `end`", "there is no open block it could close")]
     [InlineData("declare module Foo end\n", 1, "unexpected `Foo`", "expected a string here")]
+    [InlineData("import type { x } \"lib\"\nprint(1)\n", 1, "missing `from`", "insert `from` before `\"lib\"`")]
+    [InlineData("import { a from \"x\"\nprint(1)\n", 1, "unexpected `from`", "expected `}` or `,` here")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

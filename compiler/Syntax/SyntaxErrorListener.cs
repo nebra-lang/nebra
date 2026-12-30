@@ -12,6 +12,7 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
 {
     private int _lastLine;
     private bool _isInsideUnclosed;
+    private ParserRuleContext? _lastImport;
 
     /// <summary>The number of errors found so far, including the ones not reported.</summary>
     public int Count { get; private set; }
@@ -34,8 +35,10 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         string msg, RecognitionException e)
     {
         Count++;
-        if (IsConsequence(offendingSymbol)) return;
+        var import = SyntaxMistake.ImportAround(((Parser)recognizer).Context);
+        if (IsConsequence(offendingSymbol) || (import != null && import == _lastImport)) return;
 
+        _lastImport = import;
         _lastLine = line;
         var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
         var token = mistake.Token ?? offendingSymbol;
@@ -56,7 +59,8 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     /// <summary>
     /// Whether the parser stumbles at <paramref name="token"/> because of the error before: in the
     /// same line, at a closing keyword or bracket whose opening it gave up, or at the first token
-    /// after an unclosed string, which took the code up to there along.
+    /// after an unclosed string, which took the code up to there along. An import has at most one
+    /// error, as the parser looks for the rest of a broken one in the lines below.
     /// </summary>
     private bool IsConsequence(IToken token)
     {

@@ -43,13 +43,20 @@ public sealed class OutputBuffer
 
     /// <summary>
     /// Puts whole lines in front of the line starting at <paramref name="index"/>, the
-    /// <paramref name="line"/>th of the text. They count as coming from where the line before does.
+    /// <paramref name="line"/>th of the text. They come from <paramref name="sourceLine"/>, or count
+    /// as coming from where the line before does.
     /// </summary>
-    public void Insert(int index, int line, string text)
+    public void Insert(int index, int line, string text, int? sourceLine = null)
     {
         var lines = text.Count(character => character == '\n');
-        for (var position = _sourceLines.Count - 1; position >= 0 && _sourceLines[position].GeneratedLine >= line; position--)
-            _sourceLines[position] = (_sourceLines[position].GeneratedLine + lines, _sourceLines[position].SourceLine);
+        var next = _sourceLines.Count;
+        while (next > 0 && _sourceLines[next - 1].GeneratedLine >= line)
+        {
+            next--;
+            _sourceLines[next] = (_sourceLines[next].GeneratedLine + lines, _sourceLines[next].SourceLine);
+        }
+
+        if (sourceLine != null) _sourceLines.Insert(next, (line, sourceLine.Value));
         _text.Insert(index, text);
         if (_marked >= index) _marked += text.Length;
         Line += lines;

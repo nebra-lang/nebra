@@ -4,6 +4,7 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler.Passes;
 
@@ -80,7 +81,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
     private static bool LooksLikeAnnotationFile(string path)
     {
         string text;
-        try { text = File.ReadAllText(path); }
+        try { text = SourceEncoding.Read(path); }
         catch { return false; }
         return LooksLikeAnnotationSource(text);
     }
@@ -109,7 +110,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
         {
             try
             {
-                return File.ReadAllText(path) == source;
+                return SourceEncoding.Read(path) == source;
             }
             catch (IOException)
             {
@@ -144,7 +145,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
         string source;
         try
         {
-            source = File.ReadAllText(path);
+            source = SourceEncoding.Read(path);
         }
         catch (IOException)
         {

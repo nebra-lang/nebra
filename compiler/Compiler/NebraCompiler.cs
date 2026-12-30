@@ -2,6 +2,7 @@
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler;
 
@@ -105,7 +106,7 @@ public class NebraCompiler
     /// error diagnostic is reported and the source file is not added to the compiler.
     /// </summary>
     /// <param name="file">The filename (full path) of the source file.</param>
-    public void AddSource(string file) => AddSource(file, File.ReadAllText(file));
+    public void AddSource(string file) => AddSource(file, SourceEncoding.Read(file));
 
     /// <summary>
     /// Adds a source file to the compiler. The source file is preparsed and converted into the high-level intermediate

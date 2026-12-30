@@ -342,7 +342,7 @@ internal sealed partial class ModuleEmitter
     }
 
     private string AnnotationValue(Expr value) =>
-        _folder.TryFold(value, out var constant) ? ConstantText(constant.Value) : value is NumberLiteralExpr number ? number.Raw : "nil";
+        _folder.TryFold(value, out var constant) ? ConstantText(constant.Value) : value is NumberLiteralExpr number ? NumberText(number) : "nil";
 
     private static string LuaList(IEnumerable<string> items)
     {

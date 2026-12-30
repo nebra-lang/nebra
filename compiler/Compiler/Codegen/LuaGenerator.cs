@@ -140,12 +140,15 @@ public sealed class LuaGenerator(Config config)
     /// <summary>The place in front of the statement written next.</summary>
     public Position NextStatement => new(Current.Length, Current.Line, _indent);
 
-    /// <summary>Writes a simple statement at a place passed before in the text being written.</summary>
-    public void InsertStatement(Position position, string text)
+    /// <summary>
+    /// Writes a simple statement at a place passed before in the text being written, which comes
+    /// from line <paramref name="sourceLine"/> of the source if one is given.
+    /// </summary>
+    public void InsertStatement(Position position, string text, int? sourceLine = null)
     {
         var indentation = Minify ? "" : new string('\t', position.Indent);
         var end = config.Code.Semicolons == Policy.Required ? ";\n" : "\n";
-        Current.Insert(position.Index, position.Line, indentation + text + end);
+        Current.Insert(position.Index, position.Line, indentation + text + end, sourceLine);
     }
 
     /// <summary>Opens a block of statements below what was written last, such as <c>do</c> or the header of a function.</summary>

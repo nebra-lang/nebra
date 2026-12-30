@@ -41,10 +41,23 @@ public sealed record LiteralValue(LiteralKind Kind, string Text, string? StringV
         };
     }
 
-    private static double Parse(NumberLiteralExpr literal)
+    /// <summary>The value of a number as a float.</summary>
+    internal static double Parse(NumberLiteralExpr literal)
     {
-        var raw = literal.Raw.Replace("_", "");
-        if (literal.Kind == NumberKind.Hex) return BigInteger.TryParse("0" + raw[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex) ? (double)hex : 0;
+        var raw = literal.Raw;
+        if (literal.Kind is NumberKind.Hex or NumberKind.HexFloat) return ParseHexadecimal(raw[2..]);
         return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
+    }
+
+    /// <summary>Reads digits such as <c>A.8p-2</c>: a fraction to the base 16 and an exponent to the base 2.</summary>
+    private static double ParseHexadecimal(string digits)
+    {
+        var exponentAt = digits.IndexOfAny(['p', 'P']);
+        var exponent = exponentAt < 0 ? 0 : int.TryParse(digits[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var written) ? written : 0;
+        var mantissa = exponentAt < 0 ? digits : digits[..exponentAt];
+        var point = mantissa.IndexOf('.');
+        var fraction = point < 0 ? 0 : mantissa.Length - point - 1;
+        var value = BigInteger.Parse("0" + mantissa.Replace(".", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        return Math.ScaleB((double)value, exponent - 4 * fraction);
     }
 }

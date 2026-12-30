@@ -4,6 +4,7 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.Runtime;
+using Nebra.Syntax;
 
 namespace Nebra.Repl;
 
@@ -102,7 +103,7 @@ internal sealed partial class ReplSession : IDisposable
         if (!_searchDirectories.Contains(directory)) _searchDirectories.Add(directory);
 
         ForgetModule(fullPath);
-        var result = RunStatements(File.ReadAllText(fullPath), fullPath, path);
+        var result = RunStatements(SourceEncoding.Read(fullPath), fullPath, path);
         return result with { Values = [] };
     }
 

@@ -58,6 +58,42 @@ public static class NodeTree
         return children;
     }
 
+    /// <summary>
+    /// The functions <paramref name="node"/> itself declares: one, or the members of a type. A
+    /// deferred block runs in a function of its own as well.
+    /// </summary>
+    public static IEnumerable<FunctionParts> FunctionsOf(Node node) => node switch
+    {
+        FunctionDecl function => [new FunctionParts(function.Parameters, function.Body, function.ReturnStmt)],
+        LocalFunctionDecl function => [new FunctionParts(function.Parameters, function.Body, function.ReturnStmt)],
+        FunctionDefExpr function => [new FunctionParts(function.Parameters, function.Body, function.ReturnStmt)],
+        DeferStmt { Block: { } deferred } => [new FunctionParts([], deferred, null)],
+        ClassDecl declaration =>
+        [
+            .. declaration.Constructors.Select(constructor => new FunctionParts(constructor.Parameters, constructor.Body, constructor.ReturnStmt)),
+            .. declaration.Methods.Select(method => new FunctionParts(method.Parameters, method.Body, method.ReturnStmt)),
+            .. declaration.Accessors.Select(accessor => new FunctionParts(accessor.Parameters, accessor.Body, accessor.ReturnStmt)),
+        ],
+        InterfaceDecl declaration => declaration.Methods.Where(method => method.IsDefault)
+            .Select(method => new FunctionParts(method.Parameters, method.Body!, method.ReturnStmt)),
+        ExtendDecl extend => extend.Methods.Select(method => new FunctionParts(method.Parameters, method.Body, method.ReturnStmt)),
+        _ => [],
+    };
+
+    /// <summary>The blocks of <paramref name="statement"/> that run as part of the same function.</summary>
+    public static IEnumerable<List<Stmt>> BlocksOf(Stmt statement) => statement switch
+    {
+        DoBlockStmt block => [block.Body],
+        WhileStmt loop => [loop.Body],
+        RepeatStmt loop => [loop.Body],
+        NumericForStmt loop => [loop.Body],
+        GenericForStmt loop => [loop.Body],
+        IfStmt branch => [branch.Body, .. branch.ElseIfs.Select(clause => clause.Body), .. branch.ElseBody is { } otherwise ? [otherwise] : (List<Stmt>[])[]],
+        MatchStmt match => match.Arms.Select(arm => arm.Body),
+        TryStmt tryStatement => tryStatement.Blocks,
+        _ => [],
+    };
+
     private static void AddStatementChildren(Stmt statement, List<Node> children)
     {
         switch (statement)
@@ -260,3 +296,6 @@ public static class NodeTree
         foreach (var expression in expressions) Add(children, expression);
     }
 }
+
+/// <summary>The parts of a function, however it is declared.</summary>
+public sealed record FunctionParts(List<Parameter> Parameters, List<Stmt> Body, ReturnStmt? Return);

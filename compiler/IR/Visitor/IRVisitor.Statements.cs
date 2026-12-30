@@ -275,10 +275,6 @@ internal partial class IRVisitor
     }
     
     /// <summary>
-    /// Whether an import is written <c>import type</c>. <c>type</c> is a contextual keyword, so the
-    /// grammar accepts any identifier in its place and anything else is reported here.
-    /// </summary>
-    /// <summary>
     /// Reports an import or re-export whose <c>from</c> is misspelled. <c>from</c> is a contextual
     /// keyword, so the grammar accepts any identifier in its place.
     /// </summary>
@@ -290,6 +286,10 @@ internal partial class IRVisitor
             $"unexpected `{keyword.NAME().GetText()}`; the module is named after `from`");
     }
 
+    /// <summary>
+    /// Whether an import is written <c>import type</c>. <c>type</c> is a contextual keyword, so the
+    /// grammar accepts any identifier in its place and anything else is reported here.
+    /// </summary>
     private bool IsTypeImportModifier(NebraParser.ImportModifierContext? modifier)
     {
         if (modifier == null) return false;

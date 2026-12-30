@@ -1,0 +1,4 @@
+print(0xA.8p0 == 10.5, 0x1p4 == 16, 0x.8p1 == 1, 0xA.8p-2 == 2.625)    --> true	true	true	true
+local x = 0x1.8p1
+print(x == 3)    --> true
+print(0x1p99999 == 1 / 0)    --> true

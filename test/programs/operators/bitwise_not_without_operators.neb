@@ -1,0 +1,3 @@
+local mask = 5
+local flipped = ~mask    --!!5.1,5.2: E1009
+print(flipped == -6)    --> true

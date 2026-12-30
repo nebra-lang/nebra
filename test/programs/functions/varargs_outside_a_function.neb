@@ -1,0 +1,19 @@
+local function all(...: number): number
+    local inner = `${select("#", ...)}`
+    return #inner
+end
+print(all(1, 2, 3), select("#", ...))
+local function none(): number
+    return select("#", ...)    --!! E4057
+end
+local function nested(...: number)
+    return function(): string
+        return `${select("#", ...)}`    --!! E4057
+    end
+end
+class A
+    count = select("#", ...)    --!! E4057
+    function f()
+        print(...)    --!! E4057
+    end
+end

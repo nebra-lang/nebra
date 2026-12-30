@@ -18,6 +18,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Window;
 using NebraDiagnostic = Nebra.Diagnostics.Diagnostic;
 using NebraDiagnosticCode = Nebra.Diagnostics.DiagnosticCode;
 using LspDiagnostic = OmniSharp.Extensions.LanguageServer.Protocol.Models.Diagnostic;
+using Nebra.Syntax;
 
 namespace Nebra.LPS;
 
@@ -265,7 +266,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         config.AnnotationFile = IsAnnotationFile(path);
         var document = _openDocuments.TryGetValue(path, out var open)
             ? new SourceDocument(path, open.Text, open.Uri)
-            : new SourceDocument(path, File.ReadAllText(path));
+            : new SourceDocument(path, SourceEncoding.Read(path));
 
         var snapshot = WorkspaceSnapshot.Build(version, config, [document], _lastParsed, isWorkspace: false);
         RememberParsed(snapshot, [document]);
@@ -386,7 +387,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
         foreach (var path in EnumerateProjectSources(config))
         {
-            documents[path] = new SourceDocument(path, File.ReadAllText(path));
+            documents[path] = new SourceDocument(path, SourceEncoding.Read(path));
         }
 
         foreach (var (path, open) in _openDocuments)
@@ -496,7 +497,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             .SelectMany(package => package.AnnotationRoots.Count > 0 ? package.AnnotationRoots : [package.RootPath]);
         if (!dependencyRoots.Any(root => IsBeneathDirectory(path, Path.GetFullPath(root)))) return false;
 
-        var text = _openDocuments.TryGetValue(path, out var open) ? open.Text : File.Exists(path) ? File.ReadAllText(path) : "";
+        var text = _openDocuments.TryGetValue(path, out var open) ? open.Text : File.Exists(path) ? SourceEncoding.Read(path) : "";
         return Nebra.Compiler.Passes.ResolveAnnotationsPass.LooksLikeAnnotationSource(text);
     }
 
@@ -1109,7 +1110,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private static TypeDeclLocation? TryFindTypeDeclByText(string filePath, string typeName)
     {
         string content;
-        try { content = File.ReadAllText(filePath); }
+        try { content = SourceEncoding.Read(filePath); }
         catch { return null; }
 
         string[] patterns = [
@@ -1273,7 +1274,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     {
         try
         {
-            var content = File.ReadAllText(filePath);
+            var content = SourceEncoding.Read(filePath);
             return content.Contains($"declare module \"{moduleName}\"", StringComparison.Ordinal)
                    || content.Contains($"declare module '{moduleName}'", StringComparison.Ordinal);
         }

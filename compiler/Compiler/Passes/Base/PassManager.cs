@@ -25,6 +25,7 @@ public sealed class PassManager
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
         CheckLabelsPass.PassName,
+        CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
@@ -52,11 +53,11 @@ public sealed class PassManager
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
         CheckLabelsPass.PassName,
+        CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckReflectionPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName,
-        DetectUnusedPass.PassName
+        ValidateGenericConstraintsPass.PassName
     ];
 
     public static readonly string[] SingleFilePipeline = [
@@ -68,10 +69,10 @@ public sealed class PassManager
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
         CheckLabelsPass.PassName,
+        CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName,
-        DetectUnusedPass.PassName
+        ValidateGenericConstraintsPass.PassName
     ];
 
     public static readonly string[] SingleFilePhase1 = [
@@ -86,10 +87,10 @@ public sealed class PassManager
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
         CheckLabelsPass.PassName,
+        CheckLocalsPass.PassName,
         CheckDefinitionOrderPass.PassName,
         CheckMemberSidesPass.PassName,
-        ValidateGenericConstraintsPass.PassName,
-        DetectUnusedPass.PassName
+        ValidateGenericConstraintsPass.PassName
     ];
 
     /// <summary>
@@ -137,6 +138,7 @@ public sealed class PassManager
         Register(new CheckImmutabilityPass());
         Register(new InferTypesPass());
         Register(new CheckLabelsPass());
+        Register(new CheckLocalsPass());
         Register(new CheckDefinitionOrderPass());
         Register(new CheckReflectionPass());
         Register(new CheckMemberSidesPass());

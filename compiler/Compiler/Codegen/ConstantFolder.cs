@@ -74,14 +74,14 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
 
     private object? ParseNumber(NumberLiteralExpr number)
     {
-        var raw = number.Raw.Replace("_", "");
+        var raw = number.Raw;
         switch (number.Kind)
         {
             case NumberKind.Int when long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var integer):
                 return features.HasIntegerType ? (object)integer : (double)integer;
             case NumberKind.Hex when raw.Length is > 2 and <= 18 && ulong.TryParse(raw[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex):
                 return features.HasIntegerType ? (object)unchecked((long)hex) : (double)hex;
-            case NumberKind.Float when double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var real) && double.IsFinite(real):
+            case NumberKind.Float or NumberKind.HexFloat when LiteralValue.Parse(number) is var real && double.IsFinite(real):
                 return real;
             default:
                 return null;

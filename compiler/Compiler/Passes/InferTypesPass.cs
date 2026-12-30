@@ -3067,16 +3067,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 EnsureAssignable(pc, bin.Left.Span, tt.PrimNumber.ID, l);
                 EnsureAssignable(pc, bin.Right.Span, tt.PrimNumber.ID, r);
-
-                // Codegen has no lowering for these unless the target has the operators or the
-                // LuaJIT bit library; without one it used to emit nothing at all, leaving the
-                // surrounding statement syntactically broken.
-                var features = Codegen.LuaFeatureSet.For(pc.Config.Target);
-                if (!features.HasBitwise && features.BitwiseStyle != Codegen.BitwiseStyle.BitLib)
-                {
-                    pc.Diag.Report(bin.Span, DiagnosticCode.ErrBitwiseUnsupported, pc.Config.Target);
-                }
-
+                EnsureBitwiseOperators(pc, bin);
                 return tt.PrimNumber.ID;
             }
             case BinaryOp.Eq:
@@ -3205,23 +3196,30 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return tt.PrimNumber.ID;
             case UnaryOp.BitwiseNot:
                 EnsureAssignable(pc, un.Operand.Span, tt.PrimNumber.ID, t);
+                EnsureBitwiseOperators(pc, un);
                 return tt.PrimNumber.ID;
             default:
                 return tt.PrimAny.ID;
         }
     }
 
+    /// <summary>Reports a bitwise operator on a target that has neither the operators nor LuaJIT's <c>bit</c> library.</summary>
+    private static void EnsureBitwiseOperators(PassContext pc, Expr expression)
+    {
+        if (Codegen.LuaFeatureSet.For(pc.Config.Target).BitwiseStyle == Codegen.BitwiseStyle.None)
+            pc.Diag.Report(expression.Span, DiagnosticCode.ErrBitwiseUnsupported, pc.Config.Target);
+    }
+
     private TypID InferIncDec(PassContext pc, IncDecExpr incDec)
     {
         var tt = pc.Types;
-        var t = SynthesizeExpr(pc, incDec.Target);
-
         if (incDec.Target is not (NameExpr or DotAccessExpr or IndexAccessExpr))
         {
             pc.Diag.Report(incDec.Target.Span, DiagnosticCode.ErrInvalidAssignTarget);
             return tt.PrimNumber.ID;
         }
 
+        var t = SynthesizeExpr(pc, incDec.Target);
         EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
         return tt.PrimNumber.ID;
     }

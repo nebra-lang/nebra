@@ -25,7 +25,25 @@ internal partial class IRVisitor
         => Visit(context.str());
 
     public override Node VisitVarargExpr(NebraParser.VarargExprContext context)
-        => new VarargExpr(NewNodeID, SpanFromCtx(context));
+    {
+        if (!TakesVarargs(context)) diag.Report(SpanFromCtx(context), DiagnosticCode.ErrVarargOutsideFunction);
+        return new VarargExpr(NewNodeID, SpanFromCtx(context));
+    }
+
+    /// <summary>
+    /// Whether the function around <paramref name="context"/> takes <c>...</c>, which the file itself
+    /// does as well.
+    /// </summary>
+    private static bool TakesVarargs(RuleContext context)
+    {
+        for (var enclosing = context; enclosing != null; enclosing = enclosing.Parent)
+        {
+            if (enclosing is NebraParser.ClassDeclContext) return false;
+            if (enclosing is NebraParser.FuncBodyContext function) return function.paramList()?.GetRuleContexts<NebraParser.VarargParamContext>().Length > 0;
+        }
+
+        return true;
+    }
 
     #endregion
 
@@ -62,19 +80,23 @@ internal partial class IRVisitor
         var text = context.GetText();
         var parts = InterpolatedText.Split(text)
             .Select<InterpolatedPart, InterpStringPart>(part => part.IsCode
-                ? new InterpExprPart(span, ParseInterpolatedCode(text, part, context.Start))
+                ? new InterpExprPart(span, ParseInterpolatedCode(text, part, context))
                 : new InterpTextPart(span, DecodeText(text, part.Start, part.End, true, context.Start)))
             .ToList();
         return new InterpolatedStringExpr(NewNodeID, span, parts);
     }
 
-    /// <summary>Parses the code <paramref name="part"/> of the interpolated string <paramref name="text"/> written at <paramref name="start"/>.</summary>
-    private Expr ParseInterpolatedCode(string text, InterpolatedPart part, IToken start)
+    /// <summary>
+    /// Parses the code <paramref name="part"/> of the interpolated string <paramref name="literal"/>
+    /// with the text <paramref name="text"/> and makes it a part of the tree around the string.
+    /// </summary>
+    private Expr ParseInterpolatedCode(string text, InterpolatedPart part, ParserRuleContext literal)
     {
-        var (line, column) = TextScanner.PositionOf(text, part.Start, start.Line, start.Column);
+        var (line, column) = TextScanner.PositionOf(text, part.Start, literal.Start.Line, literal.Start.Column);
         var errors = new SyntaxErrorListener(diag, filename) { End = "}" };
         var code = SourceParser.Create(text[part.Start..part.End], errors, line, column).interpolatedCode();
         HasSyntaxErrors |= errors.Count > 0;
+        code.Parent = literal;
         return ExpressionOf(code.expr());
     }
 

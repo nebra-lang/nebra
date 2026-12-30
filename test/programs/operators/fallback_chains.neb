@@ -1,0 +1,18 @@
+local calls = 0
+local function maybe(value: boolean?): boolean?
+    calls++
+    return value
+end
+local a = maybe(nil) ?? maybe(false) ?? maybe(true)
+print(a, calls)    --> false	2
+print(maybe(nil) ?? maybe(nil) ?? maybe(nil) ?? true, calls)    --> true	5
+local b: boolean?
+b = b ?? maybe(nil) ?? maybe(true)
+print(b)    --> true
+local function pick(x: boolean?, y: boolean?, z: string): boolean | string
+    return x ?? y ?? z
+end
+print(pick(nil, nil, "z"), pick(nil, false, "z"), pick(true, nil, "z"))    --> z	false	true
+local t: { x: boolean? } = { }
+t.x = t.x ?? maybe(nil) ?? maybe(false)
+print(t.x)    --> false

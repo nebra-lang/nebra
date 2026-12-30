@@ -1,5 +1,6 @@
 ﻿using System.Text.Json.Serialization;
 using Tomlyn;
+using Nebra.Syntax;
 
 namespace Nebra.Configuration;
 
@@ -117,7 +118,7 @@ public sealed class Config
     /// </summary>
     public string ReadSource(string path)
     {
-        return SourceOverrides.TryGetValue(Path.GetFullPath(path), out var text) ? text : File.ReadAllText(path);
+        return SourceOverrides.TryGetValue(Path.GetFullPath(path), out var text) ? text : SourceEncoding.Read(path);
     }
 
     /// <summary>Whether <see cref="ReadSource"/> has a source for <paramref name="path"/>.</summary>

@@ -1,4 +1,5 @@
 using System.Text;
+using Nebra.Syntax;
 
 namespace Nebra.Diagnostics;
 
@@ -100,7 +101,7 @@ public static class DiagnosticRenderer
             try
             {
                 lines = File.Exists(span.File)
-                    ? Lines(File.ReadAllText(span.File))
+                    ? Lines(SourceEncoding.Read(span.File))
                     : [];
             }
             catch

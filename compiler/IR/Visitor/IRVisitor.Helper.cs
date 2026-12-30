@@ -211,6 +211,11 @@ internal partial class IRVisitor
 
     private List<AttribVar> VisitAttribNameListContent(NebraParser.AttribNameListContext ctx)
     {
+        foreach (var attribute in ctx.attribName().Select(name => name.attrib()?.NAME()).OfType<ITerminalNode>().Where(name => name.GetText() is not ("const" or "close")))
+            diag.Report(SpanFromTerm(attribute), DiagnosticCode.ErrUnknownAttribute, attribute.GetText());
+        if (ctx.attribName().Where(name => name.attrib()?.NAME()?.GetText() == "close").Skip(1).FirstOrDefault() is { } second)
+            diag.Report(SpanFromCtx(second), DiagnosticCode.ErrSeveralClosed, second.NAME().GetText());
+
         return ctx.attribName().Select(a => new AttribVar(
             NameRefFromTerm(a.NAME()),
             a.attrib()?.NAME()?.GetText(),

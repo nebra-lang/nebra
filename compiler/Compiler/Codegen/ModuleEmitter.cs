@@ -38,6 +38,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private readonly LuaGenerator _gen = new(ctx.Config);
     private readonly ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
     private readonly VariableUsage _usage = new(pkg, file.Hir);
+    private readonly ModuleTable _table = new(file.Hir, pkg, LuaFeatureSet.For(ctx.Config.Target));
     private readonly Dictionary<ScopeID, string> _staticMemberTables = [];
     private readonly HashSet<SymID> _mentioned = [];
     private readonly HashSet<ExtensionMethodNode> _mentionedExtensions = [];
@@ -61,6 +62,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         var body = file.Hir.Body;
         var exports = file.Hir.Return == null ? ExportedNames(body) : [];
 
+        if (_table.IsNeeded) _gen.WriteStatement($"local {TableName} = {{}}");
         EmitReflectionPrelude();
         _exports = exports;
         EmitStatements(body, file.Hir.Return, exports.Count > 0);
@@ -176,7 +178,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// </summary>
     private string Binding(NameRef name, string keyword = "")
     {
-        return Binding(EmittedName(name), keyword, _mentioned.Contains(name.Sym), _declaredByLoop.Contains(name.Sym));
+        return _table.Contains(name)
+            ? keyword + EmittedName(name)
+            : Binding(EmittedName(name), keyword, _mentioned.Contains(name.Sym), _declaredByLoop.Contains(name.Sym));
     }
 
     private string Binding(ExtensionMethodNode extension, string keyword = "")
@@ -211,9 +215,13 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         var start = _gen.NextStatement;
         var enclosing = _declaredFirst;
         _declaredFirst = [];
+        var enclosingImports = _imports;
+        _imports = [];
         var overloads = PlanOverloads(statements);
         EmitBlockStatements(statements, returnStatement, isFollowed);
         ForgetOverloads(overloads);
+        EmitImports();
+        _imports = enclosingImports;
         if (_declaredFirst.Count > 0) _gen.InsertStatement(start, "local " + string.Join(", ", _declaredFirst));
         _declaredFirst = enclosing;
     }
@@ -317,7 +325,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
                 if (_gen.Features.HasGoto) _gen.WriteStatement($"::{label.Name.Name}::");
                 break;
             case ImportStmt import:
-                EmitImport(import);
+                PlanImport(import);
                 break;
             case ExportStmt { Declaration: FunctionDecl { NamePath: [var name], MethodName: null } function } when !ctx.Config.ReplMode:
                 EmitFunction(Binding(name, "function "), function.Parameters, function.Body, function.ReturnStmt, function.IsAsync);
@@ -347,9 +355,6 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         {
             LocalFunctionDecl function => IsUnused(function.Name),
             LocalDecl local => local.Variables.All(variable => IsUnused(variable.Name)),
-            ImportStmt { Kind: ImportKind.SideEffect } => false,
-            ImportStmt { Alias: { } alias } => IsUnused(alias),
-            ImportStmt import => import.Specifiers.Count > 0 && import.Specifiers.All(specifier => IsUnused(specifier.Alias ?? specifier.Name)),
             _ => false,
         };
     }
@@ -375,43 +380,69 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     #region Imports
 
-    private void EmitImport(ImportStmt import)
+    /// <summary>
+    /// An import and the place it is written at once the code after it shows which of its names are
+    /// used, which cannot be told in an annotation file, whose names are not resolved.
+    /// <paramref name="Whole"/> is the variable the module itself is stored in.
+    /// </summary>
+    private sealed record PlannedImport(LuaGenerator.Position Place, int SourceLine, string Module, bool IsGlobal, ImportedName? Whole, List<ImportedName> Members)
+    {
+        public string? Temporary { get; init; }
+    }
+
+    /// <summary>A name an import binds: the start of the statement doing so and the member it reads.</summary>
+    private sealed record ImportedName(string Target, string Member, Func<bool> IsUsed);
+
+    private List<PlannedImport> _imports = [];
+
+    private void PlanImport(ImportStmt import)
     {
         if (import.IsTypeOnly || import.IsTypeImport) return;
 
         var runtimeGlobal = RuntimeGlobalOf(import);
         var module = runtimeGlobal ?? _gen.ImportExpression(ModulePathOf(import));
-        var extensions = ImportedExtensions(import);
-
-        if (import.Kind is ImportKind.Default or ImportKind.Namespace)
-        {
-            _gen.WriteStatement($"{(import.Alias != null ? Binding(import.Alias) : "local " + import.Module.Name)} = {module}");
-            var alias = import.Alias != null ? EmittedName(import.Alias) : import.Module.Name;
-            foreach (var extension in extensions) _gen.WriteStatement($"{Binding(extension)} = {alias}.{extension.LuaName}");
-            return;
-        }
-
-        var bindings = import.Specifiers
+        var extensions = ImportedExtensions(import).Select(extension => new ImportedName(Binding(extension), extension.LuaName, () => true)).ToList();
+        var keepsAll = !ctx.Config.Code.StripUnused || import.IsReExport || _defaultExports.Count > 0;
+        var isWhole = import.Kind is ImportKind.Default or ImportKind.Namespace;
+        var whole = !isWhole ? null
+            : import.Alias == null ? new ImportedName("local " + import.Module.Name, import.Module.Name, () => true)
+            : new ImportedName(Binding(import.Alias), EmittedName(import.Alias), () => extensions.Count > 0 || IsUsed(import.Alias));
+        var members = isWhole ? extensions : import.Specifiers
             .Where(specifier => !IsCompileTimeOnly(specifier))
-            .Select(specifier => (Target: Binding(specifier.Alias ?? specifier.Name), Member: specifier.Name.Name))
-            .Concat(extensions.Select(extension => (Target: Binding(extension), Member: extension.LuaName)))
+            .Select(specifier => (specifier.Name, Bound: specifier.Alias ?? specifier.Name))
+            .Select(specifier => new ImportedName(Binding(specifier.Bound), specifier.Name.Name, () => IsUsed(specifier.Bound)))
+            .Concat(extensions)
             .ToList();
-        switch (bindings.Count)
+        _imports.Add(new PlannedImport(_gen.NextStatement, import.Span.StartLn, module, runtimeGlobal != null, whole, members)
         {
-            case 0:
-                _gen.WriteStatement(runtimeGlobal != null ? $"{_gen.Global("assert")}({module})" : module);
-                break;
-            case 1 when IsCall(module):
-                _gen.WriteStatement($"{bindings[0].Target} = {module}.{bindings[0].Member}");
-                break;
-            default:
-            {
-                var temporary = _gen.FreshTemp("_mod");
-                _gen.WriteStatement($"local {temporary} = {module}");
-                foreach (var (target, member) in bindings) _gen.WriteStatement($"{target} = {temporary}.{member}");
-                break;
-            }
+            Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshTemp("_mod") : null,
+        });
+
+        bool IsUsed(NameRef name) => keepsAll || _mentioned.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
+    }
+
+    /// <summary>Writes the imports of a block in front of the code that followed them, from the last to the first so each still finds its place.</summary>
+    private void EmitImports()
+    {
+        foreach (var import in Enumerable.Reverse(_imports))
+        {
+            foreach (var statement in StatementsOf(import).Reverse()) _gen.InsertStatement(import.Place, statement, import.SourceLine);
         }
+    }
+
+    /// <summary>The statements binding the names of an import that are used. The module is loaded without them as well.</summary>
+    private IEnumerable<string> StatementsOf(PlannedImport import)
+    {
+        var members = import.Members.Where(member => member.IsUsed()).ToList();
+        if (import.Whole?.IsUsed() == true)
+            return [$"{import.Whole.Target} = {import.Module}", .. members.Select(member => $"{member.Target} = {import.Whole.Member}.{member.Member}")];
+
+        return members switch
+        {
+            [] => [import.IsGlobal ? $"{_gen.Global("assert")}({import.Module})" : import.Module],
+            [var member] when IsCall(import.Module) => [$"{member.Target} = {import.Module}.{member.Member}"],
+            _ => [$"local {import.Temporary} = {import.Module}", .. members.Select(member => $"{member.Target} = {import.Temporary}.{member.Member}")],
+        };
     }
 
     /// <summary>
@@ -490,6 +521,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     #region Names
 
+    /// <summary>The table holding the names <see cref="ModuleTable"/> chose.</summary>
+    private string TableName => _gen.InternalName("__nebra_module");
+
     /// <summary>
     /// The name code refers to <paramref name="name"/> by. A declaration written later finds that it
     /// is mentioned already, see <see cref="Binding(NameRef, string)"/>.
@@ -515,6 +549,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (StaticMemberTable(name.Sym) is { } table) return $"{table}.{name.Name}";
 
         var emitted = ctx.Names.MangledName(name.Sym) ?? name.Name;
+        if (_table.Contains(name)) return $"{TableName}.{emitted}";
         if (_fieldDefaultNames == null || !_fieldDefaultNames.TryGetValue(emitted, out var used) || used == name.Sym) return emitted;
 
         return _renamed[name.Sym] = _gen.FreshTemp(emitted + "_");

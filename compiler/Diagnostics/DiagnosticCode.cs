@@ -74,6 +74,12 @@ public enum DiagnosticCode
     [Help("move a part of it into a variable or a function of its own")]
     ErrNestedTooDeeply = 0x0009,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("a local has no attribute '<{0}>'")]
+    [Help("the attributes are '<const>' and '<close>'")]
+    ErrUnknownAttribute = 0x000A,
+
     #endregion
     
     #region Semantic
@@ -617,6 +623,24 @@ public enum DiagnosticCode
     [Format("'goto {0}' jumps into the scope of the local '{1}'")]
     [Help("declare the local above the 'goto', or put it and the code using it in a 'do' block")]
     ErrGotoIntoLocal = 0x4056,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'...' can only be used in a function that takes '...'")]
+    [Help("add '...' to the parameters of the function around it, or pass the values it needs")]
+    ErrVarargOutsideFunction = 0x4057,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("a declaration can hold only one '<close>' variable")]
+    [Help("give '{0}' a 'local' statement of its own")]
+    ErrSeveralClosed = 0x4058,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is one local variable too many: Lua allows 200 at once in a function")]
+    [Help("move a part of the function into another one, or keep the values in a table")]
+    ErrTooManyLocals = 0x4059,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
