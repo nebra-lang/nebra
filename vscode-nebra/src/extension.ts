@@ -4,11 +4,14 @@ import { registerConfigSupport } from "./configSupport";
 import { registerProjectCommands, runNebra } from "./projectCommands";
 import { SideMarkerDecorator } from "./sideMarkers";
 import {
+  ExecuteCommandSignature,
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
   TransportKind,
 } from "vscode-languageclient/node";
+
+const compileFileCommand = "nebra.compileFile";
 
 let client: LanguageClient | undefined;
 
@@ -22,6 +25,22 @@ function resolveCommand(name: string): string {
     // fall through
   }
   return name;
+}
+
+/**
+ * Hands a command to the language server. The client registers the commands the server announces
+ * itself, so the extension must not register one of the same id: that makes the client drop
+ * features at random. The command palette passes no file, which means the active one.
+ */
+async function executeServerCommand(command: string, args: unknown[], next: ExecuteCommandSignature): Promise<unknown> {
+  if (command !== compileFileCommand || args.length > 0) return next(command, args);
+
+  const active = vscode.window.activeTextEditor?.document;
+  if (active?.languageId !== "nebra") {
+    vscode.window.showErrorMessage("No Nebra file is open to compile.");
+    return undefined;
+  }
+  return next(command, [active.uri.toString()]);
 }
 
 async function runTests(executable: string, uri: string, filter: string | null, root: string): Promise<void> {
@@ -49,6 +68,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       fileEvents: vscode.workspace.createFileSystemWatcher("**/{*.neb,nebra.toml}"),
     },
     outputChannelName: "Nebra Language Server",
+    middleware: { executeCommand: executeServerCommand },
   };
 
   client = new LanguageClient("nebra", "Nebra Language Server", serverOptions, clientOptions);
@@ -57,21 +77,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerProjectCommands(context, serverPath);
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("nebra.compileFile", async (uri: string | undefined) => {
-      const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri.toString();
-      if (!targetUri) {
-        vscode.window.showErrorMessage("No file selected to compile.");
-        return;
-      }
-      if (!client) return;
-      await client.sendRequest("workspace/executeCommand", {
-        command: "nebra.compileFile",
-        arguments: [targetUri],
-      });
-    }),
     vscode.commands.registerCommand("nebra.runTest", (uri: string, filter: string | null, root: string) =>
       runTests(serverPath, uri, filter, root),
-    )
+    ),
   );
 
   context.subscriptions.push(

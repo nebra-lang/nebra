@@ -1,8 +1,6 @@
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
-using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
-
 namespace Nebra.LPS;
 
 /// <summary>
@@ -69,12 +67,10 @@ public static class ImportEdits
     {
         var sourceRoot = SourceRoot(result);
         var target = Path.GetFullPath(targetPath);
-        var imports = result.Hir.Body.OfType<ImportStmt>().ToList();
-
-        var existing = imports.FirstOrDefault(import => IsMergeable(import, false)
+        var existing = WrittenIn(result).FirstOrDefault(import => IsMergeable(import, false)
             && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, StringComparison.OrdinalIgnoreCase));
 
-        return AddImport(result, imports, existing, name, ModuleSpecifier(result.FilePath, target, sourceRoot), false);
+        return AddImport(result, existing, name, ModuleSpecifier(result.FilePath, target, sourceRoot), false);
     }
 
     /// <summary>
@@ -83,10 +79,37 @@ public static class ImportEdits
     /// </summary>
     public static TextEdit? AddImport(AnalysisResult result, ImportableExport export)
     {
-        var imports = result.Hir.Body.OfType<ImportStmt>().ToList();
-        var existing = imports.FirstOrDefault(import => IsMergeable(import, export.TypeOnly) && import.Module.Name == export.Module);
+        var existing = WrittenIn(result).FirstOrDefault(import => IsMergeable(import, export.TypeOnly) && import.Module.Name == export.Module);
 
-        return AddImport(result, imports, existing, export.Name, export.Module, export.TypeOnly);
+        return AddImport(result, existing, export.Name, export.Module, export.TypeOnly);
+    }
+
+    /// <summary>
+    /// Adds imports of the types in <paramref name="types"/>, each given with the file declaring it,
+    /// unless the file can name them already. Only the names are needed, so a module the file does
+    /// not import yet is not loaded for them.
+    /// </summary>
+    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<(string Name, string Origin)> types)
+    {
+        var sourceRoot = SourceRoot(result);
+        var imports = WrittenIn(result).Where(import => import is { Kind: ImportKind.Named, IsReExport: false }).ToList();
+        var known = imports.SelectMany(import => import.Specifiers).Select(specifier => (specifier.Alias ?? specifier.Name).Name).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var module in types.Where(type => !known.Contains(type.Name)).GroupBy(type => ModuleOf(result, type.Name, type.Origin, sourceRoot)))
+        {
+            var target = Resolve(result.FilePath, module.Key, sourceRoot);
+            var existing = imports.FirstOrDefault(import => import.Module.Name == module.Key
+                || target != null && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, StringComparison.OrdinalIgnoreCase));
+
+            if (existing == null) AddStatement(edit, result, $"import type {{ {string.Join(", ", module.Select(type => type.Name))} }} from \"{module.Key}\"");
+            else foreach (var type in module) AddName(edit, result, existing, type.Name);
+        }
+    }
+
+    /// <summary>The module to import <paramref name="name"/> from, which <paramref name="origin"/> declares.</summary>
+    private static string ModuleOf(AnalysisResult result, string name, string origin, string sourceRoot)
+    {
+        return DependencyExports.Find(result.Snapshot.Config, name, origin)?.Module ?? ModuleSpecifier(result.FilePath, Path.GetFullPath(origin), sourceRoot);
     }
 
     private static bool IsMergeable(ImportStmt import, bool typeOnly)
@@ -94,26 +117,67 @@ public static class ImportEdits
         return import is { Kind: ImportKind.Named, IsReExport: false } && import.IsTypeImport == typeOnly;
     }
 
-    private static TextEdit? AddImport(AnalysisResult result, List<ImportStmt> imports, ImportStmt? existing, string name, string module, bool typeOnly)
+    private static TextEdit? AddImport(AnalysisResult result, ImportStmt? existing, string name, string module, bool typeOnly)
     {
-        if (existing != null)
-        {
-            if (existing.Specifiers.Any(specifier => (specifier.Alias ?? specifier.Name).Name == name)) return null;
+        var edit = new SourceEdit(result);
+        if (existing != null) AddName(edit, result, existing, name);
+        else AddStatement(edit, result, $"{(typeOnly ? "import type" : "import")} {{ {name} }} from \"{module}\"");
+        return edit.ToTextEdits().FirstOrDefault();
+    }
 
-            var specifiers = existing.Specifiers.Select(Render).Append(name).Order(StringComparer.Ordinal);
-            return new TextEdit
-            {
-                Range = WholeLines(existing),
-                NewText = Render(specifiers, existing.Module.Name, typeOnly)
-            };
+    /// <summary>Adds a name to an import in the order of the names, laid out like the others, unless it is there already.</summary>
+    private static void AddName(SourceEdit edit, AnalysisResult result, ImportStmt import, string name)
+    {
+        if (import.Specifiers.Any(specifier => (specifier.Alias ?? specifier.Name).Name == name)) return;
+
+        var text = result.SourceText;
+        var opening = text.IndexOf('{', SourceText.Range(text, import.Span).Start) + 1;
+        if (import.Specifiers.Count == 0)
+        {
+            edit.Insert(opening, $" {name} ");
+            return;
         }
 
-        var line = imports.Count > 0 ? imports.Max(import => import.Span.EndLn) : FirstCodeLine(result.SourceText);
-        return new TextEdit
+        var start = SourceText.Range(text, import.Specifiers[0].Span).Start;
+        var gap = text[opening..start];
+        var separator = gap.Contains('\n') && string.IsNullOrWhiteSpace(gap) ? "," + gap : ", ";
+        var next = import.Specifiers.FirstOrDefault(specifier => string.CompareOrdinal(Render(specifier), name) > 0);
+        if (next == null) edit.Insert(SourceText.Range(text, import.Specifiers[^1].Span).End, separator + name);
+        else edit.Insert(SourceText.Range(text, next.Span).Start, name + separator);
+    }
+
+    /// <summary>
+    /// Adds an import after those the file starts with, or in front of its first statement: below
+    /// the comments at the top, but above the documentation comment that belongs to the statement.
+    /// </summary>
+    private static void AddStatement(SourceEdit edit, AnalysisResult result, string import)
+    {
+        var context = RefactoringContext.Of(result);
+        var text = result.SourceText;
+        var lineBreak = SourceText.LineBreak(text);
+
+        var leading = result.Hir.Body.SkipWhile(statement => statement is ImportStmt added && added.IsAddedByProject())
+            .TakeWhile(statement => statement is ImportStmt).LastOrDefault();
+        if (leading != null)
         {
-            Range = new Range(line, 0, line, 0),
-            NewText = Render([name], module, typeOnly)
-        };
+            var end = context.End(leading);
+            var lineEnd = SourceText.LineEnd(text, end);
+            var isLastOnLine = context.Tokens.All(token => token.End <= end || token.Start >= lineEnd || token.IsComment && token.End <= lineEnd);
+            if (isLastOnLine) AddLineBelow(lineEnd);
+            else edit.Insert(SourceText.LineStart(text, context.Start(leading)), import + lineBreak);
+            return;
+        }
+
+        var code = context.Tokens.FirstOrDefault(token => !token.IsComment);
+        var limit = code == null ? text.Length : context.LineAbove(code.Start);
+        if (context.Tokens.LastOrDefault(token => token.IsComment && token.End <= limit) is { } comment) AddLineBelow(comment.End);
+        else edit.Insert(0, import + lineBreak);
+
+        void AddLineBelow(int offset)
+        {
+            var next = SourceText.NextLine(text, offset);
+            edit.Insert(next, text[next - 1] == '\n' ? import + lineBreak : lineBreak + import);
+        }
     }
 
     public static string SourceRoot(AnalysisResult result)
@@ -127,38 +191,17 @@ public static class ImportEdits
         return specifier.Alias == null ? specifier.Name.Name : $"{specifier.Name.Name} as {specifier.Alias.Name}";
     }
 
-    public static string Render(IEnumerable<string> specifiers, string module, bool typeOnly = false)
+    /// <summary>The imports the file itself writes, those the project adds to every file left out.</summary>
+    public static IEnumerable<ImportStmt> WrittenIn(AnalysisResult result)
     {
-        var keyword = typeOnly ? "import type" : "import";
-        return $"{keyword} {{ {string.Join(", ", specifiers)} }} from \"{module}\"\n";
+        return result.Hir.Body.OfType<ImportStmt>().Where(import => !import.IsAddedByProject());
     }
 
-    /// <summary>The lines an import statement occupies, from the start of its first line to the start of the next.</summary>
-    public static Range WholeLines(Stmt statement)
-    {
-        return new Range(statement.Span.StartLn - 1, 0, statement.Span.EndLn, 0);
-    }
-
-    /// <summary>The first line after leading comments and blank lines, where a first import goes.</summary>
-    private static int FirstCodeLine(string source)
-    {
-        var lines = source.Split('\n');
-        var line = 0;
-
-        for (var index = 0; index < lines.Length; index++)
-        {
-            var text = lines[index].Trim();
-            if (text.StartsWith("--", StringComparison.Ordinal))
-            {
-                line = index + 1;
-                continue;
-            }
-
-            if (text.Length > 0) break;
-        }
-
-        return line;
-    }
+    /// <summary>
+    /// Whether the project adds the import to every file through <c>auto_imports</c>. It is not
+    /// written in the file and its span is that of the whole file.
+    /// </summary>
+    private static bool IsAddedByProject(this ImportStmt import) => ReferenceEquals(import.Span, import.Module.Span);
 
     private static bool IsBeneath(string path, string directory)
     {

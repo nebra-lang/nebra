@@ -24,7 +24,7 @@ internal static class CommandHelp
         new("watch", "", "Compile the project whenever a .neb file changes",
             ("--debounce <ms>", "Wait this long after a change (default 300)")),
         new("run", "[files...] [-- args...]", "Compile and run the project, or the given .neb files, with Lua 5.4"),
-        new("test", "[filter]", "Run the tests whose name contains the filter, or all of them",
+        new("test", "[files...] [filter]", "Run the tests whose name contains the filter, or all of them, of the project or the given .neb files",
             ("-q, --quiet", "Print only the summary and what failed")),
         new("repl", "", "Start an interactive session (:quit or Ctrl+D ends it)"),
         new("compile", "", "Bundle the project into a standalone binary",

@@ -459,7 +459,7 @@ Top-level keys must stand before the first `[section]`, as in any TOML file. Ver
 | `nebra build` | compile the project, exit 1 on errors |
 | `nebra build <files>` | compile only these files. After 0.5.25 with the settings of their project and with their imports; up to 0.5.25 with the defaults (`index_base = 0`, output `out/`) unless `nebra.toml` is named as well, and missing files exit 0 |
 | `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4, a named file by the same rules; arguments arrive as the global `arg: string[]` |
-| `nebra test [filter]` | run `*_test.neb` and everything in `tests/`; the filter is a part of `group > name` |
+| `nebra test [file] [filter]` | run `*_test.neb` and everything in `tests/`, or one file only; the filter is a part of `group > name` |
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
 | `nebra install --frozen` | CI: installs what `nebra.lock` pins; versions after 0.5.25 fail when it is missing or out of date |
 | `nebra pm update [name...]` | newest commits the specifiers allow; versions after 0.5.25 otherwise keep the locked ones |

@@ -37,6 +37,15 @@ public static class DependencyExports
         return InstalledPackages.Discover(config.ProjectRoot).SelectMany(package => OfPackage(package, config)).ToList();
     }
 
+    /// <summary>The export <paramref name="name"/> of the installed package holding the file at <paramref name="path"/>.</summary>
+    public static ImportableExport? Find(Config config, string name, string path)
+    {
+        return InstalledPackages.Discover(config.ProjectRoot)
+            .Where(package => Path.GetFullPath(path).StartsWith(Path.GetFullPath(package.RootPath) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(package => OfPackage(package, config))
+            .FirstOrDefault(export => export.Name == name);
+    }
+
     private static IEnumerable<ImportableExport> OfPackage(InstalledPackage package, Config config)
     {
         var sourceRoot = Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));

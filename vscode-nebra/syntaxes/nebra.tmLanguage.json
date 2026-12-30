@@ -7,10 +7,12 @@
     { "include": "#strings" },
     { "include": "#annotations" },
     { "include": "#numbers" },
+    { "include": "#labels" },
+    { "include": "#members" },
+    { "include": "#declarations" },
+    { "include": "#types" },
     { "include": "#constants" },
     { "include": "#keywords" },
-    { "include": "#types" },
-    { "include": "#declarations" },
     { "include": "#function-calls" },
     { "include": "#operators" },
     { "include": "#variables" }
@@ -19,17 +21,16 @@
     "comments": {
       "patterns": [
         {
-          "name": "comment.block.documentation.nebra",
-          "begin": "---\\[\\[",
-          "end": "\\]\\]",
-          "patterns": [
-            { "include": "#doc-tags" }
-          ]
+          "name": "comment.line.shebang.nebra",
+          "match": "^#!.*$"
         },
         {
           "name": "comment.block.nebra",
           "begin": "--\\[(=*)\\[",
-          "end": "\\]\\1\\]"
+          "end": "\\]\\1\\]",
+          "patterns": [
+            { "include": "#doc-tags" }
+          ]
         },
         {
           "name": "comment.line.documentation.nebra",
@@ -49,7 +50,7 @@
       "patterns": [
         {
           "name": "storage.type.class.luadoc.nebra",
-          "match": "@(param|return|type|class|field|see|throws|since|deprecated|module|generic|alias)\\b"
+          "match": "(?<![\\w.])@[A-Za-z]\\w*"
         }
       ]
     },
@@ -58,7 +59,7 @@
         {
           "name": "string.quoted.double.nebra",
           "begin": "\"",
-          "end": "\"",
+          "end": "\"|(?<![\\\\\\n])$|(?<=[^\\\\]\\\\\\\\)$",
           "patterns": [
             { "include": "#string-escapes" }
           ]
@@ -66,7 +67,7 @@
         {
           "name": "string.quoted.single.nebra",
           "begin": "'",
-          "end": "'",
+          "end": "'|(?<![\\\\\\n])$|(?<=[^\\\\]\\\\\\\\)$",
           "patterns": [
             { "include": "#string-escapes" }
           ]
@@ -77,6 +78,10 @@
           "end": "`",
           "patterns": [
             { "include": "#string-escapes" },
+            {
+              "name": "constant.character.escape.nebra",
+              "match": "\\\\[`{}]"
+            },
             {
               "name": "meta.template.expression.nebra",
               "contentName": "meta.embedded.line.nebra",
@@ -89,6 +94,7 @@
                 "0": { "name": "punctuation.section.embedded.end.nebra" }
               },
               "patterns": [
+                { "include": "#embedded-braces" },
                 { "include": "$self" }
               ]
             }
@@ -105,35 +111,31 @@
       "patterns": [
         {
           "name": "constant.character.escape.nebra",
-          "match": "\\\\(?:[abfnrtv\\\\\"'`\\n]|x[0-9A-Fa-f]{1,2}|z|\\d{1,3}|u\\{[0-9A-Fa-f]+\\})"
+          "begin": "\\\\z",
+          "end": "(?=\\S)"
+        },
+        {
+          "name": "constant.character.escape.nebra",
+          "match": "\\\\(?:[abfnrtv\\\"'\\\\]|$|25[0-5]|2[0-4]\\d|[01]\\d\\d|\\d{1,2}|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\})"
         }
+      ]
+    },
+    "embedded-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#embedded-braces" },
+        { "include": "$self" }
       ]
     },
     "annotations": {
       "patterns": [
         {
-          "name": "meta.annotation.nebra",
-          "begin": "(@)([A-Za-z_]\\w*)",
-          "beginCaptures": {
+          "match": "(@)\\s*([A-Za-z_]\\w*)",
+          "captures": {
             "1": { "name": "punctuation.definition.annotation.nebra" },
             "2": { "name": "entity.name.function.decorator.nebra" }
-          },
-          "end": "(?<=\\))|(?=[\\s\\S])",
-          "patterns": [
-            {
-              "begin": "\\(",
-              "end": "\\)",
-              "beginCaptures": {
-                "0": { "name": "punctuation.section.parens.begin.nebra" }
-              },
-              "endCaptures": {
-                "0": { "name": "punctuation.section.parens.end.nebra" }
-              },
-              "patterns": [
-                { "include": "$self" }
-              ]
-            }
-          ]
+          }
         }
       ]
     },
@@ -141,20 +143,221 @@
       "patterns": [
         {
           "name": "constant.numeric.hex.nebra",
-          "match": "\\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?(?:\\.[0-9a-fA-F]+)?(?:[pP][+-]?[0-9]+)?\\b"
-        },
-        {
-          "name": "constant.numeric.binary.nebra",
-          "match": "\\b0[bB][01](?:[01_]*[01])?\\b"
+          "match": "(?<!\\w)0[xX](?:[0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?|\\.[0-9A-Fa-f]+)(?:[pP][+-]?\\d+)?"
         },
         {
           "name": "constant.numeric.float.nebra",
-          "match": "\\b[0-9](?:[0-9_]*[0-9])?\\.[0-9](?:[0-9_]*[0-9])?(?:[eE][+-]?[0-9]+)?\\b"
+          "match": "(?<!\\w)(?:\\d+(?:\\.(?:\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+|(?![.\\w]))|[eE][+-]?\\d+)|(?<!\\.)\\.\\d+(?:[eE][+-]?\\d+)?)"
         },
         {
           "name": "constant.numeric.integer.nebra",
-          "match": "\\b[0-9](?:[0-9_]*[0-9])?(?:[eE][+-]?[0-9]+)?\\b"
+          "match": "(?<!\\w)\\d+"
         }
+      ]
+    },
+    "labels": {
+      "patterns": [
+        {
+          "match": "(::)\\s*([A-Za-z_]\\w*)\\s*(::)",
+          "captures": {
+            "1": { "name": "punctuation.definition.label.begin.nebra" },
+            "2": { "name": "entity.name.label.nebra" },
+            "3": { "name": "punctuation.definition.label.end.nebra" }
+          }
+        },
+        {
+          "match": "\\b(goto)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.flow.nebra" },
+            "2": { "name": "entity.name.label.nebra" }
+          }
+        }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "match": "(\\?\\.)\\s*((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)(?=\\s*(?:[({\\\"'`]|\\[=*\\[))",
+          "captures": {
+            "1": { "name": "keyword.operator.optional.nebra" },
+            "2": { "name": "entity.name.function.method.nebra" }
+          }
+        },
+        {
+          "match": "(\\?\\.)\\s*((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.operator.optional.nebra" },
+            "2": { "name": "variable.other.property.nebra" }
+          }
+        },
+        {
+          "match": "(?<!\\.)\\.\\s*((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)(?=\\s*(?:[({\\\"'`]|\\[=*\\[))",
+          "captures": {
+            "1": { "name": "entity.name.function.method.nebra" }
+          }
+        },
+        {
+          "match": "(?<!\\.)\\.\\s*((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "variable.other.property.nebra" }
+          }
+        },
+        {
+          "match": "(?<!:):\\s*((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)(?=\\s*(?:[({\\\"'`]|\\[=*\\[))",
+          "captures": {
+            "1": { "name": "entity.name.function.method.nebra" }
+          }
+        },
+        {
+          "name": "variable.other.property.nebra",
+          "match": "\\b(?:as|declare|enum|export|import|is|case|match|meta|module|mut|when|async|await|abstract|class|interface|extends|extend|implements|constructor|static|new|override|protected|typeof|instanceof|keyof|defer|guard|try|catch|finally|continue)\\b(?=\\s*(?:=(?!=)|:\\s))"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(function)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*(?:\\s*[.:]\\s*[A-Za-z_]\\w*)*)",
+          "captures": {
+            "1": { "name": "storage.type.function.nebra" },
+            "2": { "name": "entity.name.function.nebra" }
+          }
+        },
+        {
+          "match": "\\b(method)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)(?=\\s*[(<])",
+          "captures": {
+            "1": { "name": "storage.type.function.nebra" },
+            "2": { "name": "entity.name.function.nebra" }
+          }
+        },
+        {
+          "match": "\\b([gs]et)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.nebra" },
+            "2": { "name": "entity.name.function.nebra" }
+          }
+        },
+        {
+          "match": "\\b(operator)\\s*((?:\\+|-|\\*|//?|%|\\^|\\.\\.|==|<[<=]?|>>|#|&|\\||~|\\[\\s*\\]\\s*=?|\\(\\s*\\)))(?=\\s*[(<])",
+          "captures": {
+            "1": { "name": "storage.type.nebra" },
+            "2": { "name": "keyword.operator.overload.nebra" }
+          }
+        },
+        {
+          "match": "\\b(class|interface|contract|enum)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.nebra" },
+            "2": { "name": "entity.name.type.class.nebra" }
+          }
+        },
+        {
+          "match": "\\b(new)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.nebra" },
+            "2": { "name": "entity.name.type.class.nebra" }
+          }
+        },
+        {
+          "match": "\\b(declare)\\s+(type)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.modifier.nebra" },
+            "2": { "name": "storage.type.nebra" },
+            "3": { "name": "entity.name.type.nebra" }
+          }
+        },
+        {
+          "match": "\\b(import)\\s+(type)\\b(?=\\s*[{*]|\\s+(?!from\\s*[\\\"'\\[])\\w)",
+          "captures": {
+            "1": { "name": "keyword.control.import.nebra" },
+            "2": { "name": "keyword.control.import.nebra" }
+          }
+        },
+        {
+          "match": "(\\*)\\s+(as)\\s+((?!(?:and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\\b)[A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.operator.nebra" },
+            "2": { "name": "keyword.control.import.nebra" },
+            "3": { "name": "variable.other.namespace.nebra" }
+          }
+        },
+        {
+          "match": "(<)\\s*(const|close)\\s*(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.attribute.begin.nebra" },
+            "2": { "name": "storage.modifier.attribute.nebra" },
+            "3": { "name": "punctuation.definition.attribute.end.nebra" }
+          }
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "match": "(?<!:)(:)(?!:)\\s*(?!\\w+\\s+is\\b)(?!(?:nil|true|false|function|keyof)\\b)(?:(string|number|boolean|any|void|never|thread|userdata)\\b|([A-Za-z_]\\w*))",
+          "captures": {
+            "1": { "name": "punctuation.separator.type.nebra" },
+            "2": { "name": "support.type.primitive.nebra" },
+            "3": { "name": "entity.name.type.nebra" }
+          }
+        },
+        {
+          "match": "(->)\\s*(?!(?:nil|true|false|function|keyof)\\b)(?:(string|number|boolean|any|void|never|thread|userdata)\\b|([A-Za-z_]\\w*))",
+          "captures": {
+            "1": { "name": "keyword.operator.arrow.nebra" },
+            "2": { "name": "support.type.primitive.nebra" },
+            "3": { "name": "entity.name.type.nebra" }
+          }
+        },
+        {
+          "match": "(\\|)\\s*(string|number|boolean|any|void|never|thread|userdata)\\b",
+          "captures": {
+            "1": { "name": "keyword.operator.bitwise.nebra" },
+            "2": { "name": "support.type.primitive.nebra" }
+          }
+        },
+        {
+          "match": "\\b(extends|extend|implements)\\s+(?!(?:nil|true|false|function|keyof)\\b)(?:(string|number|boolean|any|void|never|thread|userdata)\\b|([A-Za-z_]\\w*))",
+          "captures": {
+            "1": { "name": "storage.type.nebra" },
+            "2": { "name": "support.type.primitive.nebra" },
+            "3": { "name": "entity.name.type.nebra" }
+          }
+        },
+        {
+          "match": "\\b(is|instanceof|keyof)\\s+(?!(?:nil|true|false|function|keyof)\\b)(?:(string|number|boolean|any|void|never|thread|userdata)\\b|([A-Za-z_]\\w*))",
+          "captures": {
+            "1": { "name": "keyword.operator.type.nebra" },
+            "2": { "name": "support.type.primitive.nebra" },
+            "3": { "name": "entity.name.type.nebra" }
+          }
+        },
+        {
+          "name": "support.type.primitive.nebra",
+          "match": "\\b(?:string|number|boolean|any|void|never|thread|userdata)\\b(?!\\s*(?:\\.(?!\\.)|=(?!=)))"
+        },
+        { "include": "#type-arguments" }
+      ]
+    },
+    "type-arguments": {
+      "name": "meta.type.arguments.nebra",
+      "begin": "(?<=\\w)<(?=\\s*(?:[A-Z?({\\[\\\"']|(?:string|number|boolean|any|void|never|thread|userdata|keyof|nil)\\b)[^=]*>)",
+      "end": ">|$",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.typeparameters.begin.nebra" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.typeparameters.end.nebra" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#types" },
+        { "include": "#constants" },
+        { "include": "#keywords" },
+        { "include": "#operators" },
+        { "include": "#variables" }
       ]
     },
     "constants": {
@@ -189,7 +392,7 @@
         },
         {
           "name": "keyword.control.import.nebra",
-          "match": "\\b(import|export|as|module)\\b|\\bfrom(?=\\s*[\"'\\[])"
+          "match": "\\b(import|export|as|module)\\b|\\bfrom(?=\\s*(?:[\\\"']|\\[=*\\[))"
         },
         {
           "name": "keyword.control.async.nebra",
@@ -197,19 +400,11 @@
         },
         {
           "name": "storage.modifier.nebra",
-          "match": "\\b(local|mut|const|static|protected|abstract|override|declare|meta|sealed)\\b"
-        },
-        {
-          "name": "storage.type.nebra",
-          "match": "\\bcontract\\b(?=\\s+[A-Za-z_])"
+          "match": "\\b(local|mut|static|protected|abstract|override|declare|meta)\\b|\\bsealed(?=\\s+class\\b)"
         },
         {
           "name": "storage.type.nebra",
           "match": "\\b(function|class|interface|enum|extends|extend|implements|constructor|new)\\b"
-        },
-        {
-          "name": "storage.type.nebra",
-          "match": "\\boperator(?=\\s*(\\+|-|\\*|/|%|\\^|\\.\\.|==|<|#))"
         },
         {
           "name": "keyword.operator.logical.word.nebra",
@@ -217,86 +412,16 @@
         },
         {
           "name": "keyword.operator.type.nebra",
-          "match": "\\b(is|as|typeof|instanceof|keyof)\\b"
-        }
-      ]
-    },
-    "types": {
-      "patterns": [
-        {
-          "name": "support.type.primitive.nebra",
-          "match": "\\b(string|number|boolean|any|void|never)\\b"
-        },
-        {
-          "match": "(:)\\s*(?!keyof\\b)([A-Za-z_]\\w*)",
-          "captures": {
-            "1": { "name": "punctuation.separator.type.nebra" },
-            "2": { "name": "entity.name.type.nebra" }
-          }
-        },
-        {
-          "match": "\\b(extends|implements|is|as)\\s+([A-Z][\\w]*)",
-          "captures": {
-            "1": { "name": "keyword.operator.type.nebra" },
-            "2": { "name": "entity.name.type.nebra" }
-          }
-        },
-        {
-          "match": "(<)([A-Z][\\w]*(?:\\s*,\\s*[A-Z][\\w]*)*)(>)",
-          "captures": {
-            "1": { "name": "punctuation.definition.typeparameters.begin.nebra" },
-            "2": { "name": "entity.name.type.parameter.nebra" },
-            "3": { "name": "punctuation.definition.typeparameters.end.nebra" }
-          }
-        }
-      ]
-    },
-    "declarations": {
-      "patterns": [
-        {
-          "match": "\\b(function)\\s+([A-Za-z_][\\w]*(?:[.:][A-Za-z_][\\w]*)*)",
-          "captures": {
-            "1": { "name": "storage.type.function.nebra" },
-            "2": { "name": "entity.name.function.nebra" }
-          }
-        },
-        {
-          "match": "\\b(method)\\s+([A-Za-z_]\\w*)(?=\\s*[(<])",
-          "captures": {
-            "1": { "name": "storage.type.function.nebra" },
-            "2": { "name": "entity.name.function.nebra" }
-          }
-        },
-        {
-          "match": "\\b(class|interface|enum)\\s+([A-Za-z_]\\w*)",
-          "captures": {
-            "1": { "name": "storage.type.nebra" },
-            "2": { "name": "entity.name.type.class.nebra" }
-          }
-        },
-        {
-          "match": "\\b(import)\\s+(\\*)\\s+(as)\\s+([A-Za-z_]\\w*)",
-          "captures": {
-            "1": { "name": "keyword.control.import.nebra" },
-            "2": { "name": "keyword.operator.nebra" },
-            "3": { "name": "keyword.control.import.nebra" },
-            "4": { "name": "variable.other.namespace.nebra" }
-          }
+          "match": "\\b(is|typeof|instanceof|keyof)\\b"
         }
       ]
     },
     "function-calls": {
       "patterns": [
         {
-          "match": "\\b([A-Za-z_]\\w*)\\s*(?=\\()",
+          "match": "\\b([A-Za-z_]\\w*)(?=\\s*(?:[({\\\"'`]|\\[=*\\[))",
           "captures": {
             "1": { "name": "entity.name.function.call.nebra" }
-          }
-        },
-        {
-          "match": "(?<=[.:])([A-Za-z_]\\w*)\\s*(?=\\()",
-          "captures": {
-            "1": { "name": "entity.name.function.method.nebra" }
           }
         }
       ]
@@ -304,19 +429,7 @@
     "operators": {
       "patterns": [
         {
-          "name": "keyword.operator.assignment.nebra",
-          "match": "(?:\\+\\+|~~|\\+=|-=|\\*=|/=|%=|\\^=|\\.\\.=|=)"
-        },
-        {
-          "name": "keyword.operator.comparison.nebra",
-          "match": "==|~=|!=|<=|>=|<(?![A-Za-z_])|>(?![A-Za-z_])"
-        },
-        {
-          "name": "keyword.operator.logical.nebra",
-          "match": "&&|\\|\\||!(?!=)"
-        },
-        {
-          "name": "keyword.operator.range.nebra",
+          "name": "keyword.operator.variadic.nebra",
           "match": "\\.\\.\\."
         },
         {
@@ -324,8 +437,28 @@
           "match": "\\.\\."
         },
         {
-          "name": "keyword.operator.arithmetic.nebra",
-          "match": "\\+|-|\\*|/|%|\\^|#"
+          "name": "keyword.operator.comparison.nebra",
+          "match": "==|~=|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.arrow.nebra",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.bitwise.shift.nebra",
+          "match": "<<|(?<=[\\s\\d)\\]])>>|>>(?=\\w)"
+        },
+        {
+          "name": "keyword.operator.increment.nebra",
+          "match": "\\+\\+|~~"
+        },
+        {
+          "name": "keyword.operator.logical.nebra",
+          "match": "&&|\\|\\|"
+        },
+        {
+          "name": "keyword.operator.nullcoalescing.nebra",
+          "match": "\\?\\?"
         },
         {
           "name": "keyword.operator.optional.nebra",
@@ -333,23 +466,35 @@
         },
         {
           "name": "keyword.operator.nonnull.nebra",
-          "match": "(?<=[\\w)\\]])!(?![=\\w])"
+          "match": "(?<=[\\w)\\]}\\\"'`])!"
+        },
+        {
+          "name": "keyword.operator.logical.nebra",
+          "match": "!"
+        },
+        {
+          "name": "keyword.operator.bitwise.nebra",
+          "match": "[&|~]"
+        },
+        {
+          "name": "keyword.operator.comparison.nebra",
+          "match": "<|>"
+        },
+        {
+          "name": "keyword.operator.assignment.nebra",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.nebra",
+          "match": "//|[+\\-*/%^#]"
         }
       ]
     },
     "variables": {
       "patterns": [
         {
-          "match": "(?<=[.:])([A-Za-z_]\\w*)",
-          "captures": {
-            "1": { "name": "variable.other.property.nebra" }
-          }
-        },
-        {
-          "match": "\\b([A-Z][\\w]*)\\b",
-          "captures": {
-            "1": { "name": "entity.name.type.nebra" }
-          }
+          "name": "entity.name.type.nebra",
+          "match": "\\b[A-Z]\\w*\\b"
         }
       ]
     }
