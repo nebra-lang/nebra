@@ -28,6 +28,9 @@ public sealed class ExtractBehaviourTests
     [InlineData("local a, zero = 7, 0\nlocal function say(): number print(\"said\") return 1 end\nprint(say(), {|start|}a // zero{|end|})\n")]
     [InlineData("local function f(s: string): string return s end\nprint(f{|start|}\"x\"{|end|})\n")]
     [InlineData("local a = 1\ngoto done\nprint({|start|}a + 1{|end|})\n::done::\nprint(a)\n")]
+    [InlineData("local function f(...): any\n    return {|start|}match select(\"#\", ...) case 0 then \"zero\" case _ then select(2, ...) end{|end|}\nend\nprint(f(), f(1, 2, 3))\n")]
+    [InlineData("async function f(): number return 1 end\nprint({|start|}f(){|end|})\n")]
+    [InlineData("class A\n    async function m(): number return 1 end\nend\nprint({|start|}new A():m(){|end|})\n")]
     [InlineData("class C end\nprint({|start|}reflect.Of{|end|}(C).name)\n")]
     [InlineData("print({|start|}#reflect.all() + 1{|end|})\n")]
     public async Task AVariableIsNotOfferedWhereItWouldChangeTheProgram(string source)
@@ -43,6 +46,7 @@ public sealed class ExtractBehaviourTests
         "class P\n    x: number = 1\n    function area(k: number): number return self.x * k end\nend\nlocal p = new P()\nlocal value = p:area(2) + 1\nprint(p:area(value))\n")]
     [InlineData("--- The sum.\nlocal sum = {|start|}(1 + 2){|end|} * 3\r\nprint(sum)\n", "local value = (1 + 2)\n--- The sum.\nlocal sum = value * 3\r\nprint(sum)\n")]
     [InlineData("local function f(a: number): number\n\treturn {|start|}a * 2{|end|} + 1\nend\nprint(f(2))\n", "local function f(a: number): number\n\tlocal value = a * 2\n\treturn value + 1\nend\nprint(f(2))\n")]
+    [InlineData("local t = { f = function(n: number): nil print(n) end }\n{|start|}t.f{|end|}(1)\n", "local t = { f = function(n: number): nil print(n) end }\nlocal value = t.f\nvalue(1)\n")]
     [InlineData("-- the value\r\nprint({|start|}1 + 1{|end|})", "-- the value\r\nlocal value = 1 + 1\r\nprint(value)")]
     public async Task AVariableKeepsWhatTheProgramDoes(string source, string expected)
     {

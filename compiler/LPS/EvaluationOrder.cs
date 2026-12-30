@@ -2,6 +2,8 @@ using Nebra.Compiler.Codegen;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
+using Type = Nebra.IR.Type;
+
 namespace Nebra.LPS;
 
 /// <summary>
@@ -72,7 +74,8 @@ public sealed class EvaluationOrder(AnalysisResult result)
         return expression switch
         {
             VarargExpr => true,
-            FunctionCallExpr or MethodCallExpr or AwaitExpr or SuperCallExpr => !GivesOneValue(expression.Type),
+            FunctionCallExpr or MethodCallExpr or AwaitExpr or SuperCallExpr => !GivesOneValue(expression.Type) || StartsCoroutine(expression),
+            MatchExpr match => match.Arms.Any(arm => MayGiveSeveralValues(arm.Value)),
             TypeCastExpr cast => MayGiveSeveralValues(cast.Inner),
             NonNilAssertExpr assertion => MayGiveSeveralValues(assertion.Inner),
             _ => false
@@ -115,6 +118,27 @@ public sealed class EvaluationOrder(AnalysisResult result)
             TupleType or VariadicType or TypeParameterType => false,
             _ => type.Kind is not (TypeKind.PrimitiveNil or TypeKind.PrimitiveAny or TypeKind.PrimitiveNever)
         };
+    }
+
+    /// <summary>Whether an async function is called without <c>await</c>, which gives no value whatever its type says.</summary>
+    private bool StartsCoroutine(Expr expression)
+    {
+        return expression switch
+        {
+            FunctionCallExpr call => result.Types.GetByID(call.Callee.Type, out var type) && type is FunctionType { IsAsync: true },
+            MethodCallExpr { Extension: { } extension } => extension.IsAsync,
+            MethodCallExpr call => result.Types.GetByID(call.Object.Type, out var type) && MethodsOf(type).Any(methods => methods.GetValueOrDefault(call.MethodName.Name) is { IsAsync: true }),
+            _ => false
+        };
+    }
+
+    private static IEnumerable<Dictionary<string, FunctionType>> MethodsOf(Type type)
+    {
+        if (type is InterfaceType member) return Type.BaseInterfacesOf(member).Prepend(member).Select(owner => owner.Methods);
+
+        var methods = new List<Dictionary<string, FunctionType>>();
+        for (var owner = type as ClassType; owner != null; owner = owner.BaseClass) methods.Add(owner.Methods);
+        return methods;
     }
 
     private Effects Of(IEnumerable<Expr> expressions) => Effects.Of(expressions, _usage, result.Types);

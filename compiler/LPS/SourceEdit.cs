@@ -8,8 +8,8 @@ namespace Nebra.LPS;
 
 /// <summary>
 /// Changes to the text of one file, given as offsets into it, which a caller can look at applied
-/// before handing them to the editor. Texts inserted at the same place follow each other in the
-/// order they were added.
+/// before handing them to the editor. Changes at the same place become one, their texts in the
+/// order they were added, since editors do not agree on what two of them mean.
 /// </summary>
 public sealed class SourceEdit(AnalysisResult result)
 {
@@ -19,7 +19,9 @@ public sealed class SourceEdit(AnalysisResult result)
 
     public SourceEdit Replace(int start, int end, string newText)
     {
-        _changes.Add((start, end, newText));
+        var index = _changes.FindIndex(change => change.Start == start);
+        if (index < 0) _changes.Add((start, end, newText));
+        else _changes[index] = (start, Math.Max(end, _changes[index].End), _changes[index].NewText + newText);
         return this;
     }
 
@@ -31,7 +33,7 @@ public sealed class SourceEdit(AnalysisResult result)
     public string Apply()
     {
         var text = new StringBuilder(result.SourceText);
-        foreach (var (start, end, newText) in _changes.OrderBy(change => change.Start).Reverse())
+        foreach (var (start, end, newText) in _changes.OrderByDescending(change => change.Start))
         {
             text.Remove(start, end - start).Insert(start, newText);
         }
