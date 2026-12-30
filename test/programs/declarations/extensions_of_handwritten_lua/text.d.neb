@@ -1,0 +1,12 @@
+declare module "game/text"
+    extend string
+        function shout(times: number = 1): string
+        get size(): number
+    end
+    extend number
+        function double(): number
+    end
+    extend boolean
+        function toNumber(): number
+    end
+end

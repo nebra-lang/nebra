@@ -1,0 +1,16 @@
+--! globals = ["src/text.d.neb"]
+package.preload["game/text"] = function()
+    local text = {}
+    function text.shout(value, times) return value:upper():rep(times or 1) end
+    return {
+        __ext_PrimitiveString_shout = text.shout,
+        __ext_PrimitiveString_get_size = string.len,
+        __ext_PrimitiveNumber_double = function(value) return value * 2 end,
+        __ext_PrimitiveBool_toNumber = function(value) return value and 1 or 0 end,
+    }
+end
+import "game/text"
+local name, flag = "abc", true
+print(("a"):shout(2), name:shout(), name.size)    --> AA	ABC	3
+print((21):double(), flag:toNumber())    --> 42	1
+print(name:shout("x"))    --!! E2001

@@ -1,0 +1,10 @@
+--! globals = ["src/text.d.neb"]
+package.preload["game/text"] = function()
+    local library: any = string
+    library.shout = function(text, times) return text:upper():rep(times or 1) end
+    return {}
+end
+import "game/text"
+local name = "abc"
+print(("a"):shout(2), name:shout(), string.shout("b", 3))    --> AA	ABC	BBB
+print(name:shout("x"))    --!! E2001

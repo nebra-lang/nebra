@@ -437,7 +437,7 @@ Versions after 0.5.25 also understand:
 - Values of declared enums: `Monday = 1` or a bare `Tuesday` instead of `Monday: number`. Give the values wherever they are known: `match` cannot check members without one.
 - `import type { Item } from "other"` and `export { Item } from "other"` inside a `declare module`, and `local class`, `local interface` or `local enum` for a type the module uses but does not export.
 - `export declare class|function|name` in a declaration file beside a Lua file of the same name, for what can be imported from it.
-- `extend string ... end` inside a `declare module`.
+- `extend string ... end` inside a `declare module`, for extensions of a module written in Nebra. Lua written by hand has to export the function as `__ext_PrimitiveString_shout`. Declare what it adds to `string` itself in `declare interface StringLib` instead.
 
 They are stricter as well: syntax errors and code in a declaration file are reported, importing a name the declared module lacks is an error, and the name of a `declare module` is not a variable. Up to 0.5.25 a syntax error in a declaration file silently drops what follows it, so check that the declared names are known.
 
