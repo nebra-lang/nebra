@@ -5013,7 +5013,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private void CheckExhaustiveMatch(PassContext pc, MatchStmt matchStmt)
     {
-        CheckExhaustivePatterns(pc, matchStmt.Scrutinee.Type, matchStmt.Span,
+        CheckExhaustivePatterns(pc, FirstValue(pc, matchStmt.Scrutinee.Type), matchStmt.Span,
             matchStmt.Arms.Select(a => a.Pattern).ToList());
     }
 

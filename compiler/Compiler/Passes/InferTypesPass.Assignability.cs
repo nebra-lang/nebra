@@ -18,7 +18,7 @@ public sealed partial class InferTypesPass
         if (wanted.Kind == TypeKind.PrimitiveFunction) return given is FunctionType;
         if (given.Kind == TypeKind.PrimitiveFunction) return wanted is FunctionType;
         if (wanted.Kind == TypeKind.PrimitiveUserdata) return given is ClassType or InterfaceType && LuaTypeNames(given).Contains("userdata");
-        if (IsAnyTable(wanted)) return given is ClassType or InterfaceType or StructType or TableArrayType or TableMapType or EnumType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
+        if (IsAnyTable(wanted)) return given is ClassType or InterfaceType or StructType or UtilityType or TableArrayType or TableMapType or EnumType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
         return IsAnyTable(given) && wanted is TableArrayType or TableMapType or StructType or InterfaceType;
     }
 

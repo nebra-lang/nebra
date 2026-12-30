@@ -272,7 +272,7 @@ public sealed partial class InferTypesPass
             member => IsKept(member) ? [] : [member],
             target);
 
-        bool IsKept(Type member) => member.ID == target
+        bool IsKept(Type member) => member.Kind == TypeKind.PrimitiveNil ? tested.Any(part => part.Kind == TypeKind.PrimitiveNil) : member.ID == target
             || member.Kind is not (TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) && !IsAnyTable(member) && IsTypeAssignable(pc, target, member.ID);
     }
 
@@ -582,7 +582,7 @@ public sealed partial class InferTypesPass
 
     private void ResolveMatch(PassContext pc, MatchStmt match)
     {
-        var scrutinee = SynthesizeExpr(pc, match.Scrutinee);
+        var scrutinee = FirstValue(pc, SynthesizeExpr(pc, match.Scrutinee));
         var ends = new List<ImmutableDictionary<AccessPath, TypID>>();
         foreach (var arm in match.Arms)
         {
@@ -598,7 +598,7 @@ public sealed partial class InferTypesPass
 
     private TypID InferMatchExpr(PassContext pc, MatchExpr match)
     {
-        var scrutinee = SynthesizeExpr(pc, match.Scrutinee);
+        var scrutinee = FirstValue(pc, SynthesizeExpr(pc, match.Scrutinee));
         var declared = scrutinee;
         var enclosing = _narrowed;
         var expected = ExpectedTypeOf(match);
@@ -626,7 +626,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private ImmutableDictionary<AccessPath, TypID> EnterArm(PassContext pc, Expr scrutinee, ref TypID remaining, MatchPattern pattern, Expr? guard)
     {
-        var test = PatternTest(pc, scrutinee.Type, pattern);
+        var test = PatternTest(pc, FirstValue(pc, scrutinee.Type), pattern);
         var (passing, failing) = test == null ? (remaining, remaining) : Split(pc, remaining, test);
         var outcome = test == null ? new Outcome(_narrowed, _narrowed) : Ask(pc, scrutinee, test);
         if (pattern.Binding is { } binding && binding.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(binding.Sym, passing ?? remaining);

@@ -56,3 +56,10 @@ end
 for name, color in pairs(Color) do
     if name == "Green" then print(name:upper(), color == Color.Green) end    --> GREEN	true
 end
+
+local function names<T>(part: Partial<T>): number
+    local count = 0
+    for _ in pairs(part) do count = count + 1 end
+    return count
+end
+print(names({ a = 1, b = 2 }))    --> 2

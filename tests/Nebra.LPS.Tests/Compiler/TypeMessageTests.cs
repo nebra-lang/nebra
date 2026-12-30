@@ -53,7 +53,7 @@ public sealed class TypeMessageTests
     [Fact]
     public void AParameterWithoutANameIsNotMentioned()
     {
-        Assert.Null(Only("local call: (string) -> nil = print\ncall(5)\n").Notes);
+        Assert.Empty(Only("local call: (string) -> nil = print\ncall(5)\n").Notes);
     }
 
     [Theory]

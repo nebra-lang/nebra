@@ -52,6 +52,7 @@ public sealed partial class InferTypesPass
     {
         if (!TakesCount(function, arguments)) return false;
 
+        function = WithDependentParameters(pc, function, arguments);
         _openTypeParamDepth++;
         try
         {
