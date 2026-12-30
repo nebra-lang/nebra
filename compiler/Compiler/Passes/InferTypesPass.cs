@@ -6050,7 +6050,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case VariadicType v: return "..." + Type.Grouped(v.ElementType, FormatTypeName(v.ElementType));
             case FunctionType ft:
             {
-                var ps = string.Join(", ", ft.ParamTypes.Select(FormatTypeName));
+                var rest = ft.VarargType != null ? Type.Grouped(ft.VarargType, FormatTypeName(ft.VarargType)) : "any";
+                var ps = string.Join(", ", ft.IsVararg ? ft.ParamTypes.Select(FormatTypeName).Append("..." + rest) : ft.ParamTypes.Select(FormatTypeName));
                 var ret = ft.Predicate != null
                     ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
                     : FormatTypeName(ft.ReturnType);

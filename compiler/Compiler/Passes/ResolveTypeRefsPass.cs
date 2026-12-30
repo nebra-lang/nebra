@@ -148,10 +148,10 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// <summary>The type of a written function type, carrying the parameter names written in it.</summary>
     private static FunctionType FunctionTypeOf(FunctionTypeRef written, List<IR.Type> paramTypes, IR.Type returnType)
     {
-        if (written.ParamNames.All(name => name == null)) return new FunctionType(paramTypes, returnType);
-
-        var parameters = paramTypes.Select((type, index) => Tuple.Create(written.ParamNames[index] ?? $"arg{index}", type));
-        return new FunctionType(parameters, returnType);
+        var rest = paramTypes.LastOrDefault() as VariadicType;
+        var parameters = paramTypes.Take(rest != null ? paramTypes.Count - 1 : paramTypes.Count)
+            .Select((type, index) => Tuple.Create(written.ParamNames[index] ?? $"arg{index}", type));
+        return new FunctionType(parameters, returnType, rest != null, rest?.ElementType.Kind == TypeKind.PrimitiveAny ? null : rest?.ElementType);
     }
 
     private void DeclareClassType(PackageContext pkg, ClassDecl decl)
