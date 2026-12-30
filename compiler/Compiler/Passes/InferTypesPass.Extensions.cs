@@ -373,7 +373,7 @@ public sealed partial class InferTypesPass
     {
         UseExtension(pc, getter, dot.FieldName.Span, receiver);
         dot.Extension = getter;
-        return getter.Signature!.ReturnType.ID;
+        return GetAccessPath(dot) is { } path ? ResolveAccessPathType(pc, path) : getter.Signature!.ReturnType.ID;
     }
 
     /// <summary>Types <paramref name="call"/> as a call of <paramref name="extension"/>, which lowers to a plain call with the receiver first.</summary>

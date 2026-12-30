@@ -136,11 +136,11 @@ public sealed partial class InferTypesPass
         }
 
         ReportMisplacedAwait(pc, awaitExpr);
-        var reported = pc.Diag.Diagnostics.Count;
+        var reported = pc.Diag.Count;
         var result = inner.Type = InferCall(pc, inner, isAwaited: true, out var called);
         if (called == null)
         {
-            if (result != pc.Types.PrimAny.ID && pc.Diag.Diagnostics.Count == reported)
+            if (result != pc.Types.PrimAny.ID && pc.Diag.Count == reported)
                 pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonAsync, DescribeCallee(inner));
             return pc.Types.PrimAny.ID;
         }

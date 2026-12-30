@@ -25,6 +25,7 @@ public sealed partial class InferTypesPass
         var hasDefault = match.Arms.Any(arm => arm is { Guard: null, Pattern.Kind: MatchPatternKind.Wildcard });
         var tests = match.Arms.Where(arm => arm.Guard == null).Select(arm => TestOf(pc, arm.Pattern)).OfType<MatchTest>().ToList();
         if (CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: false)) _handlingEveryCase.Add(match);
+        else _handlingEveryCase.Remove(match);
     }
 
     /// <summary>Checks a <c>match</c> that yields a value, and returns whether it has one for everything it may be given.</summary>
@@ -57,6 +58,7 @@ public sealed partial class InferTypesPass
         }
 
         if (CheckEveryCase(pc, placeType, tests, chain.Span, chain.ElseBody != null, yieldsValue: false)) _handlingEveryCase.Add(chain);
+        else _handlingEveryCase.Remove(chain);
     }
 
     /// <summary>

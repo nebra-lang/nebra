@@ -1,0 +1,34 @@
+--! [rules]
+--! strict_nil = true
+local list: (number | string)[] = { 1, "a" }
+if type(list[0]) == "number" then print(list[0] + 1) end    --> 2
+local map: { [string]: string? } = { a = "x" }
+local key = "a"
+if map[key] ~= nil then print(#map[key], map[key]:upper()) end    --> 1	X
+if map["a"] then print(#map["a"]) end    --> 1
+interface Circle
+    kind: "circle"
+    radius: number
+end
+interface Square
+    kind: "square"
+    size: number
+end
+local shapes: (Circle | Square)[] = { { kind = "circle", radius = 2 }, { kind = "square", size = 3 } }
+for i in 0..1 do
+    if shapes[i].kind == "circle" then print(shapes[i].radius) else print(shapes[i].size) end
+end    --> 2
+--> 3
+local cache: { [string]: { count: number } } = {}
+local function load(name: string) cache[name] = { count = 1 } end
+if cache[key] == nil then
+    load(key)
+    print(cache[key].count)    --> 1
+end
+map[key] = nil
+print(#map[key])    --!! E2006
+local index = 0
+if list[index] is number then
+    index++
+    print(list[index] * 2)    --!! E2001
+end

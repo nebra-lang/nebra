@@ -94,7 +94,7 @@ print(lengthOf(nil), label(nil))
 | `if x is T`, type predicates, `match` type patterns | |
 | a branch ending in `error(...)` | |
 
-After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`). So do predicates of function values (`local isText = function(x: any): x is string ... end`), and in `a is number and 1 or #a` the last part knows that `a` is no number. What a test told lasts until the function assigns the variable; a call in between that changes it is not noticed, so test again after such a call.
+After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, getters, entries as in `if names[i] ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`). So do predicates of function values (`local isText = function(x: any): x is string ... end`), and in `a is number and 1 or #a` the last part knows that `a` is no number. What a test told lasts until the function assigns the variable; a call in between that changes it is not noticed, so test again after such a call. A loop that assigns the variable keeps what was known in front of it if every value it assigns fits.
 
 Up to 0.5.25 copy a field to a local and test the local, and after `guard` or `assert` use `x!` or an `if`.
 

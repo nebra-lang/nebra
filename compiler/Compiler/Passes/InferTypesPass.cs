@@ -489,22 +489,29 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void ResolveStmts(PassContext pc, List<Stmt> stmts, Stmt? tail = null)
     {
-        var enclosing = (_closeDepth, _enclosedLabels);
         if (stmts != pc.File!.Hir.Body) ResolveBlockDeclarations(pc, stmts);
+        ResolveFrom(pc, tail == null ? stmts : [.. stmts, tail], 0, _jumps.Count);
+    }
 
-        for (var i = 0; i < stmts.Count; i++)
+    /// <summary>
+    /// Resolves the statements of <paramref name="block"/> from <paramref name="position"/> on. The first
+    /// <paramref name="outside"/> of <see cref="_jumps"/> were noted before the block.
+    /// </summary>
+    private void ResolveFrom(PassContext pc, List<Stmt> block, int position, int outside)
+    {
+        var enclosing = (_closeDepth, _enclosedLabels);
+        for (var i = position; i < block.Count; i++)
         {
-            var stmt = stmts[i];
+            var stmt = block[i];
+            if (stmt is LabelStmt label && ResolveLabel(pc, label, block, i, outside)) break;
+
             ResolveStmt(pc, stmt);
             if ((stmt is ExportStmt export ? export.Declaration : stmt) is LocalDecl local && local.Variables.Any(variable => variable.IsClosed) && !Codegen.LuaFeatureSet.For(pc.Config.Target).HasCloseLocal)
             {
                 _closeDepth++;
-                _enclosedLabels = LabelsIn(stmts[(i + 1)..]);
+                _enclosedLabels = LabelsIn(block[(i + 1)..]);
             }
-
         }
-
-        if (tail != null) ResolveStmt(pc, tail);
 
         (_closeDepth, _enclosedLabels) = enclosing;
     }
@@ -533,9 +540,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 NoteBreak(breakStmt.Depth);
                 break;
             case LabelStmt:
-                _narrowed = _narrowed.Clear();
                 break;
             case GotoStmt gotoStmt:
+                _jumps.Add((gotoStmt.LabelName.Name, _narrowed));
                 if (!Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
                     pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoUnsupported, TargetName(pc));
                 else if (_enclosedLabels?.Contains(gotoStmt.LabelName.Name) != false)
@@ -573,13 +580,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 }
 
                 pc.Pkg!.Syms.SetType(nf.VarName.Sym, pc.Types.PrimNumber.ID);
-                ResolveForBody(pc, nf.Body);
+                ResolveForBody(pc, nf, nf.Body);
                 break;
             }
             case GenericForStmt gf:
             {
                 var iterTypes = new List<TypID>();
                 if (gf.Joined is { } looped) _loopedConcats.Add(looped);
+                (gf.RunsOverRange, gf.CallsIteratorMethod, gf.ChecksIteratorAtRuntime) = (false, false, false);
                 foreach (var iter in gf.Iterators)
                 {
                     iterTypes.Add(SynthesizeExpr(pc, iter));
@@ -602,7 +610,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     InferGenericForVarTypes(pc, gf, iterTypes);
                 }
 
-                ResolveForBody(pc, gf.Body);
+                ResolveForBody(pc, gf, gf.Body);
                 break;
             }
             case ReturnStmt returnStmt:
@@ -1904,6 +1912,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         // have left a nested expression slot null; return the any-type so
         // downstream consumers don't crash on a missing inferred type.
         if (expr == null) return tt.PrimAny.ID;
+        ForgetMarks(expr);
         TypID result;
 
         switch (expr)
@@ -2268,6 +2277,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (stepped == null && IsTypeAssignable(pc, tt.PrimNumber.ID, t)) EnsureAssignable(pc, incDec.Target.Span, DeclaredTypeOf(pc, incDec.Target), tt.PrimNumber.ID);
         else if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
         else EnsureAssignable(pc, incDec.Target.Span, t, stepped.Value);
+        NoteStep(pc, incDec.Target, stepped ?? tt.PrimNumber.ID);
         return stepped == null ? tt.PrimNumber.ID : incDec.IsPre ? stepped.Value : t;
     }
 
@@ -2407,6 +2417,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (callee is not DotAccessExpr member) return SynthesizeExpr(pc, callee);
 
+        ForgetMarks(member);
         member.Type = Evaluate(pc, InferDotAccess(pc, member, receiver));
         member.HeldType = HeldTypeOf(pc, member);
         return member.Type;
@@ -2549,7 +2560,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID InferIndexAccess(PassContext pc, IndexAccessExpr access)
     {
         var container = SynthesizeOne(pc, access.Object);
-        return InferIndexAccess(pc, access, container, SynthesizeKey(pc, access, container));
+        var type = InferIndexAccess(pc, access, container, SynthesizeKey(pc, access, container));
+        return KnownEntry(pc, access) ?? type;
+    }
+
+    /// <summary>
+    /// What a condition told about the entry <paramref name="access"/> reads. That it was missing is nothing to rely on:
+    /// what runs next is often what puts it there.
+    /// </summary>
+    private TypID? KnownEntry(PassContext pc, IndexAccessExpr access)
+    {
+        if (_narrowed.IsEmpty || GetAccessPath(access) is not { } path || !_narrowed.TryGetValue(path, out var known)) return null;
+        return known == pc.Types.PrimNil.ID ? null : known;
     }
 
     /// <summary>

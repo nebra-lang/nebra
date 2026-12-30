@@ -64,6 +64,24 @@ public sealed class DiagnosticsBag
     /// </summary>
     public int ErrorCount => _counts[(int)DiagnosticLevel.Error];
 
+    /// <summary>The number of diagnostics in the bag.</summary>
+    public int Count => _diagnostics.Count;
+
+    /// <summary>Takes back every diagnostic reported since the bag had <paramref name="count"/> of them.</summary>
+    public void TakeBack(int count)
+    {
+        if (_diagnostics.Count <= count) return;
+
+        var reported = _diagnostics.ToList();
+        _diagnostics.Clear();
+        foreach (var diagnostic in reported.Take(count)) _diagnostics.Enqueue(diagnostic);
+        foreach (var diagnostic in reported.Skip(count))
+        {
+            _reported.TryRemove(KeyOf(diagnostic), out _);
+            Interlocked.Decrement(ref _counts[(int)diagnostic.Level]);
+        }
+    }
+
     /// <summary>
     /// Reports a diagnostic to the bag. This is used to add a diagnostic to the bag, which can then be retrieved later using the <see cref="Diagnostics"/> property.
     /// </summary>
@@ -101,10 +119,12 @@ public sealed class DiagnosticsBag
     {
         if (IsLeftOut?.Invoke(diagnostic) == true) return;
 
-        var span = diagnostic.Span;
-        if (!_reported.TryAdd((diagnostic.Code, span.File, span.StartLn, span.StartCol, diagnostic.Message), diagnostic)) return;
+        if (!_reported.TryAdd(KeyOf(diagnostic), diagnostic)) return;
 
         _diagnostics.Enqueue(diagnostic);
         Interlocked.Increment(ref _counts[(int)diagnostic.Level]);
     }
+
+    private static (DiagnosticCode Code, string? File, int Line, int Column, string Message) KeyOf(Diagnostic diagnostic) =>
+        (diagnostic.Code, diagnostic.Span.File, diagnostic.Span.StartLn, diagnostic.Span.StartCol, diagnostic.Message);
 }

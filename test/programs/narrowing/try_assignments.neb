@@ -1,0 +1,43 @@
+--! [rules]
+--! strict_nil = true
+local function pick(n: number): number
+    if n > 1 then error("too large") end
+    return n
+end
+local function f(n: number?): number
+    if n == nil then return 0 end
+    try
+        n = pick(n + 1)
+        n = 5
+    catch (problem)
+        print(n + 1)
+    finally
+        print(n + 1)
+    end
+    return n
+end
+print(f(0))    --> 5
+local function g(n: number?): number
+    if n == nil then return 0 end
+    try
+        n = nil
+        n = pick(2)
+    catch (problem)
+        print(n + 1)    --!! E2006
+        n = 3
+    finally
+        print(n + 1)    --!! E2006
+        n = 4
+    end
+    return n + 1
+end
+local function h(n: number?): number
+    if n == nil then return 0 end
+    try
+        local change = function() n = nil end
+        change()
+    catch (problem)
+        print(n + 1)
+    end
+    return n
+end

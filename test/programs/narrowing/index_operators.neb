@@ -1,0 +1,27 @@
+--! [rules]
+--! strict_nil = true
+class Box
+    local items: { [string]: string } = {}
+    operator [](key: string): string?
+        return self.items[key]
+    end
+    operator []=(key: string, value: string)
+        self.items[key] = value
+    end
+    constructor()
+        self.items.a = "one"
+    end
+end
+extend number
+    operator [](bit: number): string?
+        if self > bit then return "x" end
+        return nil
+    end
+end
+local box = new Box()
+local key = "a"
+if box[key] ~= nil then print(#box[key], box[key]:upper()) end    --> 3 ONE
+if box["a"] then print(#box["a"]) end    --> 3
+print(#box[key])    --!! E2006
+local n = 5
+if n[1] ~= nil then print(#n[1]) end    --> 1

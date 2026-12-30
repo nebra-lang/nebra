@@ -175,6 +175,7 @@ public sealed partial class InferTypesPass
         var place = (FieldPath)assignments.Resolve(field);
         if (type == TypID.Invalid || type == pc.Types.PrimNil.ID || !_addedFields.Remove(place)) return;
 
+        _typedFields.Add((pc, place, Knowing(_narrowed.Clear(), () => ResolveAccessPathType(pc, place))));
         type = WithoutLiterals(pc, type);
         ReplaceField(pc, place, value == null ? type : WithAssignedFields(pc, place, value, type));
     }

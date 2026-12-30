@@ -1,0 +1,68 @@
+local function scaled(value: number | string): number
+    if value is string then return 0 end
+    for i = 1, 3 do value = value * 2 end
+    return value
+end
+print(scaled(2))    --> 16
+
+local function last(rows: (number | string)[][]): number
+    local found: number | string = 0
+    found = 1
+    for _, row in ipairs(rows) do
+        for _, cell in ipairs(row) do
+            while found < 3 do found = found + 1 end
+            if cell is number then found = cell end
+        end
+        found = found + 0
+    end
+    return found
+end
+print(last({ { 1, "a" }, { 7 } }))    --> 7
+
+local function kinds(count: number): string
+    local value: number | string | boolean = 0
+    value = 1
+    local seen = ""
+    for i = 1, count do
+        seen = seen .. type(value) .. " "
+        if value is number then value = "text" elseif value is string then value = 2 end
+    end
+    return seen .. tostring(value .. "")
+end
+print(kinds(3))    --> number string number text
+
+local function nested(value: number | string | nil): string
+    if value is nil then return "nil" end
+    for i = 1, 2 do
+        for j = 1, 2 do
+            for k = 1, 2 do
+                if value is number then value = "a" else value = value .. "b" end
+            end
+        end
+    end
+    return value .. ""
+end
+print(nested(1))    --> abbbbbbb
+
+local function mistaken(value: number | string): number
+    if value is string then return 0 end
+    for i = 1, 3 do
+        value = value * 2    --!! E2001
+        value = "text"
+    end
+    return 1
+end
+print(pcall(mistaken, 1))    --> false	ERROR
+
+local function turned(count: number): string
+    local value: number | string | boolean = 0
+    value = 1
+    for i = 1, count do
+        match value
+            case n: number then value = "text"
+            case s: string then value = 2
+        end
+    end
+    return value .. ""
+end
+print(turned(3))    --> text

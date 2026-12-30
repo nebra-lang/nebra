@@ -190,13 +190,13 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID? ApplyToEveryMember(PassContext pc, UnionType union, Func<Type, TypID?> apply)
     {
-        var reported = pc.Diag.Diagnostics.Count;
+        var reported = pc.Diag.Count;
         var results = new List<Type>();
         foreach (var member in union.Types)
         {
             if (apply(member) is not { } given) return null;
             results.Add(GetType(pc, given));
-            if (pc.Diag.Diagnostics.Count > reported) break;
+            if (pc.Diag.Count > reported) break;
         }
 
         return JoinTypes(pc, results);

@@ -23,6 +23,18 @@ public sealed partial class InferTypesPass
     private sealed record IndexPath(AccessPath Base, object Key) : AccessPath;
 
     /// <summary>
+    /// Known where a condition had an outcome that what is known about a variable rules out, so that no way leads there.
+    /// Such a way tells nothing about the places where it meets others.
+    /// </summary>
+    private sealed record ImpossibleWay : AccessPath
+    {
+        public static readonly ImpossibleWay Instance = new();
+    }
+
+    /// <summary>What the getter <paramref name="Getter"/> of an extension gives for the value in <paramref name="Base"/>.</summary>
+    private sealed record GetterPath(AccessPath Base, ExtensionMethodNode Getter) : AccessPath;
+
+    /// <summary>
     /// What is known about places at the statement being checked, beyond the types they are declared
     /// with. Every way through a branch or a loop has its own; where ways meet, only what all of
     /// them agree on stays, see <see cref="Meet"/>.
@@ -46,8 +58,8 @@ public sealed partial class InferTypesPass
         {
             case NameExpr name:
                 return name.Name.Sym == SymID.Invalid ? null : new SymPath(name.Name.Sym);
-            case DotAccessExpr { IsOptional: false } access:
-                return GetAccessPath(access.Object) is { } owner ? new FieldPath(owner, access.FieldName.Name) : null;
+            case DotAccessExpr { IsOptional: false } access when GetAccessPath(access.Object) is { } owner:
+                return access.Extension == null ? new FieldPath(owner, access.FieldName.Name) : new GetterPath(owner, access.Extension);
             case IndexAccessExpr access when GetAccessPath(access.Object) is { } container:
                 if (Unparen(access.Index) is StringLiteralExpr text) return new FieldPath(container, text.Value);
                 object? key = LiteralValue.Of(access.Index) is { } literal ? literal.Text : GetAccessPath(access.Index);
@@ -72,6 +84,8 @@ public sealed partial class InferTypesPass
                 return pc.Pkg!.Syms.GetByID(variable.Sym, out var symbol) ? TypeOfSymbol(pc, symbol) : pc.Types.PrimAny.ID;
             case FieldPath field:
                 return FieldOf(pc, typeOf(pc, field.Base), field.Field)?.ID ?? pc.Types.PrimAny.ID;
+            case GetterPath { Getter.Signature: { } getter }:
+                return getter.ReturnType.ID;
             case MatchedPath matched:
                 return matched.Declared;
             case IndexPath entry:
@@ -85,9 +99,9 @@ public sealed partial class InferTypesPass
     private Type? FieldOf(PassContext pc, TypID owner, string name)
     {
         if (!pc.Pkg!.Types.GetByID(Evaluate(pc, StripNil(pc, owner)), out var shape)) return null;
-        if (shape is not UnionType union) return Type.FieldTypeOf(shape, name) ?? (shape as TableMapType)?.ValueType;
+        if (shape is not UnionType union) return PropertyOf(shape, name) ?? (shape as TableMapType)?.ValueType ?? ResultOfIndexOperator(pc, shape);
 
-        var fields = union.Types.Select(member => Type.FieldTypeOf(Evaluate(pc, member), name)).ToList();
+        var fields = union.Types.Select(member => PropertyOf(Evaluate(pc, member), name)).ToList();
         if (fields.All(field => field == null)) return null;
         return GetType(pc, pc.Types.UnionOf(fields.Select(field => field ?? pc.Types.PrimNil)));
     }
@@ -95,7 +109,15 @@ public sealed partial class InferTypesPass
     private Type? ElementOf(PassContext pc, TypID container)
     {
         if (!pc.Pkg!.Types.GetByID(Evaluate(pc, StripNil(pc, container)), out var type)) return null;
-        return type is TableMapType map ? map.ValueType : Type.ElementTypeOf(type);
+        return type is TableMapType map ? map.ValueType : Type.ElementTypeOf(type) ?? ResultOfIndexOperator(pc, type);
+    }
+
+    /// <summary>What the operators <c>[]</c> of <paramref name="type"/>, its own or that of an extension, give for a key.</summary>
+    private Type? ResultOfIndexOperator(PassContext pc, Type type)
+    {
+        var own = type is ClassType classType ? CollectMethodOverloads(pc, classType, IndexOperator, staticOnly: false).Fns : [];
+        if (own.Count > 0) return GetType(pc, JoinTypes(pc, own.Select(overload => overload.ReturnType)));
+        return pc.Types.ExtendedTypes.Count == 0 ? null : FindExtension(pc, type, ExtensionMemberKind.Operator, IndexOperator)?.Signature?.ReturnType;
     }
 
     /// <summary>
@@ -247,6 +269,7 @@ public sealed partial class InferTypesPass
     private Outcome Ask(PassContext pc, Expr subject, ValueTest test)
     {
         var outcome = new Outcome(_narrowed, _narrowed);
+        var (neverPasses, neverFails) = (false, false);
         for (var path = GetAccessPath(subject); path != null;)
         {
             var current = ResolveAccessPathType(pc, path);
@@ -254,6 +277,7 @@ public sealed partial class InferTypesPass
             if ((passing == null || failing == null) && _narrowed.ContainsKey(path))
             {
                 var declared = Split(pc, DeclaredTypeOf(pc, path), test);
+                if (path is SymPath && !ChangesInCalls(pc, path)) (neverPasses, neverFails) = (RulesOut(passing, declared.Passing), RulesOut(failing, declared.Failing));
                 (passing, failing) = (passing ?? declared.Passing, failing ?? declared.Failing);
             }
 
@@ -266,7 +290,11 @@ public sealed partial class InferTypesPass
             path = field.Base;
         }
 
-        return outcome;
+        return new Outcome(neverPasses ? Impossible(outcome.True) : outcome.True, neverFails ? Impossible(outcome.False) : outcome.False);
+
+        bool RulesOut(TypID? known, TypID? declared) => known == null && declared != null && declared != pc.Types.PrimNil.ID;
+
+        ImmutableDictionary<AccessPath, TypID> Impossible(ImmutableDictionary<AccessPath, TypID> known) => known.SetItem(ImpossibleWay.Instance, TypID.Invalid);
     }
 
     private static ImmutableDictionary<AccessPath, TypID> With(ImmutableDictionary<AccessPath, TypID> known, AccessPath path, TypID current, TypID? narrowed) =>
@@ -427,6 +455,7 @@ public sealed partial class InferTypesPass
     private static ImmutableDictionary<AccessPath, TypID> Meet(PassContext pc, ImmutableDictionary<AccessPath, TypID> one, ImmutableDictionary<AccessPath, TypID> other)
     {
         if (ReferenceEquals(one, other)) return one;
+        if (one.ContainsKey(ImpossibleWay.Instance) != other.ContainsKey(ImpossibleWay.Instance)) return one.ContainsKey(ImpossibleWay.Instance) ? other : one;
 
         var met = ImmutableDictionary.CreateBuilder<AccessPath, TypID>();
         foreach (var (path, type) in one)
@@ -454,7 +483,7 @@ public sealed partial class InferTypesPass
     /// what was known about it and everything reached through it is over. Where the place takes
     /// several types, the value tells which one it holds now.
     /// </summary>
-    private void NoteAssignment(PassContext pc, AccessPath path, TypID assigned)
+    private void Assign(PassContext pc, AccessPath path, TypID assigned)
     {
         _narrowed = Without(_narrowed, path);
         var declared = ResolveAccessPathType(pc, path);
@@ -469,6 +498,25 @@ public sealed partial class InferTypesPass
         _narrowed = Holding(pc, With(_narrowed, path, declared, known), path, known);
     }
 
+    /// <summary>The same inside of a try statement, whose handlers may run right after it.</summary>
+    private void NoteAssignment(PassContext pc, AccessPath path, TypID assigned)
+    {
+        Assign(pc, path, assigned);
+        if (_handlers > 0) _stops.Add(_narrowed);
+    }
+
+    /// <summary>
+    /// Notes that <c>++</c> or <c>~~</c> gave <paramref name="target"/> a value of type <paramref name="assigned"/>. As a part of
+    /// a condition, it may do so after the test of a place that depends on it.
+    /// </summary>
+    private void NoteStep(PassContext pc, Expr target, TypID assigned)
+    {
+        if (GetAccessPath(target) is not { } place) return;
+        if (_narrowed.Keys.Any(path => DependsOn(path, place))) _otherCodeRuns++;
+        if (target is not NameExpr) NoteWrite((target as DotAccessExpr)?.FieldName.Name);
+        NoteAssignment(pc, place, assigned);
+    }
+
     private static ImmutableDictionary<AccessPath, TypID> Without(ImmutableDictionary<AccessPath, TypID> known, AccessPath assigned) =>
         known.IsEmpty ? known : known.RemoveRange(known.Keys.Where(path => DependsOn(path, assigned)));
 
@@ -476,6 +524,7 @@ public sealed partial class InferTypesPass
     private static bool DependsOn(AccessPath path, AccessPath other) => path == other || path switch
     {
         FieldPath field => DependsOn(field.Base, other),
+        GetterPath getter => DependsOn(getter.Base, other),
         IndexPath entry => DependsOn(entry.Base, other) || entry.Key is AccessPath key && DependsOn(key, other),
         HeldPath held => DependsOn(held.Place, other),
         _ => false,
@@ -518,7 +567,8 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void InFunction(PassContext pc, Action body)
     {
-        var enclosing = _narrowed;
+        var (enclosing, handlers, jumps) = (_narrowed, _handlers, _jumps.Count);
+        _handlers = 0;
         if (!enclosing.IsEmpty)
         {
             var file = pc.File!.Hir;
@@ -531,7 +581,8 @@ public sealed partial class InferTypesPass
         }
         finally
         {
-            _narrowed = enclosing;
+            (_narrowed, _handlers) = (enclosing, handlers);
+            _jumps.RemoveRange(jumps, _jumps.Count - jumps);
         }
     }
 
@@ -565,66 +616,6 @@ public sealed partial class InferTypesPass
         if (ReachesEnd(pc, body)) ends.Add(_narrowed);
     }
 
-    /// <summary>What is known at each <c>break</c> and each <c>continue</c> that leaves or repeats a loop.</summary>
-    private sealed class LoopJumps
-    {
-        public List<ImmutableDictionary<AccessPath, TypID>> Breaks { get; } = [];
-        public List<ImmutableDictionary<AccessPath, TypID>> Continues { get; } = [];
-    }
-
-    /// <summary>The loops around the statement being checked, the innermost first.</summary>
-    private readonly Stack<LoopJumps> _loops = new();
-
-    private void NoteBreak(int depth) => _loops.ElementAtOrDefault(depth - 1)?.Breaks.Add(_narrowed);
-
-    private void NoteContinue() => _loops.ElementAtOrDefault(0)?.Continues.Add(_narrowed);
-
-    /// <summary>
-    /// Checks a <c>while</c> loop. What follows it runs when the condition was false or a <c>break</c> was reached, and only
-    /// after a <c>break</c> when the condition is always true.
-    /// </summary>
-    private void ResolveWhile(PassContext pc, WhileStmt loop)
-    {
-        ForgetAssignedIn([loop.Condition, .. loop.Body]);
-        SynthesizeExpr(pc, loop.Condition);
-        var outcome = AnalyzeCondition(pc, loop.Condition);
-        _narrowed = outcome.True;
-        var jumps = ResolveLoopBody(pc, loop.Body);
-        _narrowed = outcome.False;
-        ContinueFrom(pc, ControlFlow.IsAlwaysTrue(loop.Condition) ? jumps.Breaks : [_narrowed, .. jumps.Breaks]);
-    }
-
-    /// <summary>Checks a <c>repeat</c> loop, whose condition is reached from the end of its body and from each <c>continue</c>.</summary>
-    private void ResolveRepeat(PassContext pc, RepeatStmt loop)
-    {
-        ForgetAssignedIn([.. loop.Body, loop.Condition]);
-        var jumps = ResolveLoopBody(pc, loop.Body);
-        ContinueFrom(pc, ReachesEnd(pc, loop.Body) ? [_narrowed, .. jumps.Continues] : jumps.Continues);
-        SynthesizeExpr(pc, loop.Condition);
-        _narrowed = AnalyzeCondition(pc, loop.Condition).True;
-        ContinueFrom(pc, ControlFlow.IsAlwaysFalse(loop.Condition) ? jumps.Breaks : [_narrowed, .. jumps.Breaks]);
-    }
-
-    /// <summary>Resolves the body of a <c>for</c> loop, which may run any number of times.</summary>
-    private void ResolveForBody(PassContext pc, List<Stmt> body)
-    {
-        ForgetAssignedIn(body);
-        var entry = _narrowed;
-        ResolveLoopBody(pc, body);
-        _narrowed = entry;
-    }
-
-    private LoopJumps ResolveLoopBody(PassContext pc, List<Stmt> body)
-    {
-        var jumps = new LoopJumps();
-        _loops.Push(jumps);
-        _loopDepth++;
-        ResolveStmts(pc, body);
-        _loopDepth--;
-        _loops.Pop();
-        return jumps;
-    }
-
     private void ResolveMatch(PassContext pc, MatchStmt match)
     {
         var scrutinee = FirstValue(pc, SynthesizeExpr(pc, match.Scrutinee));
@@ -636,9 +627,9 @@ public sealed partial class InferTypesPass
             _narrowed = next;
         }
 
-        if (match.Arms.All(arm => arm.Pattern.Kind != MatchPatternKind.Wildcard || arm.Guard != null)) ends.Add(_narrowed);
-        ContinueFrom(pc, ends);
         CheckExhaustiveMatch(pc, match);
+        if (match.Arms.All(arm => arm.Pattern.Kind != MatchPatternKind.Wildcard || arm.Guard != null) && !_handlingEveryCase.Contains(match)) ends.Add(_narrowed);
+        ContinueFrom(pc, ends);
     }
 
     private TypID InferMatchExpr(PassContext pc, MatchExpr match)
@@ -671,6 +662,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private ImmutableDictionary<AccessPath, TypID> EnterArm(PassContext pc, Expr scrutinee, ref TypID remaining, MatchPattern pattern, Expr? guard)
     {
+        pattern.Comparison = null;
         var test = PatternTest(pc, scrutinee, pattern);
         var (passing, failing) = test == null ? (remaining, remaining) : Split(pc, remaining, test);
         if (passing == null) passing = Split(pc, DeclaredTypeOf(pc, scrutinee), test!).Passing ?? test!.Fallback;

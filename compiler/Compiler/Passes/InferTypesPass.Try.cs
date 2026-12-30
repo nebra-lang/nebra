@@ -31,26 +31,32 @@ public sealed partial class InferTypesPass
     private static HashSet<string> LabelsIn(IEnumerable<Stmt> block) =>
         block.SelectMany(Codegen.VariableUsage.OwnNodes).OfType<LabelStmt>().Select(label => label.Name.Name).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>What is known after each assignment in the try statements around the statement being checked, which may stop there.</summary>
+    private readonly List<ImmutableDictionary<AccessPath, TypID>> _stops = [];
+
+    /// <summary>The number of try statements within the function being checked for which <see cref="_stops"/> is kept.</summary>
+    private int _handlers;
+
     /// <summary>
     /// Checks a try statement. A loop around it is out of reach of its blocks, and the error a
     /// catch clause binds may be any value <c>error</c> was given. The body may stop anywhere, so
-    /// what the clauses know about a place it assigns is over.
+    /// a place it assigns may have any of the values it had until then in the clauses.
     /// </summary>
     private void ResolveTry(PassContext pc, TryStmt tryStmt)
     {
         var (enclosingLoops, enclosingLabels) = (_loopDepth, _enclosedLabels);
+        var (entry, stops) = (_narrowed, _stops.Count);
         _loopDepth = 0;
         _tryDepth++;
+        _handlers++;
         try
         {
-            var entry = _narrowed;
             var ends = new List<ImmutableDictionary<AccessPath, TypID>>();
             ResolveEnclosed(tryStmt.Body, ends);
 
             if (tryStmt.Catch != null)
             {
-                _narrowed = entry;
-                ForgetAssignedIn(tryStmt.Body);
+                StoppedIn(tryStmt.Body);
                 if (tryStmt.Catch.Name is { } name && name.Sym != SymID.Invalid)
                     pc.Pkg!.Syms.SetType(name.Sym, pc.Types.PrimAny.ID);
                 ResolveEnclosed(tryStmt.Catch.Body, ends);
@@ -58,20 +64,35 @@ public sealed partial class InferTypesPass
 
             if (tryStmt.Finally != null)
             {
-                _narrowed = entry;
-                ForgetAssignedIn([.. tryStmt.Body, .. tryStmt.Catch?.Body ?? []]);
+                StoppedIn([.. tryStmt.Body, .. tryStmt.Catch?.Body ?? []]);
                 _finallyDepth++;
                 ResolveEnclosed(tryStmt.Finally, []);
                 _finallyDepth--;
             }
 
+            var last = _narrowed;
             ContinueFrom(pc, ends);
-            if (tryStmt.Finally != null) ForgetAssignedIn(tryStmt.Finally);
+            if (tryStmt.Finally != null) RunAlways(tryStmt.Finally, last);
         }
         finally
         {
             _tryDepth--;
+            if (--_handlers == 0) _stops.RemoveRange(stops, _stops.Count - stops);
             (_loopDepth, _enclosedLabels) = (enclosingLoops, enclosingLabels);
+        }
+
+        void StoppedIn(List<Stmt> blocks)
+        {
+            _narrowed = entry;
+            ForgetAssignedIn(blocks);
+            _narrowed = _stops.Skip(stops).Aggregate(WithoutHeld(entry), (one, other) => Meet(pc, one, other)).SetItems(_narrowed);
+        }
+
+        void RunAlways(List<Stmt> block, ImmutableDictionary<AccessPath, TypID> known)
+        {
+            ForgetAssignedIn(block);
+            var assigned = block.SelectMany(AssignedIn).ToList();
+            _narrowed = _narrowed.SetItems(known.Where(place => place.Key is not HeldPath && assigned.Exists(path => DependsOn(place.Key, path))));
         }
 
         void ResolveEnclosed(List<Stmt> block, List<ImmutableDictionary<AccessPath, TypID>> ends)

@@ -1,0 +1,56 @@
+--! [rules]
+--! strict_nil = true
+class Node
+    value: number
+    next: Node?
+    constructor(value: number, next: Node?)
+        self.value = value
+        self.next = next
+    end
+end
+local list = new Node(1, new Node(2, new Node(3)))
+local node: Node? = list
+if node == nil then return end
+while node.next ~= nil do
+    node = node.next
+end
+print(node.value)    --> 3
+
+local best: number? = nil
+best = 0
+for i = 1, 5 do
+    best = best + i
+end
+print(best * 2)    --> 30
+
+local text: string? = nil
+text = ""
+repeat
+    text = text .. "x"
+until #text > 2
+print(#text)    --> 3
+
+local mixed: string | number | nil = nil
+mixed = "a"
+for i = 1, 3 do
+    print(mixed .. "")    --> a
+    mixed = i             --> 1
+    --> 2
+end
+print(mixed .. "")    --> 3
+
+local gone: string? = nil
+gone = "x"
+for i = 1, 2 do
+    print(#gone)    --!! E2006
+    gone = nil
+end
+
+local current: Node? = nil
+current = list
+while true do
+    print(current.value)
+    current = current.next
+    if current == nil then break end
+    print(current.value)
+end

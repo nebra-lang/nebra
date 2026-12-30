@@ -1,0 +1,52 @@
+local count = 0
+class Box
+    get value(): number | string
+        count++
+        if count % 2 == 1 then return 1 end
+        return "two"
+    end
+end
+extend string
+    get odd(): number | string
+        count++
+        if count % 2 == 1 then return 1 end
+        return self
+    end
+    get size2(): number | string
+        return #self
+    end
+end
+extend number?
+    get orZero(): number | string
+        return self ?? 0
+    end
+end
+class Item
+    name: string = "n"
+end
+extend Item
+    get label(): string | nil
+        return "l" + self.name
+    end
+end
+function show(value: number): string return "number" end
+function show(value: string): string return "string" end
+local box = new Box()
+if type(box.value) == "number" then print(show(box.value)) end    --> string
+count = 0
+local s = "abc"
+if type(s.odd) == "number" then print(show(s.odd)) end    --> string
+if type(s.size2) == "number" then print(s.size2 + 1) end    --> 4
+if type(s.size2) == "number" and s.size2 > 2 then print("yes") end    --> yes
+local n: number? = nil
+if type(n.orZero) == "number" then print(n.orZero + 1) end    --> 1
+local item = new Item()
+if item.label ~= nil then print(#item.label) end    --> 2
+match s.size2
+    case v: number then print(s.size2 + 2, v)    --> 5	3
+    case _ then print("other")
+end
+guard type(s.size2) == "number" else nil
+print(s.size2 + 3)    --> 6
+print(item?.label)    --> ln
+while type(s.size2) == "number" do print(s.size2 + 4) break end    --> 7

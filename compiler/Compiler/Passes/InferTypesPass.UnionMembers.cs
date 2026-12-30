@@ -41,11 +41,11 @@ public sealed partial class InferTypesPass
         called = null;
         var results = new List<TypID>();
         var calls = new List<CheckedCall?>();
-        var reported = pc.Diag.Diagnostics.Count;
+        var reported = pc.Diag.Count;
         foreach (var (receiver, method, isHeld) in methods)
         {
             results.Add(isHeld ? CallHeldFunction(pc, name, method, receiver.ID, arguments, isAwaited, out var call) : CallMethod(receiver, method, out call));
-            if (pc.Diag.Diagnostics.Count > reported) return pc.Types.PrimAny.ID;
+            if (pc.Diag.Count > reported) return pc.Types.PrimAny.ID;
             calls.Add(call);
         }
 
@@ -102,7 +102,7 @@ public sealed partial class InferTypesPass
 
         var results = new List<TypID>();
         var calls = new List<CheckedCall?>();
-        var reported = pc.Diag.Diagnostics.Count;
+        var reported = pc.Diag.Count;
         foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID))))
         {
             CheckedCall? call = null;
@@ -111,7 +111,7 @@ public sealed partial class InferTypesPass
             else if (TryCallHeld(pc, member, arguments, out var held)) results.Add(held);
             else return false;
 
-            if (pc.Diag.Diagnostics.Count > reported) return true;
+            if (pc.Diag.Count > reported) return true;
             calls.Add(call);
         }
 
@@ -138,12 +138,14 @@ public sealed partial class InferTypesPass
     {
         TableMapType map when map.KeyType.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveAny => map.ValueType,
         UnionType union => pc.Pkg!.Types.GetByID(MemberOfUnion(pc, union, name) ?? TypID.Invalid, out var joined) ? joined : null,
-        ClassType classType => Type.FieldTypeOf(type, name)
-            ?? Type.ClassChainOf(classType).Select(current => current.Getters.GetValueOrDefault(name)?.ReturnType).FirstOrDefault(result => result != null)
-            ?? MethodOf(type, name),
+        ClassType => PropertyOf(type, name) ?? MethodOf(type, name),
         ClassTableType { Class: var classType } => StaticMemberOf(pc, classType, name) ?? MethodOf(classType, name),
         _ => Type.FieldTypeOf(type, name) ?? MethodOf(type, name) ?? LibraryMethodOf(type, name) ?? OpenLibraryMember(pc, type),
     };
+
+    /// <summary>The type of the field <paramref name="name"/> of a value of <paramref name="type"/>, or what a getter of its class gives.</summary>
+    private static Type? PropertyOf(Type type, string name) => Type.FieldTypeOf(type, name)
+        ?? (type is ClassType classType ? Type.ClassChainOf(classType).Select(current => current.Getters.GetValueOrDefault(name)?.ReturnType).FirstOrDefault(result => result != null) : null);
 
     /// <summary>
     /// The type of <c>value[key]</c> where <paramref name="union"/> holds only tables: what the lists

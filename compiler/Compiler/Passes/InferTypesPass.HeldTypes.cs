@@ -35,7 +35,7 @@ public sealed partial class InferTypesPass
     private bool ChangesInCalls(PassContext pc, AccessPath path) => path switch
     {
         SymPath variable => pc.Config.ReplMode || UsageOf(pc).ChangesInCalls(variable.Sym),
-        FieldPath or IndexPath => true,
+        FieldPath or IndexPath or GetterPath => true,
         _ => false,
     };
 
@@ -53,8 +53,17 @@ public sealed partial class InferTypesPass
     private ImmutableDictionary<AccessPath, TypID> Holding(PassContext pc, ImmutableDictionary<AccessPath, TypID> known, AccessPath path, TypID? held)
     {
         if (!known.ContainsKey(path) || !ChangesInCalls(pc, path)) return known;
-        return held is { } type ? known.SetItem(new HeldPath(path), type) : known.Remove(new HeldPath(path));
+        return held is { } type && !IsComputed(pc, path) ? known.SetItem(new HeldPath(path), type) : known.Remove(new HeldPath(path));
     }
+
+    /// <summary>Whether reading <paramref name="path"/> runs a getter or an index operator, which may give another value every time.</summary>
+    private bool IsComputed(PassContext pc, AccessPath path) => path switch
+    {
+        GetterPath => true,
+        FieldPath field => HasAccessor(pc, ResolveAccessPathType(pc, field.Base), field.Field, type => type.Getters) || IsComputed(pc, field.Base),
+        IndexPath entry => MayBeObject(pc, ResolveAccessPathType(pc, entry.Base)) || IsComputed(pc, entry.Base) || entry.Key is AccessPath key && IsComputed(pc, key),
+        _ => false,
+    };
 
     /// <summary>The type <paramref name="path"/> surely has here, which may be wider than what is known about it.</summary>
     private TypID HeldTypeOf(PassContext pc, AccessPath path)
@@ -112,6 +121,7 @@ public sealed partial class InferTypesPass
         {
             FieldPath field => field.Base,
             IndexPath entry => entry.Base,
+            GetterPath getter => getter.Base,
             _ => null,
         };
         return owner != null && MayHaveChanged(pc, owner) && StripNil(pc, HeldTypeOf(pc, owner)) != StripNil(pc, ResolveAccessPathType(pc, owner));
@@ -140,17 +150,20 @@ public sealed partial class InferTypesPass
         FunctionCallExpr or MethodCallExpr or NewExpr or SuperCallExpr or AwaitExpr => true,
         DotAccessExpr { Extension: not null } or IndexAccessExpr { Extension: not null } or IndexAccessExpr { UsesIndexOperator: true } => true,
         DotAccessExpr access => IsAccessor(pc, access, type => type.Getters),
-        BinaryExpr { Op: not (BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce) } binary => binary.Extension != null || MayBeObject(pc, binary.Left) || MayBeObject(pc, binary.Right),
-        UnaryExpr { Op: not UnaryOp.LogicalNot } unary => unary.Extension != null || MayBeObject(pc, unary.Operand),
+        BinaryExpr { Op: not (BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce) } binary => binary.Extension != null || MayBeObject(pc, binary.Left.Type) || MayBeObject(pc, binary.Right.Type),
+        UnaryExpr { Op: not UnaryOp.LogicalNot } unary => unary.Extension != null || MayBeObject(pc, unary.Operand.Type),
         _ => false,
     };
 
-    private bool MayBeObject(PassContext pc, Expr operand) =>
-        operand.Type != TypID.Invalid && MembersOf(pc, operand.Type).Any(member => member is ClassType { IsCompiledFromSource: true } or InterfaceType);
+    private bool MayBeObject(PassContext pc, TypID type) =>
+        type != TypID.Invalid && MembersOf(pc, type).Any(member => member is ClassType { IsCompiledFromSource: true } or InterfaceType);
 
     private bool IsAccessor(PassContext pc, DotAccessExpr access, Func<ClassType, IReadOnlyDictionary<string, FunctionType>> accessors) =>
-        access.Object.Type != TypID.Invalid && MembersOf(pc, access.Object.Type).OfType<ClassType>()
-            .Any(type => Type.ClassChainOf(type).Any(current => accessors(current).ContainsKey(access.FieldName.Name)));
+        HasAccessor(pc, access.Object.Type, access.FieldName.Name, accessors);
+
+    private bool HasAccessor(PassContext pc, TypID owner, string name, Func<ClassType, IReadOnlyDictionary<string, FunctionType>> accessors) =>
+        owner != TypID.Invalid && MembersOf(pc, owner).OfType<ClassType>()
+            .Any(type => Type.ClassChainOf(type).Any(current => accessors(current).ContainsKey(name)));
 
     /// <summary>Whether the overload a call takes may be another one than <paramref name="picked"/>, because an argument may have changed since it was tested.</summary>
     private bool MayTakeAnother(PassContext pc, PickedOverload picked, CallArguments arguments, Func<CallArguments, PickedOverload?> pick)

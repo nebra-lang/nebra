@@ -1,0 +1,32 @@
+--! [rules]
+--! strict_nil = true
+local function count(limit: number?): number
+    if limit == nil then return 0 end
+    local n: number? = nil
+    n = 0
+    for i = 1, 5 do
+        if i == 2 then goto skipped end    --!!5.1: E1012
+        n = n + i
+        ::skipped::
+    end
+    print(limit + n)    --> 23
+    ::again::
+    n = n + 1
+    if n < limit then goto again end    --!!5.1: E1012
+    return n + limit
+end
+print(count(10))    --> 24
+local function first(names: (string?)[]): string
+    local name = names[0]
+    if name == nil then goto missing end    --!!5.1: E1012
+    do return name + #name end
+    ::missing::
+    return "none" + tostring(name == nil)
+end
+print(first({ "ab" }))    --> ab2
+print(first({}))    --> nonetrue
+local value: string? = nil
+if first({}) == "nonetrue" then value = "text" goto done end    --!!5.1: E1012
+value = "other"
+::done::
+print(#value)    --> 4

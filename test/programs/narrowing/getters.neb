@@ -1,0 +1,25 @@
+--! [rules]
+--! strict_nil = true
+class Item
+    name: string = "n"
+    get tag(): string?
+        return self.name
+    end
+end
+extend Item
+    get label(): string?
+        return "l" + self.name
+    end
+    get other(): Item?
+        return new Item()
+    end
+end
+local item = new Item()
+if item.tag ~= nil then print(#item.tag, item.tag:upper()) end    --> 1 N
+if item.label ~= nil then print(#item.label, item.label:upper()) end    --> 2 LN
+if item.label then print(#item.label) end    --> 2
+if item.other and item.other.label then print(#item.other.label, item.other.name) end    --> 2 n
+local text = item.label and item.label:upper() or "none"
+print(text)    --> LN
+print(#item.label)    --!! E2006
+if item.other?.label then print(1) end    --> 1
