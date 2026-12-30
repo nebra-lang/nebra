@@ -1,0 +1,18 @@
+--! [reflection]
+--! mode = "none"
+class A
+end
+function greet(name: string): string
+    return "hello " .. name
+end
+local info = reflect.get("main::A")    --!! W7001
+print(info, reflect.ref("main::A"), reflect.Of(A))    --!! W7001 W7001
+print(#reflect.annotationsOf(info), reflect.annotation(info, "x"), reflect.hasAnnotation(info, "x"))    --!! W7001 W7001 W7001
+print(reflect.create(info, 1), reflect.invoke(reflect.get("main::greet"), "a"))    --!! W7001 W7001 W7001
+print(#reflect.implementorsOf("main::A"), #reflect.all(), reflect.typeOf(new A()).name)    --!! W7001 W7001 W7001
+print(reflect.create(reflect.typeOf(new A())), #reflect.annotationsOf(reflect.typeOf(1)))    --!! W7001 W7001 W7001 W7001
+--> nil	nil	nil
+--> 0	nil	false
+--> nil	nil
+--> 0	0	table
+--> nil	0

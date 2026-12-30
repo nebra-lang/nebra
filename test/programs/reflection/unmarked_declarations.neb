@@ -1,0 +1,27 @@
+--! [reflection]
+--! mode = "annotated"
+class A
+    static made: number = 0
+    constructor()
+        A.made = A.made + 1
+    end
+end
+@reflectable
+class B
+end
+@reflectable
+interface Usable
+    name: string
+end
+@reflectable
+function pair(first: number): (number, number)
+    return first, first + 1
+end
+local info = reflect.get("main::A")    --!! W7003
+print(#reflect.annotationsOf(info), reflect.annotation(info, "reflectable"), reflect.hasAnnotation(info, "reflectable"))    --> 0	nil	false
+print(reflect.create(info), reflect.invoke(info), A.made)    --> nil	nil	0
+local marked = reflect.get("main::B")
+print(#reflect.annotationsOf(marked), reflect.annotation(marked, "reflectable").name, reflect.hasAnnotation(marked, "reflectable"))    --> 1	reflectable	true
+print(reflect.typeOf(reflect.create(marked)).name)    --> B
+print(reflect.invoke(reflect.get("main::pair"), 1))    --> 1	2
+print(reflect.create(reflect.get("main::Usable")))    --> nil

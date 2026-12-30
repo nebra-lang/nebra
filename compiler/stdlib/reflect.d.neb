@@ -5,7 +5,7 @@
 -- What gets recorded is controlled by the `[reflection]` config section:
 --   mode = "all"        every declaration (default)
 --   mode = "annotated"  only declarations carrying @reflectable
---   mode = "none"       nothing (zero overhead; reflect queries return empty)
+--   mode = "none"       nothing (reflect queries find nothing)
 --
 -- Every registry entry is keyed by a stable id of the form `<module>::<Name>`.
 -- Classes, enums, functions and variables carry a live `ref` handle; interfaces
@@ -176,17 +176,20 @@ declare interface ReflectLib
     function ref(id: string): any
 
     --- Constructs an instance from a ClassInfo, forwarding the extra arguments to
-    --- its constructor.
+    --- its constructor. Returns nil for the nil of a query that found nothing, and for
+    --- a descriptor without a `ref`.
     function create(info: any, ...: any): any
 
-    --- Calls a FunctionInfo's underlying function with the given arguments.
+    --- Calls a FunctionInfo's underlying function with the given arguments. Returns nil
+    --- for the nil of a query that found nothing, and for a descriptor without a `ref`.
     function invoke(info: any, ...: any): any
 
     --- Every class whose `interfaces` list contains the given interface id.
     function implementorsOf(id: string): ClassInfo[]
 
     --- Annotation helpers. `decl` is any registry entry (or field/method
-    --- descriptor) carrying an `annotations` list.
+    --- descriptor) carrying an `annotations` list. One without annotations has an empty
+    --- list, and so has the nil of a query that found nothing.
     function annotationsOf(decl: any): AnnotationInfo[]
     --- The first annotation named `name` on a registry entry or member descriptor, or nil.
     function annotation(decl: any, name: string): AnnotationInfo?

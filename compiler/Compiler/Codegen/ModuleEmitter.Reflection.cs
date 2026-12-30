@@ -33,8 +33,8 @@ internal sealed partial class ModuleEmitter
           end
           function reflect.dynamic(v) return reflect.typeOf(v) end
           function reflect.ref(id) local d = R[id] return d and d.ref end
-          function reflect.create(info, ...) return info.ref.new(...) end
-          function reflect.invoke(info, ...) return info.ref(...) end
+          function reflect.create(info, ...) if info and info.ref then return info.ref.new(...) end return nil end
+          function reflect.invoke(info, ...) if info and info.ref then return info.ref(...) end return nil end
           function reflect.implementorsOf(id)
             local t = {}
             for _, d in pairs(R) do
@@ -44,9 +44,9 @@ internal sealed partial class ModuleEmitter
             end
             return t
           end
-          function reflect.annotationsOf(d) return d.annotations or {} end
+          function reflect.annotationsOf(d) return d and d.annotations or {} end
           function reflect.annotation(d, name)
-            for _, a in ipairs(d.annotations or {}) do if a.name == name then return a end end
+            for _, a in ipairs(reflect.annotationsOf(d)) do if a.name == name then return a end end
             return nil
           end
           function reflect.hasAnnotation(d, name) return reflect.annotation(d, name) ~= nil end
