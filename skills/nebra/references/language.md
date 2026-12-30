@@ -143,7 +143,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - A local is known from the statement after its declaration on. Functions written above it cannot use it.
 - After 0.5.25, `function name()` assigns `name` if that is a local or parameter, as in Lua. Up to 0.5.25 it is E1001.
 - A function in a table called with `:` needs a written `self` parameter: `function bump(self: any, by: number)`.
-- A field of a class or interface holding a function is no method: call it with `.`, or with `:` only when its first parameter takes the object. Versions after 0.5.25 warn otherwise (W402C); up to then `button:onClick()` can crash the compiler.
+- A field of a class or interface holding a function is no method: call it with `.`, or with `:` only when its first parameter takes the object. Versions after 0.5.25 warn otherwise (E402C); up to then `button:onClick()` can crash the compiler.
 
 ## 5. Control flow
 
@@ -257,7 +257,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number, but not on literal types, enums and type parameters (E2001). Elements behind an `operator []` of an extension need an `operator []=` to be assigned or stepped (E2024 without one).
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
-- After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports. On a map with string keys `map.name` always reads the key, so extend such a map with methods, not getters (`W4098`).
+- After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports. On a map with string keys `map.name` always reads the key, so extend such a map with methods, not getters (`E4098`).
 
 ## 7. Interfaces, contracts, enums, match
 
@@ -447,7 +447,7 @@ A build writes the exports of the project to `<output>/<name>.d.neb` unless `gen
 
 | Operator | Note |
 |---|---|
-| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. After 0.5.25 the other side takes any value, `nil` and booleans included, through `tostring`. Between `any` values it stays Lua's addition, after 0.5.25 also for `number \| string` without a string beside it (`W2051`; it was joined before) |
+| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. After 0.5.25 the other side takes any value, `nil` and booleans included, through `tostring`. Between `any` values it stays Lua's addition, after 0.5.25 also for `number \| string` without a string beside it (`E2051`; it was joined before) |
 | `..` | concatenates, but builds a range between two numbers |
 | `x++ ++x x~~ ~~x` | increment and decrement; `~~` is not a double bitwise not |
 | `&& \|\| ! !=` | same as `and or not ~=` |
