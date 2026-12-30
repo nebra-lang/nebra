@@ -37,9 +37,9 @@ internal sealed partial class ModuleEmitter
             case ParenExpr paren:
                 return LowerParentheses(paren, destination);
             case NonNilAssertExpr assertion:
-                return Lower(assertion.Inner, destination, isOpen);
+                return LowerAsOneValue(assertion.Inner, destination, isOpen);
             case TypeCastExpr cast:
-                return Lower(cast.Inner, destination, isOpen);
+                return LowerAsOneValue(cast.Inner, destination, isOpen);
             case BinaryExpr binary:
                 return LowerBinary(binary, destination);
             case UnaryExpr unary:
@@ -72,7 +72,7 @@ internal sealed partial class ModuleEmitter
             case InstanceOfExpr instanceOf:
                 return LowerInstanceOf(instanceOf);
             case MatchExpr match:
-                return LowerMatch(match, destination, isOpen);
+                return LowerMatch(match, destination);
             case AwaitExpr wait:
                 return LowerAwait(wait);
             case NewExpr creation:
@@ -120,6 +120,13 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerParentheses(ParenExpr paren, Destination? destination)
     {
         return CutToOneValue(paren.Inner, Lower(paren.Inner, destination)).AtLeast(Precedence.Literal);
+    }
+
+    /// <summary>The operand of <c>as</c> or <c>!</c>, which speak of one value, where <paramref name="isOpen"/> says that all of a call would be used.</summary>
+    private LuaCode LowerAsOneValue(Expr operand, Destination? destination, bool isOpen)
+    {
+        var code = Lower(operand, destination);
+        return isOpen && destination is not { IsUsed: true } && MayGiveSeveralValues(operand) ? CutToOneValue(operand, code) : code;
     }
 
     /// <summary>Puts the Lua of <paramref name="expression"/> in parentheses if it could have several values.</summary>

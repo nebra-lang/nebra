@@ -3240,7 +3240,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (arm.Pattern.Kind == MatchPatternKind.TypeBinding && arm.Pattern.TypeRef != null)
                 CheckMatchPatternTypeBinding(pc, scrutType, arm.Pattern.TypeRef, arm.Pattern.Span);
             if (arm.Guard != null) SynthesizeExpr(pc, arm.Guard);
-            var armType = SynthesizeExpr(pc, arm.Value);
+            var armType = FirstValue(pc, SynthesizeExpr(pc, arm.Value));
             if (unified == null)
                 unified = armType;
             else if (unified.Value != armType)

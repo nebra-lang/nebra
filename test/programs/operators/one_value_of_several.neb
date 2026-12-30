@@ -1,0 +1,43 @@
+local function two(): (number, string)
+    return 1, "x"
+end
+local function pick(k: number): number
+    return match k case 1 then two() case _ then 5 end
+end
+local k = 1
+print(match k case 1 then two() case _ then 5 end)    --> 1
+local a: number, b: string? = match k case 1 then two() case _ then 5 end, "b"
+print(a, b)    --> 1	b
+print((two()))    --> 1
+print(k == 1 and two())    --> 1
+print(false or two())    --> 1
+local none: number? = nil
+print(none ?? two())    --> 1
+print(two() ?? 3)    --> 1
+print(two() as number)    --> 1
+print(two()!)    --> 1
+print(pick(1))    --> 1
+local t = { none ?? two() }
+print(#t)    --> 1
+local u = { match k case 1 then two() case _ then 5 end }
+print(#u)    --> 1
+print(match k case 1 then (two()) case _ then 5 end)    --> 1
+print(typeof two())    --> number
+print(-two())    --> -1
+print(two() is number)    --> true
+local f = function(x: number): number return match x case 1 then two() case _ then 5 end end
+print(f(1))    --> 1
+local function va(...: any): any return none ?? ... end
+print(va(1, 2))    --> 1
+local function r1(k: number): number return match k case 1 then two() case _ then 5 end end
+local function r2(): number return none ?? two() end
+local function r3(): any return k == 1 and two() end
+local function r4(f: (() -> (number, string))?): any return f?() end
+print(r1(1)) --> 1
+print(r2()) --> 1
+print(r3()) --> 1
+print(r4(two)) --> 1	x
+local c, d: any = none ?? two()
+print(c, d) --> 1	nil
+local g, h: any = match k case 1 then two() end
+print(g, h) --> 1	nil

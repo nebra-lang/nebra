@@ -124,14 +124,17 @@ internal sealed partial class ModuleEmitter
         _gen.EndStatement();
     }
 
-    /// <summary>Writes the statement storing <paramref name="value"/> as the last one of a branch.</summary>
+    /// <summary>
+    /// Writes the statement storing <paramref name="value"/> as the last one of a branch. Of a call
+    /// there it is the first value, as for every expression made of several.
+    /// </summary>
     private void EmitStore(Destination destination, Expr value)
     {
         _gen.Statement(() =>
         {
             var branch = destination.ForBranch();
-            var code = Lower(value, branch, branch.TakesAllValues);
-            if (!branch.IsUsed) _gen.Write(branch.Store(code));
+            var code = Lower(value, branch);
+            if (!branch.IsUsed) _gen.Write(branch.Store(branch.TakesAllValues && MayGiveSeveralValues(value) ? CutToOneValue(value, code) : code));
             else if (branch is { IsReturn: true, IsComplete: false }) _gen.Write(branch.Store("nil"));
         }, keepsScope: true);
     }
@@ -369,7 +372,6 @@ internal sealed partial class ModuleEmitter
         return Unwrap(expression) switch
         {
             VarargExpr => true,
-            MatchExpr match => match.Arms.Any(arm => MayGiveSeveralValues(arm.Value)),
             FunctionCallExpr or MethodCallExpr or AwaitExpr => TypeOf(expression) is var type && (type == null || IsOpenEnded(type)),
             _ => false,
         };

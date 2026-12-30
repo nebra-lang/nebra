@@ -100,13 +100,9 @@ internal sealed partial class ModuleEmitter
     /// Writes a match expression as a chain of conditions whose arms store their value in
     /// <paramref name="destination"/>, or in a temporary variable, and returns that variable.
     /// </summary>
-    private LuaCode LowerMatch(MatchExpr match, Destination? destination, bool isOpen)
+    private LuaCode LowerMatch(MatchExpr match, Destination? destination)
     {
-        if (destination == null || !CanDeclareFirst(destination, match))
-        {
-            if (isOpen && MayGiveSeveralValues(match)) return LowerInFunction(match);
-            destination = NewTemporary();
-        }
+        if (destination == null || !CanDeclareFirst(destination, match)) destination = NewTemporary();
 
         var isExhaustive = match.Arms.Any(arm => arm is { Pattern.Kind: MatchPatternKind.Wildcard, Guard: null });
         var subject = LowerSubject(match.Scrutinee, match.Arms.Select(arm => (arm.Pattern, arm.Guard)));

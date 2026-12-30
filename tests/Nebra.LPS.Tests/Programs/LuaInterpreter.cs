@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using KeraLua;
 using Nebra.Configuration;
 
@@ -37,7 +38,7 @@ internal static class LuaInterpreter
 
     private static string RunEmbedded(string directory)
     {
-        using var lua = new Lua();
+        using var lua = new Lua { Encoding = Encoding.UTF8 };
         lua.GetGlobal("package");
         lua.PushString(Path.Combine(directory, "?.lua"));
         lua.SetField(-2, "path");
