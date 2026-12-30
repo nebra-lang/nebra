@@ -11,9 +11,12 @@ public sealed partial class SourceLocations
 {
     private readonly List<(string GeneratedPath, string Source, int[] Lines)> _files = [];
 
+    /// <summary>Adds the positions of a generated file, in place of those it had before.</summary>
     public void Add(string generatedPath, string source, int[] lines)
     {
-        _files.Add((Normalized(Path.GetFullPath(generatedPath)), Normalized(source), lines));
+        var path = Normalized(Path.GetFullPath(generatedPath));
+        _files.RemoveAll(file => file.GeneratedPath == path);
+        _files.Add((path, Normalized(source), lines));
     }
 
     /// <summary>Returns <paramref name="text"/> with every position of a known generated file replaced.</summary>

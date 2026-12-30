@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using KeraLua;
 using Nebra.Runtime.Bindings;
 using Nebra.Runtime.Library;
@@ -10,7 +11,7 @@ namespace Nebra.Runtime;
 /// Nebra-transpiled Lua code directly from the <c>nebra run</c> command. Instances of
 /// this class own a native Lua state — dispose them to free it.
 /// </summary>
-public sealed class NebraRuntime : IDisposable
+public sealed partial class NebraRuntime : IDisposable
 {
     private bool _disposed;
 
@@ -41,7 +42,7 @@ public sealed class NebraRuntime : IDisposable
 
     private NebraRuntime(bool sandboxed)
     {
-        State = new Lua();
+        State = new Lua { Encoding = Encoding.UTF8 };
         State.OpenLibs();
         if (sandboxed) ApplySandbox();
         else LoadNebraLibrary();

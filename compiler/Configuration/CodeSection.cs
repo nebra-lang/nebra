@@ -90,6 +90,8 @@ public sealed class CodeSection
     /// </summary>
     public bool AutoImportsEmit { get; set; } = true;
 
+    internal CodeSection Copy() => (CodeSection)MemberwiseClone();
+
     internal void Merge(CodeSection section)
     {
         IndexBase = Config.MergeVal(IndexBase, section.IndexBase, 0);
