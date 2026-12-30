@@ -1,5 +1,4 @@
-﻿using Antlr4.Runtime;
-using Nebra.Configuration;
+﻿using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
@@ -284,12 +283,8 @@ public sealed class ModuleResolver(Config config)
         try { source = config.ReadSource(filePath); }
         catch { return null; }
 
-        var visitor = new IRVisitor(filePath, nodeAlloc, diag, config);
-        var ir = visitor.Visit(ParseTreeCache.Parse(source));
-
-        if (ir is not IRScript script) return null;
-
-        var file = new PreparsedFile(filePath, source) { Hir = script };
+        var file = SourceLoader.Load(filePath, source, nodeAlloc, diag, config)
+            ?? new PreparsedFile(filePath, source) { Hir = new IRScript(nodeAlloc.Next(), TextSpan.Empty), HasSyntaxErrors = true };
         targetPkg.Files.Add(file);
         return file;
     }

@@ -26,7 +26,7 @@ internal partial class IRVisitor(string? filename, IDAlloc<NodeID> nodeAlloc, Di
     private List<Stmt> BuildAutoImports(NebraParser.ScriptContext context)
     {
         var result = new List<Stmt>();
-        if (_config.Code.AutoImports.Count == 0) return result;
+        if (_config.Code.AutoImports.Count == 0 || PreparsedFile.IsDeclarationPath(filename)) return result;
 
         foreach (var entry in _config.Code.AutoImports)
         {

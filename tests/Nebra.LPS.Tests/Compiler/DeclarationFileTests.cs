@@ -78,4 +78,68 @@ public sealed class DeclarationFileTests
         Assert.Empty(Errors(declarations, "import { item } from \"a\"\nimport { item as other } from \"b\"\nlocal count: number = item.count\nlocal name: string = other.name\nprint(count, name)\n"));
         Assert.Equal([(DiagnosticCode.ErrTypeMismatch, 3)], Errors(declarations, "import { Item } from \"a\"\nimport { item } from \"b\"\nlocal wrong: Item = item\nprint(wrong)\n"));
     }
+
+    [Fact]
+    public void SyntaxErrorsInADeclarationFileAreReported()
+    {
+        const string broken = "declare a: number\ndeclare function f(x: number: number\ndeclare b: number\n";
+
+        Assert.Contains((DiagnosticCode.ErrUnexpectedToken, 2), Errors(broken, "print(1)\n"));
+
+        var imported = ProjectBuild.Run(null, ("lib/api.d.neb", broken), ("src/main.neb", "import { a, missing } from \"../lib/api\"\nprint(a, missing)\n"));
+        Assert.Equal([DiagnosticCode.ErrUnexpectedToken], imported.Errors.Select(error => error.Code).Distinct());
+    }
+
+    [Theory]
+    [InlineData("local a = 1\nexport { a }\n", 2)]
+    [InlineData("local y = 1\nprint(y, y[0] + [5], 1)\n", 2)]
+    [InlineData("import { a from 1\n", 1)]
+    public void ABrokenModuleReportsItsSyntaxErrorOnceAndNothingAboutItsNames(string module, int line)
+    {
+        foreach (var importer in new[] { "import { f } from \"lib\"\nprint(f)\n", "import \"lib\"\n" })
+        {
+            var build = ProjectBuild.Run(null, ("src/lib.neb", module), ("src/main.neb", importer));
+
+            Assert.NotEmpty(build.Errors);
+            Assert.All(build.Errors, error => Assert.Equal((DiagnosticCode.ErrUnexpectedToken, line), (error.Code, error.Span.StartLn)));
+            Assert.Equal(build.Errors.Count, build.Errors.DistinctBy(error => error.Span).Count());
+        }
+    }
+
+    [Fact]
+    public void AnExportListWithoutAModuleSaysWhereExportBelongs()
+    {
+        var build = ProjectBuild.Run(null, ("src/main.neb", "local a = 1\nexport { a }\nprint(a)\n"));
+
+        Assert.Contains("write `export` before its declaration", Assert.Single(build.Errors).Help);
+    }
+
+    [Fact]
+    public void ATypeAliasIsExplained()
+    {
+        var build = Build("declare module \"m\"\n    type Id = string\n    id: string\nend\n", "import { id } from \"m\"\nlocal text: string = id\nprint(text)\n");
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal((DiagnosticCode.ErrUnexpectedToken, 2, "Nebra has no type aliases"), (error.Code, error.Span.StartLn, error.Message));
+    }
+
+    [Theory]
+    [InlineData("local b = 5\n", "write `declare` with")]
+    [InlineData("function g(): number\n    return 1\nend\n", "write `declare function`")]
+    [InlineData("local function g(): number\n    return 1\nend\n", "write `declare function`")]
+    [InlineData("class K\n    n: number = 1\nend\n", "write `declare class`")]
+    [InlineData("enum E\n    A\nend\n", "write `declare enum`")]
+    [InlineData("export function g(): number\n    return 1\nend\n", "write `declare function`")]
+    [InlineData("extend string\n    function shout(): string\n        return self\n    end\nend\n", "in the `declare module`")]
+    [InlineData("print(1)\n", "move it to a `.neb` file")]
+    [InlineData("return 5\n", "move it to a `.neb` file")]
+    [InlineData("interface I\n    function g(): number\n        return 1\n    end\nend\n", "leave the body out")]
+    public void CodeInADeclarationFileIsReported(string code, string help)
+    {
+        var error = Assert.Single(Build(code, "print(1)\n").Errors);
+
+        Assert.Equal(DiagnosticCode.ErrUnexpectedToken, error.Code);
+        Assert.Contains(help, error.Help);
+        Assert.Contains("declaration file", error.Message);
+    }
 }

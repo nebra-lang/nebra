@@ -80,6 +80,12 @@ public sealed class DiagnosticsBag
     public void ReportWithHelp(TextSpan span, DiagnosticCode code, string? help, IReadOnlyList<string>? notes, params object[] args)
         => ReportCore(span, code, help, notes, args);
 
+    /// <summary>Adds every diagnostic of <paramref name="other"/> in the order they were reported.</summary>
+    public void AddRange(DiagnosticsBag other)
+    {
+        foreach (var diagnostic in other._diagnostics.Reverse()) _diagnostics.Add(diagnostic);
+    }
+
     private void ReportCore(TextSpan span, DiagnosticCode code, string? helpOverride, IReadOnlyList<string>? notes, object[] args)
     {
         if (!DiagnosticToData.TryGetValue(code, out var data))

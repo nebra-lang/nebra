@@ -282,9 +282,9 @@ internal partial class IRVisitor
     /// Reports an import or re-export whose <c>from</c> is misspelled. <c>from</c> is a contextual
     /// keyword, so the grammar accepts any identifier in its place.
     /// </summary>
-    private void CheckFromKeyword(NebraParser.FromKeywordContext keyword)
+    private void CheckFromKeyword(NebraParser.FromKeywordContext? keyword, NebraParser.StrContext? module)
     {
-        if (keyword.NAME().GetText() == "from") return;
+        if (keyword?.NAME() == null || module?.exception != null || keyword.NAME().GetText() == "from") return;
 
         diag.Report(SpanFromTerm(keyword.NAME()), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
             $"unexpected `{keyword.NAME().GetText()}`; the module is named after `from`");
@@ -302,7 +302,7 @@ internal partial class IRVisitor
 
     public override Node VisitImportFrom(NebraParser.ImportFromContext context)
     {
-        CheckFromKeyword(context.fromKeyword());
+        CheckFromKeyword(context.fromKeyword(), context.str());
         var module = NameRefFromString(context.str());
         var body = context.importBody();
 
@@ -382,7 +382,7 @@ internal partial class IRVisitor
 
     public override Node VisitExportFrom(NebraParser.ExportFromContext context)
     {
-        CheckFromKeyword(context.fromKeyword());
+        CheckFromKeyword(context.fromKeyword(), context.str());
         return new ImportStmt(NewNodeID, SpanFromCtx(context), ImportKind.Named, NameRefFromString(context.str()))
         {
             IsReExport = true,

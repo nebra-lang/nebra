@@ -218,7 +218,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
             if (resolved == null)
             {
-                if (!import.IsTypeOnly)
+                if (!import.IsTypeOnly && import.Module.Name.Length > 0)
                     ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleNotFound, import.Module.Name);
                 continue;
             }
@@ -323,10 +323,12 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// never exported from one that does not exist at all. Without this the binding is left untyped
     /// and the name resolves to nil at runtime. Guarded through the pass cache because import types
     /// are propagated again after every package is typed, and the same specifier would otherwise be
-    /// reported once per round.
+    /// reported once per round. A module with syntax errors may be missing what follows from them, so
+    /// only the errors themselves are reported.
     /// </summary>
     private static void ReportMissingImportMember(PassContext ctx, ResolvedImport import, ModuleExports exports, ImportSpecifier specifier)
     {
+        if (import.Module.File!.HasSyntaxErrors) return;
         if (!ctx.Cache.TryAdd($"import_member_missing:{import.Import.ID}:{specifier.Name.Name}", true)) return;
 
         var code = exports.Declares(specifier.Name.Name)

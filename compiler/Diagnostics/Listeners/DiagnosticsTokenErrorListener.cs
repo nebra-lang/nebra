@@ -10,9 +10,18 @@ namespace Nebra.Diagnostics;
 /// </summary>
 internal sealed partial class DiagnosticsTokenErrorListener(DiagnosticsBag diag, string? filename) : BaseErrorListener
 {
+    private readonly HashSet<IToken> _explained = [];
+
     public override void SyntaxError(TextWriter output, IRecognizer recognizer, IToken offendingSymbol, int line, int charPositionInLine,
         string msg, RecognitionException e)
     {
+        if (recognizer is NebraParser parser && Explain(parser, offendingSymbol) is { } known)
+        {
+            if (_explained.Add(known.Token))
+                diag.ReportWithHelp(TextSpan.Of(known.Token, filename), DiagnosticCode.ErrUnexpectedToken, known.Help, null, known.Message);
+            return;
+        }
+
         if (offendingSymbol is CommonToken { Type: NebraParser.Eof })
         {
             diag.Report(TextSpan.Of(offendingSymbol, filename), DiagnosticCode.ErrUnexpectedEOF);
@@ -21,6 +30,32 @@ internal sealed partial class DiagnosticsTokenErrorListener(DiagnosticsBag diag,
 
         var (message, help) = Translate(msg, offendingSymbol);
         diag.ReportWithHelp(TextSpan.Of(offendingSymbol, filename), DiagnosticCode.ErrUnexpectedToken, help, null, message);
+    }
+
+    /// <summary>
+    /// Recognizes what other languages write where Nebra has another way: a type alias, and an
+    /// export list naming what the file declares.
+    /// </summary>
+    private static (IToken Token, string Message, string Help)? Explain(NebraParser parser, IToken offending)
+    {
+        for (var context = parser.Context; context != null; context = context.Parent as ParserRuleContext)
+        {
+            if (context is NebraParser.ExportFromContext export && export.RBRACE() is { } brace)
+                return (brace.Symbol, "`export { ... }` passes on the names of another module and needs a `from`",
+                    "to export something this file declares, write `export` before its declaration");
+        }
+
+        if (parser.TokenStream is not BufferedTokenStream tokens) return null;
+
+        tokens.Fill();
+        var line = tokens.GetTokens().Where(token => token.Channel == TokenConstants.DefaultChannel && token.Line == offending.Line).ToList();
+        for (var index = 0; index + 2 < line.Count; index++)
+        {
+            if (line[index].Text == "type" && line[index + 1].Type == NebraParser.NAME && line[index + 2].Type is NebraParser.ASSIGN or NebraParser.LT)
+                return (line[index], "Nebra has no type aliases", "describe a table with an `interface`, or write the type where it is used");
+        }
+
+        return null;
     }
 
     /// <summary>

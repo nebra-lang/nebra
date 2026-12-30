@@ -1,5 +1,4 @@
-﻿using Antlr4.Runtime;
-using Nebra.Compiler.Passes;
+﻿using Nebra.Compiler.Passes;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -108,12 +107,8 @@ public class NebraCompiler
     /// <param name="source">The source code content of the source file.</param>
     public void AddSource(string filename, string source)
     {
-        var file = new PreparsedFile(filename, source);
-        if (!Preparse(file))
-        {
-            return;
-        }
-        
+        if (SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, Config) is not { } file) return;
+
         if (Packages.TryGetValue(file.Filename ?? string.Empty, out var pkg))
         {
             pkg.Files.Add(file);
@@ -163,78 +158,5 @@ public class NebraCompiler
 
         return pm.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc, Names,
             Cache, Config);
-    }
-
-    /// <summary>
-    /// Prepares the source code and converts it into the high-level intermediate representation (HIR).
-    /// </summary>
-    /// <param name="file">The preparsed file containing the source code and its associated metadata.</param>
-    /// <returns>true if the preparsing was successful, false otherwise.</returns>
-    private bool Preparse(PreparsedFile file)
-    {
-        var visitor = new IRVisitor(file.Filename, NodeAlloc, Diagnostics, Config);
-
-        Node? ir;
-        try
-        {
-            ir = visitor.Visit(ParseReportingErrors(file));
-        }
-        catch (Exception)
-        {
-            // ANTLR error-recovery can hand the visitor a partial/malformed tree
-            // (missing tokens show up as nulls). If lowering that tree throws, the
-            // syntax error has already been recorded by the error listeners, so we
-            // surface a clean diagnostic instead of letting the build crash with an
-            // unhandled NullReferenceException.
-            ReportPreparsingFailure();
-            return false;
-        }
-
-        if (ir is not IRScript script)
-        {
-            ReportPreparsingFailure();
-            return false;
-        }
-        
-        file.Hir = script;
-        Nebra.Doc.DocBinder.Bind(script, file.Content);
-        return true;
-    }
-
-    /// <summary>
-    /// Parses <paramref name="file"/> with its syntax errors reported, or reuses the tree of an
-    /// identical text that parsed cleanly before, which has no errors to report.
-    /// </summary>
-    private NebraParser.ScriptContext ParseReportingErrors(PreparsedFile file)
-    {
-        if (ParseTreeCache.TryGetClean(file.Content, out var cached))
-        {
-            return cached;
-        }
-
-        var reportedBefore = Diagnostics.Diagnostics.Count;
-        var lexer = new NebraLexer(new AntlrInputStream(file.Content));
-        lexer.RemoveErrorListeners();
-        lexer.AddErrorListener(new DiagnosticsSymbolErrorListener(Diagnostics, file.Filename));
-        var parser = new NebraParser(new CommonTokenStream(lexer));
-        parser.RemoveErrorListeners();
-        parser.AddErrorListener(new DiagnosticsTokenErrorListener(Diagnostics, file.Filename));
-
-        var tree = parser.script();
-        ParseTreeCache.Add(file.Content, tree, Diagnostics.Diagnostics.Count > reportedBefore);
-        return tree;
-    }
-
-    /// <summary>
-    /// Reports that lowering produced no usable HIR. Stays quiet when an error has already been
-    /// recorded: the error listeners will have pointed at the syntax that caused it, and this
-    /// carries no span, so adding it on top only buries the actionable message under what reads
-    /// like a compiler crash.
-    /// </summary>
-    private void ReportPreparsingFailure()
-    {
-        if (Diagnostics.HasErrors) return;
-
-        Diagnostics.Report(TextSpan.Empty, DiagnosticCode.ErrPreparsingFailed);
     }
 }
