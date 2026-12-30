@@ -4464,11 +4464,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (pc.Pkg!.Types.GetByID(dst, out var dstTpCheck) && dstTpCheck is TypeParameterType dstTp)
         {
-            if (!IsFixed(dstTp))
-            {
-                if (dstTp.ExtendsBound is { } eb && !IsTypeAssignable(pc, eb, src)) return false;
-                return dstTp.ImplementsBounds.All(bound => IsTypeAssignable(pc, bound, src));
-            }
+            if (!IsFixed(dstTp)) return FitsBounds(pc, dstTp, src);
 
             if (AssignableToFixedTypeParam(pc, src) is { } fitsTypeParam) return fitsTypeParam;
         }

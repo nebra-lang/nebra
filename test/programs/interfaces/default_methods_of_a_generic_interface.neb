@@ -1,0 +1,28 @@
+interface Comparable<T>
+    method compare(other: T): number
+    method less(other: T): boolean return self:compare(other) < 0 end
+end
+class Version implements Comparable<Version>
+    major: number
+    minor: number
+    constructor(text: string)
+        local major, minor = string.match(text, "(%d+)%.(%d+)")
+        self.major = tonumber(major) ?? 0
+        self.minor = tonumber(minor) ?? 0
+    end
+    function compare(other: Version): number
+        if self.major ~= other.major then return self.major - other.major end
+        return self.minor - other.minor
+    end
+    operator <(other: Version): boolean return self:less(other) end
+    function __tostring(): string return self.major .. "." .. self.minor end
+end
+local list = { new Version("1.10"), new Version("1.2"), new Version("0.9") }
+table.sort(list, function(a, b) return a < b end)
+print(list[0], list[1], list[2])    --> 0.9	1.2	1.10
+local function largest<T extends Comparable<T>>(items: T[]): T
+    local mut best = items[0]
+    for _, item in ipairs(items) do if best:less(item) then best = item end end
+    return best
+end
+print(largest(list))    --> 1.10

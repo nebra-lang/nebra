@@ -1,0 +1,20 @@
+class Base<T>
+    value: T
+    constructor(value: T) self.value = value end
+    get twice(): T[] return { self.value, self.value } end
+    function map<U>(f: (T) -> U): Base<U> return new Base(f(self.value)) end
+    operator ==(other: Base<T>): boolean return self.value == other.value end
+end
+class Named extends Base<string>
+    name: string
+    constructor(name: string)
+        super(name .. "!")
+        self.name = name
+    end
+    override get twice(): string[] return { self.name } end
+    override function map<U>(f: (string) -> U): Base<U> return new Base(f("mapped " .. self.value)) end
+end
+local n = new Named("x")
+print(n.twice[0], #new Base(1).twice, n:map(function(s) return #s end).value, new Base(2) == new Base(2))    --> x	2	9	true
+local b: Base<string> = n
+print(b.twice[0], b is Named, typeof(b), b:map(string.upper).value)    --> x	true	Named	MAPPED X!

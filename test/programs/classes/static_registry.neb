@@ -1,0 +1,17 @@
+class Shape
+    static registry: { [string]: () -> Shape } = {}
+    static function register(name: string, create: () -> Shape): nil Shape.registry[name] = create end
+    static function create(name: string): Shape
+        local create = Shape.registry[name] ?? error("unknown " .. name)
+        return create()
+    end
+    function area(): number return 0 end
+end
+class Square extends Shape
+    size: number = 2
+    override function area(): number return self.size ^ 2 end
+end
+Shape.register("square", function() return new Square() end)
+print(Shape.create("square"):area() == 4, Square.create("square") is Square, Square.registry == Shape.registry)    --> true	true	true
+Square.registry = {}
+print(next(Shape.registry) ~= nil)    --> true
