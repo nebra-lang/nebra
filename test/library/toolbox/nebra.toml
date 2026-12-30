@@ -1,0 +1,6 @@
+name = "toolbox"
+version = "1.0.0"
+source = "src"
+output = "out"
+generate_declarations = true
+globals = ["types"]

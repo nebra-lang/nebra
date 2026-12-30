@@ -1,0 +1,34 @@
+export class Vector
+    x: number
+    y: number
+    constructor(x: number, y: number)
+        self.x = x
+        self.y = y
+    end
+    operator +(other: Vector): Vector
+        return new Vector(self.x + other.x, self.y + other.y)
+    end
+    operator -(): Vector
+        return new Vector(-self.x, -self.y)
+    end
+    operator [](key: string): number
+        return #key
+    end
+    operator ()(factor: number): Vector
+        return new Vector(self.x * factor, self.y * factor)
+    end
+end
+
+export class Box<T>
+    value: T
+    constructor(value: T)
+        self.value = value
+    end
+    function map<U>(mapper: (T) -> U): Box<U>
+        return new Box(mapper(self.value))
+    end
+end
+
+export class Numbers extends Box<number>
+    sum: number = 0
+end

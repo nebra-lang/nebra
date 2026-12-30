@@ -1,0 +1,17 @@
+declare enum Mode
+    Off
+    On
+end
+declare interface Handle
+    id: number
+    mode: Mode
+end
+declare module "engine/core"
+    class Node
+        name: string
+        constructor(name: string)
+        function parent(): Node?
+    end
+    function root(): Node
+end
+declare engineVersion: number

@@ -1,0 +1,88 @@
+import { Entity, Player, HasName, Kind, clamp, delayed, version, limits, spawn, Vector } from "toolbox"
+import { registryOf, Entity as Same } from "toolbox/model/entity"
+import { Id } from "toolbox/model/id"
+import { Actor, Final, Locked } from "toolbox/model/player"
+import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, handlers, mode, handle } from "toolbox/util/functions"
+import { Shape, Round, Circle, Settings, measure } from "toolbox/util/contracts"
+import { Box, Numbers } from "toolbox/shapes"
+import { Item, Base, Level } from "toolbox/same"
+import { Repeat } from "toolbox/same/first"
+import { shape, rest, instance, list, first as one, second as two, total, localFunction, node } from "toolbox/same/second"
+import "toolbox/util/extensions"
+import "toolbox/util/setup"
+
+class Boss extends Actor
+    override function act(times: number): string
+        return "boss " .. tostring(times * self:twice()) .. self:inner()
+    end
+    override function move(distance: number): boolean
+        return not super:move(distance)
+    end
+end
+
+class Special extends Item
+    more: Base = new Base()
+end
+
+class Square implements Shape
+    name: string = "square"
+    function area(): number
+        return 4
+    end
+end
+
+class Ring implements Round
+    name: string = "ring"
+    radius: number = 2
+    function area(): number
+        return self.radius
+    end
+    override function scale(factor: number, options: { deep: boolean }): number
+        return factor
+    end
+end
+
+local player = new Player("bob", 3)
+print(player.count, player.kind, player:describe(), player:describe("<<", "a", "b"), player:act(2), player.label)
+player.label = "rob"
+print(player.name, player.label, player:move(3), player:move(player), player:useOwn(), player:inferred(2))
+print(clamp(20), clamp(-1, 2), version, limits["size"], Kind.Special, Kind.After, Kind.Text)
+local boss = new Boss("max", Kind.After)
+print(boss:act(2), boss:move(1), boss:move(boss), boss.kind == Kind.After, boss is Entity, player is HasName)
+print(spawn("ann") + player, #player, player == new Entity("rob"), Entity.total, #registryOf().entries)
+print(Entity.create("eva").name, player.id.value, new Id("7").value, new Final().x, Locked.make().value)
+print(isText("a"), pick(1), pick("a"), first({ 5, 6 }), nameOf(player), several(2, 1), noType(2), double(), double(4), isNumber(1), mode, handle(nil))
+each({ 7, 8 }, function(item, index) print(item, index) end)
+handlers.log("log", 1, 2)
+print(handlers.count)
+local value: string | number = "text"
+if isText(value) then print(value .. "!") end
+local vector = new Vector(1, 2) + new Vector(3, 4)
+print(vector.x, (-vector).y, vector["abc"], vector(2).x)
+local box = new Box(5):map(function(item: number): string return tostring(item) .. "?" end)
+print(box.value, new Numbers(4).value)
+local shapes: Shape[] = { new Square(), new Ring(), new Circle() }
+for _, current in ipairs(shapes) do
+    print(current.name, current:area(), current:scale(3), current:scale(), current:size(), current:plain(), current:entity(), measure(current), current is Round)
+    current:load(5, function(text) print(text) end)
+end
+print(("hey"):shout(), ("hey"):shout(2), ("hey").size, (2):hours(), 3 * "ab", player:greet())
+local settings: Settings = { size = 5, title = "title", mode = "a" }
+local parsed: any = { size = 50, title = "title", mode = "a" }
+print(settings.size, parsed is Settings, settings is Settings)
+local special: Item = new Special()
+print(special.inner.value, special.own.text, special.level == Level.Middle, special:hidden().value, special.kind, special is Base)
+print(Level.Low, Level.Mask, Level.Sum, Level.Quote, instance.text, #list, one, two, total, localFunction(2), node().name)
+print(shape().nested.call(1), shape()["odd key"], rest())
+local counter: Repeat = {
+    count = 1,
+    plain = function(value: number): string return tostring(value) end,
+    over = function(self: Repeat, value: number): number return value + self.count end
+}
+print(counter.plain(3), counter:over(4))
+print(reflect.get("model/player::Player").name, reflect.get("main::Boss").base)
+print(reflect.get("model/player::Player").base, reflect.get("util/functions::clamp") == nil, #reflect.implementorsOf("util/contracts::Shape"))
+async function main(): nil
+    print(await delayed(1), await wait(2), await player:wait(4))
+end
+main()

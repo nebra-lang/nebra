@@ -1,0 +1,25 @@
+import { Entity } from "model/entity"
+
+export extend string
+    function shout(times: number = 1): string
+        return string.upper(self) .. string.rep("!", times)
+    end
+    get size(): number
+        return #self
+    end
+end
+
+export extend number
+    function hours(): number
+        return self * 3600
+    end
+    operator *(other: string): string
+        return string.rep(other, self)
+    end
+end
+
+export extend Entity
+    function greet(): string
+        return "hi " .. self.name
+    end
+end

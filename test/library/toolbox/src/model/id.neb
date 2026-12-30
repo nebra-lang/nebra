@@ -1,0 +1,9 @@
+export class Id
+    value: number
+    constructor(value: number)
+        self.value = value
+    end
+    constructor(text: string)
+        self.value = tonumber(text) ?? 0
+    end
+end
