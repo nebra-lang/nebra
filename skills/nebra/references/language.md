@@ -443,8 +443,8 @@ Top-level keys must stand before the first `[section]`, as in any TOML file.
 | Command | Use |
 |---|---|
 | `nebra build` | compile the project, exit 1 on errors |
-| `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4 |
-| `nebra test [filter]` | run `*_test.neb` and everything in `tests/` |
+| `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4; arguments arrive as the global `arg: string[]` |
+| `nebra test [filter]` | run `*_test.neb` and everything in `tests/`; the filter is a part of `group > name` |
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
 | `nebra migrate --dry-run` | converts old Lux projects, not Lua |
 | `nebra check` | looks for a newer release; it is not a type check |
@@ -462,6 +462,15 @@ end)
 ```
 
 Matchers: `toBe toEqual toBeNear toBeTruthy toBeFalsy toBeNil toBeDefined toContain toMatch toHaveLength toThrow toNotBe toNotEqual toNotContain`.
+
+In versions after 0.5.25:
+
+- `arg` is declared and empty without arguments. A project that declares `arg` itself has to drop that declaration. In 0.5.25 and before it has to be declared with `declare arg: string[]` and is nil without arguments.
+- A test imports project modules by the names the project uses, such as `from "calc"` for `src/calc.neb`. Up to 0.5.25 only `from "../src/calc"` works from `tests/`.
+- `nebra test` exits with 1 when no test matches the filter, and fails a test that calls `os.exit`. An error outside of a test fails its file only.
+- `toThrow(message)` looks into error objects, `toEqual` accepts tables that contain themselves, `toBeNear` fails for nan.
+- A failing library function raises an error with its position, which `pcall` catches any number of times. Up to 0.5.25 the second caught error ends the process.
+- `json`, `fs`, `http`, `console` and `project` pass UTF-8 text through, `fs` and `http` binary strings too. Up to 0.5.25 every byte beyond ASCII becomes `?`.
 
 The globals `json`, `fs`, `http`, `console` and `project` exist only under `nebra run`, `nebra test` and `nebra compile`. Do not use them in code for a game host or a plain Lua interpreter.
 
