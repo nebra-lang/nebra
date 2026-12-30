@@ -17,3 +17,10 @@ local function nested(): ((string, number), string) return "a", "b" end    --!! 
 local callback: ((string, number)) -> nil = function(a) end    --!! E2052
 local x: any = 1
 print(x is (string, number))    --!! E2052
+class Pair
+    get both(): (number, string) return 1, "a" end    --!! E2052
+end
+extend Pair
+    get rest(): ...number return 1, 2 end    --!! E2052
+    get plain(): (number) return 1 end
+end

@@ -116,7 +116,7 @@ internal partial class IRVisitor
     public override Node VisitVariadicType(NebraParser.VariadicTypeContext context)
     {
         var element = TypeOf(context.typeSingle());
-        return ReportsResultsAsValue(context) ? element : new VariadicTypeRef(NewNodeID, SpanFromCtx(context), element);
+        return ReportsResultsAsValue(context) ? new PrimitiveTypeRef(NewNodeID, SpanFromCtx(context), TypeKind.PrimitiveAny) : new VariadicTypeRef(NewNodeID, SpanFromCtx(context), element);
     }
 
     public override Node VisitFuncType(NebraParser.FuncTypeContext context)
@@ -147,8 +147,8 @@ internal partial class IRVisitor
     }
 
     /// <summary>
-    /// Reports the tuple or <c>...T</c> <paramref name="type"/> where a single value is described, such as a variable or a
-    /// field. Only the results of a function, or the values <c>as</c> takes them for, are several; <c>...T</c> may
+    /// Reports the tuple or <c>...T</c> <paramref name="type"/> where a single value is described, such as a variable, a
+    /// field or what a getter gives. Only the results of a function, or the values <c>as</c> takes them for, are several; <c>...T</c> may
     /// also be part of a tuple or end the parameters of a function type.
     /// </summary>
     private bool ReportsResultsAsValue(NebraParser.TypeAtomContext type)
@@ -161,7 +161,9 @@ internal partial class IRVisitor
                 case NebraParser.UnionTypeContext:
                 case NebraParser.GroupedOrTupleTypeContext { } group when (group.typeExpr().Length == 1 || type is NebraParser.VariadicTypeContext):
                     continue;
-                case NebraParser.PlainReturnContext or NebraParser.FunctionTypeContext or NebraParser.TypeCastExprContext or NebraParser.ConcreteTypeArgContext:
+                case NebraParser.PlainReturnContext { Parent.Parent: not (NebraParser.ClassAccessorMemberContext or NebraParser.DeclareClassAccessorMemberContext
+                    or NebraParser.ExtendGetterMemberContext or NebraParser.DeclareExtendGetterMemberContext) }:
+                case NebraParser.FunctionTypeContext or NebraParser.TypeCastExprContext or NebraParser.ConcreteTypeArgContext:
                 case NebraParser.FunctionTypeParamContext when type is NebraParser.VariadicTypeContext:
                     return false;
                 default:
