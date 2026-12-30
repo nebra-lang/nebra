@@ -716,9 +716,17 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                 _ => DiagnosticSeverity.Hint
             },
             Source = "nebra",
-            Message = d.Message,
-            Code = d.Code.ToString()
+            Message = MessageOf(d),
+            Code = DiagnosticCodes.Text(d.Code)
         };
+    }
+
+    /// <summary>The message with the help and the notes <c>nebra build</c> prints below it.</summary>
+    private static string MessageOf(NebraDiagnostic diagnostic)
+    {
+        var lines = diagnostic.Notes.Select(note => $"note: {note}");
+        if (diagnostic.Help != null) lines = lines.Prepend($"help: {diagnostic.Help}");
+        return string.Join('\n', lines.Prepend(diagnostic.Message));
     }
 
     public static OmniSharp.Extensions.LanguageServer.Protocol.Models.Range SpanToRange(TextSpan span)

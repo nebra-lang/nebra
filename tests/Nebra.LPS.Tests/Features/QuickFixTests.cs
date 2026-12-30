@@ -14,7 +14,7 @@ public sealed class QuickFixTests
     private static async Task<IReadOnlyDictionary<string, string>> ApplyFix(LspSession session, string path, string code, string title)
     {
         var diagnostics = await session.OpenAsync(path);
-        var diagnostic = Assert.Single(diagnostics, candidate => candidate.Code?.String == code);
+        var diagnostic = Assert.Single(diagnostics, candidate => Nebra.Diagnostics.DiagnosticCodes.Parse(candidate.Code?.String).ToString() == code);
         var actions = await session.CodeActionsAsync(path, [diagnostic]);
         var fix = Assert.Single(actions, action => action.Title == title);
         var changed = session.Apply(fix.Edit);
@@ -29,7 +29,7 @@ public sealed class QuickFixTests
         }
 
         if (recheck != null) after = await recheck;
-        Assert.DoesNotContain(after, candidate => candidate.Code?.String == code);
+        Assert.DoesNotContain(after, candidate => Nebra.Diagnostics.DiagnosticCodes.Parse(candidate.Code?.String).ToString() == code);
         Assert.DoesNotContain(after, candidate => candidate.Severity == OmniSharp.Extensions.LanguageServer.Protocol.Models.DiagnosticSeverity.Error);
         return changed;
     }

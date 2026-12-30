@@ -32,7 +32,11 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
             CollectRefactorings(result, request, actions);
 
             foreach (var diagnostic in request.Context.Diagnostics ?? [])
-                actions.AddRange(QuickFixes.For(result, workspace.LatestSnapshotFor(result.FilePath), diagnostic).Select(fix => new CommandOrCodeAction(fix)));
+            {
+                var named = diagnostic with { Code = Diagnostics.DiagnosticCodes.Parse(diagnostic.Code?.String)?.ToString() };
+                actions.AddRange(QuickFixes.For(result, workspace.LatestSnapshotFor(result.FilePath), named)
+                    .Select(fix => new CommandOrCodeAction(fix with { Diagnostics = new Container<Diagnostic>(diagnostic) })));
+            }
         }
 
         actions.Add(new CommandOrCodeAction(new CodeAction
@@ -100,7 +104,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 
         foreach (var diag in request.Context.Diagnostics)
         {
-            if (diag.Code?.String != nameof(Diagnostics.DiagnosticCode.ErrUndeclaredSymbol)) continue;
+            if (Diagnostics.DiagnosticCodes.Parse(diag.Code?.String) != Diagnostics.DiagnosticCode.ErrUndeclaredSymbol) continue;
 
             var symbolName = ExtractQuotedName(diag.Message);
             if (symbolName == null) continue;
