@@ -13,14 +13,16 @@
     { "open": "[", "close": "]" },
     { "open": "(", "close": ")" },
     { "open": "\"", "close": "\"", "notIn": ["string"] },
-    { "open": "'", "close": "'", "notIn": ["string"] }
+    { "open": "'", "close": "'", "notIn": ["string"] },
+    { "open": "`", "close": "`", "notIn": ["string", "comment"] }
   ],
   "surroundingPairs": [
     ["{", "}"],
     ["[", "]"],
     ["(", ")"],
     ["\"", "\""],
-    ["'", "'"]
+    ["'", "'"],
+    ["`", "`"]
   ],
   "folding": {
     "markers": {
@@ -30,7 +32,8 @@
   },
   "wordPattern": "[a-zA-Z_]\\w*",
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(else|elseif|for|function|if|repeat|while|do|class|interface|enum|match|case|module|declare\\s+(class|interface|module|enum))\\b.*$|^\\s*(local\\s+)?(async\\s+)?function\\b.*$|\\{\\s*$|\\(\\s*$",
-    "decreaseIndentPattern": "^\\s*(end|else|elseif|until|\\}|\\))\\s*$"
+    "increaseIndentPattern": "^(?!\\s*(?:(?:@\\w+(?:\\([^()]*\\))?|\\w+)\\s+)*(?:declare|abstract)\\s+(?:async\\s+)?function\\b)(?:\\s*(?:(?:@\\w+(?:\\([^()]*\\))?|export|declare|abstract|sealed|static|override|async|local|protected)\\s+)*(?:(?:class|interface|contract|enum|extend)\\s+\\w|module\\b(?=\\s*[\\\"'\\[])|constructor\\s*[(<]|[gs]et\\s+\\w+\\s*\\(|operator\\s*(?:\\+|-|\\*|\\/\\/?|%|\\^|\\.\\.|==|<[<=]?|>>|#|&|\\||~|\\[\\]=?|\\(\\))\\s*\\(|(?:else|elseif|catch|finally)\\b(?!\\s*=(?!=))|\\)\\s*:\\s|[)\\]}].*\\bthen\\b|case\\b.*\\bthen(?=\\s*(?:--.*)?$))|(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|-(?!-)|[^\"'`-])*?(?<![\\w.:])(?:function(?:\\s+\\w[\\w.:]*|(?!\\s*\\w))|if|do|repeat|(?:match|try)(?!\\s*=(?!=)))\\b)(?:(?<![\\w.:])(?:function(?:\\s+\\w[\\w.:]*|(?!\\s*\\w))|if|do|repeat|(?:match|try)(?!\\s*=(?!=)))\\b(?:(?!(?<![\\w.:])(?:function(?:\\s+\\w[\\w.:]*|(?!\\s*\\w))|if|do|repeat|(?:match|try)(?!\\s*=(?!=)))\\b|\\b(?:end|until)\\b)(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|-(?!-)|[^\"'`-]))*\\b(?:end|until)\\b|(?!\\b(?:end|until)\\b)(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|-(?!-)|[^\"'`-]))*(?:--.*)?$|^(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|-(?!-)|[^\"'`-])*[{(\\[]\\s*(?:--.*)?$",
+    "decreaseIndentPattern": "^\\s*(?:(?:end|else|elseif|until|catch|finally)\\b(?!\\s*=(?!=))|[)\\]}])",
+    "indentNextLinePattern": "^\\s*guard\\b.*\\belse\\s*(?:--.*)?$"
   }
 }
