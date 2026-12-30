@@ -6,7 +6,8 @@ namespace Nebra.LPS;
 /// Walks the directories of a project without leaving it. A link to a directory found on the
 /// way is not followed: it may point anywhere, up to the root of the filesystem as the
 /// <c>dosdevices/z:</c> link of a Wine prefix does. Directories that never hold sources are
-/// skipped: hidden ones, <c>nebra_modules</c>, <c>node_modules</c>, <c>bin</c> and <c>obj</c>.
+/// skipped: hidden ones, <c>nebra_modules</c>, <c>node_modules</c>, and the <c>bin</c> and <c>obj</c>
+/// a .NET project next to them builds into.
 /// The directory a walk starts at may itself be a link, so an installed package is walked
 /// through the link <c>nebra_modules</c> holds for it.
 /// </summary>
@@ -14,7 +15,8 @@ public static class ProjectFiles
 {
     public const string ModulesDirectory = InstalledPackages.ModulesDirName;
 
-    private static readonly string[] Skipped = [ModulesDirectory, "node_modules", "bin", "obj"];
+    private static readonly string[] Skipped = [ModulesDirectory, "node_modules"];
+    private static readonly string[] DotnetOutputs = ["bin", "obj"];
 
     /// <summary><paramref name="root"/> and every directory beneath it the walk enters.</summary>
     public static IEnumerable<string> Directories(string root)
@@ -68,12 +70,18 @@ public static class ProjectFiles
 
         try
         {
-            return new DirectoryInfo(directory).LinkTarget != null;
+            return new DirectoryInfo(directory).LinkTarget != null
+                   || (DotnetOutputs.Contains(name, StringComparer.OrdinalIgnoreCase) && HasDotnetProject(Path.GetDirectoryName(directory)!));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return true;
         }
+    }
+
+    private static bool HasDotnetProject(string directory)
+    {
+        return Directory.EnumerateFiles(directory, "*.*proj").Any();
     }
 
     private static IEnumerable<string> FilesIn(string directory, string pattern)
