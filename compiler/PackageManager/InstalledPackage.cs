@@ -1,4 +1,6 @@
-﻿using Nebra.Configuration;
+﻿using Nebra.Compiler.Passes;
+using Nebra.Configuration;
+using Nebra.IR;
 
 namespace Nebra.PackageManager;
 
@@ -21,6 +23,29 @@ public sealed record InstalledPackage(string Name, string RootPath, Config? Mani
             if (Manifest is null || string.IsNullOrWhiteSpace(Manifest.Output)) return null;
             return Path.GetFullPath(Path.Combine(RootPath, Manifest.Output));
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="file"/> is a declaration file the package's own build generated,
+    /// which restates what its sources declare. A package that ships without its sources has
+    /// nothing but the generated declarations, so there none counts as a repetition.
+    /// </summary>
+    public bool RepeatsItsSources(string file)
+    {
+        if (OutputRoot is not { } output) return false;
+
+        var root = Path.GetFullPath(RootPath);
+        var path = Path.GetFullPath(file);
+        var isGenerated = Path.GetRelativePath(root, output) == "."
+            ? path == Path.Combine(root, DeclGenPass.FileNameOf(Manifest!))
+            : !Path.GetRelativePath(output, path).StartsWith("..", StringComparison.Ordinal);
+        return isGenerated && HasSources();
+    }
+
+    private bool HasSources()
+    {
+        var source = Path.GetFullPath(Path.Combine(RootPath, Manifest?.Source ?? "."));
+        return Directory.Exists(source) && InstalledPackages.EnumerateFilesSafely(source, "*.neb").Any(file => !PreparsedFile.IsDeclarationPath(file));
     }
 
     /// <summary>

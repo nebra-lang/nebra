@@ -1,0 +1,103 @@
+import { Id } from "model/id"
+
+--- What has a name.
+export interface Named
+    name: string
+end
+
+--- The kinds of an entity.
+export enum Kind
+    --- Nothing special.
+    Plain
+    Special = 5
+    After
+    Text = "text"
+end
+
+class Registry
+    entries: Entity[] = {}
+    function add(entity: Entity): number
+        self.entries[#self.entries] = entity
+        return #self.entries
+    end
+end
+
+--- Something in the world.
+--- @see Named
+export class Entity implements Named
+    --- How it is called.
+    name: string
+    count = 5
+    tags: { [string]: boolean } = {}
+    protected secret: number = 1
+    local hidden: string = "hidden"
+    static total: number = 0
+    static registry: Registry = new Registry()
+    id: Id = new Id(1)
+
+    constructor(name: string, kind: Kind = Kind.Plain)
+        self.name = name
+        self.kind = kind
+        Entity.total = Entity.total + 1
+        Entity.registry:add(self)
+    end
+    kind: Kind
+
+    --- The label.
+    get label(): string
+        return self.name .. "!"
+    end
+    set label(value: string)
+        self.name = value
+    end
+
+    --- Moves it.
+    --- @param distance how far
+    --- @return whether it moved
+    function move(distance: number): boolean
+        return distance > 0
+    end
+    function move(target: Entity): boolean
+        return target ~= self
+    end
+    function describe(prefix: string = "<", ...: string): string
+        return prefix .. self.name .. table.concat({...}, ",")
+    end
+    function inferred(x: number)
+        return x > 1
+    end
+    async function wait(ms: number): number
+        return ms * 2
+    end
+    protected function inner(): string
+        return self.hidden
+    end
+    local function own(): string
+        return "own"
+    end
+    function useOwn(): string
+        return self:own()
+    end
+    static function create(name: string): Entity
+        return new Entity(name)
+    end
+    operator +(other: Entity): number
+        return #self.name + #other.name
+    end
+    operator ==(other: Entity): boolean
+        return self.name == other.name
+    end
+    operator #(): number
+        return #self.name
+    end
+end
+
+--- Old.
+--- @deprecated use new Entity
+export function spawn(name: string): Entity
+    return new Entity(name)
+end
+
+export function registryOf(): Registry
+    return Entity.registry
+end

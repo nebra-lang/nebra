@@ -1246,7 +1246,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsAsync) _asyncDepth--;
         }
 
-        classType.IsCompiledFromSource = !cd.IsDeclare;
+        classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
 
         foreach (var accessor in cd.Accessors)
         {
@@ -1847,7 +1847,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// local, an import, a call) would be looked up in the wrong scope there and silently come
     /// back nil. Literals and compositions of literals carry no such reference.
     /// </summary>
-    private static bool IsSelfContainedDefault(Expr expr)
+    internal static bool IsSelfContainedDefault(Expr expr)
     {
         switch (expr)
         {
@@ -2187,11 +2187,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             // A default method carries a body: record it (so implementing classes inherit it)
             // and type-check the body with `self` bound to the interface.
-            if (method.IsDefault)
+            if (method.IsDefault || Annotations.BuiltinAnnotations.ExtractCompiled(method.Annotations) != null)
             {
                 ifaceType.DefaultMethods.Add(method.Name.Name);
                 ifaceType.DefaultMethodNodes[method.Name.Name] = method;
-                defaultBodies.Add((method, retType));
+                if (method.IsDefault) defaultBodies.Add((method, retType));
             }
         }
 
@@ -5303,7 +5303,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Whether a function fits where <paramref name="dst"/> is expected: it accepts every argument
     /// a caller passes, so each of its parameters takes the matching parameter type, and what it
     /// returns fits the expected return type. It may declare fewer parameters, as a Lua callback
-    /// that ignores trailing arguments does.
+    /// that ignores trailing arguments does. What it declares beyond the parameters of a vararg
+    /// type takes the type of the varargs.
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
@@ -5312,6 +5313,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
         {
             if (!IsTypeAssignable(pc, src.ParamTypes[i].ID, dst.ParamTypes[i].ID)) return false;
+        }
+
+        if (dst.VarargType is { } rest)
+        {
+            var takingRest = src.ParamTypes.Skip(dst.ParamTypes.Count).Append(src.VarargType).OfType<Type>();
+            if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
         return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
@@ -5391,7 +5398,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return true;
             case FunctionType af when tb is FunctionType bf:
-                if (af.ParamTypes.Count != bf.ParamTypes.Count) return false;
+                if (af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
                 for (var i = 0; i < af.ParamTypes.Count; i++)
                 {
                     if (af.ParamTypes[i].ID != bf.ParamTypes[i].ID) return false;
@@ -6067,7 +6074,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case VariadicType v: return "..." + Type.Grouped(v.ElementType, FormatTypeName(v.ElementType));
             case FunctionType ft:
             {
-                var ps = string.Join(", ", ft.ParamTypes.Select(FormatTypeName));
+                var rest = ft.VarargType != null ? Type.Grouped(ft.VarargType, FormatTypeName(ft.VarargType)) : "any";
+                var ps = string.Join(", ", ft.IsVararg ? ft.ParamTypes.Select(FormatTypeName).Append("..." + rest) : ft.ParamTypes.Select(FormatTypeName));
                 var ret = ft.Predicate != null
                     ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
                     : FormatTypeName(ft.ReturnType);

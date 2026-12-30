@@ -1,0 +1,47 @@
+using Nebra.Diagnostics;
+
+namespace Nebra.LPS.Tests.Compiler;
+
+/// <summary>Packages that are installed with their sources.</summary>
+public sealed class PackageSourceTests
+{
+    private const string Manifest = "name = \"lib\"\nsource = \"src\"\n";
+    private const string Player = "export class Player\n    name: string = \"a\"\nend\n";
+
+    [Fact]
+    public void AModuleOfAPackageImportsFromTheSourceDirectoryOfThePackage()
+    {
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/nebra.toml", Manifest),
+            ("nebra_modules/lib/src/model/player.neb", Player),
+            ("nebra_modules/lib/src/game/round.neb", "import { Player } from \"model/player\"\n\nexport function winner(): Player\n    return new Player()\nend\n"),
+            ("src/model/player.neb", "export class Player\n    score: number = 0\nend\n"),
+            ("src/main.neb", "import { winner } from \"lib/game/round\"\nlocal name: string = winner().name\nprint(name)\n"));
+
+        Assert.Empty(build.Errors);
+    }
+
+    [Fact]
+    public void AModuleOfAPackageDoesNotSeeTheSourcesOfTheProject()
+    {
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/nebra.toml", Manifest),
+            ("nebra_modules/lib/src/init.neb", "import { secret } from \"own/module\"\n\nexport local value = secret\n"),
+            ("src/own/module.neb", "export local secret = 1\n"),
+            ("src/main.neb", "import { value } from \"lib\"\nprint(value)\n"));
+
+        Assert.Contains(DiagnosticCode.ErrModuleNotFound, build.Errors.Select(error => error.Code));
+    }
+
+    [Fact]
+    public void ReflectionKnowsATypeOfAPackageByTheNameItsOwnBuildRegisters()
+    {
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/nebra.toml", Manifest),
+            ("nebra_modules/lib/src/model/player.neb", Player),
+            ("src/main.neb", "import { Player } from \"lib/model/player\"\n\nclass Keeper extends Player\nend\n\nprint(new Keeper(), reflect.get(\"model/player::Player\"), reflect.get(\"model/player::Missing\"), reflect.get(\"other::Player\"))\n"));
+
+        Assert.Contains("\"model/player::Player\"", build.Lua("src/main.neb"));
+        Assert.Equal(["No declaration is reflected under 'other::Player'"], build.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+}

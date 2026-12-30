@@ -1,0 +1,5 @@
+export declare class Raw
+    size: number
+    function grow(by: number): Raw
+end
+export declare function raw(size: number): Raw

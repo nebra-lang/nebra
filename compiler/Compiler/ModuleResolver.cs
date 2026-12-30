@@ -216,8 +216,9 @@ public sealed class ModuleResolver(Config config)
             if (importerDir != null) paths.Add(importerDir);
         }
 
-        if (Directory.Exists(_sourceRoot))
-            paths.Add(_sourceRoot);
+        var sourceRoot = SourceRootOf(importerPath);
+        if (Directory.Exists(sourceRoot))
+            paths.Add(sourceRoot);
 
         var modulesDir = Path.GetFullPath(Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName));
         if (Directory.Exists(modulesDir))
@@ -242,6 +243,19 @@ public sealed class ModuleResolver(Config config)
         }
 
         return paths;
+    }
+
+    /// <summary>
+    /// The source directory imports of <paramref name="importerPath"/> start from: that of the
+    /// installed package the file belongs to, and that of the project for its own files.
+    /// </summary>
+    private string SourceRootOf(string? importerPath)
+    {
+        if (string.IsNullOrEmpty(importerPath)) return _sourceRoot;
+
+        var file = Path.GetFullPath(importerPath);
+        var package = InstalledPackagesOnDisk().FirstOrDefault(package => IsInside(file, Path.GetFullPath(package.RootPath)));
+        return package == null ? _sourceRoot : Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
     }
 
     private static ResolvedModule? FindDeclareModule(string moduleName, List<PackageContext> pkgs)

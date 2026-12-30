@@ -15,9 +15,10 @@ public sealed record ReflectionEntry(string Id, string Kind, string Name, Decl D
 /// <summary>
 /// The declarations a build describes to runtime reflection, with the ids <c>reflect.get</c>
 /// finds them under. Collected the way the code generator registers them: top-level classes,
-/// interfaces, enums, global functions and variables of the project's own files.
+/// interfaces, enums, global functions and variables of the project's own files. What a
+/// dependency registers is up to its own build, so of those only the modules are known.
 /// </summary>
-public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries)
+public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, IReadOnlySet<string>? dependencyModules = null)
 {
     public const string CacheKey = "Reflection";
 
@@ -26,6 +27,13 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries)
     public ReflectionEntry? Find(string id)
     {
         return Entries.FirstOrDefault(entry => entry.Id == id);
+    }
+
+    /// <summary>Whether <paramref name="id"/> names something in a module of a dependency.</summary>
+    public bool IsOfDependency(string id)
+    {
+        var separator = id.IndexOf("::", StringComparison.Ordinal);
+        return separator > 0 && dependencyModules != null && dependencyModules.Contains(id[..separator]);
     }
 
     public static ReflectionRegistry Collect(PassContext context)
@@ -49,7 +57,37 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries)
             }
         }
 
-        return new ReflectionRegistry(entries);
+        return new ReflectionRegistry(entries, DependencyModules(context));
+    }
+
+    /// <summary>The namespaces the installed packages register their declarations under, whether they come as sources or as generated declarations.</summary>
+    private static HashSet<string> DependencyModules(PassContext context)
+    {
+        var modules = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in context.Pkgs.Where(package => package.IsLibrary).SelectMany(package => package.Files))
+        {
+            if (!file.IsDeclarationFile)
+            {
+                modules.Add(Namespace(context, file.Filename));
+                continue;
+            }
+
+            if (!InstalledPackagesOf(context).Any(package => ModulePath(file.Filename, package.RootPath) != null)) continue;
+
+            foreach (var module in file.Hir.Body.OfType<DeclareModuleDecl>().Select(module => PathInPackage(module.ModuleName.Name)))
+            {
+                modules.Add(module.Length == 0 ? "init" : module);
+                if (module.Length > 0) modules.Add(module + "/init");
+            }
+        }
+
+        return modules;
+    }
+
+    /// <summary>The path of <paramref name="module"/> without the name of its package, which takes two segments when it has a scope.</summary>
+    private static string PathInPackage(string module)
+    {
+        return string.Join('/', module.Split('/').Skip(module.StartsWith('@') ? 2 : 1));
     }
 
     /// <summary>

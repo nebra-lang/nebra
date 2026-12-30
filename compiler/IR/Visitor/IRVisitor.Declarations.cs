@@ -193,6 +193,7 @@ internal partial class IRVisitor
         var moduleName = NameRefFromString(context.str());
         var members = new List<Decl>();
         var imports = new List<ImportStmt>();
+        var hidden = new HashSet<Decl>();
 
         foreach (var member in context.declareModuleBlock().declareModuleMember())
         {
@@ -200,6 +201,7 @@ internal partial class IRVisitor
             {
                 case Decl declaration:
                     members.Add(declaration);
+                    if (member.GetToken(NebraParser.LOCAL, 0) != null) hidden.Add(declaration);
                     break;
                 case ImportStmt import:
                     imports.Add(import);
@@ -207,7 +209,7 @@ internal partial class IRVisitor
             }
         }
 
-        return new DeclareModuleDecl(NewNodeID, SpanFromCtx(context), moduleName, members) { Imports = imports };
+        return new DeclareModuleDecl(NewNodeID, SpanFromCtx(context), moduleName, members) { Imports = imports, Hidden = hidden };
     }
 
     public override Node VisitModuleDeclareImport(NebraParser.ModuleDeclareImportContext context) => Visit(context.importStat());

@@ -1,0 +1,22 @@
+class Hidden
+    value: number = 1
+end
+export class Item
+    inner: Hidden = new Hidden()
+    kind: string = "a"
+    function hidden(): Hidden
+        return self.inner
+    end
+end
+export interface Repeat
+    count: number
+    function plain(value: number): string
+    method over(value: number): number
+end
+export enum Level
+    Low = -2
+    Middle
+    Mask = 0x10
+    Sum = 1 + 2
+    Quote = "a\"b"
+end

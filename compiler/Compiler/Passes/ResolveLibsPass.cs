@@ -55,10 +55,9 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         {
             if (!Directory.Exists(pkg.RootPath)) continue;
 
-            var outputRoot = pkg.OutputRoot;
             foreach (var file in InstalledPackages.EnumerateFilesSafely(pkg.RootPath, "*.d.neb"))
             {
-                if (IsUnder(file, outputRoot) || BelongsToNestedProject(file, pkg.RootPath)) continue;
+                if (pkg.RepeatsItsSources(file) || BelongsToNestedProject(file, pkg.RootPath)) continue;
                 LoadDeclFile(context, file);
             }
         }

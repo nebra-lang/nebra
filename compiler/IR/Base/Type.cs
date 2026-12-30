@@ -755,8 +755,9 @@ public sealed class ClassType(
     public bool IsAbstract { get; } = isAbstract;
 
     /// <summary>
-    /// Whether this class is compiled from Nebra source in this build, rather than only declared
-    /// for code compiled elsewhere, so codegen decides how its methods are emitted.
+    /// Whether the Lua of this class is written by Nebra, in this build or in that of the library
+    /// whose generated declarations describe it, so it is known how its members are emitted. False
+    /// for a class declared for Lua written otherwise.
     /// </summary>
     public bool IsCompiledFromSource { get; set; }
 
@@ -1551,10 +1552,12 @@ public sealed partial class TypeTable
                     if (!ReferenceEquals(np, pt2)) changed = true;
                     newParams.Add(np);
                 }
+                var newVararg = fn.VarargType == null ? null : Substitute(fn.VarargType, subst);
+                if (!ReferenceEquals(newVararg, fn.VarargType)) changed = true;
                 var newRet = Substitute(fn.ReturnType, subst);
                 if (!ReferenceEquals(newRet, fn.ReturnType)) changed = true;
                 return changed
-                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, fn.VarargType, fn.DefaultParams, fn.IsAsync))
+                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync))
                     : t;
             }
             default:

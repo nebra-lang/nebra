@@ -1,0 +1,52 @@
+import { Item as First, Level } from "same/first"
+import { Node, root } from "engine/core"
+class Hidden
+    text: string = "b"
+end
+export class Item extends First
+    other: First = new First()
+    own: Hidden = new Hidden()
+    level: Level = Level.Middle
+end
+export function convert(item: First): Item
+    return new Item()
+end
+export function node(): Node
+    return root()
+end
+export function handleOf(handle: Handle): Mode
+    return handle.mode
+end
+export function keyed(key: keyof First, value: First["kind"]): Partial<First>
+    local empty: any = {}
+    return empty
+end
+export function shape(): { name: string, "odd key": number, end_: boolean, nested: { list: (number | string)[], call: (a: number, b: string?) -> (number, string) } }
+    return { name = "a", ["odd key"] = 1, end_ = true, nested = { list = { 1, "a" }, call = function(a: number, b: string?): (number, string) return a, b ?? "" end } }
+end
+export function maps(): { [number]: { [string]: First } }
+    local empty: any = {}
+    return empty
+end
+export function optional(callback: ((value: number) -> nil)?, rest: (() -> number)[]): nil
+end
+export function bounded<K extends First, V implements Handle>(key: K, value: V): V
+    return value
+end
+export function empty(): {}
+    local value: any = {}
+    return value
+end
+export function rest(): ...number
+    return 1, 2
+end
+export function unions(value: "a" | 1 | true | nil): (string | number)?
+    return nil
+end
+export local instance = new Hidden()
+export local list = { new Hidden() }
+export local callbacks: { [string]: (...any) -> nil } = {}
+export local nothing = nil
+export local first, second = 1, "two"
+export local total: number = 5
+export local function localFunction(value: number): number return value end

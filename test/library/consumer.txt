@@ -1,0 +1,30 @@
+setup
+5	5	<bob#3	<<boba,b#3	bob acts 4	bob!
+rob	rob!	true	false	own	true
+10	2	1.0.0	3	5	6	text
+boss 4hidden	false	false	true	true	true
+6	3	true	4	4
+eva	1	7	1	9
+true	1	a?	6	rob	2	true	4	8	true	fast	none
+7	0
+8	1
+log	1	2
+1
+text!
+4	-6	3	8
+5?	4
+square	4	120	80	10	square?	true	14	false
+loaded 5
+ring	2	3	2	10	ring?	true	12	true
+loaded 5
+circle	3	90	60	10	circle?	true	13	true
+loaded 5
+HEY!	HEY!!	3	7200	ababab	hi rob
+5	false	true
+1	b	true	1	a	true
+-2	16	3	a"b	b	1	1	two	5	2	root
+1	1	1	2
+3	5
+Player	model/player::Actor
+model/player::Actor	false	1
+2	2	8
