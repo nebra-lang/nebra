@@ -40,6 +40,8 @@ public sealed partial class InferTypesPass
         var fitting = takingAll.Count > 0 ? takingAll : taking.FindAll(index => overloads[index].ParamTypes.Count == most);
         var takingNil = fitting.FindAll(index => TakesNil(pc, overloads[index], arguments, type => type.Kind == TypeKind.PrimitiveNil));
         if (takingNil.Count > 0) fitting = takingNil;
+        var takingTable = fitting.FindAll(index => TakesEveryTable(pc, overloads[index], arguments));
+        if (takingTable.Count > 0) fitting = takingTable;
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
@@ -81,6 +83,16 @@ public sealed partial class InferTypesPass
 
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="function"/> has a parameter for <c>table</c> wherever an argument is typed so. Such a
+    /// value may go to a list as well, but the overload that names its type is meant.
+    /// </summary>
+    private bool TakesEveryTable(PassContext pc, FunctionType function, CallArguments arguments) =>
+        Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
+            .All(position => !HoldsAnyTable(pc, TypeAlone(pc, arguments, position)) || ParameterAt(function, position) is { } parameter && HoldsAnyTable(pc, parameter.ID));
+
+    private bool HoldsAnyTable(PassContext pc, TypID type) => MembersOf(pc, type).Any(IsAnyTable);
 
     private bool TakesNil(PassContext pc, Type parameter) =>
         MembersOf(pc, parameter.ID).Any(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny or TypeKind.TypeParameter);

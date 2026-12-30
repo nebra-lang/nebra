@@ -1,0 +1,47 @@
+class Thing
+    size: number = 1
+end
+
+class Point
+    x: number = 1
+end
+
+local list: number[] = { 1 }
+local known: { x: number } = { x = 1 }
+local whole: table = { x = 1 }
+local untypedList: any = list
+local untypedThing: any = new Thing()
+local untypedPoint: any = new Point()
+
+function tableFirst(value: table): number return 7 end
+function tableFirst(value: number[]): string return "list" end
+
+function listFirst(value: number[]): string return "list" end
+function listFirst(value: table): number return 7 end
+
+print(tableFirst(list):upper(), listFirst(list):upper())    --> LIST	LIST
+print(tableFirst(whole) + 1, listFirst(whole) + 1)    --> 8	8
+print(tableFirst(known) + 1, listFirst(known) + 1)    --> 8	8
+print(tableFirst(new Thing()) + 1, listFirst(new Thing()) + 1)    --> 8	8
+print(tableFirst(untypedList), listFirst(untypedList))    --> list	list
+print(tableFirst(untypedThing), listFirst(untypedThing))    --> 7	7
+
+function describe(value: table): string return "table" end
+function describe(value: { x: number }): string return "x" end
+
+print(describe(whole), describe(known), describe(list), describe(Thing))    --> table	x	table	table
+print(describe(untypedThing), describe(new Point()), describe(untypedPoint))    --> table	x	table
+
+function optional(value: table?): string return "table" end
+function optional(value: number[]): string return "list" end
+
+local maybe: table? = whole
+print(optional(whole), optional(maybe), optional(nil), optional(list), optional(untypedThing))    --> table	table	table	list	table
+
+class Holder
+    function put(first: string, value: table): string return "table" end
+    function put(first: string, value: any[]): string return "list" end
+end
+
+local holder = new Holder()
+print(holder:put("a", whole), holder:put("a", list), holder:put("a", untypedList))    --> table	list	list

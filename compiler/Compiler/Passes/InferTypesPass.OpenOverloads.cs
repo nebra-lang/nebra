@@ -16,7 +16,8 @@ public sealed partial class InferTypesPass
         if (arguments.Rest != null) return true;
 
         return Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
-            .Any(position => ParameterAt(picked, position) is { } parameter && !RuntimeValues.TakesAnything(parameter) && IsUntyped(pc, taking, arguments, position));
+            .Any(position => ParameterAt(picked, position) is { } parameter && !RuntimeValues.TakesAnything(parameter)
+                && IsUntyped(pc, taking, arguments, position) && !(HoldsAnyTable(pc, parameter.ID) && HoldsAnyTable(pc, arguments.Types[position])));
     }
 
     /// <summary>Whether the argument at <paramref name="position"/> has no type that tells which of the overloads <paramref name="taking"/> it is for.</summary>

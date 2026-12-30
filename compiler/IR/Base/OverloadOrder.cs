@@ -59,6 +59,7 @@ public static class OverloadOrder
         LiteralType => 7,
         EnumType or KeyOfType => 5,
         _ when type.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter => 0,
+        TableMapType { IsTable: true } => 1,
         _ => 3,
     };
 }

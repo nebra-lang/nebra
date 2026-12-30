@@ -201,19 +201,21 @@ internal sealed partial class ModuleEmitter
     /// The test of <paramref name="argument"/> for a <paramref name="type"/>, as precise as it takes
     /// to tell it from the types <paramref name="others"/> have there. An object is a table as well,
     /// so where a later branch asks for one, <paramref name="left"/> being the types those take, it
-    /// must not end up here for a list, a map or a struct type whose fields it does not have.
+    /// must not end up here for a list, a map or a struct type whose fields it does not have. Where a later
+    /// one takes <c>table</c>, every object is left to that.
     /// </summary>
     private string ArgumentCheck(Type type, string argument, List<Type> others, List<Type> left)
     {
         var precise = others.Any(other => RuntimeValues.MayBe(other, "table"));
         var testsLiterals = others.Any(other => RuntimeValues.NeedsValueTest(type, other));
         var objects = left.Where(other => other is ClassType or InterfaceType && RuntimeValues.LuaTypeOf(other) != null).ToList();
+        var isBesideTable = left.Any(other => other is TableMapType { IsTable: true });
         var checks = RuntimeValues.MembersOf(type).Select(CheckOf).Distinct().ToList();
         return checks is [var only] ? only : $"({string.Join(" or ", checks)})";
 
         string CheckOf(Type member)
         {
-            if (RuntimeValues.IsPlainTable(member) && (objects.Count > 0 || left.Any(RuntimeValues.TakesAnything)))
+            if (RuntimeValues.IsPlainTable(member) && (objects.Count > 0 || isBesideTable || left.Any(RuntimeValues.TakesAnything)) || member is StructType && isBesideTable)
                 return $"{_gen.GetTypeOfHelper()}({argument}) == \"table\"";
 
             var check = RuntimeCheck(member, argument, precise, testsLiterals)!;
