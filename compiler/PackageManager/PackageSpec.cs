@@ -18,6 +18,9 @@ public enum SpecKind
 /// </summary>
 public sealed record PackageSpec
 {
+    /// <summary>What a specifier of a local directory starts with.</summary>
+    public const string FilePrefix = "file:";
+
     public SpecKind Kind { get; init; }
     public string Raw { get; init; } = "";
 
@@ -47,7 +50,7 @@ public sealed record PackageSpec
         return Kind switch
         {
             SpecKind.Git => $"{Host}/{Owner}/{Repo}",
-            SpecKind.File => "file:" + Path,
+            SpecKind.File => FilePrefix + Path,
             SpecKind.Alias => "alias:" + AliasName,
             _ => Raw
         };
@@ -73,8 +76,8 @@ public sealed record PackageSpec
             throw new PackageManagerException("empty package specifier");
         var s = input.Trim();
 
-        if (s.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-            return new PackageSpec { Kind = SpecKind.File, Raw = input, Path = s[5..] };
+        if (s.StartsWith(FilePrefix, StringComparison.OrdinalIgnoreCase))
+            return new PackageSpec { Kind = SpecKind.File, Raw = input, Path = s[FilePrefix.Length..] };
 
         if (s.StartsWith("git+", StringComparison.OrdinalIgnoreCase) ||
             s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -148,7 +151,7 @@ public sealed record PackageSpec
 
         var path = Get("path", "file");
         if (path != null)
-            return new PackageSpec { Kind = SpecKind.File, Raw = "file:" + path, Path = path };
+            return new PackageSpec { Kind = SpecKind.File, Raw = FilePrefix + path, Path = path };
 
         var git = Get("git", "url", "repository");
         if (git != null)

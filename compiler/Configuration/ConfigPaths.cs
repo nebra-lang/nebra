@@ -1,3 +1,4 @@
+using Nebra.PackageManager;
 using Tomlyn.Model;
 
 namespace Nebra.Configuration;
@@ -9,8 +10,6 @@ namespace Nebra.Configuration;
 /// </summary>
 internal static class ConfigPaths
 {
-    private const string LocalDependency = "file:";
-
     /// <summary>Rewrites the paths of <paramref name="settings"/>, read in <paramref name="directory"/>, for the project at <paramref name="root"/>.</summary>
     public static void Relocate(TomlTable settings, string directory, string root)
     {
@@ -44,8 +43,8 @@ internal static class ConfigPaths
     {
         foreach (var (name, value) in dependencies.ToList())
         {
-            if (value is string specifier && specifier.StartsWith(LocalDependency, StringComparison.OrdinalIgnoreCase))
-                dependencies[name] = LocalDependency + Relocated(specifier[LocalDependency.Length..], directory, root);
+            if (value is string specifier && specifier.StartsWith(PackageSpec.FilePrefix, StringComparison.OrdinalIgnoreCase))
+                dependencies[name] = PackageSpec.FilePrefix + Relocated(specifier[PackageSpec.FilePrefix.Length..], directory, root);
             else if (value is TomlTable table && table.TryGetValue("path", out var path) && path is string text)
                 table["path"] = Relocated(text, directory, root);
         }

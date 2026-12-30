@@ -164,7 +164,7 @@ public sealed partial class LockedPackage
     /// <summary>Dependency names - resolved packages are looked up by name in the same lockfile.</summary>
     public List<string> Deps { get; set; } = [];
 
-    internal bool IsLocal => Resolved.StartsWith("file:", StringComparison.Ordinal);
+    internal bool IsLocal => Resolved.StartsWith(PackageSpec.FilePrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// Whether the entry can be used. The name and the commit become parts of paths and arguments

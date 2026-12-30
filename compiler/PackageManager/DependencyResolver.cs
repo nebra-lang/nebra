@@ -181,7 +181,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
         {
             Name = request.Name,
             Spec = request.Spec.Raw,
-            Resolved = "file:" + Path.GetRelativePath(projectDirectory, directory).Replace('\\', '/'),
+            Resolved = PackageSpec.FilePrefix + Path.GetRelativePath(projectDirectory, directory).Replace('\\', '/'),
         };
         return new ResolvedPackage(package, request.Spec, new DependencyOrigin(directory), PackageManifest.Load(directory));
     }
@@ -198,7 +198,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
 
     private string PathOf(string resolved)
     {
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(projectDirectory, resolved["file:".Length..])));
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(projectDirectory, resolved[PackageSpec.FilePrefix.Length..])));
     }
 
     /// <summary>
