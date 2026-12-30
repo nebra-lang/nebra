@@ -1,0 +1,18 @@
+do
+    class A
+        x: number = 5
+    end
+    print((new A()).x)    --> 5
+end
+local function f(): number
+    interface Point
+        x: number
+    end
+    enum Color
+        Red
+        Green
+    end
+    local p: Point = { x = 1 }
+    return p.x + Color.Green
+end
+print(f())    --> 2

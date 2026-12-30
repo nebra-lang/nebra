@@ -1,0 +1,10 @@
+declare class Host
+    static x: number
+end
+declare enum Mode
+    A
+    B
+end
+_G["Host"] = { x = 3 }
+_G["Mode"] = { A = 1, B = 2 }
+print(Host.x, Mode.B)    --> 3	2
