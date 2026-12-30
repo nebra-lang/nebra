@@ -21,11 +21,17 @@ public sealed partial class NebraRuntime
     /// </summary>
     public Evaluation Evaluate(string luaSource, string chunkName, string? moduleName = null)
     {
+        return Evaluate(new LuaModule(luaSource, chunkName), moduleName);
+    }
+
+    /// <inheritdoc cref="Evaluate(string, string, string)"/>
+    public Evaluation Evaluate(LuaModule module, string? moduleName = null)
+    {
         KeepTostring();
         var top = State.GetTop();
         try
         {
-            if (State.LoadString(luaSource, chunkName) != LuaStatus.OK || State.PCall(0, -1, 0) != LuaStatus.OK)
+            if (State.LoadBuffer(module.Source, module.ChunkName) != LuaStatus.OK || State.PCall(0, -1, 0) != LuaStatus.OK)
                 return new Evaluation([], true, ErrorText());
 
             var count = State.GetTop() - top;

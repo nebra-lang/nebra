@@ -1,10 +1,10 @@
 using System.Text.RegularExpressions;
 
-namespace Nebra.Compiler;
+namespace Nebra.Runtime;
 
 /// <summary>
 /// Rewrites the positions in a runtime error or traceback from generated Lua to the Nebra source.
-/// Lua shortens the name of a long chunk to its end, so a position is matched by the end of the
+/// Lua shortens the name of a long chunk to its end, so such a position is matched by the end of the
 /// generated path. A position in anything else, or on a line without a source, is left as it is.
 /// </summary>
 public sealed partial class SourceLocations
@@ -27,14 +27,21 @@ public sealed partial class SourceLocations
 
     private string? Translated(Match match)
     {
-        var path = Normalized(match.Groups["path"].Value);
-        if (path.StartsWith("...", StringComparison.Ordinal)) path = path[3..];
-
-        var file = _files.FirstOrDefault(candidate => candidate.GeneratedPath.EndsWith(path, StringComparison.Ordinal));
+        var file = FileAt(Normalized(match.Groups["path"].Value));
         if (file.Lines == null || !int.TryParse(match.Groups["line"].Value, out var line)) return null;
         if (line < 1 || line > file.Lines.Length || file.Lines[line - 1] == 0) return null;
 
         return $"{file.Source}:{file.Lines[line - 1]}";
+    }
+
+    private (string GeneratedPath, string Source, int[] Lines) FileAt(string path)
+    {
+        if (path.StartsWith("...", StringComparison.Ordinal))
+            return _files.FirstOrDefault(candidate => candidate.GeneratedPath.EndsWith(path[3..], StringComparison.Ordinal));
+
+        var fullPath = Normalized(Path.GetFullPath(path));
+        var exact = _files.FirstOrDefault(candidate => candidate.GeneratedPath == fullPath);
+        return exact.Lines != null ? exact : _files.FirstOrDefault(candidate => candidate.GeneratedPath.EndsWith("/" + path, StringComparison.Ordinal));
     }
 
     private static string Normalized(string path)

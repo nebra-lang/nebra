@@ -44,6 +44,24 @@ public sealed partial class NebraRuntime
         State.PCall(1, 0, 0);
     }
 
+    /// <summary>
+    /// Sets the global <c>arg</c>, which holds the arguments of a program from index 1 on and its
+    /// name at index 0.
+    /// </summary>
+    public void SetArguments(string program, IReadOnlyList<string> arguments)
+    {
+        State.CreateTable(arguments.Count, 1);
+        State.PushString(program);
+        State.RawSetInteger(-2, 0);
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            State.PushString(arguments[index]);
+            State.RawSetInteger(-2, index + 1);
+        }
+
+        State.SetGlobal("arg");
+    }
+
     private const string ModuleSearcher = """
         local find, load, error = ..., load, error
         table.insert(package.searchers, 2, function(name)
