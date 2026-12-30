@@ -1,0 +1,70 @@
+local raw = { count = 0 }
+raw.__index = raw
+raw.__add = function(left, right) return raw.new(left.size + right.size) end
+raw.__lt = function(left, right) return left.size < right.size end
+raw.__unm = function(value) return raw.new(-value.size) end
+raw.__call = function(self, factor) return self.size * factor end
+raw.new = function(size)
+    raw.count = raw.count + 1
+    return setmetatable({ size = size, hidden = size + 1, double = size * 2, label = "s" .. size }, raw)
+end
+function raw:area() return self.size * self.size end
+function raw:load(path, done) done(path .. self.size) end
+raw.make = function(size) return raw.new(size) end
+raw.open = function(name, done) done(raw.new(#name)) end
+local rawSquare = setmetatable({}, { __index = raw })
+rawSquare.__index = rawSquare
+rawSquare.new = function(size) return setmetatable({ size = size, double = size * 2, label = "q" }, rawSquare) end
+function rawSquare:area() return -1 end
+rawset(_G, "HostShape", raw)
+rawset(_G, "HostSquare", rawSquare)
+
+declare interface HostSized
+    size: number
+    async method load(path: string): string
+end
+declare interface HostNamed
+    label: string
+end
+declare interface HostItem extends HostSized, HostNamed
+    method area(): number
+end
+declare abstract class HostShape implements HostSized, HostNamed
+    static count: number
+    size: number
+    label: string
+    protected hidden: number
+    local secret: number
+    abstract function area(): number
+    async function load(path: string): string
+    static function make(size: number): HostShape
+    static async function open(name: string): HostShape
+    operator +(other: HostShape): HostShape
+    operator <(other: HostShape): boolean
+    operator -(): HostShape
+    operator ()(factor: number): number
+    get double(): number
+end
+declare sealed class HostSquare extends HostShape implements HostItem, HostNamed
+    constructor(size: number)
+    override function area(): number
+    override get double(): number
+end
+
+local a = HostShape.make(3)
+local b = HostShape.make(4)
+print((a + b).size, a < b, (-a).size, a(5), a.double)    --> 7	true	-3	15	6
+print(a:area(), a.label, HostShape.count)    --> 9	s3	4
+local square = new HostSquare(5)
+print(square:area(), square.double, square.label)    --> -1	10	q
+local item: HostItem = square
+print(item:area(), item.size)    --> -1	5
+async function work(): nil
+    local shape = await HostShape.open("abc")
+    print(await shape:load("path"), shape.size)
+    local sized: HostSized = shape
+    print(await sized:load("x"))
+end
+work()
+--> path3	3
+--> x3

@@ -1,0 +1,22 @@
+declare abstract class HostShape
+    protected hidden: number
+    local secret: number
+    local constructor(size: number)
+    abstract function area(): number
+    local function inner(): nil
+    protected function outer(): nil
+end
+declare sealed class HostSquare extends HostShape    --!! E4039
+    constructor(size: number)
+    get double(): number
+end
+local square = new HostSquare(1)
+print(square.hidden)    --!! E4011
+print(square.secret)    --!! E402F
+square:inner()    --!! E402F
+square:outer()    --!! E4011
+square.double = 5    --!! E4008
+local shape = new HostShape(1)    --!! E400D
+class Own extends HostSquare    --!! E400E E4038
+end
+print(shape)

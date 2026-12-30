@@ -1,0 +1,25 @@
+--! globals = ["src/tools.d.neb"]
+local base = {}
+base.__index = base
+function base:show() return "<" .. self.label .. self:count() .. ">" end
+local rawLeaf = setmetatable({}, { __index = base })
+rawLeaf.__index = rawLeaf
+rawLeaf.new = function(label) return setmetatable({ label = label, method = "m" }, rawLeaf) end
+function rawLeaf:count() return #self.label end
+package.preload["host/tools"] = function()
+    return {
+        fetch = function(name, done) done("got " .. name) end,
+        plain = function(name) return name .. "!" end,
+        Level = { Low = 1, High = 2 },
+        Base = base,
+        Leaf = rawLeaf,
+    }
+end
+import { fetch, plain, Level, Leaf, Both } from "host/tools"
+print(plain("a"), Level.High)    --> a!	2
+local leaf: Leaf = new Leaf("abc")
+print(leaf:show(), leaf:count(), leaf.label:upper(), leaf.method)    --> <abc3>	3	ABC	m
+local both: Both = leaf
+print(both.label, both:count())    --> abc	3
+async function work(): nil print(await fetch("x")) end
+work()    --> got x

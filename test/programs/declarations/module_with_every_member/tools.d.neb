@@ -1,0 +1,35 @@
+declare module "host/tools"
+    @side(shared)
+    async function fetch(name: string): string
+    function plain(name: string): string
+    enum Level
+        Low = 1
+        High = 2
+    end
+    local enum Hidden
+        One = 1
+    end
+    interface Named<T>
+        label: T
+    end
+    interface Counted
+        method count(): number
+    end
+    interface Both extends Named<string>, Counted
+    end
+    abstract class Base<T> implements Named<T>, Counted
+        label: T
+        method: string
+        constructor(label: T)
+        abstract function count(): number
+        function show(): string
+    end
+    sealed class Leaf extends Base<string> implements Both
+        constructor(label: string)
+        override function count(): number
+    end
+    extend number
+        async function wait(): number
+        get half(): number
+    end
+end
