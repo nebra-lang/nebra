@@ -172,6 +172,24 @@ public sealed class OutputClashTests : IDisposable
         Assert.Equal("export local x = 1", _workspace.Read("app/src/main.neb"));
     }
 
+    [Theory]
+    [InlineData("\"extra.lua\" = \"extra.lua\"", "asset 'extra.lua' not found")]
+    [InlineData("\"src/main.neb\" = \"../copy.neb\"", "the target '../copy.neb' of asset 'src/main.neb' is outside of the output directory")]
+    public void ABinaryNeedsEveryAsset(string asset, string message)
+    {
+        Write($"[assets]\n{asset}\n");
+
+        foreach (var command in (string[])["build", "compile"])
+        {
+            var result = _workspace.Fail("app", command);
+
+            Assert.Contains($"error: {message}", result.Errors);
+            Assert.DoesNotContain("[2/5]", result.Output);
+        }
+
+        Assert.False(_workspace.Exists(OperatingSystem.IsWindows() ? "app/app.exe" : "app/app"));
+    }
+
     private void Write(string settings)
     {
         _workspace.Write("app/nebra.toml", $"name = \"app\"\n{settings}");

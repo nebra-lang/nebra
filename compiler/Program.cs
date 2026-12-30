@@ -965,7 +965,10 @@ internal static class Program
         try
         {
             var builder = new BinaryBuilder(workingDirectory) { Interrupted = temporary == null ? null : temporary.Delete };
-            await WriteOutputAsync(BuildOutput.Of(compiler, builder.OutputDirectory));
+            var output = BuildOutput.Of(compiler, builder.OutputDirectory);
+            if (await ReportErrorsAsync(output.Problems)) return 1;
+
+            await output.WriteAsync();
             var entry = builder.FindEntry(config, sourceFiles.Length == 1 ? compiler.Layout.OutputPathOf(sourceFiles[0], builder.OutputDirectory) : null);
             if (entry == null)
             {
