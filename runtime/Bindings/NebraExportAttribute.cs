@@ -12,4 +12,10 @@ public sealed class NebraExportAttribute(string? name = null) : Attribute
 {
     /// <summary>Optional alias under which the member appears in Lua.</summary>
     public string? Name { get; } = name;
+
+    /// <summary>
+    /// Set on a class whose functions write to the terminal, themselves or through a process they
+    /// start, so that what the script wrote with <c>io.write</c> before appears before it.
+    /// </summary>
+    public bool WritesOutput { get; init; }
 }

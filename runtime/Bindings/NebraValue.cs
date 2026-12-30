@@ -1,3 +1,5 @@
+using KeraLua;
+
 namespace Nebra.Runtime.Bindings;
 
 /// <summary>
@@ -7,8 +9,8 @@ namespace Nebra.Runtime.Bindings;
 public abstract class NebraValue
 {
     /// <summary>
-    /// Pushes this value onto the runtime's Lua stack. The implementation must leave
-    /// exactly one value on the stack.
+    /// Pushes this value onto the stack of <paramref name="state"/>, which is the runtime's main
+    /// state or one of its coroutines. The implementation must leave exactly one value on the stack.
     /// </summary>
-    internal abstract void Push(NebraRuntime rt);
+    internal abstract void Push(NebraRuntime rt, Lua state);
 }
