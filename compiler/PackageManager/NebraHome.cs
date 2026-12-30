@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Nebra.PackageManager;
 
 /// <summary>
@@ -39,13 +41,14 @@ public static class NebraHome
     /// <summary>
     /// Returns the store path for a specific package commit. A package living in a subdirectory of
     /// its repository gets a path of its own, <c>&lt;commit&gt;@&lt;subdir&gt;</c>, so packages from one
-    /// repository and commit do not overwrite each other.
+    /// repository and commit do not overwrite each other. <paramref name="owner"/> may hold the
+    /// nested groups of a repository, separated by slashes.
     /// </summary>
     public static string PackagePath(string host, string owner, string repo, string commit, string? subdir = null)
     {
         var folder = NormalizeSubdir(subdir);
-        var snapshot = folder == null ? commit : $"{commit}@{SafeSeg(folder)}";
-        return Path.Combine(StoreRoot, SafeSeg(host), SafeSeg(owner), SafeSeg(repo), snapshot);
+        var snapshot = folder == null ? commit : $"{commit}@{folder}";
+        return Path.Combine(StoreRoot, SafeSegment(host), SafePath(owner), SafeSegment(repo), SafeSegment(snapshot));
     }
 
     /// <summary>A repository subdirectory without leading or trailing slashes, or <c>null</c> for the root.</summary>
@@ -60,12 +63,31 @@ public static class NebraHome
     /// </summary>
     public static string BareClonePath(string host, string owner, string repo)
     {
-        return Path.Combine(GitCacheRoot, SafeSeg(host), SafeSeg(owner), SafeSeg(repo) + ".git");
+        return Path.Combine(GitCacheRoot, SafeSegment(host), SafePath(owner), SafeSegment(repo) + ".git");
     }
 
-    private static string SafeSeg(string s)
+    /// <summary>One directory for every part of <paramref name="path"/>, such as the nested groups of a repository.</summary>
+    private static string SafePath(string path)
     {
-        var chars = s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_').ToArray();
-        return new string(chars);
+        return Path.Combine(path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(SafeSegment).ToArray());
+    }
+
+    /// <summary>
+    /// A directory name for <paramref name="text"/> that no other text shares and that cannot lead
+    /// out of its parent: everything but letters, digits and a few signs is percent-encoded, and
+    /// so are the dots of a name consisting of nothing else.
+    /// </summary>
+    private static string SafeSegment(string text)
+    {
+        var onlyDots = text.All(character => character == '.');
+        var segment = new StringBuilder();
+        foreach (var value in Encoding.UTF8.GetBytes(text))
+        {
+            var character = (char)value;
+            var isPlain = char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '@' || (character == '.' && !onlyDots);
+            segment.Append(isPlain ? character.ToString() : $"%{value:X2}");
+        }
+
+        return segment.ToString();
     }
 }

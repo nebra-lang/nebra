@@ -1,3 +1,5 @@
+using Nebra.PackageManager;
+
 namespace Nebra.LPS;
 
 /// <summary>
@@ -10,7 +12,7 @@ namespace Nebra.LPS;
 /// </summary>
 public static class ProjectFiles
 {
-    public const string ModulesDirectory = "nebra_modules";
+    public const string ModulesDirectory = InstalledPackages.ModulesDirName;
 
     private static readonly string[] Skipped = [ModulesDirectory, "node_modules", "bin", "obj"];
 
@@ -41,17 +43,7 @@ public static class ProjectFiles
     /// <summary>The files matching <paramref name="pattern"/> in every package installed in <paramref name="modulesDirectory"/>.</summary>
     public static IEnumerable<string> PackageFiles(string modulesDirectory, string pattern)
     {
-        string[] packages;
-        try
-        {
-            packages = Directory.GetDirectories(modulesDirectory);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-
-        return packages.SelectMany(package => Files(package, pattern));
+        return InstalledPackages.PackageDirectories(modulesDirectory).SelectMany(package => Files(package.Directory, pattern));
     }
 
     private static IEnumerable<string> Children(string directory)

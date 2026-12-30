@@ -165,13 +165,14 @@ public sealed class ModuleResolver(Config config)
         DiagnosticsBag diag, IDAlloc<NodeID> nodeAlloc)
     {
         var slash = moduleName.IndexOf('/');
+        if (slash > 0 && moduleName[0] == '@') slash = moduleName.IndexOf('/', slash + 1);
+
         var head = slash < 0 ? moduleName : moduleName[..slash];
         var rest = slash < 0 ? "init" : moduleName[(slash + 1)..];
 
         foreach (var pkg in InstalledPackagesOnDisk())
         {
-            var dirName = Path.GetFileName(pkg.RootPath);
-            if (!string.Equals(dirName, head, StringComparison.Ordinal)
+            if (!string.Equals(pkg.InstalledName, head, StringComparison.Ordinal)
                 && !string.Equals(pkg.Name, head, StringComparison.Ordinal)) continue;
 
             var source = pkg.Manifest?.Source;

@@ -43,6 +43,19 @@ public sealed class Installer
 
     public async Task<int> InstallAsync(Config config, string projectDir, InstallOptions opts)
     {
+        try
+        {
+            return await InstallDependenciesAsync(config, projectDir, opts);
+        }
+        catch (PackageManagerException exception)
+        {
+            await Console.Error.WriteLineAsync($"error: {exception.Message}");
+            return 1;
+        }
+    }
+
+    private async Task<int> InstallDependenciesAsync(Config config, string projectDir, InstallOptions opts)
+    {
         if (!await GitRunner.IsAvailableAsync())
         {
             await Console.Error.WriteLineAsync("error: 'git' not found on PATH. Install git and retry.");
@@ -53,14 +66,15 @@ public sealed class Installer
         Directory.CreateDirectory(NebraHome.GitCacheRoot);
 
         var lockPath = Path.Combine(projectDir, "nebra.lock");
-        var modulesDir = Path.Combine(projectDir, "nebra_modules");
+        var modules = new ModulesDirectory(projectDir);
         var existing = Lockfile.Load(lockPath);
+        modules.Prepare();
 
         var roots = BuildRootSet(config, opts.IncludeDev);
         if (roots.Count == 0)
         {
-            Directory.CreateDirectory(modulesDir);
-            PruneStaleLinks(modulesDir, Array.Empty<string>());
+            modules.Prepare();
+            modules.Prune([]);
             new Lockfile { Version = 1 }.Save(lockPath);
             Console.WriteLine("No dependencies.");
             return 0;
@@ -87,6 +101,7 @@ public sealed class Installer
             using var spinner = new Spinner($"Resolving {name}...");
             try
             {
+                PackageName.Require(name);
                 locked = await ResolveOneAsync(name, spec, existing, opts);
             }
             catch (PackageManagerException ex)
@@ -132,8 +147,7 @@ public sealed class Installer
         };
         newLock.Save(lockPath);
 
-        Directory.CreateDirectory(modulesDir);
-        PruneStaleLinks(modulesDir, resolved.Keys);
+        modules.Prune(resolved.Keys);
 
         var scriptDeniedNotices = new List<string>();
         var allowAnyScripts = opts.AllowAllScripts || opts.AllowedScriptPackages.Count > 0;
@@ -141,7 +155,7 @@ public sealed class Installer
         foreach (var locked in resolved.Values)
         {
             var storePath = StorePathOf(locked);
-            var linkPath = Path.Combine(modulesDir, locked.Name);
+            var linkPath = modules.PathFor(locked.Name);
 
             var depCfg = LoadDepManifest(storePath);
             if (depCfg != null && (depCfg.Scripts.PreInstall.Count > 0 || depCfg.Scripts.PostInstall.Count > 0))
@@ -292,6 +306,12 @@ public sealed class Installer
         if (string.IsNullOrWhiteSpace(declaredName))
         {
             await Console.Error.WriteLineAsync("error: cannot determine package name.");
+            return 1;
+        }
+
+        if (!PackageName.IsValid(declaredName))
+        {
+            await Console.Error.WriteLineAsync($"error: '{specString}' names itself '{declaredName}', which is not a valid package name.");
             return 1;
         }
 
@@ -560,29 +580,6 @@ public sealed class Installer
     {
         if (NebraHome.NormalizeSubdir(spec.Subdir) is not { } subdir) return false;
         return Directory.Exists(Path.Combine(NebraHome.PackagePath(spec.Host!, spec.Owner!, spec.Repo!, commit), subdir));
-    }
-
-    private static void PruneStaleLinks(string modulesDir, IEnumerable<string> keep)
-    {
-        if (!Directory.Exists(modulesDir)) return;
-        var keepSet = new HashSet<string>(keep, StringComparer.Ordinal);
-        foreach (var entry in Directory.EnumerateFileSystemEntries(modulesDir))
-        {
-            var name = Path.GetFileName(entry);
-            if (name.StartsWith('.')) continue;
-            if (keepSet.Contains(name)) continue;
-            try
-            {
-                var info = new DirectoryInfo(entry);
-                if (info.Exists)
-                {
-                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0) info.Delete();
-                    else info.Delete(recursive: true);
-                }
-                else if (File.Exists(entry)) File.Delete(entry);
-            }
-            catch { /* best effort */ }
-        }
     }
 
     private static void EnsureGitignore(string projectDir)
