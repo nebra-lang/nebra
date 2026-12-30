@@ -1,3 +1,4 @@
+using System.Text;
 using Nebra.Runtime.Bindings;
 
 namespace Nebra.Runtime.Library;
@@ -5,23 +6,44 @@ namespace Nebra.Runtime.Library;
 [NebraExport("fs")]
 public sealed class FS
 {
+    /// <summary>
+    /// Returns the content of a file as it is, so one that holds no text comes back unchanged. A
+    /// file that starts with a byte order mark is text, which is returned as UTF-8 without the mark.
+    /// </summary>
     [NebraExport("readFile")]
-    public static string ReadFile(string path) => File.ReadAllText(path);
+    public static byte[] ReadFile(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        if (!HasByteOrderMark(bytes)) return bytes;
+
+        using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return Encoding.UTF8.GetBytes(reader.ReadToEnd());
+    }
+
+    private static bool HasByteOrderMark(byte[] bytes)
+    {
+        return bytes is [0xEF, 0xBB, 0xBF, ..] or [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..];
+    }
 
     [NebraExport("writeFile")]
-    public static void WriteFile(string path, string content)
+    public static void WriteFile(string path, byte[] content)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, content);
+        CreateParent(path);
+        File.WriteAllBytes(path, content);
     }
 
     [NebraExport("appendFile")]
-    public static void AppendFile(string path, string content)
+    public static void AppendFile(string path, byte[] content)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.AppendAllText(path, content);
+        CreateParent(path);
+        File.AppendAllBytes(path, content);
+    }
+
+    /// <summary>Creates the directory a file is about to be written to.</summary>
+    internal static void CreateParent(string path)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
     }
 
     [NebraExport("exists")]
@@ -51,8 +73,7 @@ public sealed class FS
             CopyDirectory(source, destination);
             return;
         }
-        var dir = Path.GetDirectoryName(Path.GetFullPath(destination));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        CreateParent(destination);
         File.Copy(source, destination, overwrite: true);
     }
 
