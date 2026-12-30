@@ -5,6 +5,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using NebraSymbolKind = Nebra.IR.SymbolKind;
 using NebraType = Nebra.IR.Type;
+using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 
 namespace Nebra.LPS.Handlers;
 
@@ -47,27 +48,27 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     private async Task<IEnumerable<CompletionItem>> ItemsAsync(string uri, AnalysisResult result, CodeAtCursor code, int offset, Position position, CancellationToken cancellationToken)
     {
         if (code.Place == CursorPlace.Comment) return [];
-        if (ItemsOfSpecialPlace(result, position) is { } special) return special;
+        if (ItemsOfSpecialPlace(result, code, position) is { } special) return special;
         if (code.IsModulePath) return ModulePathCompletion.Items(result, code, offset);
+        if (code.Place == CursorPlace.String && code.OpeningQuote(offset) == null) return [];
 
         if (code.Place == CursorPlace.Code && (code.IsAfterDot || code.IsAfterColon && !code.IsAnnotation))
             return WithCallParentheses(await MemberItemsAsync(uri, code, cancellationToken), result.SourceText, code);
 
-        var lineText = LineText(result, position.Line);
-        return TypePositionAtCursor.Find(lineText, position.Character) is { } typePosition
-            ? await TypeItemsAsync(uri, result, code, typePosition, lineText, position, cancellationToken)
-            : await ValueItemsAsync(uri, result, code, lineText, position, cancellationToken);
+        return TypePositionAtCursor.Find(code, name => IsGeneric(result, name)) is { } typePosition
+            ? await TypeItemsAsync(uri, result, code, typePosition, position, cancellationToken)
+            : await ValueItemsAsync(uri, result, code, position, cancellationToken);
     }
 
     /// <summary>
     /// The items of the places that have their own: the ids of declarations, the table of an
     /// annotation file and annotations. Null everywhere else.
     /// </summary>
-    private List<CompletionItem>? ItemsOfSpecialPlace(AnalysisResult result, Position position)
+    private List<CompletionItem>? ItemsOfSpecialPlace(AnalysisResult result, CodeAtCursor code, Position position)
     {
         return TryReflectionIdCompletion(result, position)
             ?? (workspace.ProjectFor(result.FilePath).IsAnnotationFile(result.FilePath) ? TryAnnotationMetaCompletion(result, position) : null)
-            ?? TryAnnotationCompletion(result, position);
+            ?? TryAnnotationCompletion(result, code, position);
     }
 
     /// <summary>The members of the value before the cursor; a value the compiler knows nothing about has none to offer.</summary>
@@ -77,12 +78,12 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         return analysis?.Placeholder is { Role: WrittenRole.MemberAccess } placeholder ? MemberCompletion.Items(analysis, placeholder, code.IsAssigned) : [];
     }
 
-    private async Task<List<CompletionItem>> TypeItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, TypePositionAtCursor typePosition, string lineText, Position position, CancellationToken cancellationToken)
+    private async Task<List<CompletionItem>> TypeItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, TypePositionAtCursor typePosition, Position position, CancellationToken cancellationToken)
     {
         var analysis = await workspace.AnalyzeAsync(uri, code.WithType(), cancellationToken);
         var (result, symbols) = VisibleSymbols(written, analysis, position);
-        if (typePosition.KeysOf is { } keysOf && FieldNameItems(result, symbols, keysOf, lineText, position) is { Count: > 0 } keyItems) return keyItems;
-        if (StringAtCursor.OpenStringStart(lineText, position.Character) != null) return [];
+        if (typePosition.KeysOf is { } keysOf && FieldNameItems(result, symbols, keysOf, StringRange(written, code, position)) is { Count: > 0 } keyItems) return keyItems;
+        if (code.Place == CursorPlace.String) return [];
 
         var items = new List<CompletionItem> { KeywordItem("keyof") };
         items.AddRange(PrimitiveTypes.Select(name => new CompletionItem { Label = name, Kind = CompletionItemKind.TypeParameter, Detail = "primitive type" }));
@@ -90,7 +91,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
 
         var visible = symbols.Select(symbol => symbol.Name).ToHashSet(StringComparer.Ordinal);
         items.AddRange(AutoImportCompletion.Items(written, workspace.LatestSnapshotFor(written.FilePath), true, visible));
-        return WithTypeArguments(items, result, symbols, lineText, position);
+        return WithTypeArguments(items, result, symbols, LineText(written, position.Line), position);
     }
 
     /// <summary>
@@ -98,28 +99,24 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     /// program with a value at the cursor, since a line that is empty or not finished belongs to no
     /// function in the program as it is written.
     /// </summary>
-    private async Task<List<CompletionItem>> ValueItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, string lineText, Position position, CancellationToken cancellationToken)
+    private async Task<List<CompletionItem>> ValueItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, Position position, CancellationToken cancellationToken)
     {
-        var isInString = code.Place == CursorPlace.String;
-        if (isInString && (StringAtCursor.OpenStringStart(lineText, position.Character) is not { } quote || lineText[quote] == '`')) return [];
-
         var analysis = await workspace.AnalyzeAsync(uri, code.WithValue(), cancellationToken);
         if (analysis?.Placeholder is { Role: WrittenRole.ImportedName, Owner: ImportStmt import }) return ImportedNameItems(analysis, import);
 
         var (result, symbols) = VisibleSymbols(written, analysis, position);
 
-        var isInterpolation = StringAtCursor.Find(lineText, position.Character).InInterpolation;
-        var expected = isInterpolation ? null : ExpectedTypeAtCursor.Find(result);
+        var expected = code.IsInInterpolation ? null : ExpectedTypeAtCursor.Find(result);
 
         var items = new List<CompletionItem>();
         if (expected != null && LiteralCompletion.ValuesOf(expected, result.Types) is { Count: > 0 } literals)
         {
-            items.AddRange(LiteralCompletion.Items(literals, workspace.FormatType(result.Types, expected.ID), lineText, position));
+            items.AddRange(LiteralCompletion.Items(literals, workspace.FormatType(result.Types, expected.ID), StringRange(written, code, position)));
         }
 
-        if (isInString) return items;
+        if (code.Place == CursorPlace.String) return items;
 
-        items.AddRange((isInterpolation ? ExpressionKeywords : Keywords).Select(KeywordItem));
+        items.AddRange((code.IsInInterpolation ? ExpressionKeywords : Keywords).Select(KeywordItem));
         if (symbols.Find(symbol => symbol.Name == "self") is { } self && result.Types.GetByID(self.Type, out var selfType) && selfType is ClassType classType)
         {
             items.AddRange(MemberCompletion.ItemsOfSelf(result, classType));
@@ -312,13 +309,31 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     /// The field names of the type <paramref name="typeText"/> names, as string literals: the keys
     /// of <c>Pick&lt;User, |&gt;</c>, <c>Omit&lt;User, |&gt;</c> and <c>User[|]</c>.
     /// </summary>
-    private List<CompletionItem>? FieldNameItems(AnalysisResult result, IReadOnlyList<Symbol> visible, string typeText, string lineText, Position position)
+    private List<CompletionItem>? FieldNameItems(AnalysisResult result, IReadOnlyList<Symbol> visible, string typeText, Range? replaced)
     {
         var name = typeText.Split('<')[0].Trim();
         var symbol = visible.FirstOrDefault(candidate => candidate.Name == name && IsTypeKind(DeclaredKind(result, candidate)));
         if (symbol == null || !result.Types.GetByID(symbol.Type, out var shape)) return null;
 
-        return LiteralCompletion.Items(LiteralCompletion.FieldNamesOf(shape), $"field of {name}", lineText, position);
+        return LiteralCompletion.Items(LiteralCompletion.FieldNamesOf(shape), $"field of {name}", replaced);
+    }
+
+    /// <summary>The range of the string at the cursor up to it, its closing quote included when it follows the cursor; null outside of one.</summary>
+    private static Range? StringRange(AnalysisResult result, CodeAtCursor code, Position position)
+    {
+        var text = result.SourceText;
+        var offset = SourceText.Offset(text, position.Line + 1, position.Character + 1);
+        if (code.OpeningQuote(offset) is not { } quote) return null;
+
+        var isClosed = offset < text.Length && text[offset] == text[quote];
+        return new Range(new Position(position.Line, position.Character - (offset - quote)), new Position(position.Line, isClosed ? position.Character + 1 : position.Character));
+    }
+
+    /// <summary>Whether <paramref name="name"/> is a function or type of the program with type parameters of its own.</summary>
+    private static bool IsGeneric(AnalysisResult result, string name)
+    {
+        return result.VisibleAt(result.Hir.ID).Any(symbol => symbol.Name == name && result.Types.GetByID(symbol.Type, out var type)
+            && (TypeParameterCount(type) > 0 || type is FunctionType { TypeParams.Count: > 0 }));
     }
 
     /// <summary>
@@ -378,21 +393,11 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     /// be put on the declaration below, and the arguments inside <c>@Name(...)</c>: the
     /// parameters not given yet, or the sides for <c>@side</c>.
     /// </summary>
-    private static List<CompletionItem>? TryAnnotationCompletion(AnalysisResult result, Position pos)
+    private static List<CompletionItem>? TryAnnotationCompletion(AnalysisResult result, CodeAtCursor code, Position pos)
     {
-        var call = AnnotationCatalog.CallAt(result.SourceText, pos.Line, pos.Character);
-        if (call != null)
-        {
-            return AnnotationArgumentItems(result, call.Value.Name, call.Value.Arguments);
-        }
-
-        var lines = result.SourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return null;
-
-        var lineText = lines[pos.Line].TrimEnd('\r');
-        var start = Math.Min(pos.Character, lineText.Length);
-        while (start > 0 && (char.IsLetterOrDigit(lineText[start - 1]) || lineText[start - 1] == '_')) start--;
-        if (start <= 0 || lineText[start - 1] != '@') return null;
+        if (code.Place != CursorPlace.Code) return null;
+        if (AnnotationCatalog.CallAt(code) is { IsNested: false } call) return AnnotationArgumentItems(result, call.Name, call.Arguments);
+        if (!code.IsAnnotationName) return null;
 
         var target = AnnotationCatalog.TargetAt(result, pos.Line + 1);
         return AnnotationCatalog.All(result)

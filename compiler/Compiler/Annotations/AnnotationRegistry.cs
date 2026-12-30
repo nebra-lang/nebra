@@ -37,6 +37,9 @@ public sealed class AnnotationParamSpec(string name, string typeName, object? de
 
     public object? DefaultValue { get; } = defaultValue;
     public bool Required { get; } = required;
+
+    /// <summary>The place of the name in <c>params</c>, or null for a parameter of an annotation the compiler brings along.</summary>
+    public Diagnostics.TextSpan? Span { get; init; }
 }
 
 /// <summary>The Lua an annotation file, or a module it imports, was compiled to, with the source line of each of its lines.</summary>

@@ -170,75 +170,27 @@ public static class AnnotationCatalog
 
     /// <summary>
     /// The annotation name under the cursor: a word directly after an <c>@</c>, with the column
-    /// it starts at (0-based, the <c>@</c> excluded). Read from the source, because applied
-    /// annotations no longer appear in the analysed program.
+    /// it starts at (0-based, the <c>@</c> excluded). Read from the tokens of the file, because
+    /// applied annotations no longer appear in the analysed program. One in a string or a comment
+    /// is only text.
     /// </summary>
-    public static (string Name, int Start)? NameAt(string source, int line, int character)
+    public static (string Name, int Start)? NameAt(AnalysisResult result, int line, int character)
     {
-        var lines = source.Split('\n');
-        if (line < 0 || line >= lines.Length) return null;
+        if (!result.SourceText.Contains('@')) return null;
 
-        var text = lines[line].TrimEnd('\r');
-        var start = Math.Min(character, text.Length);
-        while (start > 0 && IsNameCharacter(text[start - 1])) start--;
-        var end = Math.Min(character, text.Length);
-        while (end < text.Length && IsNameCharacter(text[end])) end++;
-
-        if (start == 0 || text[start - 1] != '@' || end == start) return null;
-        return (text[start..end], start);
+        var tokens = SourceTokens.Of(result);
+        var index = tokens.FindIndex(token => token.Line == line + 1 && token.Column <= character && character <= token.Column + token.Text.Length && IsNameCharacter(token.Text[0]));
+        if (index <= 0 || tokens[index - 1].Type != NebraLexer.AT || tokens[index - 1].End != tokens[index].Start) return null;
+        return (tokens[index].Text, tokens[index].Column);
     }
 
     /// <summary>
     /// The annotation whose argument list the cursor is in, with the arguments written before
     /// the cursor; null when the cursor is not inside <c>@Name(...)</c>.
     /// </summary>
-    public static (string Name, List<string> Arguments)? CallAt(string source, int line, int character)
+    public static (string Name, List<string> Arguments, bool IsNested)? CallAt(CodeAtCursor code)
     {
-        var lines = source.Split('\n');
-        if (line < 0 || line >= lines.Length) return null;
-
-        var text = lines[line].TrimEnd('\r');
-        var before = text[..Math.Min(character, text.Length)];
-        var open = OpenParenthesis(before);
-        if (open <= 0) return null;
-
-        var nameEnd = open;
-        var nameStart = nameEnd;
-        while (nameStart > 0 && IsNameCharacter(before[nameStart - 1])) nameStart--;
-        if (nameStart == 0 || before[nameStart - 1] != '@' || nameStart == nameEnd) return null;
-
-        return (before[nameStart..nameEnd], SplitArguments(before[(open + 1)..]));
-    }
-
-    /// <summary>The position of the parenthesis left open in <paramref name="text"/>, outside strings; -1 when none is.</summary>
-    private static int OpenParenthesis(string text)
-    {
-        var open = new Stack<int>();
-        char? quote = null;
-        for (var index = 0; index < text.Length; index++)
-        {
-            var character = text[index];
-            if (quote != null)
-            {
-                if (character == quote) quote = null;
-                continue;
-            }
-
-            switch (character)
-            {
-                case '"' or '\'':
-                    quote = character;
-                    break;
-                case '(':
-                    open.Push(index);
-                    break;
-                case ')' when open.Count > 0:
-                    open.Pop();
-                    break;
-            }
-        }
-
-        return open.Count > 0 ? open.Peek() : -1;
+        return code.AnnotationCall() is { } call ? (call.Name, SplitArguments(call.Arguments), call.IsNested) : null;
     }
 
     private static List<string> SplitArguments(string text)

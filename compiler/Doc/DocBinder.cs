@@ -1,10 +1,12 @@
+using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Doc;
 
 /// <summary>
 /// Walks an <see cref="IRScript"/> and attaches a <see cref="DocComment"/> to
-/// each declaration that has a LuaCATS-style comment immediately above it.
+/// each declaration that has a LuaCATS-style comment immediately above it. Of several in one line
+/// it is the first one, as it is the one directly below the comment.
 /// Runs once per file right after preparse; subsequent passes (LSP, doc-site,
 /// DeclGen) read <c>Decl.Doc</c> directly without touching the source again.
 /// </summary>
@@ -18,7 +20,7 @@ public static class DocBinder
         foreach (var statement in script.Body)
         {
             var declaration = statement as Decl ?? (statement as ExportStmt)?.Declaration;
-            if (declaration != null) BindDeclaration(declaration, comments, statement.Span.StartLn);
+            if (declaration != null) BindDeclaration(declaration, comments, statement.Span);
         }
 
         script.Doc = ModuleDoc(script, comments);
@@ -26,7 +28,7 @@ public static class DocBinder
 
     private sealed record Comments(string[] Lines, IReadOnlySet<string> KnownTypes)
     {
-        public DocComment? Above(int line) => DocCommentParser.ExtractAt(Lines, line, KnownTypes);
+        public DocComment? Of(TextSpan declaration) => DocCommentParser.ExtractFor(Lines, declaration, KnownTypes);
     }
 
     /// <summary>
@@ -48,30 +50,30 @@ public static class DocBinder
         return line == statement.Span.StartLn;
     }
 
-    private static void BindDeclaration(Decl declaration, Comments comments, int line)
+    private static void BindDeclaration(Decl declaration, Comments comments, TextSpan span)
     {
-        declaration.Doc = comments.Above(line);
+        declaration.Doc = comments.Of(span);
 
         switch (declaration)
         {
             case ClassDecl type:
-                foreach (var constructor in type.Constructors) constructor.Doc = comments.Above(constructor.Span.StartLn);
-                foreach (var field in type.Fields) field.Doc = comments.Above(field.Span.StartLn);
-                foreach (var method in type.Methods) method.Doc = comments.Above(method.Span.StartLn);
-                foreach (var accessor in type.Accessors) accessor.Doc = comments.Above(accessor.Span.StartLn);
+                foreach (var constructor in type.Constructors) constructor.Doc = comments.Of(constructor.Span);
+                foreach (var field in type.Fields) field.Doc = comments.Of(field.Span);
+                foreach (var method in type.Methods) method.Doc = comments.Of(method.Span);
+                foreach (var accessor in type.Accessors) accessor.Doc = comments.Of(accessor.Span);
                 break;
             case InterfaceDecl type:
-                foreach (var field in type.Fields) field.Doc = comments.Above(field.Span.StartLn);
-                foreach (var method in type.Methods) method.Doc = comments.Above(method.Span.StartLn);
+                foreach (var field in type.Fields) field.Doc = comments.Of(field.Span);
+                foreach (var method in type.Methods) method.Doc = comments.Of(method.Span);
                 break;
             case EnumDecl enumeration:
-                foreach (var member in enumeration.Members) member.Doc = comments.Above(member.Span.StartLn);
+                foreach (var member in enumeration.Members) member.Doc = comments.Of(member.Span);
                 break;
             case ExtendDecl extension:
-                foreach (var method in extension.Methods) method.Doc = comments.Above(method.Span.StartLn);
+                foreach (var method in extension.Methods) method.Doc = comments.Of(method.Span);
                 break;
             case DeclareModuleDecl module:
-                foreach (var member in module.Members) BindDeclaration(member, comments, member.Span.StartLn);
+                foreach (var member in module.Members) BindDeclaration(member, comments, member.Span);
                 break;
         }
     }

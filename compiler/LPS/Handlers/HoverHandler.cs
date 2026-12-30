@@ -33,10 +33,12 @@ public sealed class HoverHandler(NebraWorkspace workspace) : HoverHandlerBase
             return Create(ReflectionInfo.Describe(reflected.Value.Id, reflected.Value.Entry), reflectedNode.Span);
         }
 
-        if (NodeFinder.FindName(result.Hir, line, col) is { } written && renderer.ForName(written) is { } content)
+        if (result.Snapshot.Names.NameAt(result, line, col) is { } written && renderer.ForName(written) is { } content)
         {
             return Create(content, written.Name.Span);
         }
+
+        if (renderer.ForOperatorAt(line, col) is { } declared) return Create(declared.Content, declared.Span);
 
         if (NodeFinder.Find(result.Hir, line, col) is Expr expr && expr.Type != TypID.Invalid)
         {
@@ -52,7 +54,7 @@ public sealed class HoverHandler(NebraWorkspace workspace) : HoverHandlerBase
     /// </summary>
     private static Hover? AnnotationHover(AnalysisResult result, int line, int character)
     {
-        var found = AnnotationCatalog.NameAt(result.SourceText, line, character);
+        var found = AnnotationCatalog.NameAt(result, line, character);
         if (found == null) return null;
 
         var (name, start) = found.Value;

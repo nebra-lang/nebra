@@ -83,9 +83,9 @@ public sealed class OccurrenceIndex
     {
         if (NodeFinder.FindName(file.Hir, line, col) is { } written) return _byName.GetValueOrDefault(written.Name);
 
-        var key = All.FirstOrDefault(occurrence => ReferenceEquals(occurrence.File, file) && occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey or WrittenRole.ReflectionId
+        var key = All.FirstOrDefault(occurrence => ReferenceEquals(occurrence.File, file) && occurrence.Written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey or WrittenRole.ReflectionId or WrittenRole.AnnotationArgument
             && occurrence.Written.Name.Span is var span && span.StartLn == line && span.StartCol <= col && col <= span.EndCol);
-        return key != null && key.Targets.Any(target => target is MemberTarget or SymbolTarget) ? key : null;
+        return key != null && key.Targets.Any(target => target is MemberTarget or SymbolTarget or AnnotationParameterTarget) ? key : null;
     }
 
     /// <summary>
@@ -120,7 +120,7 @@ public sealed class OccurrenceIndex
 
     private IEnumerable<Occurrence> OccurrencesIn(AnalysisResult file)
     {
-        return NameWalker.In(file.Hir).Concat(_reflected.In(file))
+        return NameWalker.In(file.Hir).Concat(_reflected.In(file)).Concat(AnnotationArgumentNames.In(file))
             .OrderBy(written => written.Name.Span.StartLn)
             .ThenBy(written => written.Name.Span.StartCol)
             .Select(written => new Occurrence(file, written, TargetsOf(file, written)));

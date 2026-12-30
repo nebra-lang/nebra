@@ -26,14 +26,11 @@ public static class LiteralCompletion
     }
 
     /// <summary>
-    /// Completion items for <paramref name="values"/> at the 0-based <paramref name="position"/>
-    /// of <paramref name="lineText"/>, ranked before every other item, the first one preselected.
+    /// Completion items for <paramref name="values"/>, ranked before every other item, the first one
+    /// preselected. They replace the string at <paramref name="range"/> when one is being typed.
     /// </summary>
-    public static List<CompletionItem> Items(IReadOnlyList<LiteralValue> values, string detail, string lineText, Position position)
+    public static List<CompletionItem> Items(IReadOnlyList<LiteralValue> values, string detail, Range? range)
     {
-        var cursor = Math.Clamp(position.Character, 0, lineText.Length);
-        var range = StringRange(lineText, position.Line, cursor);
-
         return values.Select((value, index) => new CompletionItem
             {
                 Label = value.Text,
@@ -45,15 +42,6 @@ public static class LiteralCompletion
                 TextEdit = range != null ? new TextEditOrInsertReplaceEdit(new TextEdit { Range = range, NewText = value.Text }) : null,
             })
             .ToList();
-    }
-
-    /// <summary>The range of the string left open before the cursor, its closing quote included when it follows the cursor.</summary>
-    private static Range? StringRange(string lineText, int line, int cursor)
-    {
-        if (StringAtCursor.OpenStringStart(lineText, cursor) is not { } quote) return null;
-
-        var end = cursor < lineText.Length && lineText[cursor] == lineText[quote] ? cursor + 1 : cursor;
-        return new Range(new Position(line, quote), new Position(line, end));
     }
 
     private static IEnumerable<LiteralValue> Values(NebraType type, TypeTable types, int depth)

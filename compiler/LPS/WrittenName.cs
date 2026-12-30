@@ -54,7 +54,10 @@ public enum WrittenRole
     LabelUse,
 
     /// <summary>Names an annotation.</summary>
-    Annotation
+    Annotation,
+
+    /// <summary>Names the parameter of an annotation an argument is for, as in <c>@tag(caption = "x")</c>. The owner is the name of the annotation.</summary>
+    AnnotationArgument
 }
 
 /// <summary>

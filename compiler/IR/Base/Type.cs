@@ -703,6 +703,12 @@ public sealed class FunctionType : Type
         IsAsync = isAsync;
     }
 
+    /// <summary>
+    /// The name the parameter <paramref name="index"/> is written with, or null where only its type
+    /// is, as in <c>(string) -&gt; number</c>, and <see cref="ParamNames"/> has a made-up one.
+    /// </summary>
+    public string? WrittenParamName(int index) => ParamNames.ElementAtOrDefault(index) is { Length: > 0 } name && name != "arg" + index ? name : null;
+
     /// <summary>This function as a method whose receiver is passed as the first argument, which a call does not write.</summary>
     public FunctionType WithoutReceiver() => With(ParamTypes.Skip(1), ParamNames.Skip(1), ReturnType, VarargType,
         DefaultParams.Where(index => index > 0).Select(index => index - 1), Predicate);

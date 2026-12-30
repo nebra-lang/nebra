@@ -22,6 +22,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     private readonly Lazy<ILookup<(ScopeID, string), Symbol>> _functions = new(() =>
         snapshot.Symbols.Where(symbol => symbol.Kind == SymbolKind.Function).ToLookup(symbol => (symbol.Owner, symbol.Name)));
 
+    private readonly Lazy<ILookup<NodeID, NameRef>> _typeParameters = new(() =>
+        snapshot.Nodes.SelectMany(WrittenTypes.TypeParamsOf).ToLookup(parameter => parameter.ID, parameter => parameter.Name));
+
     private Dictionary<NameTarget, List<NameRef>>? _tableFields;
     private Dictionary<NameRef, FunctionDecl>? _tableFunctions;
 
@@ -53,15 +56,50 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             SymbolTarget symbol => DeclarationsOf(symbol.Symbol),
             MemberTarget { Owner: ClassType owner } member => MemberDeclarations(owner.DeclaredAt, owner.MemberDeclarations, member.Name),
             MemberTarget { Owner: InterfaceType owner } member => MemberDeclarations(owner.DeclaredAt, owner.MemberDeclarations, member.Name),
-            MemberTarget { Owner: StructType owner } member => owner.Fields
-                .Where(field => field.Name.Name == member.Name && !ReferenceEquals(field.Name.Span, Diagnostics.TextSpan.Empty))
-                .Select(field => field.Name).ToList(),
+            MemberTarget { Owner: StructType owner } member => FieldDeclarations(owner, member.Name),
             MemberTarget { Owner: EnumType owner } member => EnumMemberDeclarations(owner, member.Name),
             ExtensionTarget extension => [extension.Member.Name],
             UnboundTarget unbound => [unbound.Name],
+            LabelTarget label => [label.Label.Name],
+            AnnotationParameterTarget parameter => snapshot.Annotations.TryGet(parameter.Annotation, out var annotation) && annotation.Parameters.Find(declared => declared.Name == parameter.Name)?.Span is { } place
+                ? [new NameRef(parameter.Name, place)]
+                : [],
             PathTarget path => LazyInitializer.EnsureInitialized(ref _tableFields, CollectTableFields)!.GetValueOrDefault(path) ?? [],
             _ => [],
         };
+    }
+
+    /// <summary>
+    /// The member a type such as <c>Partial&lt;Order&gt;</c>, which is made from the members of another
+    /// one, has its field <paramref name="name"/> from; null for a table type that writes the field itself.
+    /// </summary>
+    public MemberTarget? SourceOf(StructType type, string name)
+    {
+        var visited = new HashSet<Type>();
+        var member = new MemberTarget(type, name);
+        while (member.Owner is StructType made && !WrittenIn(made, name).Any())
+        {
+            if (!visited.Add(made)) return null;
+
+            var source = snapshot.Types.SharedShapes
+                .Where(shape => ReferenceEquals(shape.Value, made) && !visited.Contains(shape.Place))
+                .Select(shape => MembersOf(shape.Place, name).OfType<MemberTarget>().FirstOrDefault())
+                .FirstOrDefault(found => found != null);
+            if (source == null) return null;
+            member = source;
+        }
+
+        return ReferenceEquals(member.Owner, type) ? null : member;
+    }
+
+    private IReadOnlyList<NameRef> FieldDeclarations(StructType owner, string name)
+    {
+        return SourceOf(owner, name) is { } source ? DeclarationsOf(source) : WrittenIn(owner, name).ToList();
+    }
+
+    private static IEnumerable<NameRef> WrittenIn(StructType type, string name)
+    {
+        return type.Fields.Where(field => field.Name.Name == name && !ReferenceEquals(field.Name.Span, Diagnostics.TextSpan.Empty)).Select(field => field.Name);
     }
 
     /// <summary>
@@ -132,9 +170,55 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             if (overloads.Count > 1) return overloads;
         }
 
+        if (FieldWrittenBy(file, written) is { } field) return [field];
+        if (FieldFilledBy(written) is { Count: > 0 } fields) return fields.SelectMany(DeclarationsOf).Distinct<NameRef>(ReferenceEqualityComparer.Instance).ToList();
+
         return written.Name.Sym != SymID.Invalid
             ? DeclarationsOf(TargetOf(snapshot.Origin(written.Name.Sym)))
             : TargetsOf(file, written).SelectMany(DeclarationsOf).Distinct<NameRef>(ReferenceEqualityComparer.Instance).ToList();
+    }
+
+    /// <summary>
+    /// The name at the one-based position of <paramref name="file"/>, one of an argument of an
+    /// annotation included, or the text that names a member there, as in <c>point["x"]</c>; null
+    /// when there is none.
+    /// </summary>
+    public WrittenName? NameAt(AnalysisResult file, int line, int col)
+    {
+        if (NodeFinder.FindName(file.Hir, line, col) is { } name) return name;
+        if (NodeFinder.FindKey(file.Hir, line, col) is { } key && TargetsOf(file, key).Any(target => target is MemberTarget)) return key;
+        return AnnotationArgumentNames.In(file).Cast<WrittenName?>().FirstOrDefault(argument => NodeFinder.Contains(argument!.Value.Name.Span, line, col));
+    }
+
+    /// <summary>
+    /// The field of a plain table <paramref name="written"/> reads, writes or gives a value to, where
+    /// the variable behind the table writes it. A key of a table that is written for no type with
+    /// fields introduces the field itself. Null for the member of anything else.
+    /// </summary>
+    private NameRef? FieldWrittenBy(AnalysisResult file, WrittenName written)
+    {
+        switch (written)
+        {
+            case { Role: WrittenRole.TableKey or WrittenRole.IndexKey, Owner: TableConstructorExpr table }:
+                if (FieldFilledBy(written).Count == 0) return written.Name;
+                return table.WrittenFor is StructType && TableVariables(file).TryGetValue(table, out var variable) ? WrittenFields.OfAnnotation(snapshot, variable, written.Name.Name) : null;
+            case { Role: WrittenRole.MemberAccess or WrittenRole.IndexKey, Owner: DotAccessExpr access } when TypeOf(access.Object.Type) is StructType:
+                return WrittenFields.Of(snapshot, access.Object, written.Name.Name);
+            case { Role: WrittenRole.IndexKey, Owner: IndexAccessExpr access } when TypeOf(access.Object.Type) is StructType:
+                return WrittenFields.Of(snapshot, access.Object, written.Name.Name);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The members the key <paramref name="written"/> gives a value to: those of the type its table is
+    /// written for, as <c>customer</c> of <c>Order</c> in <c>local order: Order = { customer = "Ann" }</c>.
+    /// None for a key of a table that is written for no such type, which introduces the field itself.
+    /// </summary>
+    private IReadOnlyList<NameTarget> FieldFilledBy(WrittenName written)
+    {
+        return written is { Role: WrittenRole.TableKey or WrittenRole.IndexKey, Owner: TableConstructorExpr { WrittenFor: { } shape } } ? MembersOf(shape, written.Name.Name) : [];
     }
 
     /// <summary>Whether <paramref name="written"/> creates an object of a class that takes <paramref name="constructor"/> over from its base class.</summary>
@@ -268,7 +352,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             { Role: WrittenRole.MemberAccess or WrittenRole.IndexKey, Owner: IndexAccessExpr access } => TypeOf(file, access.Object),
             { Role: WrittenRole.MemberAccess, Owner: MethodCallExpr { IsSuper: true } call } => (TypeOf(file, call.Object) as ClassType)?.BaseClass,
             { Role: WrittenRole.MemberAccess, Owner: MethodCallExpr call } => TypeOf(file, call.Object),
-            { Role: WrittenRole.TableKey or WrittenRole.IndexKey, Owner: TableConstructorExpr table } => TypeOf(table.Type),
+            { Role: WrittenRole.TableKey or WrittenRole.IndexKey, Owner: TableConstructorExpr table } => FieldFilledBy(written).Count > 0 ? table.WrittenFor : TypeOf(table.Type),
             { Role: WrittenRole.StructField, Owner: StructTypeRef structure } => TypeOf(structure.ResolvedType),
             { Role: WrittenRole.MemberDeclaration, Owner: ClassDecl declaration } => TypeOf(declaration.Name.Sym),
             { Role: WrittenRole.MemberDeclaration, Owner: InterfaceDecl declaration } => TypeOf(declaration.Name.Sym),
@@ -358,6 +442,8 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
                 return [new LabelTarget((LabelStmt)written.Owner)];
             case WrittenRole.LabelUse:
                 return LabelBefore(file, (GotoStmt)written.Owner) is { } label ? [new LabelTarget(label)] : [];
+            case WrittenRole.AnnotationArgument when written.Owner is string annotation:
+                return AnnotationCatalog.Find(file, annotation)?.Parameters.Any(parameter => parameter.Name == name.Name) == true ? [new AnnotationParameterTarget(annotation, name.Name)] : [];
             default:
                 return [];
         }
@@ -457,7 +543,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     private IEnumerable<NameTarget> KeyOf(AnalysisResult file, TableConstructorExpr table, string name)
     {
         var members = TypeOf(table.Type) is { } type ? MembersOf(type, name) : [];
-        var variables = _tableVariables.GetOrAdd(file.File, CollectTableVariables);
+        if (table.WrittenFor is { } shape) members = MembersOf(shape, name).Concat(members).Distinct().ToList();
+
+        var variables = TableVariables(file);
         if (variables.TryGetValue(table, out var variable) && (members.Count == 0 || TypeOf(variable) is not { } declared || MembersOf(declared, name).Count == 0))
         {
             return members.Append(new PathTarget(variable, name));
@@ -465,6 +553,8 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
 
         return members.Count > 0 ? members : [new UnknownMemberTarget(name)];
     }
+
+    private Dictionary<Expr, SymID> TableVariables(AnalysisResult file) => _tableVariables.GetOrAdd(file.File, CollectTableVariables);
 
     private IEnumerable<NameTarget> KnownOrUnknown(Type? type, string name)
     {
@@ -564,7 +654,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
 
     private IReadOnlyList<NameRef> DeclarationsOf(SymID id)
     {
-        if (!snapshot.TryGetSymbol(id, out var symbol) || !snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node)) return [];
+        if (!snapshot.TryGetSymbol(id, out var symbol)) return [];
+        if (symbol.Kind == SymbolKind.TypeParam) return _typeParameters.Value[symbol.DeclaringNode].Take(1).ToList();
+        if (!snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node)) return [];
         if (IsReceiver(symbol, node)) return ReceiverDeclarations(node);
         return NodeFinder.DeclaredName(node, symbol.Name, id) is { } name ? [name] : [];
     }

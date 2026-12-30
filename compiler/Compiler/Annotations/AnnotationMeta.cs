@@ -115,7 +115,7 @@ public sealed class AnnotationMeta
         var type = ReadType(name, declared);
         var defaultValue = ReadDefault(name, type, declared);
         var required = ReadRequired(name, declared) && ValueOf(declared, "default") == null;
-        Parameters.Add(new AnnotationParamSpec(name, type, defaultValue, required));
+        Parameters.Add(new AnnotationParamSpec(name, type, defaultValue, required) { Span = PlaceOf(field) });
     }
 
     private string ReadType(string name, TableConstructorExpr declared)

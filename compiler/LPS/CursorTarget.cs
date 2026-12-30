@@ -15,7 +15,7 @@ public sealed record CursorTarget(WrittenName Written, SymID Symbol, NameRef? Me
     /// <summary>Finds the target at a one-based <paramref name="line"/> and <paramref name="col"/>.</summary>
     public static CursorTarget? At(AnalysisResult result, int line, int col)
     {
-        if (NodeFinder.FindName(result.Hir, line, col) is not { } written)
+        if (result.Snapshot.Names.NameAt(result, line, col) is not { } written)
         {
             return null;
         }

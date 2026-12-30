@@ -1,4 +1,5 @@
 using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -7,7 +8,11 @@ using LspSymbolKind = OmniSharp.Extensions.LanguageServer.Protocol.Models.Symbol
 namespace Nebra.LPS;
 
 /// <summary>A function or method that can be called, identified by the name it was declared under.</summary>
-public sealed record Callable(NameRef Name, TextSpan Span, LspSymbolKind Kind, string? Container, AnalysisResult File);
+public sealed record Callable(NameRef Name, TextSpan Span, LspSymbolKind Kind, string? Container, AnalysisResult File)
+{
+    /// <summary>What it is called in a list: its name, or the symbol of an operator.</summary>
+    public string Title => Kind == LspSymbolKind.Operator ? "operator " + InferTypesPass.OperatorSymbol(Name.Name) : Name.Name;
+}
 
 /// <summary>
 /// One call: where it happens, the names of the callables it is a call of - several for a value of
@@ -46,9 +51,12 @@ public sealed class CallGraph
         {
             foreach (var node in NodeFinder.BuildNodeRegistry(result.Hir).Values)
             {
-                var (span, callees) = node is DotAccessExpr access && accessors.Contains(access.FieldName.Name)
-                    ? (access.FieldName.Span, AccessorsOf(result, access, accessors))
-                    : ResolveCall(result, node);
+                var (span, callees) = node switch
+                {
+                    DotAccessExpr { Extension: { Kind: ExtensionMemberKind.Getter } getter } read => (read.FieldName.Span, [getter.Name]),
+                    DotAccessExpr access when accessors.Contains(access.FieldName.Name) => (access.FieldName.Span, AccessorsOf(result, access, accessors)),
+                    _ => OperatorCalls.At(result, node) is { } operatorRun ? (node.Span, [operatorRun]) : ResolveCall(result, node),
+                };
                 if (callees.Count > 0) calls.Add(new CallSite(span, callees, Enclosing(byFile[result], span), result));
             }
         }
@@ -164,7 +172,7 @@ public sealed class CallGraph
                     break;
                 case ClassDecl classDecl:
                     foreach (var method in classDecl.Methods)
-                        yield return new Callable(method.Name, method.Span, LspSymbolKind.Method, classDecl.Name.Name, result);
+                        yield return new Callable(method.Name, method.Span, method.IsOperator ? LspSymbolKind.Operator : LspSymbolKind.Method, classDecl.Name.Name, result);
                     foreach (var constructor in classDecl.Constructors)
                         yield return new Callable(constructor.Name, constructor.Span, LspSymbolKind.Constructor, classDecl.Name.Name, result);
                     foreach (var accessor in classDecl.Accessors)
@@ -176,7 +184,7 @@ public sealed class CallGraph
                     break;
                 case ExtendDecl extendDecl:
                     foreach (var method in extendDecl.Methods)
-                        yield return new Callable(method.Name, method.Span, LspSymbolKind.Method, "extend", result);
+                        yield return new Callable(method.Name, method.Span, SymbolCollector.KindOf(method), "extend", result);
                     break;
             }
         }

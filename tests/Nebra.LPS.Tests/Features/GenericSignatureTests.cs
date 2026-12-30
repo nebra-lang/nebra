@@ -68,7 +68,7 @@ public sealed class GenericSignatureTests
     [InlineData("moduleSwap", "function swap<T, U extends Named>(first: T, second: U): (U, T)")]
     [InlineData("handler", "local handler: <T, U extends Named>(first: T, second: U) -> (U, T)")]
     [InlineData("isText", "function isText<T>(value: T): value is string")]
-    [InlineData("map", "function Box:map<R>(by: (arg0: number) -> R): R")]
+    [InlineData("map", "function Box:map<R>(by: (number) -> R): R")]
     [InlineData("of", "static function Box.of<K implements Named>(value: K): Box<K>")]
     [InlineData("get", "method Store:get<D>(key: string, fallback: D): number | D")]
     [InlineData("twice", "function string:twice<T>(value: T): T\n-- extension")]
@@ -104,7 +104,7 @@ public sealed class GenericSignatureTests
                 set size(value: number)
                 get only(): number
                 set writable(value: string)
-                function map<R>(by: (arg0: T) -> R): R
+                function map<R>(by: (T) -> R): R
                 async function later<Q>(value: Q): Q
                 static function of<K implements Named>(value: K): Box<K>
             end
@@ -118,7 +118,7 @@ public sealed class GenericSignatureTests
     [InlineData("inSwap", "swap<T, U extends Named>(first: T, second: U) -> (U, T)")]
     [InlineData("inModuleSwap", "swap<T, U extends Named>(first: T, second: U) -> (U, T)")]
     [InlineData("inIsText", "isText<T>(value: T) -> value is string")]
-    [InlineData("inMap", "map<R>(by: (arg0: number) -> R) -> R")]
+    [InlineData("inMap", "map<R>(by: (number) -> R) -> R")]
     [InlineData("inOf", "of<K implements Named>(value: K) -> Box<K>")]
     [InlineData("inGet", "get<D>(key: string, fallback: D) -> number | D")]
     [InlineData("inTwice", "twice<T>(value: T) -> T")]

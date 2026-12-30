@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Antlr4.Runtime;
+using Nebra.Compiler.Annotations;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -67,6 +68,8 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         {
             case WrittenRole.Annotation:
                 return $"'@{name}' is named after the file that defines the annotation";
+            case WrittenRole.AnnotationArgument:
+                return $"'{name}' is a parameter of '@{occurrence.Written.Owner}', which is declared outside of the program";
             case WrittenRole.Module:
                 return $"the module '{name}' is named after its file";
         }
@@ -84,6 +87,7 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         var alike = _index.WrittenAlike(occurrence);
         if (!alike.Any(IsIntroduced)) return $"the type of the value does not say where '{name}' is declared";
         if (alike.Any(IsDeclared) && !alike.Any(IsImplemented)) return $"'{name}' is declared with 'declare', which describes code outside the program that keeps the name";
+        if (snapshot.Config.AnnotationFile && alike.Any(IsAnnotationParameter)) return $"'{name}' is a parameter of the annotation, which the files using it write as well";
         if (snapshot.Config.AnnotationFile && alike.Any(found => IsExported(found) || IsInExportedTable(found))) return $"the compiler looks for '{name}' in an annotation file";
         return null;
     }
@@ -224,6 +228,13 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
     {
         return occurrence.Written.Role == WrittenRole.Declaration
             && occurrence.File.Hir.Body.OfType<ExportStmt>().Any(export => ReferenceEquals(export.Declaration, occurrence.Written.Owner));
+    }
+
+    /// <summary>Whether <paramref name="occurrence"/> is a field of the arguments an annotation file gives to its <c>apply</c>.</summary>
+    private static bool IsAnnotationParameter(Occurrence occurrence)
+    {
+        return occurrence.Written.Role == WrittenRole.StructField
+            && AnnotationMeta.ApplyParameters(occurrence.File.Hir.Body)?.ElementAtOrDefault(1)?.TypeAnnotation is { } arguments && ReferenceEquals(occurrence.Written.Owner, arguments);
     }
 
     /// <summary>Whether <paramref name="occurrence"/> is a key of a table its file exports, as those describing the parameters of an annotation are.</summary>

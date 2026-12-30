@@ -156,6 +156,7 @@ public sealed partial class InferTypesPass
             fields.Add(new StructType.Field(name, GetType(pc, FirstValue(pc, type))));
         }
 
+        table.WrittenFor = shape;
         CheckContractLiteral(pc, table, shape);
         return pc.Types.StructOf(fields);
     }

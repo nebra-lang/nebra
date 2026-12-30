@@ -166,7 +166,6 @@ public sealed class NebraWorkspace
 
     public string FormatType(TypeTable types, IR.Type typ) => NebraProject.FormatType(types, typ);
 
-    public string FormatTypeBody(AnalysisResult result, IR.Type typ) => ProjectFor(result.FilePath).FormatTypeBody(result, typ);
 
     public string FormatTypeReferencesLine(AnalysisResult result, TypID typId) => ProjectFor(result.FilePath).FormatTypeReferencesLine(result, typId);
 

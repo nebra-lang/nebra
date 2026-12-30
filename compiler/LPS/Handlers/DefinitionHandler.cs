@@ -28,7 +28,7 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
 
         if (ModuleAt(result, request.Position) is { } module) return module;
 
-        if (NodeFinder.FindName(result.Hir, line, col) is not { } written) return null;
+        if (result.Snapshot.Names.NameAt(result, line, col) is not { } written) return null;
 
         var declarations = result.Snapshot.Names.DeclarationsOf(result, written);
         if (declarations.Contains(written.Name, ReferenceEqualityComparer.Instance)
@@ -55,13 +55,13 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
         var result = await workspace.GetWorkspaceResultAsync(request.TextDocument.Uri.ToString(), ct);
         if (result?.Snapshot.Occurrences is not { } occurrences || occurrences.At(result, line, col) is not { } declaration) return [];
 
-        return occurrences.MeaningTheSame(declaration).Where(found => !found.IsDeclaration).Select(NameLocations.Of).ToList();
+        return occurrences.MeaningTheSame(declaration).Where(found => !found.IsDeclaration && found != declaration).Select(NameLocations.Of).ToList();
     }
 
     /// <summary>The file defining the annotation whose name is under the cursor; null for built-in annotations.</summary>
     private static string? AnnotationFileAt(AnalysisResult result, Position position)
     {
-        var found = AnnotationCatalog.NameAt(result.SourceText, position.Line, position.Character);
+        var found = AnnotationCatalog.NameAt(result, position.Line, position.Character);
         return found == null ? null : AnnotationCatalog.Find(result, found.Value.Name)?.SourcePath;
     }
 

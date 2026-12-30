@@ -43,8 +43,8 @@ public sealed class CheckAnnotationFilePass() : Pass(PassName, PassScope.PerFile
 
     /// <summary>
     /// Annotates the second parameter of <c>apply</c>, when it has no type of its own, with a
-    /// table type holding one field per declared parameter; one that is optional and has no
-    /// default may be nil.
+    /// table type holding one field per declared parameter, written where <c>params</c> declares it;
+    /// one that is optional and has no default may be nil.
     /// </summary>
     private static void TypeArguments(PassContext context, List<Parameter> apply, List<AnnotationParamSpec> parameters)
     {
@@ -54,7 +54,7 @@ public sealed class CheckAnnotationFilePass() : Pass(PassName, PassScope.PerFile
         var span = original.Span;
         var fields = parameters
             .DistinctBy(parameter => parameter.Name)
-            .Select(parameter => new StructTypeField(new NameRef(parameter.Name, span), FieldType(context, parameter, span), false, span))
+            .Select(parameter => new StructTypeField(new NameRef(parameter.Name, parameter.Span ?? span), FieldType(context, parameter, span), false, parameter.Span ?? span))
             .ToList();
 
         apply[1] = new Parameter(original.ID, original.Name, new StructTypeRef(context.NodeAlloc.Next(), span, fields), false, original.DefaultValue, span);

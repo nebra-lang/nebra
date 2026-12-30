@@ -108,6 +108,42 @@ public sealed class DocExportsTests
         Assert.Equal("Goes.", Module(site, "lib").Symbols.Single().Doc?.Summary);
     }
 
+    [Fact]
+    public void ACommentBelongsToTheFirstDeclarationOfItsLineOnly()
+    {
+        var site = Build(
+            ("lib.neb", """
+                --- A point.
+                export interface Point x: number y: number end
+                --- A level.
+                export enum Level Low High end
+                --- Goes.
+                export function go() end export function stop() end
+                """),
+            ("list.neb", "--- The list.\nreturn { size = 1, other = 2 }\n"));
+
+        Assert.Equal(["A point.", "A level.", "Goes.", null], Module(site, "lib").Symbols.Select(symbol => symbol.Doc?.Summary));
+        Assert.All(Module(site, "lib").Symbols.SelectMany(symbol => symbol.Members), member => Assert.Null(member.Doc));
+        Assert.All(Module(site, "list").Symbols, symbol => Assert.Null(symbol.Doc));
+    }
+
+    [Fact]
+    public void ACommentOfAModuleIsNotThatOfAMemberInItsLine()
+    {
+        var site = Build(new Config { TypesOnly = true }, ("host.d.neb", "--- The module.\ndeclare module \"host\" function run(): nil end\n"));
+
+        Assert.Null(Module(site, "host").Symbols.Single().Doc);
+    }
+
+    [Fact]
+    public void AnAnnotationOfSeveralLinesKeepsTheComment()
+    {
+        var site = Build(("lib.neb", "--- A class.\n@side(\n    server,\n    shared\n)\nexport class Thing\n    --- X.\n    @side(\n        server\n    )\n    x: number = 1\nend\n"));
+
+        var thing = Module(site, "lib").Symbols.Single();
+        Assert.Equal(("A class.", "X."), (thing.Doc?.Summary, thing.Members.Single().Doc?.Summary));
+    }
+
     private static DocSite Build(params (string Name, string Text)[] sources) => Build(new Config(), sources);
 
     private static DocSite Build(Config config, params (string Name, string Text)[] sources)

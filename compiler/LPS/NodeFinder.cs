@@ -21,17 +21,23 @@ public static class NodeFinder
     }
 
     /// <summary>The name written at the one-based position and what it does there, or null when there is none.</summary>
-    public static WrittenName? FindName(IRScript script, int line, int col)
+    public static WrittenName? FindName(IRScript script, int line, int col) => Find(script, line, col, written => !IsKey(written));
+
+    /// <summary>The text at the one-based position that stands for a name, as in <c>point["x"]</c>, or null when there is none.</summary>
+    public static WrittenName? FindKey(IRScript script, int line, int col) => Find(script, line, col, IsKey);
+
+    private static WrittenName? Find(IRScript script, int line, int col, Func<WrittenName, bool> isMeant)
     {
         WrittenName? best = null;
-        foreach (var written in NameWalker.In(script))
+        foreach (var written in NameWalker.In(script).Where(isMeant))
         {
-            if (written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey) continue;
             if (Contains(written.Name.Span, line, col)) best = written;
         }
 
         return best;
     }
+
+    private static bool IsKey(WrittenName written) => written.Role is WrittenRole.IndexKey or WrittenRole.TypeKey;
 
     /// <summary>Every name in <paramref name="script"/> that is bound to a symbol.</summary>
     public static List<NameRef> CollectAllNameRefs(IRScript script)
@@ -107,7 +113,7 @@ public static class NodeFinder
     private static List<NameRef> WithoutKeys(List<WrittenName> names)
     {
         return names
-            .Where(written => written.Role is not (WrittenRole.IndexKey or WrittenRole.TypeKey))
+            .Where(written => !IsKey(written))
             .Select(written => written.Name)
             .ToList();
     }
@@ -120,7 +126,8 @@ public static class NodeFinder
         foreach (var child in NodeTree.Children(node)) Search(child, line, col, ref best);
     }
 
-    private static bool Contains(TextSpan span, int line, int col)
+    /// <summary>Whether <paramref name="span"/> holds the one-based position or ends at it.</summary>
+    public static bool Contains(TextSpan span, int line, int col)
     {
         if (line < span.StartLn || line > span.EndLn) return false;
         if (line == span.StartLn && col < span.StartCol) return false;

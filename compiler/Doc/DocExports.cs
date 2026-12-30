@@ -1,5 +1,6 @@
 using Nebra.Compiler.Declarations;
 using Nebra.Compiler.Passes;
+using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Doc;
@@ -120,7 +121,7 @@ internal sealed class DocExports
                     break;
                 case AssignStmt { Targets: [DotAccessExpr { Object: NameExpr { Name: var owner } } target], Values: [var value] }
                     when owner.Sym == table.Sym && known.Add($"{table.Name}.{target.FieldName.Name}"):
-                    yield return new ExportedValue(package, $"{table.Name}.{target.FieldName.Name}", value, value.Type, CommentAbove(file, statement.Span.StartLn));
+                    yield return new ExportedValue(package, $"{table.Name}.{target.FieldName.Name}", value, value.Type, CommentOf(file, statement.Span));
                     break;
             }
         }
@@ -132,7 +133,7 @@ internal sealed class DocExports
         foreach (var field in table.Fields.Where(field => field.Kind == TableFieldKind.Named))
         {
             var name = prefix + field.Name!.Name;
-            var comment = CommentAbove(file, field.Span.StartLn);
+            var comment = CommentOf(file, field.Span);
             if (prefix == "" && comment == null && field.Value is NameExpr value && IsDeclared(value.Name))
             {
                 foreach (var export in Named(package, value.Name, name)) yield return export;
@@ -145,6 +146,6 @@ internal sealed class DocExports
         bool IsDeclared(NameRef value) => package.Syms.GetByID(value.Sym, out var symbol) && (symbol.ImportedFrom != SymID.Invalid || _declared.ContainsKey(value.Sym));
     }
 
-    private static DocComment? CommentAbove(PreparsedFile file, int line) =>
-        DocCommentParser.ExtractAt(file.Content.Split('\n'), line, DocTypeNames.In(file.Hir));
+    private static DocComment? CommentOf(PreparsedFile file, TextSpan declaration) =>
+        DocCommentParser.ExtractFor(file.Content.Split('\n'), declaration, DocTypeNames.In(file.Hir));
 }

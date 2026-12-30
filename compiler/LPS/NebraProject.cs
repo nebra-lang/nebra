@@ -790,11 +790,8 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         var parts = new List<string>();
         for (var i = 0; i < ft.ParamTypes.Count; i++)
         {
-            var pName = i < ft.ParamNames.Count ? ft.ParamNames[i] : $"arg{i}";
-            var pType = format(ft.ParamTypes[i]);
-            var part = $"{pName}: {pType}";
-            if (ft.DefaultParams.Contains(i)) part += " = ...";
-            parts.Add(part);
+            var type = format(ft.ParamTypes[i]);
+            parts.Add(ft.WrittenParamName(i) is { } name ? $"{name}: {type}{(ft.DefaultParams.Contains(i) ? " = ..." : "")}" : type);
         }
         if (ft.IsVararg)
         {
@@ -811,125 +808,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private static string FormatResult(FunctionType function, Func<IR.Type, string> format)
     {
         return function.Predicate is { } predicate ? $"{predicate.ParamName} is {format(predicate.TargetType)}" : format(function.ReturnType);
-    }
-
-    /// <summary>
-    /// Renders the body of a named type (interface / class / enum) as the
-    /// multi-line block a user would see in source: <c>interface Vec2 ... end</c>,
-    /// fields and methods on indented lines. Intended for embedding inside a
-    /// fenced <c>```nebra ... ```</c> hover so the user sees the shape of the
-    /// type, not just its name. Falls back to <see cref="FormatType"/> for
-    /// non-body types.
-    /// </summary>
-    public string FormatTypeBody(AnalysisResult result, IR.Type typ)
-    {
-        return typ switch
-        {
-            InterfaceType it => FormatInterfaceBody(result, it),
-            ClassType ct => FormatClassBody(result, ct),
-            EnumType et => FormatEnumBody(et),
-            _ => FormatType(result.Types, typ)
-        };
-    }
-
-    private string FormatInterfaceBody(AnalysisResult result, InterfaceType it)
-    {
-        var sb = new StringBuilder();
-        sb.Append("interface ").Append(it.Name);
-        if (it.BaseInterfaces.Count > 0)
-            sb.Append(" extends ").Append(string.Join(", ", it.BaseInterfaces.Select(b => b.Name)));
-        sb.AppendLine();
-
-        foreach (var (name, field) in it.Fields)
-            sb.Append("    ").Append(name).Append(": ")
-                .AppendLine(FormatType(result.Types, field.Type));
-
-        foreach (var (name, method) in it.Methods)
-            sb.Append("    ").Append(KeywordOf(it, name)).Append(' ').Append(name).Append('(')
-                .Append(FormatFunctionParamList(result, method))
-                .Append("): ")
-                .AppendLine(FormatType(result.Types, method.ReturnType));
-
-        sb.Append("end");
-        return sb.ToString();
-    }
-
-    private static string KeywordOf(InterfaceType it, string member)
-    {
-        return it.MethodNodes.TryGetValue(member, out var node) && node.IsMethod ? "method" : "function";
-    }
-
-    private string FormatClassBody(AnalysisResult result, ClassType ct)
-    {
-        var sb = new StringBuilder();
-        if (ct.IsAbstract) sb.Append("abstract ");
-        sb.Append("class ").Append(ct.Name);
-        if (ct.BaseClass != null) sb.Append(" extends ").Append(ct.BaseClass.Name);
-        if (ct.Interfaces.Count > 0)
-            sb.Append(" implements ").Append(string.Join(", ", ct.Interfaces.Select(i => i.Name)));
-        sb.AppendLine();
-
-        foreach (var (name, field) in ct.InstanceFields)
-            sb.Append("    ").Append(name).Append(": ")
-                .AppendLine(FormatType(result.Types, field.Type));
-
-        if (ct.ConstructorType != null)
-            sb.Append("    constructor(")
-                .Append(FormatFunctionParamList(result, ct.ConstructorType))
-                .AppendLine(")");
-
-        foreach (var (name, method) in ct.StaticMethods)
-            sb.Append("    static function ").Append(name).Append('(')
-                .Append(FormatFunctionParamList(result, method))
-                .Append("): ")
-                .AppendLine(FormatType(result.Types, method.ReturnType));
-
-        foreach (var (name, method) in ct.Methods)
-            sb.Append("    function ").Append(name).Append('(')
-                .Append(FormatFunctionParamList(result, method))
-                .Append("): ")
-                .AppendLine(FormatType(result.Types, method.ReturnType));
-
-        foreach (var (name, getter) in ct.Getters)
-            sb.Append("    get ").Append(name).Append("(): ")
-                .AppendLine(FormatType(result.Types, getter.ReturnType));
-
-        foreach (var (name, setter) in ct.Setters)
-            sb.Append("    set ").Append(name).Append('(')
-                .Append(FormatFunctionParamList(result, setter))
-                .AppendLine(")");
-
-        sb.Append("end");
-        return sb.ToString();
-    }
-
-    private static string FormatEnumBody(EnumType et)
-    {
-        var sb = new StringBuilder();
-        sb.Append("enum ").AppendLine(et.Name);
-        foreach (var m in et.Members)
-            sb.Append("    ").AppendLine(m.Name);
-        sb.Append("end");
-        return sb.ToString();
-    }
-
-    private string FormatFunctionParamList(AnalysisResult result, FunctionType ft)
-    {
-        var parts = new List<string>();
-        for (var i = 0; i < ft.ParamTypes.Count; i++)
-        {
-            var pName = i < ft.ParamNames.Count ? ft.ParamNames[i] : $"arg{i}";
-            var pType = FormatType(result.Types, ft.ParamTypes[i]);
-            var part = $"{pName}: {pType}";
-            if (ft.DefaultParams.Contains(i)) part += " = ...";
-            parts.Add(part);
-        }
-        if (ft.IsVararg)
-        {
-            var vaType = ft.VarargType != null ? FormatType(result.Types, ft.VarargType) : "any";
-            parts.Add($"...: {vaType}");
-        }
-        return string.Join(", ", parts);
     }
 
     /// <summary>

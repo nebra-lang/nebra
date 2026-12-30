@@ -61,8 +61,8 @@ public sealed class InlayHintHandler(NebraWorkspace workspace) : InlayHintsHandl
 
         foreach (var (argument, parameter) in arguments.Zip(signature.Parameters))
         {
-            var name = signature.Function.ParamNames[parameter];
-            if (string.IsNullOrEmpty(name) || name == "..." || argument is MissingExpr) continue;
+            var name = signature.Function.WrittenParamName(parameter);
+            if (name is null or "..." || argument is MissingExpr) continue;
             if (argument is NameExpr variable && variable.Name.Name == name) continue;
 
             yield return new InlayHint

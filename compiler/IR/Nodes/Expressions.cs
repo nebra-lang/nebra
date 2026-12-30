@@ -306,6 +306,9 @@ public sealed class AwaitExpr(NodeID id, TextSpan span, Expr expression) : Expr(
 public sealed class TableConstructorExpr(NodeID id, TextSpan span, List<TableField> fields) : Expr(id, span)
 {
     public List<TableField> Fields { get; } = fields;
+
+    /// <summary>The type with fields the table is written for, such as the interface of the variable it is given to, set by type inference; null without one.</summary>
+    public Type? WrittenFor { get; set; }
 }
 
 public sealed class MatchExpr(NodeID id, TextSpan span, Expr scrutinee, List<MatchExprArm> arms) : Expr(id, span)

@@ -11,10 +11,10 @@ namespace Nebra.LPS;
 /// </summary>
 public static class DocumentedNames
 {
-    /// <summary>A declaration a comment can document, with the 1-based line it starts in.</summary>
-    private sealed class Documented(int line, object declaration, List<TypeParamDef> typeParameters, List<Parameter> parameters, IReadOnlyList<Documented>? members = null)
+    /// <summary>A declaration a comment can document, with the place it is written at.</summary>
+    private sealed class Documented(TextSpan place, object declaration, List<TypeParamDef> typeParameters, List<Parameter> parameters, IReadOnlyList<Documented>? members = null)
     {
-        public int Line { get; } = line;
+        public TextSpan Place { get; } = place;
 
         public object Declaration { get; } = declaration;
 
@@ -57,7 +57,8 @@ public static class DocumentedNames
         var lines = file.SourceText.Split('\n');
         var types = DocTypeNames.In(file.Hir);
         return In(file).Where(isMeant)
-            .SelectMany(documented => DocCommentParser.MentionsAbove(lines, documented.Line, types))
+            .Where(documented => DocCommentParser.BeginsLine(lines, documented.Place))
+            .SelectMany(documented => DocCommentParser.MentionsAbove(lines, documented.Place.StartLn, types))
             .Where(mention => mention.Name == declaration.Name && kinds.Contains(mention.Kind))
             .Select(mention => new TextSpan(file.FilePath, mention.Line, mention.Column, mention.Line, mention.Column + mention.Name.Length));
     }
@@ -69,28 +70,28 @@ public static class DocumentedNames
 
     private static Documented? Read(Stmt statement)
     {
-        var line = statement.Span.StartLn;
+        var place = statement.Span;
         return statement switch
         {
-            FunctionDecl function => new Documented(line, function, function.TypeParams, function.Parameters),
-            LocalFunctionDecl function => new Documented(line, function, function.TypeParams, function.Parameters),
-            DeclareFunctionDecl function => new Documented(line, function, function.TypeParams, function.Parameters),
-            LocalDecl { Values: [FunctionDefExpr function] } => new Documented(line, function, function.TypeParams, function.Parameters),
-            AssignStmt { Values: [FunctionDefExpr function] } => new Documented(line, function, function.TypeParams, function.Parameters),
-            ClassDecl type => new Documented(line, type, type.TypeParams, [],
+            FunctionDecl function => new Documented(place, function, function.TypeParams, function.Parameters),
+            LocalFunctionDecl function => new Documented(place, function, function.TypeParams, function.Parameters),
+            DeclareFunctionDecl function => new Documented(place, function, function.TypeParams, function.Parameters),
+            LocalDecl { Values: [FunctionDefExpr function] } => new Documented(place, function, function.TypeParams, function.Parameters),
+            AssignStmt { Values: [FunctionDefExpr function] } => new Documented(place, function, function.TypeParams, function.Parameters),
+            ClassDecl type => new Documented(place, type, type.TypeParams, [],
             [
-                .. type.Constructors.Select(constructor => new Documented(constructor.Span.StartLn, constructor, constructor.TypeParams, constructor.Parameters)),
-                .. type.Fields.Select(field => new Documented(field.Span.StartLn, field, [], [])),
-                .. type.Methods.Select(method => new Documented(method.Span.StartLn, method, method.TypeParams, method.Parameters)),
-                .. type.Accessors.Select(accessor => new Documented(accessor.Span.StartLn, accessor, accessor.TypeParams, accessor.Parameters))
+                .. type.Constructors.Select(constructor => new Documented(constructor.Span, constructor, constructor.TypeParams, constructor.Parameters)),
+                .. type.Fields.Select(field => new Documented(field.Span, field, [], [])),
+                .. type.Methods.Select(method => new Documented(method.Span, method, method.TypeParams, method.Parameters)),
+                .. type.Accessors.Select(accessor => new Documented(accessor.Span, accessor, accessor.TypeParams, accessor.Parameters))
             ]),
-            InterfaceDecl type => new Documented(line, type, type.TypeParams, [],
+            InterfaceDecl type => new Documented(place, type, type.TypeParams, [],
             [
-                .. type.Fields.Select(field => new Documented(field.Span.StartLn, field, [], [])),
-                .. type.Methods.Select(method => new Documented(method.Span.StartLn, method, method.TypeParams, method.Parameters))
+                .. type.Fields.Select(field => new Documented(field.Span, field, [], [])),
+                .. type.Methods.Select(method => new Documented(method.Span, method, method.TypeParams, method.Parameters))
             ]),
-            ExtendDecl extension => new Documented(line, extension, [], [],
-                extension.Methods.Select(method => new Documented(method.Span.StartLn, method, method.TypeParams, method.Parameters)).ToList()),
+            ExtendDecl extension => new Documented(place, extension, [], [],
+                extension.Methods.Select(method => new Documented(method.Span, method, method.TypeParams, method.Parameters)).ToList()),
             _ => null
         };
     }

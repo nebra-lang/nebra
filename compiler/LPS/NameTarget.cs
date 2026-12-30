@@ -24,6 +24,9 @@ public sealed record PathTarget(SymID Root, string Path) : NameTarget;
 /// <summary>A label a <c>goto</c> jumps to.</summary>
 public sealed record LabelTarget(LabelStmt Label) : NameTarget;
 
+/// <summary>A parameter of an annotation, which the file defining the annotation declares.</summary>
+public sealed record AnnotationParameterTarget(string Annotation, string Name) : NameTarget;
+
 /// <summary>The parameter a type predicate narrows where the signature does not name its parameters.</summary>
 public sealed record UnboundTarget(NameRef Name) : NameTarget;
 

@@ -1,3 +1,4 @@
+using Nebra.Compiler.Passes;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
@@ -74,7 +75,7 @@ public static class SymbolCollector
             case ExtendDecl extendDecl when extendDecl.TargetType != null:
                 symbols.Add(Symbol("extend " + SourceOf(extendDecl.TargetType.Span, source), LspSymbolKind.Namespace,
                     extendDecl.Span, extendDecl.TargetType.Span,
-                    extendDecl.Methods.Select(method => Symbol(method.Name.Name, LspSymbolKind.Method, method.Span, method.Name.Span, TypesIn(method.Body, source))).ToList()));
+                    extendDecl.Methods.Select(method => Symbol(NameOf(method), KindOf(method), method.Span, method.Name.Span, TypesIn(method.Body, source))).ToList()));
                 break;
             case DeclareFunctionDecl function when function.NamePath.Count > 0:
                 symbols.Add(Symbol(string.Join(".", function.NamePath.Select(part => part.Name)), LspSymbolKind.Function,
@@ -138,6 +139,22 @@ public static class SymbolCollector
 
         return members;
     }
+
+    /// <summary>What <paramref name="member"/> of an <c>extend</c> block is to an editor.</summary>
+    public static LspSymbolKind KindOf(ExtensionMethodNode member) => member.Kind switch
+    {
+        ExtensionMemberKind.Getter => LspSymbolKind.Property,
+        ExtensionMemberKind.Operator => LspSymbolKind.Operator,
+        _ => LspSymbolKind.Method,
+    };
+
+    private static string NameOf(ExtensionMethodNode member) => member switch
+    {
+        { Name.IsMissing: true } => "",
+        { Kind: ExtensionMemberKind.Getter } => "get " + member.Name.Name,
+        { Kind: ExtensionMemberKind.Operator } => "operator " + InferTypesPass.OperatorSymbol(member.Name.Name),
+        _ => member.Name.Name,
+    };
 
     private static List<DocumentSymbol> InterfaceMembers(InterfaceDecl interfaceDecl)
     {

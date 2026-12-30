@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Nebra.Diagnostics;
 
 namespace Nebra.Doc;
 
@@ -43,6 +44,15 @@ public static partial class DocCommentParser
     }
 
     /// <summary>
+    /// The comment that belongs to the declaration at <paramref name="declaration"/>: the one
+    /// directly above its line, unless another declaration begins that line.
+    /// </summary>
+    public static DocComment? ExtractFor(string[] lines, TextSpan declaration, IReadOnlySet<string>? knownTypes = null)
+    {
+        return BeginsLine(lines, declaration) ? ExtractAt(lines, declaration.StartLn, knownTypes) : null;
+    }
+
+    /// <summary>
     /// Returns the comment at the top of the source and the 1-based line behind it, or null when
     /// the source does not begin with one.
     /// </summary>
@@ -54,20 +64,6 @@ public static partial class DocCommentParser
         var last = first;
         while (last + 1 < lines.Length && IsDocLine(lines[last]) && IsDocLine(lines[last + 1])) last++;
         return CollectLineDoc(lines, last) is { } collected ? (Parse(collected, knownTypes), last + 2) : null;
-    }
-
-    /// <summary>
-    /// Steps up past annotation lines such as <c>@side(server)</c> written between a comment and
-    /// the declaration it documents.
-    /// </summary>
-    private static int SkipAnnotations(string[] lines, int index)
-    {
-        while (index >= 0 && lines[index].TrimStart().StartsWith('@'))
-        {
-            index--;
-        }
-
-        return index;
     }
 
     /// <summary>

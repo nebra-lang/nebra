@@ -14,7 +14,7 @@ internal static class CallHierarchyItems
     {
         return new CallHierarchyItem
         {
-            Name = callable.Name.Name,
+            Name = callable.Title,
             Kind = callable.Kind,
             Detail = callable.Container,
             Uri = DocumentUri.Parse(callable.File.Uri),

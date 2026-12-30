@@ -31,7 +31,7 @@ public sealed class ReferencesHandler(NebraWorkspace workspace) : ReferencesHand
             : locations);
     }
 
-    /// <summary>The declarations written in a package, whose files are no part of the project and its occurrences.</summary>
+    /// <summary>The declarations written in a package or an annotation file, which are no part of the program and its occurrences.</summary>
     private static IEnumerable<Location> OutsideDeclarations(WorkspaceSnapshot snapshot, IEnumerable<Occurrence> occurrences)
     {
         return occurrences
@@ -39,7 +39,7 @@ public sealed class ReferencesHandler(NebraWorkspace workspace) : ReferencesHand
             .Distinct()
             .SelectMany(snapshot.Names.DeclarationsOf)
             .Distinct<NameRef>(ReferenceEqualityComparer.Instance)
-            .Where(declaration => !snapshot.IsProjectFile(declaration.Span.File))
+            .Where(declaration => !snapshot.IsProjectFile(declaration.Span.File) || snapshot.GetResult(declaration.Span.File!) == null)
             .Select(declaration => NameLocations.Of(snapshot, declaration))
             .OfType<Location>();
     }

@@ -17,7 +17,7 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
         var offset = SourceText.Offset(text, request.Position.Line + 1, request.Position.Character + 1);
         var code = CodeAtCursor.Read(text, offset);
         if (code.Place == CursorPlace.Comment) return null;
-        if (TryAnnotationSignatureHelp(written, request.Position) is { } annotationHelp) return annotationHelp;
+        if (TryAnnotationSignatureHelp(written, code) is { } annotationHelp) return annotationHelp;
         if (code.Argument() is not { } argument) return null;
         if (await HelpAsync(uri, argument, ct) is { } help) return help;
 
@@ -48,8 +48,9 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
     {
         var function = signature.Function;
         var parameters = signature.Parameters
-            .Select(index => ShowParameter(signature.Doc, function.ParamNames[index],
-                $"{function.ParamNames[index]}: {workspace.FormatType(result.Types, function.ParamTypes[index])}{(HasDefaultValue(function, index) ? " = ..." : "")}"))
+            .Select(index => (Name: function.WrittenParamName(index), Type: workspace.FormatType(result.Types, function.ParamTypes[index]), Index: index))
+            .Select(parameter => ShowParameter(signature.Doc, parameter.Name ?? "",
+                parameter.Name == null ? parameter.Type : $"{parameter.Name}: {parameter.Type}{(HasDefaultValue(function, parameter.Index) ? " = ..." : "")}"))
             .ToList();
         if (function.IsVararg)
         {
@@ -88,9 +89,9 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
     /// written highlighted. Read from the source, because applied annotations no longer appear
     /// in the analysed program.
     /// </summary>
-    private static SignatureHelp? TryAnnotationSignatureHelp(AnalysisResult result, Position pos)
+    private static SignatureHelp? TryAnnotationSignatureHelp(AnalysisResult result, CodeAtCursor code)
     {
-        var call = AnnotationCatalog.CallAt(result.SourceText, pos.Line, pos.Character);
+        var call = AnnotationCatalog.CallAt(code);
         if (call == null) return null;
 
         var entry = AnnotationCatalog.Find(result, call.Value.Name);

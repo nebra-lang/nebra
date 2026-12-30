@@ -3,28 +3,65 @@ namespace Nebra.LPS;
 /// <summary>
 /// Where a type is written at the cursor: after a <c>:</c>, <c>-&gt;</c>, <c>extends</c>,
 /// <c>implements</c>, <c>keyof</c>, <c>as</c> or <c>is</c>, inside the type arguments of a generic
-/// type, the parameters of a function type or a union. <see cref="KeysOf"/> names the type whose
-/// field names are wanted there: the target of <c>Pick&lt;User, |&gt;</c>, <c>Omit&lt;User, |&gt;</c>
-/// or <c>User[|]</c>.
+/// type or a call, the parameters of a function type, the key of a map or a union.
+/// <see cref="KeysOf"/> names the type whose field names are wanted there: the target of
+/// <c>Pick&lt;User, |&gt;</c>, <c>Omit&lt;User, |&gt;</c> or <c>User[|]</c>.
 /// </summary>
 public sealed record TypePositionAtCursor(string? KeysOf)
 {
     private static readonly TypePositionAtCursor Plain = new((string?)null);
 
-    private static readonly HashSet<string> TypeKeywords = new(StringComparer.Ordinal) { "extends", "implements", "keyof", "as", "is" };
+    private static readonly HashSet<string> TypeKeywords = new(StringComparer.Ordinal) { "extends", "extend", "implements", "keyof", "as", "is", "instanceof" };
+
+    private static readonly HashSet<string> Declaring = new(StringComparer.Ordinal) { "function", "class", "interface", "contract", "method" };
 
     private static readonly HashSet<string> KeyedUtilities = new(StringComparer.Ordinal) { "Pick", "Omit" };
 
     /// <summary>
-    /// The type position at the 0-based <paramref name="character"/> of <paramref name="lineText"/>,
-    /// or <c>null</c> where no type is written. The name or string being typed at the cursor is part
-    /// of the type.
+    /// The type position at the cursor of <paramref name="code"/>, or <c>null</c> where no type is
+    /// written. The name or string being typed there is part of the type. What <paramref name="isGeneric"/>
+    /// knows as a function or type with type parameters is not compared by a <c>&lt;</c> behind it.
     /// </summary>
-    public static TypePositionAtCursor? Find(string lineText, int character)
+    public static TypePositionAtCursor? Find(CodeAtCursor code, Func<string, bool> isGeneric)
     {
-        var cursor = Math.Clamp(character, 0, lineText.Length);
-        var start = StringAtCursor.OpenStringStart(lineText, cursor) ?? WordStart(lineText, cursor);
-        return Before(lineText, start);
+        var text = code.CodeBefore;
+        return Before(text, text.Length) ?? OfCall(text, code.IsBeforeCallOfTypeArguments, isGeneric);
+    }
+
+    /// <summary>The type arguments written for a call or a <c>new</c>, as in <c>first&lt;|&gt;(list)</c>.</summary>
+    private static TypePositionAtCursor? OfCall(string text, bool isClosedCall, Func<string, bool> isGeneric)
+    {
+        var end = SkipBlanks(text, text.Length);
+        if (end == 0) return null;
+
+        var open = text[end - 1] switch
+        {
+            '<' => end - 1,
+            ',' or '|' => OpenBracket(text, end - 1),
+            _ => -1,
+        };
+        if (open < 0 || text[open] != '<') return null;
+
+        var nameEnd = SkipBlanks(text, open);
+        var nameStart = WordStart(text, nameEnd);
+        if (nameStart == nameEnd) return null;
+
+        var before = WordBefore(text, PathStart(text, nameStart));
+        if (Declaring.Contains(before)) return null;
+        return isClosedCall || before == "new" || isGeneric(text[nameStart..nameEnd]) ? Plain : null;
+    }
+
+    /// <summary>The start of the path, such as <c>shapes.Box:</c>, before the name at <paramref name="nameStart"/>.</summary>
+    private static int PathStart(string text, int nameStart)
+    {
+        while (nameStart > 0 && (IsNameChar(text[nameStart - 1]) || text[nameStart - 1] is '.' or ':')) nameStart--;
+        return nameStart;
+    }
+
+    private static string WordBefore(string text, int position)
+    {
+        var end = SkipBlanks(text, position);
+        return text[WordStart(text, end)..end];
     }
 
     private static int WordStart(string text, int end)
@@ -44,10 +81,14 @@ public sealed record TypePositionAtCursor(string? KeysOf)
         if (last == '>' && end >= 2 && text[end - 2] == '-') return Plain;
         if (last == ':') return end >= 2 && text[end - 2] == ':' ? null : Plain;
 
+        if (last == '.' && end >= 3 && text[(end - 3)..end] == "...") return Before(text, end - 3) != null ? Plain : null;
+
         if (IsNameChar(last))
         {
             var wordStart = WordStart(text, end);
-            return TypeKeywords.Contains(text[wordStart..end]) ? Plain : null;
+            var word = text[wordStart..end];
+            if (wordStart > 0 && text[wordStart - 1] == '.') return null;
+            return TypeKeywords.Contains(word) || word == "super" && EndsWith(text, wordStart, '?') ? Plain : null;
         }
 
         return last switch
@@ -69,7 +110,7 @@ public sealed record TypePositionAtCursor(string? KeysOf)
     {
         var nameEnd = SkipBlanks(text, open);
         var nameStart = WordStart(text, nameEnd);
-        if (nameStart == nameEnd || Before(text, nameStart) == null) return null;
+        if (nameStart == nameEnd || Declaring.Contains(WordBefore(text, PathStart(text, nameStart))) || Before(text, nameStart) == null) return null;
 
         var name = text[nameStart..nameEnd];
         if (index != 1 || !KeyedUtilities.Contains(name)) return Plain;
@@ -78,10 +119,11 @@ public sealed record TypePositionAtCursor(string? KeysOf)
         return new TypePositionAtCursor(firstArgumentEnd > open ? text[(open + 1)..firstArgumentEnd].Trim() : null);
     }
 
-    /// <summary>An entry after a <c>,</c>: a type argument, or a parameter of a function type.</summary>
+    /// <summary>An entry after a <c>,</c>: a type argument, a parameter of a function type, or a further interface of a class.</summary>
     private static TypePositionAtCursor? ListEntry(string text, int comma)
     {
         var open = OpenBracket(text, comma);
+        if ((open < 0 || text[open] != '<') && IsInHeritage(text, comma)) return Plain;
         if (open < 0) return null;
 
         return text[open] switch
@@ -92,14 +134,34 @@ public sealed record TypePositionAtCursor(string? KeysOf)
         };
     }
 
-    /// <summary><c>T[</c> in a type position: the field names of <c>T</c> go there.</summary>
+    /// <summary>Whether the list ending at <paramref name="comma"/> names what a class or an interface extends or implements.</summary>
+    private static bool IsInHeritage(string text, int comma)
+    {
+        while (true)
+        {
+            var start = OperandStart(text, comma);
+            if (start == SkipBlanks(text, comma)) return false;
+            if (WordBefore(text, start) is "implements" or "extends") return true;
+            if (!EndsWith(text, start, ',')) return false;
+
+            comma = SkipBlanks(text, start) - 1;
+        }
+    }
+
+    /// <summary>
+    /// <c>T[</c> in a type position: the field names of <c>T</c> go there. After the brace of a
+    /// table type it is the type of the keys of a map.
+    /// </summary>
     private static TypePositionAtCursor? IndexedAccess(string text, int open)
     {
+        if (EndsWith(text, open, '{')) return Before(text, SkipBlanks(text, open) - 1) != null ? Plain : null;
+
         var targetEnd = SkipBlanks(text, open);
-        var targetStart = WordStart(text, targetEnd);
+        var targetStart = OperandStart(text, targetEnd);
         if (targetStart == targetEnd || Before(text, targetStart) == null) return null;
 
-        return new TypePositionAtCursor(text[targetStart..targetEnd]);
+        var target = text[targetStart..targetEnd];
+        return target.All(IsNameChar) ? new TypePositionAtCursor(target) : Plain;
     }
 
     /// <summary>The start of the union member or operand ending just before <paramref name="end"/>.</summary>
@@ -184,6 +246,8 @@ public sealed record TypePositionAtCursor(string? KeysOf)
 
         return count;
     }
+
+    private static bool EndsWith(string text, int end, char character) => SkipBlanks(text, end) is > 0 and var last && text[last - 1] == character;
 
     private static int SkipBlanks(string text, int end)
     {

@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Antlr4.Runtime;
 using Nebra.Syntax;
 
@@ -18,7 +20,7 @@ public enum CursorPlace
 /// the compiler to say what stands there. While a statement is being typed the parser drops it from
 /// the program; with a name written at the cursor it stays, and the compiler types what is before it.
 /// </summary>
-public sealed class CodeAtCursor
+public sealed partial class CodeAtCursor
 {
     /// <summary>The name written at the cursor in the texts to analyse.</summary>
     public const string Placeholder = "__nebraCursor";
@@ -117,6 +119,71 @@ public sealed class CodeAtCursor
         }
     }
 
+    /// <summary>Whether the cursor stands in the code between the braces of an interpolated string.</summary>
+    public bool IsInInterpolation { get; private init; }
+
+    /// <summary>
+    /// The code before the name or string at the cursor without its comments, one blank between
+    /// tokens that do not touch. The text of a string is masked, so that only code is left to read.
+    /// </summary>
+    public string CodeBefore
+    {
+        get
+        {
+            var code = new StringBuilder();
+            for (var i = 0; i < _before.Count; i++)
+            {
+                var token = _before[i];
+                if (i > 0 && _before[i - 1].End < token.Start) code.Append(' ');
+                if (Strings.Contains(token.Type)) code.Append('"').Append('_', Math.Max(token.End - token.Start - 2, 0)).Append('"');
+                else code.Append(_text, token.Start, token.End - token.Start);
+            }
+
+            return code.ToString();
+        }
+    }
+
+    /// <summary>Whether what follows the cursor ends a list of type arguments and calls what is before it, as in <c>&gt;(1)</c>.</summary>
+    public bool IsBeforeCallOfTypeArguments => RestOfTypeArguments().IsMatch(_text[WordEnd.._codeEnd]);
+
+    /// <summary>The offset of the quote that opens the string at the cursor in the line of <paramref name="offset"/>, or null when there is none.</summary>
+    public int? OpeningQuote(int offset)
+    {
+        if (Place != CursorPlace.String || WordStart >= _text.Length || _text[WordStart] is not ('"' or '\'')) return null;
+        return _text.IndexOf('\n', WordStart, Math.Max(offset - WordStart, 0)) < 0 ? WordStart : null;
+    }
+
+    /// <summary>Whether the cursor stands at the name of an annotation, right behind its <c>@</c>.</summary>
+    public bool IsAnnotationName => Place == CursorPlace.Code && _before.Count > 0 && _before[^1].Type == NebraLexer.AT && _before[^1].End == WordStart;
+
+    /// <summary>
+    /// The name of the annotation the cursor writes an argument of, the text of its arguments up
+    /// to the cursor, and whether the cursor is inside of a table there; null outside of one.
+    /// </summary>
+    public (string Name, string Arguments, bool IsNested)? AnnotationCall()
+    {
+        var isNested = false;
+        for (var i = _before.Count - 1; i > 1; i--)
+        {
+            switch (_before[i].Type)
+            {
+                case NebraLexer.RPAREN or NebraLexer.RBRACK or NebraLexer.RBRACE:
+                    i = Opening(i);
+                    break;
+                case NebraLexer.LBRACE or NebraLexer.LBRACK:
+                    isNested = true;
+                    break;
+                case NebraLexer.LPAREN:
+                    var name = _before[i - 1];
+                    return _before[i - 2].Type == NebraLexer.AT && _before[i - 2].End == name.Start ? (_text[name.Start..name.End], _text[_before[i].End..WordEnd], isNested) : null;
+                case NebraLexer.FUNCTION or NebraLexer.LOCAL or NebraLexer.CLASS or NebraLexer.END or NebraLexer.RETURN or NebraLexer.IF or NebraLexer.DO:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Reads <paramref name="text"/> around the character at <paramref name="offset"/>.</summary>
     public static CodeAtCursor Read(string text, int offset)
     {
@@ -138,7 +205,7 @@ public sealed class CodeAtCursor
                 while (wordEnd < end && IsNameCharacter(text[wordEnd])) wordEnd++;
             }
 
-            return new CodeAtCursor(text, region.Place, wordStart, wordEnd, end, Lex(text, start, wordStart));
+            return new CodeAtCursor(text, region.Place, wordStart, wordEnd, end, Lex(text, start, wordStart)) { IsInInterpolation = start > 0 };
         }
     }
 
@@ -707,6 +774,9 @@ public sealed class CodeAtCursor
             .Select(token => new Lexeme(token.Type, start + token.StartIndex, start + token.StopIndex + 1, token.Line))
             .ToList();
     }
+
+    [GeneratedRegex(@"^[\w\s,.|?\[\]]*>\s*\(")]
+    private static partial Regex RestOfTypeArguments();
 
     private static bool IsNameCharacter(char character) => char.IsLetterOrDigit(character) || character == '_';
 }
