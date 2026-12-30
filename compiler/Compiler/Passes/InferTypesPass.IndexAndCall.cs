@@ -155,7 +155,8 @@ public sealed partial class InferTypesPass
         if (type.Kind == TypeKind.PrimitiveAny || pc.Types.ExtendedTypes.Count == 0 || HasOwnOperator(pc, type, name, null)) return false;
 
         var passed = arguments.WithReceiver(type.ID);
-        extension = FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => Takes(pc, candidate.Signature!, passed));
+        extension = FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => TakesEnumMembers(pc, candidate.Signature!, passed))
+            ?? FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => Takes(pc, candidate.Signature!, passed));
         if (extension == null) return false;
 
         UseExtension(pc, extension, arguments.Span, type);

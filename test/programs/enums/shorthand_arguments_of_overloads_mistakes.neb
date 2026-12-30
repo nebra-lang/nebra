@@ -1,0 +1,19 @@
+enum Level Low = 1 High = 3 end
+enum Priority High = 10 Last = 11 end
+local function show(level: Level): string return "level" end
+local function show(text: string): string return "text" end
+print(show(Hihg))    --!! E1002
+print(show(High, 5))    --!! E4046
+local function pick(level: Level): string return "level" end
+local function pick(priority: Priority): string return "priority" end
+print(pick(High))    --!! E1002
+print(pick(Low), pick(Last), pick(Level.High))    --> level	priority	level
+class Panel
+    constructor(level: Level) end
+    constructor(text: string) end
+end
+local broken = new Panel(High, 1)    --!! E403F
+local wrong = new Panel(Hihg)    --!! E1002
+local function open(value: any): string return "any" end
+local function open(level: Level, name: string): string return "level" end
+print(open(Low))    --!! E1002

@@ -59,6 +59,7 @@ public sealed partial class InferTypesPass
 
         if ((PickOverload(pc, overloads, owner.ConstructorSides, arguments) ?? PickOverload(pc, overloads, [], arguments)) is not { } picked)
         {
+            AdoptEnumMembers(pc, overloads, arguments);
             pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingConstructor, className, ArgumentTypes(pc, arguments), Signatures(pc, overloads, false));
             return null;
         }

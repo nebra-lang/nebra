@@ -1,0 +1,57 @@
+enum Level Low = 1 High = 3 end
+enum Priority First = 10 Last = 11 end
+
+local function show(level: Level): string return "level" end
+local function show(text: string): string return "text" end
+local function show(priority: Priority): string return "priority" end
+print(show(High), show(Last), show("a"))    --> level	priority	text
+
+class Panel
+    kind: string
+
+    constructor(level: Level) self.kind = "level" end
+    constructor(text: string) self.kind = "text" end
+    constructor(priority: Priority, times: number) self.kind = "priority" end
+
+    function show(text: string): string return "text" end
+    function show(level: Level): string return "level" end
+    static function make(text: string): string return "text" end
+    static function make(level: Level): string return "level" end
+    operator +(text: string): string return "text" end
+    operator +(level: Level): string return "level" end
+    operator <(text: string): boolean return false end
+    operator <(level: Level): boolean return true end
+    operator [](text: string): string return "text" end
+    operator [](level: Level): string return "level" end
+    operator ()(text: string): string return "text" end
+    operator ()(level: Level): string return "level" end
+end
+
+class Wide extends Panel
+    constructor() super(High) end
+end
+
+local panel = new Panel(High)
+print(panel.kind, new Panel(First, 2).kind, new Wide().kind)    --> level	priority	level
+print(panel:show(High), Panel.make(High), panel + High, panel < High, panel[High], panel(High))    --> level	level	level	true	level	level
+
+local set: Level? = nil
+local isHigh = true
+print(show(set ?? High), show(isHigh and High or Low), show((High)))    --> level	level	level
+print(show(match set case Low then High case _ then Low end))    --> level
+
+local function mark(level: Level, name: string): string return "level, " .. name end
+local function mark(level: Level, count: number): string return "level, number" end
+local function mark(text: string, count: number): string return "text, number" end
+print(mark(High, "a"), mark(High, 1), mark("a", 1))    --> level, a	level, number	text, number
+
+local function both(level: Level): string return "level" end
+local function both(level: Level, name: string?): string return "level and name" end
+print(both(High), both(High, "a"))    --> level	level and name
+
+local function options(options: { level: Level }): string return "level" end
+local function options(name: string): string return "text" end
+print(options({ level = High }), options("a"))    --> level	text
+
+local held = show
+print(held(High), held("a"))    --> level	text

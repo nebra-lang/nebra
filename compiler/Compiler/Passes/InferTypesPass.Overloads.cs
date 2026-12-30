@@ -34,7 +34,7 @@ public sealed partial class InferTypesPass
         var overloads = declared.Select(overload => AsCalled(pc, overload, arguments, isAwaited)).ToList();
         var mask = ResolveFileSideMask(pc);
         var reachable = Enumerable.Range(0, overloads.Count).Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask)).ToList();
-        var fitting = reachable.FindAll(index => Takes(pc, overloads[index], arguments));
+        var fitting = TakingEnumMembers(pc, overloads, reachable.FindAll(index => Takes(pc, overloads[index], arguments)), arguments);
         var most = fitting.Select(index => overloads[index].ParamTypes.Count).DefaultIfEmpty().Max();
         var takingAll = fitting.Where(index => TakesAll(overloads[index])).ToList();
         fitting = takingAll.Count > 0 ? takingAll : fitting.Where(index => overloads[index].ParamTypes.Count == most).ToList();
@@ -44,7 +44,7 @@ public sealed partial class InferTypesPass
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
         if (!TakesNil(pc, overloads[picked], arguments, MayBeNil)) fitting = [.. fitting.Union(TakingOnlyNil(pc, overloads, reachable, arguments))];
-        return fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil()
+        return fitting.Count == 1 || !HoldsUntypedValue(pc, arguments, fitting.ConvertAll(index => overloads[index])) && !DependsOnNil()
             ? new PickedOverload(declared[picked], declared[picked], picked, IsCertain: true)
             : new PickedOverload(StandingForAll(pc, declared[picked], fitting.ConvertAll(index => declared[index])), declared[picked], picked, IsCertain: false);
 
@@ -81,15 +81,21 @@ public sealed partial class InferTypesPass
     private bool TakesNil(PassContext pc, Type parameter) =>
         MembersOf(pc, parameter.ID).Any(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny or TypeKind.TypeParameter);
 
-    private bool HoldsUntypedValue(PassContext pc, CallArguments arguments)
+    /// <summary>Whether one of <paramref name="arguments"/> has no type that tells which of the overloads in <paramref name="fitting"/> it is for.</summary>
+    private bool HoldsUntypedValue(PassContext pc, CallArguments arguments, IReadOnlyList<FunctionType> fitting)
     {
         if (arguments.Rest != null) return true;
 
-        return Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
-            .Any(position => arguments.WrittenAt(position) is not (TableConstructorExpr or FunctionDefExpr)
-                && pc.Pkg!.Types.GetByID(TypeAlone(pc, arguments, position), out var type)
-                && (type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction || IsAnyTable(type)));
+        return Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers).Any(position => arguments.WrittenAt(position) switch
+        {
+            TableConstructorExpr or FunctionDefExpr => false,
+            { } written when _waiting.ContainsKey(written) && NamesEnumMember(written) => IsUntypedMember(pc, written, fitting.Select(overload => ParameterAt(overload, position)).OfType<Type>().ToList()),
+            _ => IsUntyped(pc, TypeAlone(pc, arguments, position)),
+        });
     }
+
+    private static bool IsUntyped(PassContext pc, TypID id) =>
+        pc.Pkg!.Types.GetByID(id, out var type) && (type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction || IsAnyTable(type));
 
     /// <summary>The type of the argument at <paramref name="position"/>, by itself while it waits for that of its parameter.</summary>
     private TypID TypeAlone(PassContext pc, CallArguments arguments, int position) =>
@@ -127,7 +133,7 @@ public sealed partial class InferTypesPass
         if (PickOnSide(pc, () => name, span, functions.Select(entry => entry.Function).ToList(), sides, arguments, isAwaited) is { } picked)
             return (functions[picked.Index].Symbol, picked);
 
-        ReportNoMatchingOverload(pc, name, functions.Select(entry => entry.Function), arguments, skipSelf: false);
+        ReportNoMatchingOverload(pc, name, functions.ConvertAll(entry => entry.Function), arguments, skipSelf: false);
         return null;
     }
 
@@ -154,8 +160,11 @@ public sealed partial class InferTypesPass
     /// Reports a call no overload of <paramref name="name"/> takes, listing the parameter types of
     /// every overload, without the <c>self</c> of a method.
     /// </summary>
-    private void ReportNoMatchingOverload(PassContext pc, string name, IEnumerable<FunctionType> overloads, CallArguments arguments, bool skipSelf) =>
+    private void ReportNoMatchingOverload(PassContext pc, string name, IReadOnlyList<FunctionType> overloads, CallArguments arguments, bool skipSelf)
+    {
+        AdoptEnumMembers(pc, overloads, arguments);
         pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingOverload, name, ArgumentTypes(pc, arguments), Signatures(pc, overloads, skipSelf));
+    }
 
     private string Signatures(PassContext pc, IEnumerable<FunctionType> overloads, bool skipSelf) =>
         string.Join(", ", overloads.Select(overload => $"({ParameterList(pc, overload, skipSelf)})").Distinct());
