@@ -1,0 +1,59 @@
+--! [reflection]
+--! mode = "all"
+import { Address, Company, Customer, CustomerRecord, Entity } from "model"
+import { Logged, Memory, Source, Store } from "storage/repository"
+import { names } from "storage/sorting"
+
+local home: Address = { street = "Main 1", zip = 12345 }
+local store: Logged<Customer> = new Logged()
+local ada = new Customer("Ada", home)
+local bob = Customer.from({ name = "Bob", address = home, tags = { "a", "b" } })
+local acme = new Company("Acme")
+table.insert(acme.employees, bob)
+print(store:saveAll({ ada, bob, acme }), store:save(bob), #store)    --> 3	3	3
+print(table.concat(store.log, "; "))    --> ada#1 1; bob#2 2; company:acme#3 3; bob#2 3
+
+print(store:get("company:acme") is Company, #acme, acme[0]?.name, acme[1] == nil)    --> true	1	Bob	true
+print(ada < bob, ada == new Customer("Ada"), ada ~= bob, (ada + 30).points, ada >= bob)    --> true	true	true	30	true
+print(names(store:all()), store:all():best()?.name)    --> Ada,Bob,Acme	Ada
+
+store:each(function(customer)
+    print(customer, customer is Company, customer instanceof Entity, typeof(customer))
+end)
+--> ada#1	false	true	Customer
+--> bob#2	false	true	Customer
+--> company:acme#3	true	true	Company
+
+print(store:find(function(customer) return customer.points == 20 end)?.name)    --> Bob
+print((select(1, pcall(function() bob.points = -1 end))))    --> false
+
+local function parse(value: any): string
+    return match value
+        case r: CustomerRecord when #r.tags == 0 then "plain " .. r.name
+        case r: CustomerRecord then `{r.name} at {r.address.zip}`
+        case a: Address then a.street
+        case _ then "nothing"
+    end
+end
+print(parse({ name = "X", address = home, tags = {} }), parse({ name = "Y", address = home, tags = { "t" } }))    --> plain X	Y at 12345
+print(parse(home), parse({ street = "", zip = 1 }), parse({ street = "a", zip = 1.5 }), parse({ name = "Z", address = { street = "b" }, tags = {} }))    --> Main 1	nothing	nothing	nothing
+
+async function reload(key: string): string
+    local customer = await store:load(key)
+    return `{customer?.name ?? "nobody"} after {store.log[#store.log - 1]}`
+end
+async function run(): nil
+    print(await reload("bob"))    --> Bob after read bob
+    print(await reload("eve"))    --> nobody after read eve
+end
+run()
+
+local info = reflect.Of(acme)
+print(info.name, info.base, #info.fields, info.isAbstract)    --> Company	model::Customer	1	nil
+for _, method in ipairs(reflect.get("storage/repository::Logged").methods) do print(method.name, #method.params) end
+--> save	1
+--> load	1
+local source: Source<Customer> = store
+print(#source:all(), Entity.created)    --> 3	4
+local plain: Store<Customer> = new Memory()
+print(plain:saveAll({ bob }), (plain as Memory<Customer>):get("bob") == bob)    --> 1	true

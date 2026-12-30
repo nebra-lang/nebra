@@ -41,7 +41,17 @@ public sealed partial class InferTypesPass
         }
 
         if (isEquality || JoinsText()) return false;
-        if (OperatorsOf(pc, StripNil(pc, argumentType), metamethod) is not { Overloads: [.., var other] } owner || receiverType == pc.Types.PrimNever.ID) return false;
+        if (OperatorsOf(pc, StripNil(pc, argumentType), metamethod) is not { Overloads: [.., var other] } owner || receiverType == pc.Types.PrimNever.ID)
+        {
+            if (!IsMissingOperator(pc, receiverType, argumentType, metamethod, out var classType)) return false;
+
+            var expected = IsOrder(binary.Op) ? "number or string" : binary.Op == BinaryOp.Concat ? "string or number" : "number";
+            var spelling = isSwapped ? $", which 'a {OperatorSymbol(metamethod).Replace('<', '>')} b' calls as 'b {OperatorSymbol(metamethod)} a'" : "";
+            pc.Diag.ReportWithHelp(receiver.Span, DiagnosticCode.ErrTypeMismatch,
+                $"'{classType.Name}' has no 'operator {OperatorSymbol(metamethod)}'{spelling}", null, expected, TypeName(pc, receiverType));
+            result = IsOrder(binary.Op) ? pc.Types.PrimBool.ID : binary.Op == BinaryOp.Concat ? pc.Types.PrimString.ID : pc.Types.PrimNumber.ID;
+            return true;
+        }
 
         if (receiverType != pc.Types.PrimAny.ID)
         {
@@ -55,6 +65,16 @@ public sealed partial class InferTypesPass
         return true;
 
         bool JoinsText() => binary.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, left) || IsText(pc, right));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="receiver"/> is an instance of a class without the operator
+    /// <paramref name="metamethod"/>, and <paramref name="argument"/> brings none along either.
+    /// </summary>
+    private bool IsMissingOperator(PassContext pc, TypID receiver, TypID argument, string metamethod, out ClassType classType)
+    {
+        classType = OperatorsOf(pc, receiver, metamethod)?.Class!;
+        return classType != null && TryGetMetamethodReturn(pc, receiver, metamethod) == null && TryGetMetamethodReturn(pc, argument, metamethod) == null;
     }
 
     private static bool IsOrder(BinaryOp op) => op is BinaryOp.Lt or BinaryOp.Lte or BinaryOp.Gt or BinaryOp.Gte;

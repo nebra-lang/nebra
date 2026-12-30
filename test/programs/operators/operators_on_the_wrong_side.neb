@@ -15,7 +15,7 @@ print(v < 5)         --!! E2001
 print(v > 5)         --!! E2001
 print(5 > v)         --!! E2001
 print(new U() // v)  --!! E2001
-print(v <= v)        --!! E2001 E2001
+print(v <= v)        --!! E2001
 print(maybe * 2)     --!! E2001
 print(x * v, x < v)
 print(#v)            --!! E2001

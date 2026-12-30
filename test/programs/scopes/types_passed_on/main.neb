@@ -1,0 +1,5 @@
+import { Shape as Form, Check, Color } from "all"
+import { Alone as Single } from "more"
+local form: Form = { x = 1 }
+local single: Single = { x = 2 }
+print(form.x, single.x, Color.Red, ({ n = 1 } as any) is Check)    --> 1	2	0	true

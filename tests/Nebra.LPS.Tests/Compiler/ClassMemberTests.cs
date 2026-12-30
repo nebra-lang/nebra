@@ -142,4 +142,17 @@ public sealed class ClassMemberTests
         Assert.Equal(line, error.Span.StartLn);
         Assert.Equal(message, error.Message);
     }
+
+    [Theory]
+    [InlineData("a >= a", "'A' has no 'operator <=', which 'a >= b' calls as 'b <= a'")]
+    [InlineData("a <= a", "'A' has no 'operator <='")]
+    [InlineData("a + 1", "'A' has no 'operator +'")]
+    [InlineData("a .. \"text\"", "'A' has no 'operator ..'")]
+    public void AnOperatorTheClassLacksIsNamed(string expression, string help)
+    {
+        var error = Assert.Single(Check($"class A\n    operator <(other: A): boolean return true end\nend\nlocal a = new A()\nprint({expression})\n"));
+
+        Assert.Equal(DiagnosticCode.ErrTypeMismatch, error.Code);
+        Assert.Equal(help, error.Help);
+    }
 }

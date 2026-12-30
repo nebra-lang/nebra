@@ -1,0 +1,58 @@
+import { Entity } from "../model"
+
+export interface Source<T>
+    method all(): T[]
+    method each(visit: (T) -> nil)
+        for _, item in ipairs(self:all()) do visit(item) end
+    end
+    method find(test: (T) -> boolean): T?
+        for _, item in ipairs(self:all()) do
+            if test(item) then return item end
+        end
+        return nil
+    end
+end
+
+export interface Store<T> extends Source<T>
+    method save(item: T): number
+    method saveAll(items: T[]): number
+        local mut last = 0
+        for _, item in ipairs(items) do last = self:save(item) end
+        return last
+    end
+end
+
+export class Memory<T extends Entity> implements Store<T>
+    protected items: T[] = {}
+    protected byKey: { [string]: T } = {}
+
+    function all(): T[] return self.items end
+
+    function save(item: T): number
+        if self.byKey[item:key()] == nil then
+            table.insert(self.items, item)
+        end
+        self.byKey[item:key()] = item
+        return #self.items
+    end
+
+    function get(key: string): T? return self.byKey[key] end
+    operator #(): number return #self.items end
+end
+
+local function read(key: string, done: (string) -> nil): nil
+    done("read " .. key)
+end
+
+export class Logged<T extends Entity> extends Memory<T>
+    log: string[] = {}
+    override function save(item: T): number
+        local count = super:save(item)
+        table.insert(self.log, `{item} {count}`)
+        return count
+    end
+    async function load(key: string): T?
+        table.insert(self.log, await read(key))
+        return self:get(key)
+    end
+end
