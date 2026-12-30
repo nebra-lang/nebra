@@ -1,0 +1,228 @@
+import { fail } from "../syntax/errors"
+import { Block, Expression, Statement } from "../syntax/nodes"
+import {
+    Binary, Call, FunctionLiteral, Index, ListLiteral, Literal, MapLiteral, Name, Unary,
+} from "../syntax/expressions"
+import { Assign, Break, Evaluate, ForEach, If, Let, Return, While } from "../syntax/statements"
+import { Closure } from "./closure"
+import { List, Map, isCallable, isTruthy, typeName } from "./values"
+import { Scope } from "./scope"
+import { binary } from "./operations"
+
+enum Flow
+    Next
+    Break
+    Return
+end
+
+export class Interpreter
+    globals: Scope = new Scope()
+    output: (line: string) -> nil
+    steps: number = 0
+    local returned: any = nil
+    local depth: number = 0
+    static maximumDepth: number = 60
+
+    constructor(output: (line: string) -> nil)
+        self.output = output
+    end
+
+    function run(block: Block, scope: Scope): any
+        if self:execute(block, scope) == Flow.Return then
+            local result = self.returned
+            self.returned = nil
+            return result
+        end
+        return nil
+    end
+
+    function call(callee: any, arguments: any[], count: number, line: number): any
+        if not isCallable(callee) then
+            fail(`{typeName(callee)} is not a function`, line)
+        end
+        local arity = callee:arity()
+        if arity ~= nil and arity ~= count then
+            fail(`{callee.name} takes {arity} argument(s), got {count}`, line)
+        end
+        if self.depth >= Interpreter.maximumDepth then
+            fail("too much recursion", line)
+        end
+        self.depth = self.depth + 1
+        defer do
+            self.depth = self.depth - 1
+        end
+        return callee:call(self, arguments, line)
+    end
+
+    local function execute(block: Block, scope: Scope): Flow
+        for _, statement in ipairs(block.statements) do
+            local flow = self:step(statement, scope)
+            if flow ~= Flow.Next then
+                return flow
+            end
+        end
+        return Flow.Next
+    end
+
+    local function step(statement: Statement, scope: Scope): Flow
+        self.steps++
+        match statement
+            case declaration: Let then
+                scope:declare(declaration.name, self:evaluate(declaration.value, scope))
+            case assignment: Assign then
+                self:assign(assignment, scope)
+            case evaluation: Evaluate then
+                self:evaluate(evaluation.expression, scope)
+            case branch: If then
+                if isTruthy(self:evaluate(branch.condition, scope)) then
+                    return self:execute(branch.body, new Scope(scope))
+                end
+                local otherwise = branch.otherwise
+                if otherwise ~= nil then
+                    return self:execute(otherwise, new Scope(scope))
+                end
+            case loop: While then
+                while isTruthy(self:evaluate(loop.condition, scope)) do
+                    local flow = self:execute(loop.body, new Scope(scope))
+                    if flow == Flow.Break then
+                        break
+                    end
+                    if flow == Flow.Return then
+                        return flow
+                    end
+                end
+            case loop: ForEach then
+                return self:forEach(loop, scope)
+            case result: Return then
+                local value = result.value
+                self.returned = value ~= nil and self:evaluate(value, scope) or nil
+                return Flow.Return
+            case _: Break then
+                return Flow.Break
+            case _ then
+                fail("unknown statement", statement.line)
+        end
+        return Flow.Next
+    end
+
+    local function forEach(loop: ForEach, scope: Scope): Flow
+        local source = self:evaluate(loop.source, scope)
+        local items: any[] = {}
+        if source instanceof List then
+            source:each(function(item) table.insert(items, item) end)
+        elseif source instanceof Map then
+            for _, key in ipairs(source.keys) do
+                table.insert(items, key)
+            end
+        else
+            fail(`cannot iterate over {typeName(source)}`, loop.line)
+        end
+        for _, item in ipairs(items) do
+            local inner = new Scope(scope)
+            inner:declare(loop.name, item)
+            match self:execute(loop.body, inner)
+                case Flow.Break then break
+                case Flow.Return then return Flow.Return
+                case Flow.Next then
+            end
+        end
+        return Flow.Next
+    end
+
+    local function assign(assignment: Assign, scope: Scope): nil
+        local value = self:evaluate(assignment.value, scope)
+        local target = assignment.target
+        if target instanceof Name then
+            scope:assign(target.name, value, assignment.line)
+        elseif target instanceof Index then
+            local object = self:evaluate(target.object, scope)
+            local key = self:evaluate(target.key, scope)
+            if object instanceof List and type(key) == "number" then
+                local index = key as number
+                if index < 0 or index > object.length then
+                    fail(`index {index} is out of range`, assignment.line)
+                elseif index == object.length then
+                    object:push(value)
+                else
+                    object.items[index + 1] = value
+                end
+            elseif object instanceof Map and type(key) == "string" then
+                object:set(key as string, value)
+            else
+                fail(`cannot assign an element of {typeName(object)}`, assignment.line)
+            end
+        end
+    end
+
+    function evaluate(expression: Expression, scope: Scope): any
+        match expression
+            case literal: Literal then
+                return literal.value
+            case name: Name then
+                return scope:get(name.name, name.line)
+            case unary: Unary then
+                local operand = self:evaluate(unary.operand, scope)
+                if unary.operation == "not" then
+                    return not isTruthy(operand)
+                end
+                if type(operand) ~= "number" then
+                    fail(`cannot negate {typeName(operand)}`, unary.line)
+                end
+                return -(operand as number)
+            case operation: Binary then
+                return self:binary(operation, scope)
+            case call: Call then
+                local callee = self:evaluate(call.callee, scope)
+                local arguments: any[] = {}
+                for index, argument in ipairs(call.arguments) do
+                    arguments[index] = self:evaluate(argument, scope)
+                end
+                return self:call(callee, arguments, #call.arguments, call.line)
+            case index: Index then
+                return self:index(index, scope)
+            case literal: ListLiteral then
+                local list = new List()
+                for _, item in ipairs(literal.items) do
+                    list:push(self:evaluate(item, scope))
+                end
+                return list
+            case literal: MapLiteral then
+                local map = new Map()
+                for _, entry in ipairs(literal.entries) do
+                    map:set(tostring(self:evaluate(entry.key, scope)), self:evaluate(entry.value, scope))
+                end
+                return map
+            case literal: FunctionLiteral then
+                return new Closure(literal, scope)
+            case _ then
+                fail("unknown expression", expression.line)
+        end
+    end
+
+    local function binary(operation: Binary, scope: Scope): any
+        local left = self:evaluate(operation.left, scope)
+        if operation.operation == "and" then
+            return isTruthy(left) and self:evaluate(operation.right, scope) or left
+        elseif operation.operation == "or" then
+            if isTruthy(left) then
+                return left
+            end
+            return self:evaluate(operation.right, scope)
+        end
+        return binary(operation.operation, left, self:evaluate(operation.right, scope), operation.line)
+    end
+
+    local function index(expression: Index, scope: Scope): any
+        local object = self:evaluate(expression.object, scope)
+        local key = self:evaluate(expression.key, scope)
+        if object instanceof List and type(key) == "number" then
+            return object.items[(key as number) + 1]
+        elseif object instanceof Map then
+            return object:get(tostring(key))
+        elseif type(object) == "string" and type(key) == "number" then
+            local position = (key as number) + 1
+            return string.sub(object as string, position, position)
+        end
+        fail(`cannot read an element of {typeName(object)}`, expression.line)
+    end
+end

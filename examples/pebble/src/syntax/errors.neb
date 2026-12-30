@@ -1,0 +1,37 @@
+export class PebbleError
+    message: string
+    line: number
+
+    constructor(message: string, line: number)
+        self.message = message
+        self.line = line
+    end
+
+    function __tostring(): string
+        return `line {self.line}: {self.message}`
+    end
+end
+
+export class SyntaxError extends PebbleError
+    constructor(message: string, line: number)
+        super(message, line)
+    end
+
+    override function __tostring(): string
+        return "syntax error in " .. super:__tostring()
+    end
+end
+
+export class RuntimeError extends PebbleError
+    constructor(message: string, line: number)
+        super(message, line)
+    end
+
+    override function __tostring(): string
+        return "runtime error in " .. super:__tostring()
+    end
+end
+
+export function fail(message: string, line: number): never
+    error(new RuntimeError(message, line))
+end

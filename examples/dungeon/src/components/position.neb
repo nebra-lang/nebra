@@ -1,0 +1,20 @@
+import { Component } from "../engine/component"
+import { Vector } from "../engine/vector"
+import type { Entity } from "../engine/entity"
+
+export class Position extends Component
+    static kind: string = "position"
+    at: Vector
+
+    constructor(at: Vector)
+        self.at = at
+    end
+
+    override function describe(): string
+        return `at {self.at}`
+    end
+
+    static function of(entity: Entity): Position
+        return entity:find(Position.kind) as Position
+    end
+end

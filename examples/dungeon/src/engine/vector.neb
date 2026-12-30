@@ -1,0 +1,43 @@
+export class Vector
+    x: number
+    y: number
+
+    static zero: Vector = new Vector(0, 0)
+
+    constructor(x: number, y: number)
+        self.x = x
+        self.y = y
+    end
+
+    operator +(other: Vector): Vector
+        return new Vector(self.x + other.x, self.y + other.y)
+    end
+
+    operator -(other: Vector): Vector
+        return new Vector(self.x - other.x, self.y - other.y)
+    end
+
+    operator ==(other: Vector): boolean
+        return self.x == other.x and self.y == other.y
+    end
+
+    operator -(): Vector
+        return new Vector(-self.x, -self.y)
+    end
+
+    get length(): number
+        return math.abs(self.x) + math.abs(self.y)
+    end
+
+    function towards(target: Vector): Vector
+        local offset = target - self
+        if math.abs(offset.x) >= math.abs(offset.y) then
+            return new Vector(offset.x > 0 and 1 or -1, 0)
+        end
+        return new Vector(0, offset.y > 0 and 1 or -1)
+    end
+
+    function __tostring(): string
+        return `({self.x}, {self.y})`
+    end
+end

@@ -1,0 +1,28 @@
+import { World } from "../engine/world"
+import { Entity } from "../engine/entity"
+import { Vector } from "../engine/vector"
+import { Position } from "../components/position"
+import { Health } from "../components/health"
+
+export local directions: Vector[] = {
+    new Vector(1, 0), new Vector(0, 1), new Vector(-1, 0), new Vector(0, -1),
+}
+
+export function occupantOf(world: World, place: Vector): Entity?
+    for _, entity in ipairs(world:each({ Position.kind, Health.kind })) do
+        if Position.of(entity).at == place then
+            return entity
+        end
+    end
+    return nil
+end
+
+export function tryMove(world: World, entity: Entity, direction: Vector): boolean
+    local position = Position.of(entity)
+    local target = position.at + direction
+    if not world.grid:isOpen(target) or occupantOf(world, target) ~= nil then
+        return false
+    end
+    position.at = target
+    return true
+end

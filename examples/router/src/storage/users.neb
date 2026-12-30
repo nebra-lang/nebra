@@ -1,0 +1,10 @@
+import { sleep } from "../support/scheduler"
+
+export class UserStore
+    local tokens: { [string]: string } = { a1 = "ann", b2 = "bob" }
+
+    async function nameOfToken(token: string): string?
+        await sleep(1)
+        return self.tokens[token]
+    end
+end

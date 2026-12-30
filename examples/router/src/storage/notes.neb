@@ -1,0 +1,31 @@
+import { Store } from "./store"
+
+export interface Note
+    id: number
+    title: string
+    author: string
+    tags: string[]
+end
+
+export contract NewNote
+    @length(1, 40) title: string
+    tags: string[]?
+end
+
+export class NoteStore extends Store<Note>
+    constructor()
+        super(2)
+    end
+
+    async function byTag(tag: string): Note[]
+        local result: Note[] = {}
+        for _, note in ipairs(await self:all()) do
+            for _, known in ipairs(note.tags) do
+                if known == tag then
+                    table.insert(result, note)
+                end
+            end
+        end
+        return result
+    end
+end

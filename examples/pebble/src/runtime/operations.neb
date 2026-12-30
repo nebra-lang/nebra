@@ -1,0 +1,67 @@
+import { fail } from "../syntax/errors"
+import { List, display, isEqual, typeName } from "./values"
+
+local function numbers(operation: string, left: any, right: any, line: number): (number, number)
+    if type(left) ~= "number" or type(right) ~= "number" then
+        fail(`'{operation}' needs two numbers, got {typeName(left)} and {typeName(right)}`, line)
+    end
+    return left as number, right as number
+end
+
+local function add(left: any, right: any, line: number): any
+    if type(left) == "string" or type(right) == "string" then
+        return display(left) .. display(right)
+    elseif left instanceof List and right instanceof List then
+        local joined = new List()
+        left:each(function(item) joined:push(item) end)
+        right:each(function(item) joined:push(item) end)
+        return joined
+    end
+    local a, b = numbers("+", left, right, line)
+    return a + b
+end
+
+local function compare(operation: string, left: any, right: any, line: number): boolean
+    if type(left) == "string" and type(right) == "string" then
+        local a, b = left as string, right as string
+        return match operation
+            case "<" then a < b
+            case ">" then a > b
+            case "<=" then a <= b
+            case _ then a >= b
+        end
+    end
+    local a, b = numbers(operation, left, right, line)
+    return match operation
+        case "<" then a < b
+        case ">" then a > b
+        case "<=" then a <= b
+        case _ then a >= b
+    end
+end
+
+export function binary(operation: string, left: any, right: any, line: number): any
+    match operation
+        case "+" then return add(left, right, line)
+        case "==" then return isEqual(left, right)
+        case "!=" then return not isEqual(left, right)
+        case "<" then return compare(operation, left, right, line)
+        case ">" then return compare(operation, left, right, line)
+        case "<=" then return compare(operation, left, right, line)
+        case ">=" then return compare(operation, left, right, line)
+        case _ then
+    end
+
+    local a, b = numbers(operation, left, right, line)
+    match operation
+        case "-" then return a - b
+        case "*" then return a * b
+        case "/" then
+            if b == 0 then
+                fail("division by zero", line)
+            end
+            return a / b
+        case "%" then return a % b
+        case _ then fail(`unknown operator '{operation}'`, line)
+    end
+end

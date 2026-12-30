@@ -1,0 +1,38 @@
+import { Component } from "../engine/component"
+import type { Entity } from "../engine/entity"
+
+export interface Effect
+    name: string
+    remaining: number
+    damage: number
+end
+
+export class Effects extends Component
+    static kind: string = "effects"
+    active: Effect[] = {}
+
+    function add(name: string, remaining: number, damage: number): nil
+        for _, effect in ipairs(self.active) do
+            if effect.name == name then
+                effect.remaining = math.max(effect.remaining, remaining)
+                return
+            end
+        end
+        table.insert(self.active, { name = name, remaining = remaining, damage = damage })
+    end
+
+    override function describe(): string
+        if #self.active == 0 then
+            return "no effects"
+        end
+        local names: string[] = {}
+        for _, effect in ipairs(self.active) do
+            table.insert(names, `{effect.name} for {effect.remaining}`)
+        end
+        return table.concat(names, " and ")
+    end
+
+    static function of(entity: Entity): Effects
+        return entity:find(Effects.kind) as Effects
+    end
+end

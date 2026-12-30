@@ -1,0 +1,138 @@
+import { Token, TokenKind } from "./token"
+import { SyntaxError } from "./errors"
+
+local keywords: { [string]: boolean } = {
+    ["let"] = true,
+    ["fn"] = true,
+    ["if"] = true,
+    ["else"] = true,
+    ["while"] = true,
+    ["for"] = true,
+    ["in"] = true,
+    ["return"] = true,
+    ["break"] = true,
+    ["true"] = true,
+    ["false"] = true,
+    ["nil"] = true,
+    ["and"] = true,
+    ["or"] = true,
+    ["not"] = true,
+}
+
+local longSymbols: { [string]: boolean } = {
+    ["=="] = true,
+    ["!="] = true,
+    ["<="] = true,
+    [">="] = true,
+    ["=>"] = true,
+}
+
+local escapes: { [string]: string } = { n = "\n", t = "\t", ["\\"] = "\\", ["\""] = "\"" }
+
+export class Lexer
+    local source: string
+    local position: number = 1
+    local line: number = 1
+
+    constructor(source: string)
+        self.source = source
+    end
+
+    function tokenize(): Token[]
+        local tokens: Token[] = {}
+        while true do
+            self:skipBlanks()
+            local token = self:next()
+            table.insert(tokens, token)
+            if token.kind == TokenKind.EndOfFile then
+                return tokens
+            end
+        end
+    end
+
+    local function peek(offset: number = 0): string
+        return string.sub(self.source, self.position + offset, self.position + offset)
+    end
+
+    local function skipBlanks(): nil
+        while self.position <= #self.source do
+            local character = self:peek()
+            if character == "\n" then
+                self.line = self.line + 1
+                self.position = self.position + 1
+            elseif character == " " or character == "\t" or character == "\r" then
+                self.position = self.position + 1
+            elseif character == "#" then
+                while self.position <= #self.source and self:peek() ~= "\n" do
+                    self.position = self.position + 1
+                end
+            else
+                return
+            end
+        end
+    end
+
+    local function take(pattern: string): string?
+        local text = string.match(self.source, "^" .. pattern, self.position)
+        if text == nil then
+            return nil
+        end
+        self.position = self.position + #text
+        return text
+    end
+
+    local function next(): Token
+        if self.position > #self.source then
+            return new Token(TokenKind.EndOfFile, "", self.line)
+        end
+
+        local number = self:take("%d+%.?%d*")
+        if number ~= nil then
+            return new Token(TokenKind.Number, number, self.line, tonumber(number))
+        end
+
+        local word = self:take("[%a_][%w_]*")
+        if word ~= nil then
+            local kind = keywords[word] and TokenKind.Keyword or TokenKind.Identifier
+            return new Token(kind, word, self.line)
+        end
+
+        if self:peek() == "\"" then
+            return self:text()
+        end
+
+        local pair = self:peek() .. self:peek(1)
+        if longSymbols[pair] then
+            self.position = self.position + 2
+            return new Token(TokenKind.Symbol, pair, self.line)
+        end
+
+        local symbol = self:take("[%+%-%*/%%<>=%(%){}%[%],:;%.]")
+        if symbol ~= nil then
+            return new Token(TokenKind.Symbol, symbol, self.line)
+        end
+        error(new SyntaxError(`unexpected character '{self:peek()}'`, self.line))
+    end
+
+    local function text(): Token
+        local start = self.line
+        local parts: string[] = {}
+        self.position = self.position + 1
+        while true do
+            local character = self:peek()
+            if character == "" or character == "\n" then
+                error(new SyntaxError("unfinished text", start))
+            elseif character == "\"" then
+                self.position = self.position + 1
+                return new Token(TokenKind.Text, table.concat(parts), start)
+            elseif character == "\\" then
+                local escaped = self:peek(1)
+                table.insert(parts, escapes[escaped] ?? escaped)
+                self.position = self.position + 2
+            else
+                table.insert(parts, character)
+                self.position = self.position + 1
+            end
+        end
+    end
+end

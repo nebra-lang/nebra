@@ -1,0 +1,23 @@
+import { Component } from "../engine/component"
+import type { Entity } from "../engine/entity"
+
+export class Fighter extends Component
+    static kind: string = "fighter"
+    attack: number
+    defense: number
+    accuracy: number
+
+    constructor(attack: number, defense: number, accuracy: number = 80)
+        self.attack = attack
+        self.defense = defense
+        self.accuracy = accuracy
+    end
+
+    override function describe(): string
+        return `{self.attack} attack, {self.defense} defense`
+    end
+
+    static function of(entity: Entity): Fighter
+        return entity:find(Fighter.kind) as Fighter
+    end
+end

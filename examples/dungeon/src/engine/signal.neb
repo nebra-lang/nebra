@@ -1,0 +1,25 @@
+export class Signal<T>
+    local listeners: ((payload: T) -> nil)[] = {}
+
+    function connect(listener: (payload: T) -> nil): () -> nil
+        table.insert(self.listeners, listener)
+        return function()
+            for index, known in ipairs(self.listeners) do
+                if known == listener then
+                    table.remove(self.listeners, index + 1)
+                    return
+                end
+            end
+        end
+    end
+
+    function emit(payload: T): nil
+        for _, listener in ipairs(self.listeners) do
+            listener(payload)
+        end
+    end
+
+    operator #(): number
+        return #self.listeners
+    end
+end

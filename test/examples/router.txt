@@ -1,0 +1,137 @@
+> GET /
+HTTP/1.1 200 OK
+content-type: text/plain
+content-length: 21
+
+Hello, Ada Lovelace!!
+
+> POST /notes
+HTTP/1.1 201 Created
+content-type: application/json
+content-length: 65
+location: /notes/1
+
+{"author":"ann","id":1,"tags":["home","shop"],"title":"Buy milk"}
+
+> POST /notes
+HTTP/1.1 201 Created
+content-type: application/json
+content-length: 60
+location: /notes/2
+
+{"author":"bob","id":2,"tags":["work"],"title":"Say \"hi\""}
+
+> POST /notes
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 85
+
+{"detail":"a note has a title of up to 40 characters and tags","error":"Bad Request"}
+
+> POST /notes
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 70
+
+{"detail":"unexpected character at position 10","error":"Bad Request"}
+
+> POST /notes
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+content-length: 55
+
+{"detail":"a token is required","error":"Unauthorized"}
+
+> POST /notes
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+content-length: 56
+
+{"detail":"the token is unknown","error":"Unauthorized"}
+
+> GET /notes
+HTTP/1.1 200 OK
+content-type: application/json
+content-length: 128
+
+[{"author":"ann","id":1,"tags":["home","shop"],"title":"Buy milk"},{"author":"bob","id":2,"tags":["work"],"title":"Say \"hi\""}]
+
+> GET /notes
+HTTP/1.1 200 OK
+content-type: application/json
+content-length: 62
+
+[{"author":"bob","id":2,"tags":["work"],"title":"Say \"hi\""}]
+
+> GET /notes/2
+HTTP/1.1 200 OK
+content-type: application/json
+content-length: 60
+
+{"author":"bob","id":2,"tags":["work"],"title":"Say \"hi\""}
+
+> GET /notes/9
+HTTP/1.1 404 Not Found
+content-type: application/json
+content-length: 51
+
+{"detail":"there is no note 9","error":"Not Found"}
+
+> DELETE /notes/1
+HTTP/1.1 204 No Content
+
+> DELETE /notes/1
+HTTP/1.1 404 Not Found
+content-type: application/json
+content-length: 21
+
+{"error":"Not Found"}
+
+> GET /files/css/site.css
+HTTP/1.1 200 OK
+content-type: text/plain
+content-length: 21
+
+body { color: black }
+
+> GET /files/missing
+HTTP/1.1 404 Not Found
+content-type: application/json
+content-length: 40
+
+{"detail":"missing","error":"Not Found"}
+
+> PUT /notes/2
+HTTP/1.1 405 Method Not Allowed
+content-type: application/json
+content-length: 30
+allow: DELETE, GET
+
+{"error":"Method Not Allowed"}
+
+> GET /nowhere
+HTTP/1.1 404 Not Found
+content-type: application/json
+content-length: 41
+
+{"detail":"/nowhere","error":"Not Found"}
+
+-- log
+GET / -> 200
+POST /notes -> 201
+POST /notes -> 201
+POST /notes -> 400
+POST /notes -> 400
+POST /notes -> 401
+POST /notes -> 401
+GET /notes -> 200
+GET /notes -> 200
+GET /notes/2 -> 200
+GET /notes/9 -> 404
+DELETE /notes/1 -> 204
+DELETE /notes/1 -> 404
+GET /files/css/site.css -> 200
+GET /files/missing -> 404
+PUT /notes/2 -> 405
+GET /nowhere -> 404
+finished at 24

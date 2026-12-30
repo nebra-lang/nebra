@@ -1,0 +1,47 @@
+import { Headers } from "./headers"
+import { Status, reasonOf } from "./status"
+import { encode } from "../support/json"
+
+export class Response
+    status: Status = Status.Ok
+    headers: Headers = new Headers()
+    body: string = ""
+
+    static function text(body: string, status: Status = Status.Ok): Response
+        return new Response():with(status, "text/plain", body)
+    end
+
+    static function json(value: any, status: Status = Status.Ok): Response
+        return new Response():with(status, "application/json", encode(value))
+    end
+
+    static function empty(): Response
+        local response = new Response()
+        response.status = Status.NoContent
+        return response
+    end
+
+    static function problem(status: Status, detail: string? = nil): Response
+        return Response.json({ error = reasonOf(status), detail = detail }, status)
+    end
+
+    function with(status: Status, contentType: string, body: string): Response
+        self.status = status
+        self.headers["Content-Type"] = contentType
+        self.headers["Content-Length"] = tostring(#body)
+        self.body = body
+        return self
+    end
+
+    function __tostring(): string
+        local lines: string[] = { `HTTP/1.1 {self.status} {reasonOf(self.status)}` }
+        for _, line in ipairs(self.headers:lines()) do
+            table.insert(lines, line)
+        end
+        if self.body ~= "" then
+            table.insert(lines, "")
+            table.insert(lines, self.body)
+        end
+        return table.concat(lines, "\n")
+    end
+end

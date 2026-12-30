@@ -1,0 +1,23 @@
+import { List, display } from "../runtime/values"
+import { Native } from "../runtime/callable"
+import { Scope } from "../runtime/scope"
+
+export function installText(scope: Scope): nil
+    scope:declare("upper", new Native("upper", 1, function(arguments)
+        return string.upper(display(arguments[1]))
+    end))
+    scope:declare("split", new Native("split", 2, function(arguments)
+        local result = new List()
+        local separator = arguments[2] as string
+        for part in string.gmatch(arguments[1] as string, "[^" .. separator .. "]+") do
+            result:push(part)
+        end
+        return result
+    end))
+    scope:declare("join", new Native("join", 2, function(arguments)
+        local parts: string[] = {}
+        local list = arguments[1] as List
+        list:each(function(item) table.insert(parts, display(item)) end)
+        return table.concat(parts, arguments[2] as string)
+    end))
+end

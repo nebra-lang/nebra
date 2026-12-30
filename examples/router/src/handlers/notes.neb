@@ -1,0 +1,82 @@
+import { Request } from "../http/request"
+import { Response } from "../http/response"
+import { Router } from "../http/router"
+import { Status } from "../http/status"
+import { Handler } from "../http/route"
+import { NewNote, NoteStore } from "../storage/notes"
+import { decodeJson } from "../support/json"
+
+abstract class NoteHandler implements Handler
+    protected notes: NoteStore
+
+    constructor(notes: NoteStore)
+        self.notes = notes
+    end
+
+    abstract async function handle(request: Request): Response
+end
+
+class ListNotes extends NoteHandler
+    override async function handle(request: Request): Response
+        local tag = request.query["tag"]
+        if tag ~= nil then
+            return Response.json(await self.notes:byTag(tag))
+        end
+        return Response.json(await self.notes:all())
+    end
+end
+
+class ShowNote extends NoteHandler
+    override async function handle(request: Request): Response
+        local id = request:number("id")
+        local note = id ~= nil and await self.notes:find(id) or nil
+        if note == nil then
+            return Response.problem(Status.NotFound, `there is no note {request:parameter("id")}`)
+        end
+        return Response.json(note)
+    end
+end
+
+class CreateNote extends NoteHandler
+    override async function handle(request: Request): Response
+        local mut data: any = nil
+        try
+            data = decodeJson(request.body)
+        catch (reason)
+            return Response.problem(Status.BadRequest, tostring(reason))
+        end
+        if not (data is NewNote) then
+            return Response.problem(Status.BadRequest, "a note has a title of up to 40 characters and tags")
+        end
+        local title = data.title
+        local tags = data.tags ?? {}
+        local author = request.user ?? "nobody"
+        local note = await self.notes:insert(function(id)
+            return { id = id, title = title, author = author, tags = tags }
+        end)
+        local response = Response.json(note, Status.Created)
+        response.headers["Location"] = `/notes/{note.id}`
+        return response
+    end
+end
+
+class DeleteNote extends NoteHandler
+    override async function handle(request: Request): Response
+        local id = request:number("id")
+        if id == nil then
+            return Response.problem(Status.BadRequest, "the id has to be a number")
+        end
+        if await self.notes:remove(id) then
+            return Response.empty()
+        end
+        return Response.problem(Status.NotFound)
+    end
+end
+
+export function noteRoutes(notes: NoteStore): Router
+    return new Router("/notes")
+        :get("/", new ListNotes(notes))
+        :get("/:id", new ShowNote(notes))
+        :post("/", new CreateNote(notes))
+        :delete("/:id", new DeleteNote(notes))
+end

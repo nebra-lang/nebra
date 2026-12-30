@@ -1,0 +1,16 @@
+export function decode(text: string): string
+    local spaced = string.gsub(text, "+", " ")
+    local result = string.gsub(spaced, "%%(%x%x)", function(digits: string): string
+        return string.char(tonumber(digits, 16) ?? 0)
+    end)
+    return result
+end
+
+export function parseQuery(text: string): { [string]: string }
+    local query: { [string]: string } = {}
+    for pair in string.gmatch(text, "[^&]+") do
+        local name, value = string.match(pair, "^([^=]*)=?(.*)$")
+        query[decode(name ?? "")] = decode(value ?? "")
+    end
+    return query
+end

@@ -1,0 +1,27 @@
+import type { Interpreter } from "./interpreter"
+
+export interface Callable
+    name: string
+    method arity(): number?
+    method call(interpreter: Interpreter, arguments: any[], line: number): any
+end
+
+export class Native implements Callable
+    name: string
+    local expected: number?
+    local body: (arguments: any[], interpreter: Interpreter, line: number) -> any
+
+    constructor(name: string, expected: number?, body: (arguments: any[], interpreter: Interpreter, line: number) -> any)
+        self.name = name
+        self.expected = expected
+        self.body = body
+    end
+
+    function arity(): number?
+        return self.expected
+    end
+
+    function call(interpreter: Interpreter, arguments: any[], line: number): any
+        return self.body(arguments, interpreter, line)
+    end
+end

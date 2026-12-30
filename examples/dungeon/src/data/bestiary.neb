@@ -1,0 +1,45 @@
+import { Entity } from "../engine/entity"
+import { Vector } from "../engine/vector"
+import { Position } from "../components/position"
+import { Health } from "../components/health"
+import { Fighter } from "../components/fighter"
+import { Brain, Behavior } from "../components/brain"
+import { Glyph } from "../components/glyph"
+import { Effects } from "../components/effects"
+
+interface Species
+    glyph: string
+    health: number
+    attack: number
+    defense: number
+    sight: number?
+    cowardice: number?
+end
+
+local species: { [string]: Species } = {
+    rat = { glyph = "r", health = 4, attack = 2, defense = 0, cowardice = 50 },
+    spider = { glyph = "s", health = 6, attack = 3, defense = 0, sight = 7 },
+    ogre = { glyph = "O", health = 16, attack = 5, defense = 1, sight = 4 },
+}
+
+export function monster(name: string, x: number, y: number): Entity
+    local kind = species[name]
+    if kind == nil then
+        error(`there is no monster called {name}`)
+    end
+    return new Entity(name)
+        :with(Position.kind, new Position(new Vector(x, y)))
+        :with(Health.kind, new Health(kind.health))
+        :with(Fighter.kind, new Fighter(kind.attack, kind.defense, 70))
+        :with(Brain.kind, new Brain(Behavior.Wander, kind.sight ?? 5, kind.cowardice ?? 0))
+        :with(Glyph.kind, new Glyph(kind.glyph))
+end
+
+export function hero(name: string, x: number, y: number): Entity
+    return new Entity(name)
+        :with(Position.kind, new Position(new Vector(x, y)))
+        :with(Health.kind, new Health(30))
+        :with(Fighter.kind, new Fighter(5, 1, 85))
+        :with(Glyph.kind, new Glyph("@"))
+        :with(Effects.kind, new Effects())
+end

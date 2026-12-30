@@ -1,0 +1,54 @@
+export contract Spawn
+    @nonEmpty kind: string
+    @integer @range(0, 64) x: number
+    @integer @range(0, 64) y: number
+end
+
+export contract LevelData
+    @length(1, 24) name: string
+    @nonEmpty map: string[]
+    start: Spawn
+    monsters: Spawn[]
+    @range(1, 500) turns: number
+end
+
+export local levels: any[] = {
+    {
+        name = "Cellar",
+        turns = 60,
+        map = {
+            "##########",
+            "#....#...#",
+            "#....+..>#",
+            "#....#...#",
+            "##########",
+        },
+        start = { kind = "hero", x = 1, y = 1 },
+        monsters = { { kind = "rat", x = 4, y = 3 }, { kind = "rat", x = 7, y = 1 } },
+    },
+    {
+        name = "Crypt",
+        turns = 150,
+        map = {
+            "##############",
+            "#......#.....#",
+            "#..##..+..#..#",
+            "#..##..#..#..#",
+            "#......#....>#",
+            "##############",
+        },
+        start = { kind = "hero", x = 1, y = 4 },
+        monsters = {
+            { kind = "spider", x = 6, y = 1 },
+            { kind = "ogre", x = 11, y = 3 },
+            { kind = "rat", x = 5, y = 4 },
+        },
+    },
+    {
+        name = "Broken",
+        turns = 0,
+        map = {},
+        start = { kind = "", x = 1.5, y = 0 },
+        monsters = {},
+    },
+}

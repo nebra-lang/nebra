@@ -1,0 +1,114 @@
+import { Callable, Native } from "./callable"
+import { Closure } from "./closure"
+
+export class List
+    items: { [number]: any } = {}
+    length: number = 0
+
+    function push(value: any): nil
+        self.length = self.length + 1
+        self.items[self.length] = value
+    end
+
+    function each(visit: (item: any, index: number) -> nil): nil
+        for index = 1, self.length do
+            visit(self.items[index], index)
+        end
+    end
+end
+
+export class Map
+    keys: string[] = {}
+    values: { [string]: any } = {}
+
+    function set(key: string, value: any): nil
+        if self.values[key] == nil and value ~= nil then
+            table.insert(self.keys, key)
+        elseif value == nil then
+            self:forget(key)
+        end
+        self.values[key] = value
+    end
+
+    function get(key: string): any
+        return self.values[key]
+    end
+
+    local function forget(key: string): nil
+        for index, known in ipairs(self.keys) do
+            if known == key then
+                table.remove(self.keys, index)
+                return
+            end
+        end
+    end
+end
+
+export function isCallable(value: any): value is Callable
+    return value instanceof Native or value instanceof Closure
+end
+
+export function typeName(value: any): string
+    if value instanceof List then
+        return "list"
+    elseif value instanceof Map then
+        return "map"
+    elseif isCallable(value) then
+        return "function"
+    elseif type(value) == "string" then
+        return "text"
+    end
+    return type(value)
+end
+
+export function isTruthy(value: any): boolean
+    return value ~= nil and value ~= false
+end
+
+local function formatNumber(value: number): string
+    if value == math.floor(value) and math.abs(value) < 1e15 then
+        return string.format("%d", value)
+    end
+    return string.format("%.6g", value)
+end
+
+export function display(value: any, quoted: boolean = false): string
+    match value
+        case list: List then
+            local parts: string[] = {}
+            list:each(function(item)
+                table.insert(parts, display(item, true))
+            end)
+            return "[" .. table.concat(parts, ", ") .. "]"
+        case map: Map then
+            local parts: string[] = {}
+            for _, key in ipairs(map.keys) do
+                table.insert(parts, `{key}: {display(map:get(key), true)}`)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        case number: number then
+            return formatNumber(number)
+        case text: string then
+            return quoted and `"{text}"` or text
+        case _ then
+            if isCallable(value) then
+                return `<fn {value.name}>`
+            end
+            return tostring(value)
+    end
+end
+
+export function isEqual(left: any, right: any): boolean
+    if left instanceof List and right instanceof List then
+        if left.length ~= right.length then
+            return false
+        end
+        for index = 1, left.length do
+            if not isEqual(left.items[index], right.items[index]) then
+                return false
+            end
+        end
+        return true
+    end
+    return left == right
+end

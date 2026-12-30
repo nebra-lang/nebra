@@ -1,0 +1,48 @@
+import { List, typeName } from "../runtime/values"
+import { Native } from "../runtime/callable"
+import { Scope } from "../runtime/scope"
+import { fail } from "../syntax/errors"
+
+local function listOf(value: any, line: number): List
+    if value instanceof List then
+        return value
+    end
+    fail(`expected a list, got {typeName(value)}`, line)
+end
+
+export function installLists(scope: Scope): nil
+    scope:declare("range", new Native("range", 2, function(arguments)
+        local result = new List()
+        for number = arguments[1] as number, (arguments[2] as number) - 1 do
+            result:push(number)
+        end
+        return result
+    end))
+    scope:declare("push", new Native("push", 2, function(arguments, _, line)
+        listOf(arguments[1], line):push(arguments[2])
+        return arguments[1]
+    end))
+    scope:declare("map", new Native("map", 2, function(arguments, interpreter, line)
+        local result = new List()
+        listOf(arguments[1], line):each(function(item)
+            result:push(interpreter:call(arguments[2], { item }, 1, line))
+        end)
+        return result
+    end))
+    scope:declare("filter", new Native("filter", 2, function(arguments, interpreter, line)
+        local result = new List()
+        listOf(arguments[1], line):each(function(item)
+            if interpreter:call(arguments[2], { item }, 1, line) then
+                result:push(item)
+            end
+        end)
+        return result
+    end))
+    scope:declare("reduce", new Native("reduce", 3, function(arguments, interpreter, line)
+        local mut accumulator = arguments[2]
+        listOf(arguments[1], line):each(function(item)
+            accumulator = interpreter:call(arguments[3], { accumulator, item }, 2, line)
+        end)
+        return accumulator
+    end))
+end

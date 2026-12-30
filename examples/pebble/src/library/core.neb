@@ -1,0 +1,26 @@
+import { List, Map, display, typeName } from "../runtime/values"
+import { Native } from "../runtime/callable"
+import { Scope } from "../runtime/scope"
+import { fail } from "../syntax/errors"
+
+export function installCore(scope: Scope): nil
+    scope:declare("print", new Native("print", nil, function(arguments, interpreter)
+        local parts: string[] = {}
+        for _, argument in ipairs(arguments) do
+            table.insert(parts, display(argument))
+        end
+        interpreter.output(table.concat(parts, " "))
+        return nil
+    end))
+    scope:declare("type", new Native("type", 1, function(arguments) return typeName(arguments[1]) end))
+    scope:declare("text", new Native("text", 1, function(arguments) return display(arguments[1]) end))
+    scope:declare("length", new Native("length", 1, function(arguments, _, line)
+        local value = arguments[1]
+        match value
+            case list: List then return list.length
+            case map: Map then return #map.keys
+            case text: string then return #text
+            case _ then fail(`{typeName(value)} has no length`, line)
+        end
+    end))
+end

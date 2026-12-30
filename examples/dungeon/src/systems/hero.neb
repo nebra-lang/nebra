@@ -1,0 +1,55 @@
+import { System, World } from "../engine/world"
+import { Entity } from "../engine/entity"
+import { Tile } from "../engine/grid"
+import { Vector } from "../engine/vector"
+import { Position } from "../components/position"
+import { Brain } from "../components/brain"
+import { strike } from "./combat"
+import { directions, occupantOf, tryMove } from "./movement"
+
+export class HeroSystem extends System
+    local hero: Entity
+    local visited: { [string]: number } = {}
+    hasEscaped: boolean = false
+
+    constructor(hero: Entity)
+        super("hero")
+        self.hero = hero
+    end
+
+    override function update(world: World): nil
+        guard self.hero.isAlive
+        local position = Position.of(self.hero)
+        for _, direction in ipairs(directions) do
+            local other = occupantOf(world, position.at + direction)
+            if other ~= nil and other:has({ Brain.kind }) then
+                strike(world, self.hero, other)
+                return
+            end
+        end
+
+        self:explore(world, position)
+        if world.grid[position.at] == Tile.Exit then
+            self.hasEscaped = true
+            world:say(`{self.hero.name} finds the exit`)
+        end
+    end
+
+    local function explore(world: World, position: Position): nil
+        local here = tostring(position.at)
+        self.visited[here] = (self.visited[here] ?? 0) + 1
+        local mut best: Vector? = nil
+        local mut fewest = math.huge
+        for _, direction in ipairs(directions) do
+            local target = position.at + direction
+            local count = self.visited[tostring(target)] ?? 0
+            if world.grid:isOpen(target) and count < fewest then
+                best = direction
+                fewest = count
+            end
+        end
+        if best ~= nil then
+            tryMove(world, self.hero, best)
+        end
+    end
+end

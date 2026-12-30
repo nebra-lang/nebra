@@ -1,0 +1,19 @@
+import { Component } from "../engine/component"
+import type { Entity } from "../engine/entity"
+
+export class Glyph extends Component
+    static kind: string = "glyph"
+    character: string
+
+    constructor(character: string)
+        self.character = character
+    end
+
+    override function describe(): string
+        return `'{self.character}'`
+    end
+
+    static function of(entity: Entity): Glyph
+        return entity:find(Glyph.kind) as Glyph
+    end
+end

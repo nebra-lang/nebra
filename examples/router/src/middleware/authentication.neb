@@ -1,0 +1,30 @@
+import { Middleware } from "./middleware"
+import { Status } from "../http/status"
+import { Response } from "../http/response"
+import { UserStore } from "../storage/users"
+import type { Request } from "../http/request"
+
+export class Authentication extends Middleware
+    local users: UserStore
+
+    constructor(users: UserStore)
+        self.users = users
+    end
+
+    override async function before(request: Request): Response?
+        if request.method == "GET" then
+            return nil
+        end
+        local header = request.headers["authorization"]
+        local token = header ~= nil and string.match(header, "^Bearer (%w+)$") or nil
+        if token == nil then
+            return Response.problem(Status.Unauthorized, "a token is required")
+        end
+        local name = await self.users:nameOfToken(token)
+        if name == nil then
+            return Response.problem(Status.Unauthorized, "the token is unknown")
+        end
+        request.user = name
+        return nil
+    end
+end

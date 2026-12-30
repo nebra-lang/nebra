@@ -1,0 +1,53 @@
+== Cellar
+##########
+#@...#.r.#
+#....+..>#
+#...r#...#
+##########
+    3  Ada hits rat for 6
+    3  rat dies
+    6  rat hits Ada for 1
+    7  Ada hits rat for 7
+    7  rat dies
+   10  Ada finds the exit
+##########
+#....#...#
+#....+..@#
+#....#...#
+##########
+the hero escaped after 10 turns
+  rat: 2
+Ada#1 (at (8, 2), 29/30 hp, 5 attack, 1 defense, '@', no effects)
+== Crypt
+##############
+#.....s#.....#
+#..##..+..#..#
+#..##..#..#O.#
+#@...r.#....>#
+##############
+    2  rat misses Ada
+    3  Ada hits rat for 7
+    3  rat dies
+    6  Ada hits spider for 7
+    6  spider dies
+   14  Ada hits ogre for 4
+   14  ogre hits Ada for 5
+   15  Ada hits ogre for 4
+   15  ogre hits Ada for 6
+   16  Ada hits ogre for 5
+   16  ogre hits Ada for 3
+   17  Ada hits ogre for 6
+   17  ogre dies
+   23  Ada finds the exit
+##############
+#......#.....#
+#..##..+..#..#
+#..##..#..#..#
+#......#....@#
+##############
+the hero escaped after 23 turns
+  ogre: 1
+  rat: 1
+  spider: 1
+Ada#4 (at (12, 4), 16/30 hp, 5 attack, 1 defense, '@', no effects)
+level 3 is invalid and skipped

@@ -1,0 +1,59 @@
+import { System, World } from "../engine/world"
+import { Entity } from "../engine/entity"
+import { Position } from "../components/position"
+import { Brain, Behavior } from "../components/brain"
+import { Health } from "../components/health"
+import { strike } from "./combat"
+import { directions, tryMove } from "./movement"
+
+export class MonsterSystem extends System
+    local prey: Entity
+
+    constructor(prey: Entity)
+        super("monsters")
+        self.prey = prey
+    end
+
+    override function update(world: World): nil
+        for _, monster in ipairs(world:each({ Brain.kind, Position.kind })) do
+            if not self.prey.isAlive then
+                break
+            end
+            self:think(monster)
+            self:act(world, monster)
+        end
+    end
+
+    local function distance(monster: Entity): number
+        return (Position.of(self.prey).at - Position.of(monster).at).length
+    end
+
+    local function think(monster: Entity): nil
+        local brain = Brain.of(monster)
+        local health = Health.of(monster)
+        if health.current * 100 < health.maximum * brain.cowardice then
+            brain.behavior = Behavior.Flee
+        elseif self:distance(monster) <= brain.sight then
+            brain.behavior = Behavior.Hunt
+        else
+            brain.behavior = Behavior.Wander
+        end
+    end
+
+    local function act(world: World, monster: Entity): nil
+        local place = Position.of(monster).at
+        local towardsPrey = place:towards(Position.of(self.prey).at)
+        match Brain.of(monster).behavior
+            case Hunt then
+                if self:distance(monster) == 1 then
+                    strike(world, monster, self.prey)
+                elseif not tryMove(world, monster, towardsPrey) then
+                    tryMove(world, monster, world.random:pick(directions))
+                end
+            case Flee then
+                tryMove(world, monster, -towardsPrey)
+            case Wander then
+                tryMove(world, monster, world.random:pick(directions))
+        end
+    end
+end

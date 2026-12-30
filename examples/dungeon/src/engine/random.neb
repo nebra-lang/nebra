@@ -1,0 +1,35 @@
+export class Random
+    local state: number
+
+    constructor(seed: number)
+        self.state = seed % 2147483647
+        if self.state <= 0 then
+            self.state = self.state + 2147483646
+        end
+    end
+
+    function next(): number
+        self.state = (self.state * 16807) % 2147483647
+        return self.state
+    end
+
+    function between(low: number, high: number): number
+        return low + self:next() % (high - low + 1)
+    end
+
+    function chance(percent: number): boolean
+        return self:between(1, 100) <= percent
+    end
+
+    function pick<T>(items: T[]): T
+        return items[self:between(0, #items - 1)]
+    end
+
+    function shuffle<T>(items: T[]): T[]
+        for index = #items - 1, 1, -1 do
+            local other = self:between(0, index)
+            items[index], items[other] = items[other], items[index]
+        end
+        return items
+    end
+end

@@ -1,0 +1,27 @@
+export abstract class Node
+    line: number
+
+    constructor(line: number)
+        self.line = line
+    end
+end
+
+export abstract class Expression extends Node
+    constructor(line: number)
+        super(line)
+    end
+end
+
+export abstract class Statement extends Node
+    constructor(line: number)
+        super(line)
+    end
+end
+
+export class Block
+    statements: Statement[] = {}
+
+    function add(statement: Statement): nil
+        table.insert(self.statements, statement)
+    end
+end

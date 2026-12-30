@@ -1,0 +1,40 @@
+import { fail } from "../syntax/errors"
+
+export class Scope
+    local values: { [string]: any } = {}
+    local declared: { [string]: boolean } = {}
+    local parent: Scope?
+
+    constructor(parent: Scope? = nil)
+        self.parent = parent
+    end
+
+    function declare(name: string, value: any): nil
+        self.declared[name] = true
+        self.values[name] = value
+    end
+
+    function get(name: string, line: number): any
+        local owner = self:ownerOf(name)
+        if owner == nil then
+            fail(`'{name}' is not defined`, line)
+        end
+        return owner.values[name]
+    end
+
+    function assign(name: string, value: any, line: number): nil
+        local owner = self:ownerOf(name)
+        if owner == nil then
+            fail(`'{name}' is not defined`, line)
+        end
+        owner.values[name] = value
+    end
+
+    local function ownerOf(name: string): Scope?
+        if self.declared[name] then
+            return self
+        end
+        local parent = self.parent
+        return parent ~= nil and parent:ownerOf(name) or nil
+    end
+end

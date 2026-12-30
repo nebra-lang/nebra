@@ -1,0 +1,36 @@
+== fibonacci
+fibonacci [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
+1482 steps
+== closures
+13 -2 {up: <fn anonymous>, down: <fn anonymous>}
+21 steps
+== collections
+{the: 3, quick: 1, brown: 1, fox: 1, jumps: 1, over: 1, lazy: 1, dog: 1, end: 1}
+QUICK-BROWN-JUMPS 9
+sum 5050 average 50.5 1 2.5
+[[1, 2], [9, 4], []] [1, 2, 5] true e
+154 steps
+== primes
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+483 steps
+== undefined name
+failed with runtime error in line 2: 'b' is not defined
+== wrong types
+ok
+failed with runtime error in line 2: '-' needs two numbers, got list and number
+== wrong arguments
+failed with runtime error in line 2: f takes 2 argument(s), got 1
+== unfinished text
+failed with syntax error in line 1: unfinished text
+== missing brace
+failed with syntax error in line 1: unexpected end of file
+== recursion
+failed with runtime error in line 1: too much recursion
+== unknown character
+failed with syntax error in line 1: unexpected character '$'
+== not callable
+failed with runtime error in line 2: number is not a function
+== division
+failed with runtime error in line 1: division by zero
+== assignment
+failed with syntax error in line 1: only names and elements can be assigned

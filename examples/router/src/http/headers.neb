@@ -1,0 +1,37 @@
+export class Headers
+    local values: { [string]: string } = {}
+    local names: string[] = {}
+
+    constructor(initial: { [string]: string }? = nil)
+        if initial ~= nil then
+            for name, value in pairs(initial) do
+                self[name] = value
+            end
+            table.sort(self.names)
+        end
+    end
+
+    operator [](name: string): string?
+        return self.values[string.lower(name)]
+    end
+
+    operator []=(name: string, value: string)
+        local key = string.lower(name)
+        if self.values[key] == nil then
+            table.insert(self.names, key)
+        end
+        self.values[key] = value
+    end
+
+    operator #(): number
+        return #self.names
+    end
+
+    function lines(): string[]
+        local result: string[] = {}
+        for _, name in ipairs(self.names) do
+            table.insert(result, `{name}: {self.values[name]}`)
+        end
+        return result
+    end
+end

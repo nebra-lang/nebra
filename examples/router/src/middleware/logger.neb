@@ -1,0 +1,11 @@
+import { Middleware } from "./middleware"
+import type { Request } from "../http/request"
+import type { Response } from "../http/response"
+
+export class Logger extends Middleware
+    entries: string[] = {}
+
+    override function after(request: Request, response: Response): nil
+        table.insert(self.entries, `{request.method} {request.path} -> {response.status}`)
+    end
+end

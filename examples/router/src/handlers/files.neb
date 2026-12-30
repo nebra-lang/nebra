@@ -1,0 +1,21 @@
+import { Request } from "../http/request"
+import { Response } from "../http/response"
+import { Status } from "../http/status"
+import { Handler } from "../http/route"
+
+export class Files implements Handler
+    local files: { [string]: string }
+
+    constructor(files: { [string]: string })
+        self.files = files
+    end
+
+    async function handle(request: Request): Response
+        local path = request:parameter("path")
+        local content = self.files[path]
+        if content == nil then
+            return Response.problem(Status.NotFound, path)
+        end
+        return Response.text(content)
+    end
+end

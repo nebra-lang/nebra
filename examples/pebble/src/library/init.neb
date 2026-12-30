@@ -1,0 +1,10 @@
+import { Scope } from "../runtime/scope"
+import { installCore } from "./core"
+import { installLists } from "./lists"
+import { installText } from "./text"
+
+export function installLibrary(scope: Scope): nil
+    installCore(scope)
+    installLists(scope)
+    installText(scope)
+end

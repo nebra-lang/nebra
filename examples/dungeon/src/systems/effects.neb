@@ -1,0 +1,29 @@
+import { System, World } from "../engine/world"
+import { Effect, Effects } from "../components/effects"
+import { Health } from "../components/health"
+
+export class EffectSystem extends System
+    constructor()
+        super("effects")
+    end
+
+    override function update(world: World): nil
+        for _, entity in ipairs(world:each({ Effects.kind, Health.kind })) do
+            local effects = Effects.of(entity)
+            local health = Health.of(entity)
+            local lasting: Effect[] = {}
+            for _, effect in ipairs(effects.active) do
+                health.current = health.current - effect.damage
+                effect.remaining = effect.remaining - 1
+                world:say(`{entity.name} suffers from {effect.name}`)
+                if effect.remaining > 0 then
+                    table.insert(lasting, effect)
+                end
+            end
+            effects.active = lasting
+            if health.isEmpty then
+                world:kill(entity)
+            end
+        end
+    end
+end

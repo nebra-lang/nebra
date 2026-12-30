@@ -1,0 +1,64 @@
+import { Component } from "./component"
+
+export class Entity
+    local static nextId: number = 1
+
+    id: number
+    name: string
+    isAlive: boolean = true
+    local components: { [string]: Component } = {}
+    local order: string[] = {}
+
+    constructor(name: string)
+        self.name = name
+        self.id = Entity.nextId
+        Entity.nextId = Entity.nextId + 1
+    end
+
+    function with(kind: string, component: Component): Entity
+        if self.components[kind] == nil then
+            table.insert(self.order, kind)
+        end
+        self.components[kind] = component
+        component:attached(self)
+        return self
+    end
+
+    function find(kind: string): Component?
+        return self.components[kind]
+    end
+
+    function has(kinds: string[]): boolean
+        for _, kind in ipairs(kinds) do
+            if self.components[kind] == nil then
+                return false
+            end
+        end
+        return true
+    end
+
+    function without(kind: string): nil
+        self.components[kind] = nil
+        for index, known in ipairs(self.order) do
+            if known == kind then
+                table.remove(self.order, index + 1)
+                break
+            end
+        end
+    end
+
+    get summary(): string
+        local parts: string[] = {}
+        for _, kind in ipairs(self.order) do
+            local component = self.components[kind]
+            if component ~= nil then
+                table.insert(parts, component:describe())
+            end
+        end
+        return `{self.name}#{self.id} ({table.concat(parts, ", ")})`
+    end
+
+    operator ==(other: Entity): boolean
+        return self.id == other.id
+    end
+end

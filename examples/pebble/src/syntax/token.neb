@@ -1,0 +1,41 @@
+export enum TokenKind
+    Number
+    Text
+    Identifier
+    Keyword
+    Symbol
+    EndOfFile
+end
+
+export class Token
+    kind: TokenKind
+    text: string
+    line: number
+    value: number?
+
+    constructor(kind: TokenKind, text: string, line: number, value: number? = nil)
+        self.kind = kind
+        self.text = text
+        self.line = line
+        self.value = value
+    end
+
+    function isSymbol(text: string): boolean
+        return self.kind == TokenKind.Symbol and self.text == text
+    end
+
+    function isKeyword(text: string): boolean
+        return self.kind == TokenKind.Keyword and self.text == text
+    end
+
+    function describe(): string
+        return match self.kind
+            case EndOfFile then "end of file"
+            case Text then `text "{self.text}"`
+            case Number then `number {self.text}`
+            case Identifier then `name '{self.text}'`
+            case Keyword then `keyword '{self.text}'`
+            case Symbol then `'{self.text}'`
+        end
+    end
+end

@@ -1,0 +1,7 @@
+export local source = [==[
+fn fibonacci(n) {
+    if n < 2 { return n }
+    return fibonacci(n - 1) + fibonacci(n - 2)
+}
+print("fibonacci", map(range(0, 12), fibonacci))
+]==]

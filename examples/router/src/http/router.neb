@@ -1,0 +1,86 @@
+import { Request } from "./request"
+import { Response } from "./response"
+import { Status } from "./status"
+import { Handler, Route } from "./route"
+import type { Middleware } from "../middleware/middleware"
+
+export class Router
+    local routes: Route[] = {}
+    local middlewares: Middleware[] = {}
+    local prefix: string
+
+    constructor(prefix: string = "")
+        self.prefix = prefix
+    end
+
+    function get(pattern: string, handler: Handler): Router
+        return self:route("GET", pattern, handler)
+    end
+
+    function post(pattern: string, handler: Handler): Router
+        return self:route("POST", pattern, handler)
+    end
+
+    function delete(pattern: string, handler: Handler): Router
+        return self:route("DELETE", pattern, handler)
+    end
+
+    function use(middleware: Middleware): Router
+        table.insert(self.middlewares, middleware)
+        return self
+    end
+
+    function mount(other: Router): Router
+        for _, route in ipairs(other.routes) do
+            self:route(route.method, route.pattern, route.handler)
+        end
+        return self
+    end
+
+    local function route(method: string, pattern: string, handler: Handler): Router
+        table.insert(self.routes, new Route(method, self.prefix .. pattern, handler))
+        table.sort(self.routes, function(a, b)
+            if a.specificity == b.specificity then
+                return a.pattern .. a.method < b.pattern .. b.method
+            end
+            return a.specificity > b.specificity
+        end)
+        return self
+    end
+
+    async function dispatch(request: Request): Response
+        return await self:run(request, 1)
+    end
+
+    local async function run(request: Request, position: number): Response
+        local middleware = self.middlewares[position]
+        if middleware == nil then
+            return await self:handle(request)
+        end
+        local early = await middleware:before(request)
+        local response = early ?? await self:run(request, position + 1)
+        middleware:after(request, response)
+        return response
+    end
+
+    local async function handle(request: Request): Response
+        local mut allowed: string[] = {}
+        for _, route in ipairs(self.routes) do
+            local parameters = route:match(request.path)
+            if parameters ~= nil then
+                if route.method == request.method then
+                    request.parameters = parameters
+                    return await route.handler:handle(request)
+                end
+                table.insert(allowed, route.method)
+            end
+        end
+        if #allowed > 0 then
+            table.sort(allowed)
+            local response = Response.problem(Status.MethodNotAllowed)
+            response.headers["Allow"] = table.concat(allowed, ", ")
+            return response
+        end
+        return Response.problem(Status.NotFound, request.path)
+    end
+end

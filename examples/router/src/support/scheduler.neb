@@ -1,0 +1,31 @@
+interface Timer
+    at: number
+    order: number
+    run: () -> nil
+end
+
+export class Scheduler
+    local static timers: Timer[] = {}
+    static now: number = 0
+    local static order: number = 0
+
+    static function after(delay: number, run: () -> nil): nil
+        Scheduler.order = Scheduler.order + 1
+        table.insert(Scheduler.timers, { at = Scheduler.now + delay, order = Scheduler.order, run = run })
+    end
+
+    static function runAll(): nil
+        while #Scheduler.timers > 0 do
+            table.sort(Scheduler.timers, function(a, b)
+                return a.at < b.at or a.at == b.at and a.order < b.order
+            end)
+            local timer = table.remove(Scheduler.timers, 1) as Timer
+            Scheduler.now = timer.at
+            timer.run()
+        end
+    end
+end
+
+export function sleep(delay: number, callback: () -> nil): nil
+    Scheduler.after(delay, callback)
+end

@@ -1,0 +1,29 @@
+import { Headers } from "./headers"
+import { parseQuery } from "../support/url"
+
+export class Request
+    method: string
+    path: string
+    query: { [string]: string }
+    headers: Headers
+    body: string
+    parameters: { [string]: string } = {}
+    user: string? = nil
+
+    constructor(method: string, target: string, body: string = "", headers: { [string]: string } = {})
+        local path, query = string.match(target, "^([^?]*)%??(.*)$")
+        self.method = string.upper(method)
+        self.path = path ?? "/"
+        self.query = parseQuery(query ?? "")
+        self.headers = new Headers(headers)
+        self.body = body
+    end
+
+    function parameter(name: string): string
+        return self.parameters[name] ?? error(`the route has no parameter '{name}'`)
+    end
+
+    function number(name: string): number?
+        return tonumber(self.parameters[name] ?? self.query[name] ?? "")
+    end
+end

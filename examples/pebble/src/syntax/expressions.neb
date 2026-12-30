@@ -1,0 +1,101 @@
+import { Expression, Block } from "./nodes"
+
+export class Literal extends Expression
+    value: string | number | boolean | nil
+
+    constructor(line: number, value: string | number | boolean | nil)
+        super(line)
+        self.value = value
+    end
+end
+
+export class Name extends Expression
+    name: string
+
+    constructor(line: number, name: string)
+        super(line)
+        self.name = name
+    end
+end
+
+export class Unary extends Expression
+    operation: string
+    operand: Expression
+
+    constructor(line: number, operation: string, operand: Expression)
+        super(line)
+        self.operation = operation
+        self.operand = operand
+    end
+end
+
+export class Binary extends Expression
+    operation: string
+    left: Expression
+    right: Expression
+
+    constructor(line: number, operation: string, left: Expression, right: Expression)
+        super(line)
+        self.operation = operation
+        self.left = left
+        self.right = right
+    end
+end
+
+export class Call extends Expression
+    callee: Expression
+    arguments: Expression[]
+
+    constructor(line: number, callee: Expression, arguments: Expression[])
+        super(line)
+        self.callee = callee
+        self.arguments = arguments
+    end
+end
+
+export class Index extends Expression
+    object: Expression
+    key: Expression
+
+    constructor(line: number, object: Expression, key: Expression)
+        super(line)
+        self.object = object
+        self.key = key
+    end
+end
+
+export class ListLiteral extends Expression
+    items: Expression[]
+
+    constructor(line: number, items: Expression[])
+        super(line)
+        self.items = items
+    end
+end
+
+export interface MapEntry
+    key: Expression
+    value: Expression
+end
+
+export class MapLiteral extends Expression
+    entries: MapEntry[]
+
+    constructor(line: number, entries: MapEntry[])
+        super(line)
+        self.entries = entries
+    end
+end
+
+export class FunctionLiteral extends Expression
+    name: string
+    parameters: string[]
+    body: Block
+
+    constructor(line: number, name: string, parameters: string[], body: Block)
+        super(line)
+        self.name = name
+        self.parameters = parameters
+        self.body = body
+    end
+end

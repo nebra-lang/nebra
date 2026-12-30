@@ -1,0 +1,11 @@
+import type { Request } from "../http/request"
+import type { Response } from "../http/response"
+
+export abstract class Middleware
+    async function before(request: Request): Response?
+        return nil
+    end
+
+    function after(request: Request, response: Response): nil
+    end
+end

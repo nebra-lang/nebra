@@ -1,0 +1,15 @@
+export local source = [==[
+fn counter(start) {
+    let count = start
+    return {
+        up: fn() { count = count + 1 return count },
+        down: fn() { count = count - 1 return count },
+    }
+}
+let first = counter(10)
+let second = counter(0)
+first.up()
+first.up()
+second.down()
+print(first.up(), second.down(), first)
+]==]

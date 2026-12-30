@@ -1,0 +1,33 @@
+import { Component } from "../engine/component"
+import type { Entity } from "../engine/entity"
+
+export class Health extends Component
+    static kind: string = "health"
+    maximum: number
+    local points: number
+
+    constructor(maximum: number)
+        self.maximum = maximum
+        self.points = maximum
+    end
+
+    get current(): number
+        return self.points
+    end
+
+    set current(value: number)
+        self.points = math.max(0, math.min(self.maximum, value))
+    end
+
+    get isEmpty(): boolean
+        return self.points == 0
+    end
+
+    override function describe(): string
+        return `{self.points}/{self.maximum} hp`
+    end
+
+    static function of(entity: Entity): Health
+        return entity:find(Health.kind) as Health
+    end
+end

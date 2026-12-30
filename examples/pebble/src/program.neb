@@ -1,0 +1,27 @@
+import { Lexer } from "./syntax/lexer"
+import { Parser } from "./syntax/parser"
+import { PebbleError } from "./syntax/errors"
+import { Interpreter } from "./runtime/interpreter"
+import { Scope } from "./runtime/scope"
+import { installLibrary } from "./library"
+
+export interface Report
+    lines: string[]
+    failure: string?
+    steps: number
+end
+
+export function execute(source: string): Report
+    local lines: string[] = {}
+    local interpreter = new Interpreter(function(line) table.insert(lines, line) end)
+    installLibrary(interpreter.globals)
+    local mut failure: string? = nil
+    try
+        local tokens = new Lexer(source):tokenize()
+        local program = new Parser(tokens):parse()
+        interpreter:run(program, new Scope(interpreter.globals))
+    catch (reason)
+        failure = reason instanceof PebbleError and tostring(reason) or `internal error: {tostring(reason)}`
+    end
+    return { lines = lines, failure = failure, steps = interpreter.steps }
+end

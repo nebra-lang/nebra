@@ -1,0 +1,60 @@
+import { Vector } from "./vector"
+
+export enum Tile
+    Floor = "."
+    Wall = "#"
+    Door = "+"
+    Exit = ">"
+end
+
+local symbols: { [string]: Tile } = {
+    ["."] = Tile.Floor,
+    ["#"] = Tile.Wall,
+    ["+"] = Tile.Door,
+    [">"] = Tile.Exit,
+}
+
+export class Grid
+    local rows: Tile[][] = {}
+    width: number = 0
+    height: number = 0
+
+    static function parse(lines: string[]): Grid
+        local grid = new Grid()
+        for y, line in ipairs(lines) do
+            local row: Tile[] = {}
+            for x = 1, #line do
+                row[x - 1] = symbols[string.sub(line, x, x)] ?? Tile.Floor
+            end
+            grid.rows[y] = row
+            grid.width = math.max(grid.width, #row)
+        end
+        grid.height = #grid.rows
+        return grid
+    end
+
+    operator [](position: Vector): Tile
+        if position.x < 0 or position.y < 0 or position.x >= self.width or position.y >= self.height then
+            return Tile.Wall
+        end
+        return self.rows[position.y][position.x]
+    end
+
+    function isOpen(position: Vector): boolean
+        return self[position] ~= Tile.Wall
+    end
+
+    function draw(overlay: (position: Vector) -> string?): string
+        local lines: string[] = {}
+        for y = 0, self.height - 1 do
+            local characters: string[] = {}
+            for x = 0, self.width - 1 do
+                local position = new Vector(x, y)
+                local character: string = overlay(position) ?? self[position]
+                table.insert(characters, character)
+            end
+            table.insert(lines, table.concat(characters))
+        end
+        return table.concat(lines, "\n")
+    end
+end

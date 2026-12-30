@@ -1,0 +1,15 @@
+export local source = [==[
+let primes = []
+let candidate = 2
+while true {
+    let isPrime = true
+    for prime in primes {
+        if prime * prime > candidate { break }
+        if candidate % prime == 0 { isPrime = false break }
+    }
+    if isPrime { push(primes, candidate) }
+    if length(primes) == 15 { break }
+    candidate = candidate + 1
+}
+print(primes)
+]==]

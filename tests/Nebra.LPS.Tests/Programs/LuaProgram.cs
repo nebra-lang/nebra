@@ -14,28 +14,34 @@ internal sealed partial class LuaProgram
 {
     private readonly string _configuration;
     private readonly List<(string Name, string Source)> _files;
+    private readonly string? _output;
 
-    private LuaProgram(string configuration, List<(string Name, string Source)> files)
+    private LuaProgram(string configuration, List<(string Name, string Source)> files, string? output = null)
     {
         _configuration = configuration;
         _files = files;
+        _output = output;
     }
 
     /// <summary>The program in the file <paramref name="path"/>, or in the directory with its <c>main.neb</c> and the modules it imports.</summary>
     public static LuaProgram Load(string path)
     {
-        var files = Directory.Exists(path)
-            ? Directory.EnumerateFiles(path, "*.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
-                .Select(file => (Path.GetRelativePath(path, file), File.ReadAllText(file))).ToList()
-            : [("main.neb", File.ReadAllText(path))];
-        return Create(files);
+        return Create(Directory.Exists(path) ? ReadFiles(path) : [("main.neb", File.ReadAllText(path))]);
     }
+
+    /// <summary>The project in <paramref name="directory"/>, with its own <c>nebra.toml</c>, that prints <paramref name="output"/>.</summary>
+    public static LuaProgram LoadProject(string directory, string output) =>
+        new(File.ReadAllText(Path.Combine(directory, "nebra.toml")), ReadFiles(Path.Combine(directory, "src")), output);
 
     /// <summary>The program made of one file with the text <paramref name="source"/>.</summary>
     public static LuaProgram Of(string source) => Create([("main.neb", source)]);
 
     /// <summary>The program made of <paramref name="files"/>, which starts with <c>main.neb</c>.</summary>
     public static LuaProgram Of(params (string Name, string Source)[] files) => Create([.. files]);
+
+    private static List<(string Name, string Source)> ReadFiles(string directory) =>
+        Directory.EnumerateFiles(directory, "*.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(file => (Path.GetRelativePath(directory, file), File.ReadAllText(file))).ToList();
 
     private static LuaProgram Create(List<(string Name, string Source)> files)
     {
@@ -130,6 +136,8 @@ internal sealed partial class LuaProgram
 
     private IEnumerable<string> ExpectedOutput()
     {
+        if (_output != null) return _output.TrimEnd('\n').Split('\n').Select(line => line.TrimEnd());
+
         return _files.SelectMany(file => file.Source.Split('\n'))
             .Select(line => OutputMarker().Match(line))
             .Where(match => match.Success)

@@ -1,0 +1,272 @@
+import { Token, TokenKind } from "./token"
+import { SyntaxError } from "./errors"
+import { Block, Expression, Statement } from "./nodes"
+import {
+    Binary, Call, FunctionLiteral, Index, ListLiteral, Literal, MapEntry, MapLiteral, Name, Unary,
+} from "./expressions"
+import { Assign, Break, Evaluate, ForEach, If, Let, Return, While } from "./statements"
+
+local precedence: { [string]: number } = {
+    ["or"] = 1,
+    ["and"] = 2,
+    ["=="] = 3,
+    ["!="] = 3,
+    ["<"] = 4,
+    [">"] = 4,
+    ["<="] = 4,
+    [">="] = 4,
+    ["+"] = 5,
+    ["-"] = 5,
+    ["*"] = 6,
+    ["/"] = 6,
+    ["%"] = 6,
+}
+
+export class Parser
+    local tokens: Token[]
+    local position: number = 1
+
+    constructor(tokens: Token[])
+        self.tokens = tokens
+    end
+
+    function parse(): Block
+        local block = new Block()
+        while self:current().kind ~= TokenKind.EndOfFile do
+            block:add(self:statement())
+        end
+        return block
+    end
+
+    local function current(): Token
+        return self.tokens[self.position]
+    end
+
+    local function advance(): Token
+        local token = self:current()
+        self.position = self.position + 1
+        return token
+    end
+
+    local function acceptSymbol(text: string): boolean
+        if self:current():isSymbol(text) then
+            self:advance()
+            return true
+        end
+        return false
+    end
+
+    local function acceptKeyword(text: string): boolean
+        if self:current():isKeyword(text) then
+            self:advance()
+            return true
+        end
+        return false
+    end
+
+    local function expectSymbol(text: string): nil
+        if not self:acceptSymbol(text) then
+            self:unexpected(`expected '{text}'`)
+        end
+    end
+
+    local function expectName(): string
+        if self:current().kind ~= TokenKind.Identifier then
+            self:unexpected("expected a name")
+        end
+        return self:advance().text
+    end
+
+    local function unexpected(reason: string): never
+        error(new SyntaxError(`{reason}, found {self:current():describe()}`, self:current().line))
+    end
+
+    local function block(): Block
+        local block = new Block()
+        self:expectSymbol("{")
+        while not self:acceptSymbol("}") do
+            block:add(self:statement())
+        end
+        return block
+    end
+
+    local function statement(): Statement
+        local line = self:current().line
+        if self:acceptKeyword("let") then
+            local name = self:expectName()
+            self:expectSymbol("=")
+            return new Let(line, name, self:expression())
+        end
+        if self:current():isKeyword("fn") and self.tokens[self.position + 1].kind == TokenKind.Identifier then
+            self:advance()
+            local name = self:expectName()
+            return new Let(line, name, self:functionLiteral(line, name))
+        end
+        if self:acceptKeyword("if") then
+            return self:ifStatement(line)
+        end
+        if self:acceptKeyword("while") then
+            local condition = self:expression()
+            return new While(line, condition, self:block())
+        end
+        if self:acceptKeyword("for") then
+            local name = self:expectName()
+            if not self:acceptKeyword("in") then
+                self:unexpected("expected 'in'")
+            end
+            local source = self:expression()
+            return new ForEach(line, name, source, self:block())
+        end
+        if self:acceptKeyword("return") then
+            local isEmpty = self:current():isSymbol("}") or self:current().kind == TokenKind.EndOfFile
+            return new Return(line, not isEmpty and self:expression() or nil)
+        end
+        if self:acceptKeyword("break") then
+            return new Break(line)
+        end
+
+        local expression = self:expression()
+        if self:acceptSymbol("=") then
+            if not (expression instanceof Name or expression instanceof Index) then
+                error(new SyntaxError("only names and elements can be assigned", line))
+            end
+            return new Assign(line, expression, self:expression())
+        end
+        return new Evaluate(line, expression)
+    end
+
+    local function ifStatement(line: number): Statement
+        local condition = self:expression()
+        local body = self:block()
+        local mut otherwise: Block? = nil
+        if self:acceptKeyword("else") then
+            if self:acceptKeyword("if") then
+                local nested = new Block()
+                nested:add(self:ifStatement(line))
+                otherwise = nested
+            else
+                otherwise = self:block()
+            end
+        end
+        return new If(line, condition, body, otherwise)
+    end
+
+    local function expression(minimum: number = 1): Expression
+        local mut left = self:unary()
+        while true do
+            local token = self:current()
+            local power = precedence[token.text]
+            if token.kind == TokenKind.Text or power == nil or power < minimum then
+                return left
+            end
+            self:advance()
+            left = new Binary(token.line, token.text, left, self:expression(power + 1))
+        end
+    end
+
+    local function unary(): Expression
+        local token = self:current()
+        if self:acceptSymbol("-") or self:acceptKeyword("not") then
+            return new Unary(token.line, token.text, self:unary())
+        end
+        return self:postfix(self:primary())
+    end
+
+    local function postfix(start: Expression): Expression
+        local mut result = start
+        while true do
+            local line = self:current().line
+            if self:acceptSymbol("(") then
+                result = new Call(line, result, self:list(")"))
+            elseif self:acceptSymbol("[") then
+                result = new Index(line, result, self:expression())
+                self:expectSymbol("]")
+            elseif self:acceptSymbol(".") then
+                result = new Index(line, result, new Literal(line, self:expectName()))
+            else
+                return result
+            end
+        end
+    end
+
+    local function list(closing: string): Expression[]
+        local items: Expression[] = {}
+        while not self:acceptSymbol(closing) do
+            table.insert(items, self:expression())
+            if not self:acceptSymbol(",") then
+                self:expectSymbol(closing)
+                break
+            end
+        end
+        return items
+    end
+
+    local function primary(): Expression
+        local token = self:advance()
+        match token.kind
+            case Number then
+                return new Literal(token.line, token.value)
+            case Text then
+                return new Literal(token.line, token.text)
+            case Identifier then
+                return new Name(token.line, token.text)
+            case Keyword then
+                match token.text
+                    case "true" then return new Literal(token.line, true)
+                    case "false" then return new Literal(token.line, false)
+                    case "nil" then return new Literal(token.line, nil)
+                    case "fn" then return self:functionLiteral(token.line, "anonymous")
+                    case _ then
+                end
+            case Symbol then
+                match token.text
+                    case "(" then
+                        local inner = self:expression()
+                        self:expectSymbol(")")
+                        return inner
+                    case "[" then
+                        return new ListLiteral(token.line, self:list("]"))
+                    case "{" then
+                        return self:mapLiteral(token.line)
+                    case _ then
+                end
+            case EndOfFile then
+        end
+        error(new SyntaxError(`unexpected {token:describe()}`, token.line))
+    end
+
+    local function mapLiteral(line: number): Expression
+        local entries: MapEntry[] = {}
+        while not self:acceptSymbol("}") do
+            local keyLine = self:current().line
+            local key: Expression = self:current().kind == TokenKind.Identifier
+                and new Literal(keyLine, self:advance().text)
+                or self:expression()
+            self:expectSymbol(":")
+            table.insert(entries, { key = key, value = self:expression() })
+            if not self:acceptSymbol(",") then
+                self:expectSymbol("}")
+                break
+            end
+        end
+        return new MapLiteral(line, entries)
+    end
+
+    local function functionLiteral(line: number, name: string): Expression
+        local parameters: string[] = {}
+        self:expectSymbol("(")
+        while not self:acceptSymbol(")") do
+            table.insert(parameters, self:expectName())
+            if not self:acceptSymbol(",") then
+                self:expectSymbol(")")
+                break
+            end
+        end
+        if self:acceptSymbol("=>") then
+            local body = new Block()
+            body:add(new Return(line, self:expression()))
+            return new FunctionLiteral(line, name, parameters, body)
+        end
+        return new FunctionLiteral(line, name, parameters, self:block())
+    end
+end

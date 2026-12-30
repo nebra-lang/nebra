@@ -1,0 +1,73 @@
+import { World } from "../engine/world"
+import { Entity } from "../engine/entity"
+import { Grid } from "../engine/grid"
+import { HeroSystem } from "../systems/hero"
+import { MonsterSystem } from "../systems/monsters"
+import { EffectSystem } from "../systems/effects"
+import { Glyph } from "../components/glyph"
+import { hero, monster } from "../data/bestiary"
+import { LevelData } from "../data/levels"
+import { occupantOf } from "../systems/movement"
+
+export enum Outcome
+    Escaped = "escaped"
+    Died = "died"
+    Lost = "lost"
+end
+
+export class Simulation
+    local world: World
+    local hero: Entity
+    local heroSystem: HeroSystem
+    local limit: number
+    kills: { [string]: number } = {}
+
+    constructor(level: LevelData, seed: number, print: (line: string) -> nil)
+        local world = new World(Grid.parse(level.map), seed)
+        self.world = world
+        self.limit = level.turns
+        self.hero = world:spawn(hero("Ada", level.start.x, level.start.y))
+        self.heroSystem = new HeroSystem(self.hero)
+        for _, spawn in ipairs(level.monsters) do
+            world:spawn(monster(spawn.kind, spawn.x, spawn.y))
+        end
+        world:use(self.heroSystem):use(new MonsterSystem(self.hero)):use(new EffectSystem())
+        world.messages:connect(function(message)
+            print(`  {string.format("%3d", world.turn)}  {message}`)
+        end)
+        world.died:connect(function(entity)
+            self.kills[entity.name] = (self.kills[entity.name] ?? 0) + 1
+            world:say(`{entity.name} dies`)
+        end)
+    end
+
+    function run(): Outcome
+        while self.world.turn < self.limit do
+            self.world:step()
+            if not self.hero.isAlive then
+                return Outcome.Died
+            elseif self.heroSystem.hasEscaped then
+                return Outcome.Escaped
+            end
+        end
+        return Outcome.Lost
+    end
+
+    function draw(): string
+        return self.world.grid:draw(function(position)
+            local entity = occupantOf(self.world, position)
+            if entity == nil then
+                return nil
+            end
+            return Glyph.of(entity).character
+        end)
+    end
+
+    get turns(): number
+        return self.world.turn
+    end
+
+    get survivor(): string
+        return self.hero.summary
+    end
+end

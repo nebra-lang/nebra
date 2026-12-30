@@ -1,0 +1,11 @@
+name = "router"
+version = "1.0.0"
+target = "5.4"
+entry = "main.neb"
+preset = "strict"
+
+[code]
+index_base = 1
+
+[rules]
+allow_any = true

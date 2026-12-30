@@ -1,0 +1,28 @@
+import type { Interpreter } from "./interpreter"
+import type { FunctionLiteral } from "../syntax/expressions"
+import { Callable } from "./callable"
+import { Scope } from "./scope"
+
+export class Closure implements Callable
+    name: string
+    local definition: FunctionLiteral
+    local captured: Scope
+
+    constructor(definition: FunctionLiteral, captured: Scope)
+        self.name = definition.name
+        self.definition = definition
+        self.captured = captured
+    end
+
+    function arity(): number?
+        return #self.definition.parameters
+    end
+
+    function call(interpreter: Interpreter, arguments: any[], line: number): any
+        local scope = new Scope(self.captured)
+        for index, parameter in ipairs(self.definition.parameters) do
+            scope:declare(parameter, arguments[index])
+        end
+        return interpreter:run(self.definition.body, scope)
+    end
+end

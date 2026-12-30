@@ -1,0 +1,33 @@
+import { Component } from "../engine/component"
+import type { Entity } from "../engine/entity"
+
+export enum Behavior
+    Hunt
+    Wander
+    Flee
+end
+
+export class Brain extends Component
+    static kind: string = "brain"
+    behavior: Behavior
+    sight: number
+    cowardice: number
+
+    constructor(behavior: Behavior, sight: number = 5, cowardice: number = 0)
+        self.behavior = behavior
+        self.sight = sight
+        self.cowardice = cowardice
+    end
+
+    override function describe(): string
+        return match self.behavior
+            case Hunt then "hunting"
+            case Wander then "wandering"
+            case Flee then "fleeing"
+        end
+    end
+
+    static function of(entity: Entity): Brain
+        return entity:find(Brain.kind) as Brain
+    end
+end

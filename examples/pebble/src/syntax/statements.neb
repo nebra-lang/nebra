@@ -1,0 +1,84 @@
+import { Expression, Statement, Block } from "./nodes"
+
+export class Let extends Statement
+    name: string
+    value: Expression
+
+    constructor(line: number, name: string, value: Expression)
+        super(line)
+        self.name = name
+        self.value = value
+    end
+end
+
+export class Assign extends Statement
+    target: Expression
+    value: Expression
+
+    constructor(line: number, target: Expression, value: Expression)
+        super(line)
+        self.target = target
+        self.value = value
+    end
+end
+
+export class Evaluate extends Statement
+    expression: Expression
+
+    constructor(line: number, expression: Expression)
+        super(line)
+        self.expression = expression
+    end
+end
+
+export class If extends Statement
+    condition: Expression
+    body: Block
+    otherwise: Block?
+
+    constructor(line: number, condition: Expression, body: Block, otherwise: Block?)
+        super(line)
+        self.condition = condition
+        self.body = body
+        self.otherwise = otherwise
+    end
+end
+
+export class While extends Statement
+    condition: Expression
+    body: Block
+
+    constructor(line: number, condition: Expression, body: Block)
+        super(line)
+        self.condition = condition
+        self.body = body
+    end
+end
+
+export class ForEach extends Statement
+    name: string
+    source: Expression
+    body: Block
+
+    constructor(line: number, name: string, source: Expression, body: Block)
+        super(line)
+        self.name = name
+        self.source = source
+        self.body = body
+    end
+end
+
+export class Return extends Statement
+    value: Expression?
+
+    constructor(line: number, value: Expression?)
+        super(line)
+        self.value = value
+    end
+end
+
+export class Break extends Statement
+    constructor(line: number)
+        super(line)
+    end
+end

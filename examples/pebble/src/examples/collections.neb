@@ -1,0 +1,17 @@
+export local source = [==[
+let words = split("the quick brown fox jumps over the lazy dog the end", " ")
+let counts = {}
+for word in words {
+    if counts[word] == nil { counts[word] = 0 }
+    counts[word] = counts[word] + 1
+}
+print(counts)
+let long = filter(words, fn(word) => length(word) > 4)
+print(join(map(long, upper), "-"), length(counts))
+let total = reduce(range(1, 101), 0, fn(sum, n) => sum + n)
+print("sum", total, "average", total / 100, 7 % 3, 10 / 4)
+let matrix = [ [1, 2], [3, 4] ]
+matrix[1][0] = 9
+matrix[2] = []
+print(matrix, matrix[0] + [5], [1, [2] ] == [1, [2] ], "text"[1])
+]==]

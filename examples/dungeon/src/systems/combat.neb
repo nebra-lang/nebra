@@ -1,0 +1,25 @@
+import { World } from "../engine/world"
+import { Entity } from "../engine/entity"
+import { Health } from "../components/health"
+import { Fighter } from "../components/fighter"
+import { Effects } from "../components/effects"
+
+export function strike(world: World, attacker: Entity, victim: Entity): nil
+    local fighter = Fighter.of(attacker)
+    if not world.random:chance(fighter.accuracy) then
+        world:say(`{attacker.name} misses {victim.name}`)
+        return
+    end
+
+    local damage = math.max(1, fighter.attack + world.random:between(-1, 2) - Fighter.of(victim).defense)
+    local health = Health.of(victim)
+    health.current = health.current - damage
+    world:say(`{attacker.name} hits {victim.name} for {damage}`)
+    if attacker.name == "spider" and victim:has({ Effects.kind }) and world.random:chance(50) then
+        Effects.of(victim):add("poison", 3, 1)
+        world:say(`{victim.name} is poisoned`)
+    end
+    if health.isEmpty then
+        world:kill(victim)
+    end
+end

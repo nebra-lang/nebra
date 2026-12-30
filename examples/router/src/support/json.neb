@@ -1,0 +1,178 @@
+export class JsonError
+    message: string
+    position: number
+
+    constructor(message: string, position: number)
+        self.message = message
+        self.position = position
+    end
+
+    function __tostring(): string
+        return `{self.message} at position {self.position}`
+    end
+end
+
+local replacements: { [string]: string } = {
+    ["\""] = "\\\"",
+    ["\\"] = "\\\\",
+    ["\n"] = "\\n",
+    ["\t"] = "\\t",
+}
+
+local function quote(text: string): string
+    local escaped = string.gsub(text, "[\"\\\n\t]", function(character: string): string
+        return replacements[character] ?? character
+    end)
+    return "\"" .. escaped .. "\""
+end
+
+local function isArray(value: { [any]: any }): boolean
+    local mut count = 0
+    for _ in pairs(value) do
+        count++
+    end
+    return count == #value
+end
+
+export function encode(value: any): string
+    match value
+        case text: string then
+            return quote(text)
+        case number: number then
+            return number == math.floor(number) and string.format("%d", number) or tostring(number)
+        case flag: boolean then
+            return tostring(flag)
+        case _ when type(value) == "table" then
+            local parts: string[] = {}
+            if isArray(value) then
+                for _, item in ipairs(value as any[]) do
+                    table.insert(parts, encode(item))
+                end
+                return "[" .. table.concat(parts, ",") .. "]"
+            end
+            local keys: string[] = {}
+            for key in pairs(value as { [string]: any }) do
+                table.insert(keys, key)
+            end
+            table.sort(keys)
+            for _, key in ipairs(keys) do
+                table.insert(parts, quote(key) .. ":" .. encode(value[key]))
+            end
+            return "{" .. table.concat(parts, ",") .. "}"
+        case _ then
+            return "null"
+    end
+end
+
+class Reader
+    local text: string
+    local position: number = 1
+
+    constructor(text: string)
+        self.text = text
+    end
+
+    function document(): any
+        local value = self:value()
+        self:skip()
+        if self.position <= #self.text then
+            self:fail("unexpected text")
+        end
+        return value
+    end
+
+    local function fail(message: string): never
+        error(new JsonError(message, self.position))
+    end
+
+    local function skip(): nil
+        self.position = string.match(self.text, "^%s*()", self.position) as any
+    end
+
+    local function accept(token: string): boolean
+        self:skip()
+        if string.sub(self.text, self.position, self.position + #token - 1) == token then
+            self.position = self.position + #token
+            return true
+        end
+        return false
+    end
+
+    local function expect(token: string): nil
+        if not self:accept(token) then
+            self:fail(`expected '{token}'`)
+        end
+    end
+
+    local function value(): any
+        if self:accept("{") then
+            return self:object()
+        elseif self:accept("[") then
+            return self:array()
+        elseif self:accept("\"") then
+            return self:quoted()
+        elseif self:accept("true") then
+            return true
+        elseif self:accept("false") then
+            return false
+        elseif self:accept("null") then
+            return nil
+        end
+        local digits = string.match(self.text, "^%-?%d+%.?%d*", self.position)
+        if digits == nil then
+            self:fail("unexpected character")
+        end
+        self.position = self.position + #digits
+        return tonumber(digits)
+    end
+
+    local function quoted(): string
+        local parts: string[] = {}
+        while true do
+            local plain = string.match(self.text, "^[^\"\\]*", self.position) ?? ""
+            table.insert(parts, plain)
+            self.position = self.position + #plain
+            local character = string.sub(self.text, self.position, self.position)
+            self.position = self.position + 1
+            if character == "\"" then
+                return table.concat(parts)
+            elseif character == "" then
+                self:fail("unfinished text")
+            end
+            local escaped = string.sub(self.text, self.position, self.position)
+            self.position = self.position + 1
+            table.insert(parts, escaped == "n" and "\n" or escaped == "t" and "\t" or escaped)
+        end
+    end
+
+    local function array(): any[]
+        local items: any[] = {}
+        if self:accept("]") then
+            return items
+        end
+        repeat
+            table.insert(items, self:value())
+        until not self:accept(",")
+        self:expect("]")
+        return items
+    end
+
+    local function object(): { [string]: any }
+        local fields: { [string]: any } = {}
+        if self:accept("}") then
+            return fields
+        end
+        repeat
+            self:expect("\"")
+            local name = self:quoted()
+            self:expect(":")
+            fields[name] = self:value()
+        until not self:accept(",")
+        self:expect("}")
+        return fields
+    end
+end
+
+export function decodeJson(text: string): any
+    return new Reader(text):document()
+end

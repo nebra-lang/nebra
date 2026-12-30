@@ -1,0 +1,66 @@
+import type { Request } from "./request"
+import type { Response } from "./response"
+
+export interface Handler
+    async method handle(request: Request): Response
+end
+
+interface Segment
+    text: string
+    parameter: boolean
+    rest: boolean
+end
+
+export class Route
+    method: string
+    pattern: string
+    handler: Handler
+    local segments: Segment[] = {}
+
+    constructor(method: string, pattern: string, handler: Handler)
+        self.method = method
+        self.pattern = pattern
+        self.handler = handler
+        for part in string.gmatch(pattern, "[^/]+") do
+            local first = string.sub(part, 1, 1)
+            table.insert(self.segments, {
+                text = (first == ":" or first == "*") and string.sub(part, 2) or part,
+                parameter = first == ":",
+                rest = first == "*",
+            })
+        end
+    end
+
+    get specificity(): number
+        local mut score = 0
+        for _, segment in ipairs(self.segments) do
+            score = score * 3 + (segment.rest and 0 or (segment.parameter and 1 or 2))
+        end
+        return score
+    end
+
+    function match(path: string): { [string]: string }?
+        local parts: string[] = {}
+        for part in string.gmatch(path, "[^/]+") do
+            table.insert(parts, part)
+        end
+        local found: { [string]: string } = {}
+        for index, segment in ipairs(self.segments) do
+            if segment.rest then
+                found[segment.text] = table.concat(parts, "/", index)
+                return found
+            end
+            local part = parts[index]
+            if part == nil or not segment.parameter and part ~= segment.text then
+                return nil
+            end
+            if segment.parameter then
+                found[segment.text] = part
+            end
+        end
+        if #parts ~= #self.segments then
+            return nil
+        end
+        return found
+    end
+end

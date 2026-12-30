@@ -1,0 +1,17 @@
+export interface Mistake
+    title: string
+    source: string
+end
+
+export local mistakes: Mistake[] = {
+    { title = "undefined name", source = "let a = 1\nprint(a + b)" },
+    { title = "wrong types", source = "print(\"ok\")\nprint([1] - 2)" },
+    { title = "wrong arguments", source = "fn f(a, b) { return a }\nf(1)" },
+    { title = "unfinished text", source = "print(\"abc)" },
+    { title = "missing brace", source = "if true { print(1)" },
+    { title = "recursion", source = "fn f(n) { return f(n + 1) }\nf(0)" },
+    { title = "unknown character", source = "let a = 1 $ 2" },
+    { title = "not callable", source = "let a = 5\na()" },
+    { title = "division", source = "print(1 / 0)" },
+    { title = "assignment", source = "1 + 2 = 3" },
+}

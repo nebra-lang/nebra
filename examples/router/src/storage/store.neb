@@ -1,0 +1,43 @@
+import { sleep } from "../support/scheduler"
+
+export class Store<T>
+    local records: { [number]: T } = {}
+    local count: number = 0
+    local latency: number
+
+    constructor(latency: number)
+        self.latency = latency
+    end
+
+    async function all(): T[]
+        await sleep(self.latency)
+        local result: T[] = {}
+        for id = 1, self.count do
+            local record = self.records[id]
+            if record ~= nil then
+                table.insert(result, record)
+            end
+        end
+        return result
+    end
+
+    async function find(id: number): T?
+        await sleep(self.latency)
+        return self.records[id]
+    end
+
+    async function insert(create: (id: number) -> T): T
+        await sleep(self.latency)
+        self.count = self.count + 1
+        local record = create(self.count)
+        self.records[self.count] = record
+        return record
+    end
+
+    async function remove(id: number): boolean
+        await sleep(self.latency)
+        local exists = self.records[id] ~= nil
+        self.records[id] = nil
+        return exists
+    end
+end

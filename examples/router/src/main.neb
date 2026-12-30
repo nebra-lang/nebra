@@ -1,0 +1,44 @@
+import { Application } from "./application"
+import { Request } from "./http/request"
+import { Scheduler } from "./support/scheduler"
+
+local ann = { Authorization = "Bearer a1" }
+local bob = { authorization = "Bearer b2" }
+
+local requests: Request[] = {
+    new Request("get", "/?name=Ada+Lovelace%21"),
+    new Request("POST", "/notes", `\{"title":"Buy milk","tags":["home","shop"]}`, ann),
+    new Request("POST", "/notes", `\{"title":"Say \\"hi\\"","tags":["work"]}`, bob),
+    new Request("POST", "/notes", `\{"title":""}`, bob),
+    new Request("POST", "/notes", `\{"title":`, bob),
+    new Request("POST", "/notes", `\{"title":"x"}`),
+    new Request("POST", "/notes", `\{"title":"x"}`, { Authorization = "Bearer zz" }),
+    new Request("GET", "/notes"),
+    new Request("GET", "/notes?tag=work"),
+    new Request("GET", "/notes/2"),
+    new Request("GET", "/notes/9"),
+    new Request("DELETE", "/notes/1", "", ann),
+    new Request("DELETE", "/notes/1", "", ann),
+    new Request("GET", "/files/css/site.css"),
+    new Request("GET", "/files/missing"),
+    new Request("PUT", "/notes/2", "", bob),
+    new Request("GET", "/nowhere"),
+}
+
+async function serve(application: Application): nil
+    for _, request in ipairs(requests) do
+        print(`> {request.method} {request.path}`)
+        print(tostring(await application.router:dispatch(request)))
+        print()
+    end
+end
+
+local application = new Application()
+serve(application)
+Scheduler.runAll()
+
+print("-- log")
+for _, entry in ipairs(application.logger.entries) do
+    print(entry)
+end
+print(`finished at {Scheduler.now}`)

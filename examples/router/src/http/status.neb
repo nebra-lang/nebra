@@ -1,0 +1,23 @@
+export enum Status
+    Ok = 200
+    Created = 201
+    NoContent = 204
+    BadRequest = 400
+    Unauthorized = 401
+    NotFound = 404
+    MethodNotAllowed = 405
+    ServerError = 500
+end
+
+export function reasonOf(status: Status): string
+    return match status
+        case Ok then "OK"
+        case Created then "Created"
+        case NoContent then "No Content"
+        case BadRequest then "Bad Request"
+        case Unauthorized then "Unauthorized"
+        case NotFound then "Not Found"
+        case MethodNotAllowed then "Method Not Allowed"
+        case ServerError then "Internal Server Error"
+    end
+end

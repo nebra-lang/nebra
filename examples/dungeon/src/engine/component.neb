@@ -1,0 +1,12 @@
+import type { Entity } from "./entity"
+
+export abstract class Component
+    owner: Entity? = nil
+    static kind: string = "component"
+
+    function attached(owner: Entity): nil
+        self.owner = owner
+    end
+
+    abstract function describe(): string
+end

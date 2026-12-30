@@ -1,0 +1,22 @@
+import { Router } from "./http/router"
+import { Logger } from "./middleware/logger"
+import { Authentication } from "./middleware/authentication"
+import { NoteStore } from "./storage/notes"
+import { UserStore } from "./storage/users"
+import { noteRoutes } from "./handlers/notes"
+import { Files } from "./handlers/files"
+import { Greeting } from "./handlers/greeting"
+
+export class Application
+    router: Router
+    logger: Logger = new Logger()
+
+    constructor()
+        self.router = new Router()
+            :use(self.logger)
+            :use(new Authentication(new UserStore()))
+            :get("/", new Greeting())
+            :get("/files/*path", new Files({ ["css/site.css"] = "body { color: black }" }))
+            :mount(noteRoutes(new NoteStore()))
+    end
+end

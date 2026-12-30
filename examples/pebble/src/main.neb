@@ -1,0 +1,28 @@
+import { source as closures } from "./examples/closures"
+import { source as collections } from "./examples/collections"
+import { source as fibonacci } from "./examples/fibonacci"
+import { mistakes } from "./examples/mistakes"
+import { source as primes } from "./examples/primes"
+import { execute } from "./program"
+
+local function show(title: string, source: string): nil
+    local report = execute(source)
+    print(`== {title}`)
+    for _, line in ipairs(report.lines) do
+        print(line)
+    end
+    local failure = report.failure
+    if failure ~= nil then
+        print(`failed with {failure}`)
+    else
+        print(`{report.steps} steps`)
+    end
+end
+
+show("fibonacci", fibonacci)
+show("closures", closures)
+show("collections", collections)
+show("primes", primes)
+for _, mistake in ipairs(mistakes) do
+    show(mistake.title, mistake.source)
+end

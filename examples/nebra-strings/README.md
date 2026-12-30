@@ -1,8 +1,8 @@
 # nebra-strings
 
 A tiny **Nebra-only** library that exposes a handful of string utilities. The
-implementation is fully written in Nebra; the generated Lua sits under `out/`
-once you run `nebra build`.
+implementation is fully written in Nebra; the generated Lua sits next to the
+sources once you run `nebra build`.
 
 ## Layout
 
@@ -24,4 +24,4 @@ cd examples/nebra-strings
 nebra build
 ```
 
-`out/` ends up with the transpiled Lua and an `init.d.neb` declaration mirror.
+This writes `init.lua` and `case.lua`, as `output` is the package directory itself.

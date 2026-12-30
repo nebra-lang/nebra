@@ -1,0 +1,76 @@
+import { Entity } from "./entity"
+import { Signal } from "./signal"
+import { Grid } from "./grid"
+import { Random } from "./random"
+
+export abstract class System
+    name: string
+
+    constructor(name: string)
+        self.name = name
+    end
+
+    abstract function update(world: World): nil
+end
+
+export class World
+    turn: number = 0
+    grid: Grid
+    random: Random
+    messages: Signal<string> = new Signal()
+    died: Signal<Entity> = new Signal()
+    local entities: Entity[] = {}
+    local systems: System[] = {}
+
+    constructor(grid: Grid, seed: number)
+        self.grid = grid
+        self.random = new Random(seed)
+    end
+
+    function spawn(entity: Entity): Entity
+        table.insert(self.entities, entity)
+        return entity
+    end
+
+    function use(system: System): World
+        table.insert(self.systems, system)
+        return self
+    end
+
+    function each(kinds: string[]): Entity[]
+        local result: Entity[] = {}
+        for _, entity in ipairs(self.entities) do
+            if entity.isAlive and entity:has(kinds) then
+                table.insert(result, entity)
+            end
+        end
+        return result
+    end
+
+    function say(message: string): nil
+        self.messages:emit(message)
+    end
+
+    function kill(entity: Entity): nil
+        entity.isAlive = false
+        self.died:emit(entity)
+    end
+
+    function step(): nil
+        self.turn++
+        for _, system in ipairs(self.systems) do
+            system:update(self)
+        end
+        self:sweep()
+    end
+
+    local function sweep(): nil
+        local remaining: Entity[] = {}
+        for _, entity in ipairs(self.entities) do
+            if entity.isAlive then
+                table.insert(remaining, entity)
+            end
+        end
+        self.entities = remaining
+    end
+end

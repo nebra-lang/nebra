@@ -1,0 +1,33 @@
+import { LevelData, levels } from "./data/levels"
+import { Simulation } from "./game/simulation"
+
+local function sortedKeys(counts: { [string]: number }): string[]
+    local keys: string[] = {}
+    for key in pairs(counts) do
+        table.insert(keys, key)
+    end
+    table.sort(keys)
+    return keys
+end
+
+for number, level in ipairs(levels) do
+    if not (level is LevelData) then
+        print(`level {number + 1} is invalid and skipped`)
+        continue
+    end
+    print(`== {level.name}`)
+    local simulation = new Simulation(level, 40 + number, print)
+    print(simulation:draw())
+    local outcome = simulation:run()
+    print(simulation:draw())
+    local ending = match outcome
+        case Escaped then "escaped"
+        case Died then "did not make it"
+        case Lost then "ran out of time"
+    end
+    print(`the hero {ending} after {simulation.turns} turns`)
+    for _, name in ipairs(sortedKeys(simulation.kills)) do
+        print(`  {name}: {simulation.kills[name]}`)
+    end
+    print(simulation.survivor)
+end
