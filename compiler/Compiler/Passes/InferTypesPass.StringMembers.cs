@@ -24,6 +24,8 @@ public sealed partial class InferTypesPass
             return pc.Types.PrimAny.ID;
         }
 
+        if (OpenLibraryMember(pc, pc.Types.PrimString) is { } open) return open.ID;
+
         var functions = names.Select(name => (Name: name, Function: LibraryMethodOf(pc.Types.PrimString, name))).ToList();
         if (functions.Find(entry => entry.Function == null) is { Name: { } unknown })
         {

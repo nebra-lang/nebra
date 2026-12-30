@@ -318,7 +318,7 @@ public sealed partial class InferTypesPass
         if (!pc.Pkg!.Scopes.EnclosingScope(declaration.ID, out var scope) || !pc.Pkg.Scopes.LookupOnlyCurrent(scope, "self", out var self)) return;
 
         var owner = TypeOfPath(pc, declaration.NamePath);
-        if (owner != null && owner == pc.Types.PrimString.MethodLibrary) owner = pc.Types.PrimString;
+        if (owner is { Kind: not TypeKind.PrimitiveAny } && owner == pc.Types.PrimString.MethodLibrary) owner = pc.Types.PrimString;
         pc.Pkg.Syms.SetType(self, owner != null ? StripNil(pc, owner.ID) : pc.Types.PrimAny.ID);
     }
 

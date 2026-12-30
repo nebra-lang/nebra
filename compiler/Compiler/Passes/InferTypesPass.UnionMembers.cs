@@ -141,7 +141,7 @@ public sealed partial class InferTypesPass
         ClassType classType => Type.FieldTypeOf(type, name)
             ?? Type.ClassChainOf(classType).Select(current => current.Getters.GetValueOrDefault(name)?.ReturnType).FirstOrDefault(result => result != null)
             ?? MethodOf(type, name),
-        _ => Type.FieldTypeOf(type, name) ?? MethodOf(type, name) ?? LibraryMethodOf(type, name),
+        _ => Type.FieldTypeOf(type, name) ?? MethodOf(type, name) ?? LibraryMethodOf(type, name) ?? OpenLibraryMember(pc, type),
     };
 
     /// <summary>

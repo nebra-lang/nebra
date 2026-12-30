@@ -26,4 +26,12 @@ public sealed partial class InferTypesPass
     /// </summary>
     private static FunctionType? LibraryMethodOf(Type type, string name) =>
         Type.LibraryMethodsOf(type).FirstOrDefault(method => method.Key == name).Value;
+
+    /// <summary>What every name gives on a value of <paramref name="type"/> whose library does not say what it holds, as after <c>declare string: any</c>.</summary>
+    private static Type? OpenLibraryMember(PassContext pc, Type type) => Type.MethodLibraryOf(type) switch
+    {
+        { Kind: TypeKind.PrimitiveAny } library => library,
+        TableMapType { KeyType.Kind: TypeKind.PrimitiveString or TypeKind.PrimitiveAny } library => library.ValueType,
+        _ => null,
+    };
 }

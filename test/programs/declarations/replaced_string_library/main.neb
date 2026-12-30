@@ -1,0 +1,12 @@
+local store: any = { name = "store" }
+function store:title() return self.name end
+print(store:title())    --> store
+
+function string:shout() return self:upper() .. "!" end
+print(string.shout("a"), ("b"):shout())    --> A!	B!
+
+local text = "b"
+local length: number = text:len()
+print(text:upper(), ("b"):rep(2), text["len"] == text.len, length)    --> B	bb	true	1
+local either: "a" | "b" = "a"
+print(either:upper())    --> A
