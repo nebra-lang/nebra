@@ -468,7 +468,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         }
     }
 
-    private static Dictionary<string, SymID> CollectExportedSymbols(PackageContext pkg, PreparsedFile file)
+    /// <summary>The symbols <paramref name="file"/> exports, by the name others import them under.</summary>
+    internal static Dictionary<string, SymID> CollectExportedSymbols(PackageContext pkg, PreparsedFile file)
     {
         var exports = new Dictionary<string, SymID>();
         var lookupScope = file.BindingScopeOverride ?? pkg.Root;

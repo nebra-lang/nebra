@@ -87,7 +87,9 @@ public sealed partial class InferTypesPass
             };
             return new StructType.Field(new NameRef(name, Diagnostics.TextSpan.Empty), GetType(pc, adjusted));
         });
-        return GetType(pc, pc.Types.StructOf(fields.ToList()));
+        var evaluated = GetType(pc, pc.Types.StructOf(fields.ToList()));
+        pc.Types.NoteSharedShape(evaluated, target);
+        return evaluated;
     }
 
     private Type EvaluateIndexedAccess(PassContext pc, IndexedAccessType indexed)

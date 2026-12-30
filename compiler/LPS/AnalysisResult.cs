@@ -14,6 +14,8 @@ public sealed record ImportedDecl(string FilePath, TextSpan Span, Node DeclNode)
 public sealed class AnalysisResult
 {
     private CommonTokenStream? _tokenStream;
+    private string[]? _lines;
+    private HashSet<Expr>? _assigned;
 
     public required string Uri { get; init; }
     public required string FilePath { get; init; }
@@ -34,6 +36,22 @@ public sealed class AnalysisResult
     public SymbolArena Syms => Package.Syms;
     public ScopeGraph Scopes => Package.Scopes;
     public TypeTable Types => Package.Types;
+
+    /// <summary>The expressions assignments of this file write to.</summary>
+    public IReadOnlySet<Expr> AssignedExpressions => _assigned ??= NodeTree.Index(Hir).Values.OfType<AssignStmt>()
+        .SelectMany(assignment => assignment.Targets)
+        .ToHashSet<Expr>(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The source text <paramref name="span"/> covers, or an empty one when the span does not lie on one line of it.</summary>
+    public string TextAt(TextSpan span)
+    {
+        if (span.StartLn != span.EndLn || span.StartLn < 1 || span.StartLn > Lines.Length) return "";
+
+        var line = Lines[span.StartLn - 1];
+        return span.StartCol < 1 || span.EndCol < span.StartCol || span.EndCol - 1 > line.Length ? "" : line[(span.StartCol - 1)..(span.EndCol - 1)];
+    }
+
+    private string[] Lines => _lines ??= SourceText.Split('\n');
 
     private static CommonTokenStream Lex(string text)
     {

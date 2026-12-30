@@ -5220,6 +5220,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 && IsTypeAssignable(pc, dstMap.KeyType.ID, tt.PrimString.ID)
                 && srcStruct.Fields.Where(field => !field.IsMeta).All(field => IsTypeAssignable(pc, dstMap.ValueType.ID, field.Type.ID)))
             {
+                tt.NoteSharedShape(srcStruct, dstMap);
                 return true;
             }
 
@@ -5233,12 +5234,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (dstTypeNode is StructType dstShape && srcTypeNode is StructType srcShape
                 && dstShape.Fields.Where(field => !field.IsMeta).All(field => HasFittingField(pc, srcShape, field.Name.Name, field.Type)))
             {
+                tt.NoteSharedShape(srcShape, dstShape);
                 return true;
             }
 
             if (dstTypeNode is InterfaceType dstContract && srcTypeNode is StructType srcTable
                 && TableFitsInterface(pc, srcTable, dstContract))
             {
+                tt.NoteSharedShape(srcTable, dstContract);
                 return true;
             }
         }
