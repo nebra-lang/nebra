@@ -20,6 +20,9 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     /// <summary>The bracket after which the text ends, if it does not end with the file.</summary>
     public string? End { get; init; }
 
+    /// <summary>The line of the brace that opens the text, if it is code inside of a string.</summary>
+    public int? OpeningLine { get; init; }
+
     /// <summary>Reports a character no token starts with.</summary>
     public void SyntaxError(TextWriter output, IRecognizer recognizer, int offendingSymbol, int line, int charPositionInLine,
         string msg, RecognitionException e)
@@ -46,7 +49,8 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         _lastMistaken = token;
         var length = token.Type == TokenConstants.EOF ? 1 : Math.Max(token.Text.Length, 1);
         var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
-        diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, null, mistake.Message);
+        string[]? notes = OpeningLine < token.Line ? [$"the `{{` in line {OpeningLine} opens this code; a brace that belongs to the text is written `\\{{`"] : null;
+        diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, notes, mistake.Message);
     }
 
     /// <inheritdoc />

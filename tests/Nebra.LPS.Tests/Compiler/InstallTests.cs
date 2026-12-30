@@ -216,4 +216,37 @@ public sealed class InstallTests : IDisposable
 
         Assert.Contains(output + "\n", _workspace.Succeed("app", "build").Output);
     }
+
+    [Theory]
+    [InlineData("", "", false)]
+    [InlineData("", "--allow-scripts", true)]
+    [InlineData("", "--allow-scripts=other", false)]
+    [InlineData("", "--allow-scripts=part", true)]
+    [InlineData("[install]\nallow_scripts = true\n", "", true)]
+    public void ScriptsOfAPackageRunOnlyWhenTheyAreAllowed(string settings, string flag, bool isAllowed)
+    {
+        WriteManifest("[dependencies]\npart = \"file:../part\"\n" + settings);
+        _workspace.Write("part/nebra.toml", "name = \"part\"\n[scripts]\npre_install = [\"echo before linking\"]\npost_install = [\"echo after linking\"]\n");
+
+        var output = _workspace.Succeed("app", flag == "" ? ["install"] : ["install", flag]).Output;
+
+        Assert.Equal(isAllowed, output.Contains("\nbefore linking"));
+        Assert.Equal(isAllowed, output.Contains("\nafter linking"));
+        Assert.Equal(!isAllowed, output.Contains("part: pre_install (1 cmd)"));
+        Assert.Equal(!isAllowed, output.Contains("part: post_install (1 cmd)"));
+    }
+
+    [Theory]
+    [InlineData("copy", false)]
+    [InlineData("auto", true)]
+    public void TheLinkerDecidesWhetherAPackageIsCopied(string linker, bool isLinked)
+    {
+        WriteManifest($"[dependencies]\npart = \"file:../part\"\n[install]\nlinker = \"{linker}\"\n");
+        _workspace.Write("part/nebra.toml", "name = \"part\"\n");
+
+        _workspace.Succeed("app", "install");
+
+        Assert.True(_workspace.Exists("app/nebra_modules/part/nebra.toml"));
+        Assert.Equal(isLinked, new DirectoryInfo(_workspace.PathOf("app/nebra_modules/part")).LinkTarget != null);
+    }
 }

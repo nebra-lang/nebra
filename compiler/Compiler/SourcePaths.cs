@@ -12,6 +12,9 @@ public static class SourcePaths
     /// <inheritdoc cref="Comparer"/>
     public static StringComparison Comparison { get; } = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
+    /// <summary>Whether <paramref name="module"/>, the module of an import as written, can name a file. No path holds a NUL.</summary>
+    public static bool CanNameFile(string module) => !module.Contains('\0');
+
     /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> itself or lies below it.</summary>
     public static bool IsInside(string path, string directory)
     {

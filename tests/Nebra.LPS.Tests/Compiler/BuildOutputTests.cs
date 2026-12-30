@@ -45,6 +45,18 @@ public sealed class BuildOutputTests : IDisposable
     }
 
     [Fact]
+    public void ScriptsRunBeforeAndAfterABuild()
+    {
+        _workspace.Write("app/nebra.toml", "name = \"app\"\n[scripts]\npre_build = [\"echo first\"]\npost_build = [\"echo last\", \"exit 3\"]\n");
+
+        var (_, output, _) = _workspace.Fail("app", "build");
+
+        Assert.True(output.IndexOf("\nfirst", StringComparison.Ordinal) < output.IndexOf("Build SUCCESS", StringComparison.Ordinal));
+        Assert.True(output.IndexOf("Build SUCCESS", StringComparison.Ordinal) < output.IndexOf("\nlast", StringComparison.Ordinal));
+        Assert.True(_workspace.Exists("app/out/main.lua"));
+    }
+
+    [Fact]
     public void InstalledPackagesStayOutOfTheOutputOfAFlatProject()
     {
         _workspace.Write("lib/nebra.toml", "name = \"lib\"");

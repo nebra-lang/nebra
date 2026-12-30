@@ -1,0 +1,9 @@
+local sum = 1 --[==[ ]] not yet ]=] ]==] + 5
+print(sum)    --> 6
+--[==[ first ]==] print("behind a comment")    --> behind a comment
+--[[ over
+two lines ]] print("behind two lines")    --> behind two lines
+--[ no long bracket ]] print("hidden")
+--[=x print("hidden")
+local function add(first: number, second: number): number return first + second end
+print(add(sum --[[ first ]], 4 --[[ second ]]))    --> 10

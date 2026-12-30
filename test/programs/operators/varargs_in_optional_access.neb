@@ -1,0 +1,11 @@
+local function member(...: any): any
+    return (...)?.name
+end
+print(member({ name = "x" }), member(nil))    --> x	nil
+local function matched(...: any): any
+    return match (...)
+        case 1 then "one"
+        case _ then select("#", ...)
+    end
+end
+print(matched(1), matched(2, 3))    --> one	2

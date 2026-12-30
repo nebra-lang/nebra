@@ -1,0 +1,5 @@
+local __f, __m, _t0 = "function", "member", "temporary"
+local callback: any = function(value: any): any return value end
+print(callback?(__f), callback?(_t0))    --> function	temporary
+local object: any = { read = function(self: any, value: any): any return value end }
+print(object?.read(object, __m), object?.missing ?? _t0)    --> member	temporary

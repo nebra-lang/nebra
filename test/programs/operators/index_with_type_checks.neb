@@ -1,0 +1,8 @@
+class Dog
+end
+local count = 3
+local dog: any = new Dog()
+local names = { number = "a number", Dog = "a dog" }
+print(names[typeof count], names[typeof dog])    --> a number	a dog
+local flags: { [any]: string } = { [true] = "yes", [false] = "no" }
+print(flags[dog instanceof Dog], flags[count is string])    --> yes	no

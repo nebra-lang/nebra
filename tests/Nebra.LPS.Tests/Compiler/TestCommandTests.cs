@@ -50,6 +50,24 @@ public sealed class TestCommandTests
     }
 
     [Fact]
+    public void ThePatternsAndDirectoriesOfTheProjectSayWhatIsATest()
+    {
+        const string Test = "test(\"NAME\", function(): nil end)\n";
+        using var project = new CommandLine(
+            ("nebra.toml", Settings + "[test]\ndirs = [\"checks\"]\npatterns = [\"_spec.neb\"]\nquiet = true\n"),
+            ("src/size_spec.neb", Imports + Test.Replace("NAME", "by pattern")),
+            ("src/size_test.neb", Imports + Test.Replace("NAME", "usual pattern")),
+            ("checks/any.neb", Imports + Test.Replace("NAME", "by directory")),
+            ("tests/usual.neb", Imports + Test.Replace("NAME", "usual directory")));
+
+        var (exitCode, output, _) = project.Run("test");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("✓ all 2 test(s) passed", output);
+        Assert.DoesNotContain("by pattern", output);
+    }
+
+    [Fact]
     public void AnErrorOutsideOfATestFailsItsFileOnly()
     {
         using var project = Project(

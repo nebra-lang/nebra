@@ -1,0 +1,6 @@
+--! globals = ["src/tools.d.neb"]
+local function convert(value: string): string
+    return value .. "!"
+end
+print(convert("a"))
+print(convert(1))    --!! E2001

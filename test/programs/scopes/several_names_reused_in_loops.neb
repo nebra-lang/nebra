@@ -1,0 +1,16 @@
+local index = 2
+for index = index, index + 1 do print(index) end
+--> 2
+--> 3
+repeat local index = index + 1 print(index) until index > 2    --> 3
+while index == 2 do local index = index * 10 print(index) break end    --> 20
+match index
+case index: number when index > 1 then print("matched", index)    --> matched	2
+case _ then print("other")
+end
+try
+    error("failed", 0)
+catch (index)
+    print(index)    --> failed
+end
+print(index)    --> 2

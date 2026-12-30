@@ -1,0 +1,6 @@
+export local mut value: number = 1
+
+export function increase(): number
+    value = value + 1
+    return value
+end

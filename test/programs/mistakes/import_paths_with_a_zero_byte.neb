@@ -1,0 +1,4 @@
+import { x } from "a\0b"    --!! E3001
+import type { Y } from "c\0"    --!! E3001
+import "d\0/*"    --!! W4048
+print(x)

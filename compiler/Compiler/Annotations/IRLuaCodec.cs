@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.Runtime;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler.Annotations;
 
@@ -106,7 +107,8 @@ public sealed partial class IRLuaCodec
 
     private object? EncodeValue(object? value) => value switch
     {
-        null or string or bool or int or long or double or float => value,
+        string text => LuaString.ToLua(text),
+        null or bool or int or long or double or float => value,
         Enum constant => constant.ToString(),
         NameRef name => EncodeName(name),
         TextSpan span => EncodeSpan(span),
@@ -227,7 +229,7 @@ public sealed partial class IRLuaCodec
         if (IsPart(type)) return DecodePart(value, type, place, allocator, span);
         if (type == typeof(TextSpan)) return DecodeSpan(value, span) ?? span;
         if (IsList(type)) return DecodeList(value, type, place, allocator, span);
-        if (type == typeof(string)) return value as string ?? (value is long or double or bool ? LuaText(value) : throw Mismatch(place, "a string", value));
+        if (type == typeof(string)) return value as string ?? (value is byte[] bytes ? SourceEncoding.DecodeText(bytes) : null) ?? (value is long or double or bool ? LuaText(value) : throw Mismatch(place, "a string", value));
         if (type == typeof(bool)) return value is bool ? value : throw Mismatch(place, "true or false", value);
         if (type == typeof(int)) return value is long whole ? (int)whole : throw Mismatch(place, "a whole number", value);
         if (type.IsEnum)

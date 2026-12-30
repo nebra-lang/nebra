@@ -1,0 +1,5 @@
+local name = "you"
+print(`a \{b} c }`)    --> a {b} c }
+print(`Hello \{name, you have {name}`)    --> Hello {name, you have you
+print(`Hello {name}, {name`)    --!! W1018
+--> Hello you, {name

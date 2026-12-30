@@ -1,0 +1,5 @@
+local function masked(bit: number, math: number): number
+    local low = bit & 3    --!!5.1,5.2: E1009
+    return low + math // 2
+end
+print(masked(7, 5))    --> 5

@@ -16,6 +16,18 @@ public sealed class ConfigEffectTests
     }
 
     [Fact]
+    public void RequiredSemicolonsEndEveryStatement()
+    {
+        const string source = "local count = 0\nwhile count < 1 do count = count + 1 end\ndo print(count) end\nfor _, value in ipairs({ 1 }) do print(value) end\n"
+            + "repeat count = count + 1 until count > 5\nif count == 1 then print(1) else print(2) end\nlocal function f() end\nf()\n";
+        var lua = ProjectBuild.Run(config => config.Code.Semicolons = Policy.Required, ("src/main.neb", source)).Lua("src/main.neb");
+
+        var open = lua.Split('\n').Where(line => line.Length > 0 && !line.EndsWith(';')).Select(line => line.Trim());
+        Assert.All(open, line => Assert.Matches("(do|then|else|repeat|\\))$", line));
+        Assert.DoesNotContain("end\n", lua);
+    }
+
+    [Fact]
     public void GlobalsThatDeclareNothingAreReported()
     {
         var warnings = Warnings(config => config.Globals = ["types", "single.d.neb", "nope", "engine.neb"],

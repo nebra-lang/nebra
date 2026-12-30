@@ -1,0 +1,5 @@
+import { value, increase } from "counter"
+import * as counter from "counter"
+
+print(increase(), increase())    --> 2	3
+print(value, counter.value)    --> 1	1

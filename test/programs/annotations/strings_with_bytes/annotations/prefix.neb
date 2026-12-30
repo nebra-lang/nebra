@@ -1,0 +1,11 @@
+export local annotation = {
+    target = "LocalFunction",
+    params = { text = { type = "string" }, last = { type = "string", default = "\254" } }
+}
+
+export function apply(target, args)
+    table.insert(target.body, 1, ir.exprStmt(ir.call("print", {
+        ir.call("bytes", { ir.stringLiteral(args.text .. "\xfd" .. args.last) })
+    })))
+    return target
+end

@@ -15,7 +15,6 @@ public sealed class InstallSection
 
     /// <summary>
     /// Lifecycle scripts are off by default; install with <c>--allow-scripts</c> to opt in.
-    /// Reserved for Phase 5.
     /// </summary>
     public bool AllowScripts { get; set; } = false;
 }

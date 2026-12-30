@@ -1,4 +1,4 @@
--- nebra:test — built-in test framework.
+-- nebra:test - built-in test framework.
 --
 -- Use via `import { test, describe, expect } from "nebra:test"`. Tests register
 -- and run eagerly at module load time; the `nebra test` CLI requires each

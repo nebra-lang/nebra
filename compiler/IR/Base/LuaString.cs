@@ -16,6 +16,29 @@ public static class LuaString
     public static char Byte(int value) => value < 0x80 ? (char)value : (char)(ByteMarker + value);
 
     /// <summary>
+    /// <paramref name="value"/> as it is handed to a running Lua: text, or its bytes if some of them
+    /// are no UTF-8.
+    /// </summary>
+    public static object ToLua(string value)
+    {
+        if (!Enumerable.Range(0, value.Length).Any(index => IsByte(value, index))) return value;
+
+        var bytes = new List<byte>(value.Length);
+        for (var index = 0; index < value.Length;)
+        {
+            var end = index;
+            while (end < value.Length && !IsByte(value, end)) end++;
+            bytes.AddRange(Encoding.UTF8.GetBytes(value[index..end]));
+            for (index = end; index < value.Length && IsByte(value, index); index++) bytes.Add((byte)(value[index] - ByteMarker));
+        }
+
+        return bytes.ToArray();
+    }
+
+    /// <summary>Whether the character at <paramref name="index"/> stands for a byte, see <see cref="Byte"/>.</summary>
+    private static bool IsByte(string value, int index) => value[index] is >= '\uDC80' and <= '\uDCFF' && (index == 0 || !char.IsHighSurrogate(value[index - 1]));
+
+    /// <summary>
     /// Appends the bytes Lua encodes the code point <paramref name="value"/> to, which may be any
     /// value below 2^31, so also ones that are no Unicode characters.
     /// </summary>
@@ -73,7 +96,7 @@ public static class LuaString
                 case < ' ' or '\x7f':
                     AppendByte(escaped, character, value, index);
                     break;
-                case >= '\uDC80' and <= '\uDCFF' when index == 0 || !char.IsHighSurrogate(value[index - 1]):
+                case var _ when IsByte(value, index):
                     AppendByte(escaped, character - ByteMarker, value, index);
                     break;
                 default:

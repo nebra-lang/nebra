@@ -1,0 +1,2 @@
+import { name } from "both"
+print(name)

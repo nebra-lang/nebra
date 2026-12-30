@@ -1083,7 +1083,7 @@ public sealed class LuaGenerator(Config config)
     public void EndBlock(string footer = "end")
     {
         Dedent();
-        WriteLine(footer);
+        WriteStatement(footer);
     }
 
     #endregion

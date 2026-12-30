@@ -130,6 +130,8 @@ public static class DependencyExports
 
     private static string? ModuleFile(string module, string importerDirectory, string sourceRoot, Dictionary<string, FileExports> files)
     {
+        if (!SourcePaths.CanNameFile(module)) return null;
+
         foreach (var directory in new[] { importerDirectory, sourceRoot })
         {
             var stem = Path.GetFullPath(Path.Combine(directory, module));

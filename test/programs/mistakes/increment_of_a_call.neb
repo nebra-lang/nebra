@@ -1,0 +1,3 @@
+local function count(): number return 1 end
+print(count()++)    --!! E2008
+print(5++)    --!! E2008

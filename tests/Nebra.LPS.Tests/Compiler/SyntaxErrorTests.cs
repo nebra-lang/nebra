@@ -6,6 +6,8 @@ public sealed class SyntaxErrorTests
 {
     private const string SuperHelp = "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`";
 
+    private const string OperatorHelp = "a class can declare + - * / // % ^ .. == < <= # & | ~ << >> [] []= and ()";
+
     private static Diagnostic Error(string source) => Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
 
     /// <summary>
@@ -75,6 +77,15 @@ public sealed class SyntaxErrorTests
     [InlineData("abstract class B\n    abstract function f(): number return 1 end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
     [InlineData("abstract class B\n    abstract function f(): number\n        print(\"x\")\n        return 1\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
     [InlineData("abstract class B\n    abstract function f(): number\n        local x = 1\n        return x\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("print(1 + )\n", 1, "unexpected `)`", "expected an expression here")]
+    [InlineData("print(1 *, 2)\n", 1, "unexpected `,`", "expected an expression here")]
+    [InlineData("print(1(2))\n", 1, "unexpected `(`", "the `(` in line 1 is not closed, or a `,` is missing")]
+    [InlineData("class A\n    operator >(o: A): boolean return true end\nend\n", 2, "an operator `>` cannot be declared", "declare `operator <`: `a > b` calls it on `b` with `a`")]
+    [InlineData("class A\n    operator >=(o: A): boolean return true end\nend\n", 2, "an operator `>=` cannot be declared", "declare `operator <=`: `a >= b` calls it on `b` with `a`")]
+    [InlineData("extend string\n    operator ~=(o: string): boolean return true end\nend\n", 2, "an operator `~=` cannot be declared", "declare `operator ==`: `a ~= b` is `not (a == b)`")]
+    [InlineData("declare class A\n    operator >(o: A): boolean\nend\n", 2, "an operator `>` cannot be declared", "declare `operator <`: `a > b` calls it on `b` with `a`")]
+    [InlineData("class A\n    operator and(o: A): boolean return true end\nend\n", 2, "an operator `and` cannot be declared", OperatorHelp)]
+    [InlineData("class A\n    operator plus(o: A): A return self end\nend\n", 2, "`operator` is followed by a symbol, not by a name", OperatorHelp)]
     [InlineData("extend string\n    x: number = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     [InlineData("extend string\n    x = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
@@ -94,6 +105,16 @@ public sealed class SyntaxErrorTests
         var error = Error(source);
 
         Assert.Equal((DiagnosticCode.ErrUnclosedText, line, column, message), (error.Code, error.Span.StartLn, error.Span.StartCol, error.Message));
+    }
+
+    /// <summary>The braces of a later string close the one left open here, so the mistake shows far from it.</summary>
+    [Fact]
+    public void AnErrorInCodeOverSeveralLinesNamesTheBraceThatOpensIt()
+    {
+        var error = Error("local name = \"a\"\nprint(`Hello {name`)\nprint(`Hello, name}!`)\n");
+
+        Assert.Equal((DiagnosticCode.ErrUnexpectedToken, 3), (error.Code, error.Span.StartLn));
+        Assert.Equal(["the `{` in line 2 opens this code; a brace that belongs to the text is written `\\{`"], error.Notes);
     }
 
     [Theory]

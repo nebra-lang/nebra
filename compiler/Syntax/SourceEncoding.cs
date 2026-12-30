@@ -20,9 +20,11 @@ public static class SourceEncoding
         return Decode(bytes);
     }
 
-    internal static string Decode(ReadOnlySpan<byte> bytes)
+    internal static string Decode(ReadOnlySpan<byte> bytes) => DecodeText(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
+
+    /// <summary>The text of <paramref name="bytes"/>, which may be any string of Lua.</summary>
+    internal static string DecodeText(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.StartsWith(Encoding.UTF8.Preamble)) bytes = bytes[Encoding.UTF8.Preamble.Length..];
         try
         {
             return Strict.GetString(bytes);

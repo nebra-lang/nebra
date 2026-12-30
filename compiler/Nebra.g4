@@ -939,9 +939,12 @@ unaryOp
 //  Prefix Expressions
 // -----------------------------------------------------------------------------
 
+// A number is no function. What stands behind one has to reach a member of it first, so a line that
+// starts with a parenthesis below `local x = 1` is a statement of its own, as in Lua.
+
 prefixExp
     : varOrExp suffix*
-    | number suffix+
+    | number (access | methodCall) suffix*
     ;
 
 varOrExp
@@ -964,9 +967,13 @@ access
     ;
 
 invocation
-    : COLON memberName args                                     # MethodCallSuffix
+    : methodCall                                                # MethodCallSuffix
     | args                                                      # CallSuffix
     | QMARK args                                                # OptCallSuffix
+    ;
+
+methodCall
+    : COLON memberName args
     ;
 
 // A name after '.' or ':' and the key of a table field. Lua has none of Nebra's own keywords,
@@ -994,7 +1001,8 @@ var
 // `f(1)(2):m(3)` is one statement, also with a line break in front of a parenthesis.
 
 functionCall
-    : (varOrExp | number) (access* invocation)+                 # CallChain
+    : varOrExp (access* invocation)+                            # CallChain
+    | number (access+ invocation | methodCall) (access* invocation)*   # NumberCallChain
     | SUPER COLON memberName args                               # SuperMethodCall
     ;
 

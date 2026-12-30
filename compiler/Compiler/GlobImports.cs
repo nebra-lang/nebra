@@ -50,6 +50,8 @@ public static class GlobImports
     /// <summary>The modules <paramref name="glob"/> matches from the first directory where it matches anything, in a stable order.</summary>
     private static List<string> Modules(string glob, string importerPath, Config config)
     {
+        if (!SourcePaths.CanNameFile(glob)) return [];
+
         var pattern = Normalized(glob);
         var importer = Path.GetFullPath(importerPath);
         string[] directories =

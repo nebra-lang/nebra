@@ -39,6 +39,8 @@ public static class ImportEdits
     /// <summary>The file a module specifier written in <paramref name="importerPath"/> resolves to, if any.</summary>
     public static string? Resolve(string importerPath, string specifier, string sourceRoot)
     {
+        if (!SourcePaths.CanNameFile(specifier)) return null;
+
         var module = specifier.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) ? specifier[..^4] : specifier;
         var directories = new[] { Path.GetDirectoryName(Path.GetFullPath(importerPath))!, Path.GetFullPath(sourceRoot) };
 

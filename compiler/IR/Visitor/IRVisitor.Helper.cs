@@ -77,6 +77,16 @@ internal partial class IRVisitor
         });
     }
 
+    /// <summary>Warns about each brace of the interpolated string <paramref name="text"/> that opens code nothing closes.</summary>
+    private void ReportUnclosedInterpolations(string text, IToken token)
+    {
+        foreach (var brace in InterpolatedText.UnclosedBraces(text))
+        {
+            var (line, column) = TextScanner.PositionOf(text, brace, token.Line, token.Column);
+            diag.Report(new TextSpan(filename, line, column + 1, line, column + 2), DiagnosticCode.WrnUnclosedInterpolation);
+        }
+    }
+
     private (string, TextSpan) ParseStringValueWithSpan(NebraParser.StrContext? ctx)
     {
         var value = ParseStringValue(ctx);
@@ -325,6 +335,9 @@ internal partial class IRVisitor
     private static ParserRuleContext[] SuffixesIn(NebraParser.SuffixContext[] suffixes)
         => [.. suffixes.Select(suffix => suffix.access() ?? (ParserRuleContext?)suffix.invocation()).OfType<ParserRuleContext>()];
 
+    private static ParserRuleContext[] SuffixesBehind(ParserRuleContext receiver)
+        => [.. ((ParserRuleContext)receiver.Parent).children.OfType<ParserRuleContext>().Where(child => child != receiver)];
+
     private Expr WrapWithSuffix(Expr obj, ParserRuleContext suffix)
     {
         TextSpan Span(ParserRuleContext ctx) => TextSpan.Combine(obj.Span, SpanFromCtx(ctx));
@@ -337,10 +350,12 @@ internal partial class IRVisitor
                 new DotAccessExpr(NewNodeID, Span(odot), obj, NameRefFromMember(odot.memberName()), isOptional: true),
             NebraParser.IndexSuffixContext idx =>
                 new IndexAccessExpr(NewNodeID, Span(idx), obj, ExpressionOf(idx.expr())),
-            NebraParser.MethodCallSuffixContext mc =>
+            NebraParser.MethodCallSuffixContext call =>
+                WrapWithSuffix(obj, call.methodCall()),
+            NebraParser.MethodCallContext mc =>
                 new MethodCallExpr(NewNodeID, Span(mc), obj, NameRefFromMember(mc.memberName()), VisitArgsContent(mc.args())),
-            NebraParser.CallSuffixContext call =>
-                new FunctionCallExpr(NewNodeID, Span(call), obj, VisitArgsContent(call.args())),
+            NebraParser.CallSuffixContext called =>
+                new FunctionCallExpr(NewNodeID, Span(called), obj, VisitArgsContent(called.args())),
             NebraParser.OptCallSuffixContext optCall =>
                 new FunctionCallExpr(NewNodeID, Span(optCall), obj, VisitArgsContent(optCall.args()), isOptional: true),
             NebraParser.NonNilSuffixContext nonNil =>

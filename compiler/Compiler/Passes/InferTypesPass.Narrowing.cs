@@ -100,12 +100,27 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
+    /// What the left side of the last <c>and</c> or <c>or</c> tells, and what was known in front of it. The next
+    /// one of a chain has the same expression inside of its own left side and would analyze it again.
+    /// </summary>
+    private (Expr Condition, ImmutableDictionary<AccessPath, TypID> Known, Outcome Outcome)? _leftOfChain;
+
+    private Outcome AnalyzeLeftOfChain(PassContext pc, Expr left)
+    {
+        var outcome = AnalyzeCondition(pc, left);
+        _leftOfChain = (Unparen(left), _narrowed, outcome);
+        return outcome;
+    }
+
+    /// <summary>
     /// What the condition <paramref name="condition"/> tells about the places it asks for, in both
     /// outcomes. The condition has been typed already.
     /// </summary>
     private Outcome AnalyzeCondition(PassContext pc, Expr condition)
     {
         condition = Unparen(condition);
+        if (_leftOfChain is var (analyzed, known, analysis) && analyzed == condition && known == _narrowed) return analysis;
+
         switch (condition)
         {
             case UnaryExpr { Op: UnaryOp.LogicalNot } negation:

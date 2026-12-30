@@ -1,0 +1,2 @@
+print(`{ -- nothing } closes this`)    --!! W1018
+--> { -- nothing } closes this

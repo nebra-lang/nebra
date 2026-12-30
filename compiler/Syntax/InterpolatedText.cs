@@ -43,4 +43,16 @@ internal static class InterpolatedText
             if (textEnd > textStart) parts.Add(new InterpolatedPart(textStart, textEnd, false));
         }
     }
+
+    /// <summary>Where <paramref name="text"/> has an opening brace that is neither escaped nor closed and so counts as text.</summary>
+    public static IEnumerable<int> UnclosedBraces(string text)
+    {
+        foreach (var part in Split(text).Where(part => !part.IsCode))
+        {
+            for (var index = part.Start; index < part.End; index = text[index] == '\\' ? TextScanner.EndOfEscape(text, index) : index + 1)
+            {
+                if (text[index] == '{') yield return index;
+            }
+        }
+    }
 }

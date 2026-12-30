@@ -1,0 +1,13 @@
+--! annotations = ["annotations"]
+local function bytes(text: string): string
+    return table.concat({ string.byte(text, 1, -1) }, " ")
+end
+
+@prefix("ä\xff")
+local function show(): nil
+    print(bytes("\xfc\0009"))
+end
+
+show()
+--> 195 164 255 253 254
+--> 252 0 57

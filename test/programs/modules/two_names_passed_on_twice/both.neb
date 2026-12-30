@@ -1,0 +1,2 @@
+export { name } from "first"
+export { name } from "second"    --!! E1001

@@ -217,6 +217,12 @@ public enum DiagnosticCode
     [Help("to start a new statement, end the line above with `;`; to call the value, write `(` on its line")]
     WrnCallOnNextLine = 0x1017,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("this `{{` is never closed, so it is part of the text")]
+    [Help("write `}}` behind the expression, or `\\{{` for a brace that belongs to the text")]
+    WrnUnclosedInterpolation = 0x1018,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]
@@ -679,7 +685,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("'{0}' is one local variable too many: Lua allows 200 at once in a function")]
+    [Format("{0} is one local variable too many: Lua allows 200 at once in a function")]
     [Help("move a part of the function into another one, or keep the values in a table")]
     ErrTooManyLocals = 0x4059,
 
@@ -729,6 +735,12 @@ public enum DiagnosticCode
     [Format("Lua 5.1 and LuaJIT do not call '__gc' of a table, so this method never runs by itself")]
     [Help("release what the object holds with a `<close>` local, with `defer`, or with a method the caller runs")]
     WarnFinalizerNeverRuns = 0x4067,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("this function uses more than {0} variables of the code around it, the most this version of Lua allows")]
+    [Help("keep some of them in a table, or pass them as arguments")]
+    ErrTooManyUpvalues = 0x4068,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

@@ -67,7 +67,7 @@ try {
             Write-Err "Checksum mismatch: expected $expected, got $actual"
         }
     } catch [System.Net.WebException] {
-        # No .sha256 file alongside the archive — skip verification.
+        # No .sha256 file alongside the archive - skip verification.
     } catch {
         # Anything else from the verification step is fatal.
         if ($_.Exception.Message -notmatch "Not Found") { throw }

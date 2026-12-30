@@ -73,7 +73,7 @@ public static class AnnotationArguments
     public static string LuaTypeOf(object? value) => value switch
     {
         null => "nil",
-        string => "string",
+        string or byte[] => "string",
         bool => "boolean",
         long or double => "number",
         _ => "table",
@@ -101,7 +101,7 @@ public static class AnnotationArguments
 
         value = literal.Kind switch
         {
-            LiteralKind.String => literal.StringValue,
+            LiteralKind.String => LuaString.ToLua(literal.StringValue),
             LiteralKind.Boolean => literal.Text == "true",
             _ when !IsFloat(expression) && long.TryParse(literal.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var whole) => whole,
             _ => double.Parse(literal.Text, CultureInfo.InvariantCulture),

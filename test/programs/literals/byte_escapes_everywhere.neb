@@ -1,0 +1,8 @@
+print(#'\xff\255', string.byte('\128\191', 1, -1))    --> 2	128	191
+print(string.byte("\xfe" .. "\xc3", 1, -1))    --> 254	195
+enum Mark
+    Both = "\xff\0009"
+end
+print(string.byte(Mark.Both, 1, -1))    --> 255	0	57
+print(string.byte(`\xff{1}\2002`, 1, -1))    --> 255	49	200	50
+print(string.find("a\200b", "[\128-\255]"))    --> 2	2

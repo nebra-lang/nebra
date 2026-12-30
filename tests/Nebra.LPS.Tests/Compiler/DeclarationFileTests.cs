@@ -238,6 +238,18 @@ public sealed class DeclarationFileTests
         Assert.Empty(build.Errors);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AutomaticImportsAreLoadedUnlessTheHostDoesThat(bool isEmitted)
+    {
+        var build = ProjectBuild.Run(config => { config.Code.AutoImports = ["shared"]; config.Code.AutoImportsEmit = isEmitted; },
+            ("src/shared.neb", "export local size = 1\n"), ("src/main.neb", "print(shared.size)\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Equal(isEmitted, build.Lua("src/main.neb").Contains("require(\"shared\")"));
+    }
+
     [Fact]
     public void AutomaticImportsDoNotReachDeclarationFiles()
     {

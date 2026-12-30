@@ -1,0 +1,11 @@
+extend number
+    function double(): number return self * 2 end
+    get half(): number return self / 2 end
+end
+local first = 1
+(print)(first)    --> 1
+local text = 2
+("a"):rep(2)
+print(text, 4:double(), 6.half == 3, 4:double():double())    --> 2	8	true	16
+1:double()
+6.half:double()

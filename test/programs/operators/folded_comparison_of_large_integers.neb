@@ -1,0 +1,6 @@
+local smaller, larger = 9007199254740992, 9007199254740993
+print((9007199254740992 < 9007199254740993) == (smaller < larger))    --> true
+print((9007199254740993 <= 9007199254740992) == (larger <= smaller))    --> true
+print((9007199254740993 > 9007199254740992) == (larger > smaller))    --> true
+print((9007199254740992 >= 9007199254740993) == (smaller >= larger))    --> true
+print((9007199254740992 == 9007199254740993) == (smaller == larger))    --> true

@@ -78,6 +78,7 @@ internal partial class IRVisitor
     {
         var span = SpanFromCtx(context);
         var text = context.GetText();
+        ReportUnclosedInterpolations(text, context.Start);
         var parts = InterpolatedText.Split(text)
             .Select<InterpolatedPart, InterpStringPart>(part => part.IsCode
                 ? new InterpExprPart(span, ParseInterpolatedCode(text, part, context))
@@ -93,7 +94,7 @@ internal partial class IRVisitor
     private Expr ParseInterpolatedCode(string text, InterpolatedPart part, ParserRuleContext literal)
     {
         var (line, column) = TextScanner.PositionOf(text, part.Start, literal.Start.Line, literal.Start.Column);
-        var errors = new SyntaxErrorListener(diag, filename) { End = "}" };
+        var errors = new SyntaxErrorListener(diag, filename) { End = "}", OpeningLine = line };
         var code = SourceParser.Create(text[part.Start..part.End], errors, line, column).interpolatedCode();
         HasSyntaxErrors |= errors.Count > 0;
         code.Parent = literal;
@@ -287,7 +288,9 @@ internal partial class IRVisitor
         => Visit(context.prefixExp());
 
     public override Node VisitPrefixExp(NebraParser.PrefixExpContext context)
-        => BuildSuffixChain(context.varOrExp() ?? (ParserRuleContext)context.number(), SuffixesIn(context.suffix()));
+        => context.number() is { } number
+            ? BuildSuffixChain(number, [context.access() ?? (ParserRuleContext)context.methodCall(), .. SuffixesIn(context.suffix())])
+            : BuildSuffixChain(context.varOrExp(), SuffixesIn(context.suffix()));
 
     public override Node VisitNameVarOrExp(NebraParser.NameVarOrExpContext context)
         => new NameExpr(NewNodeID, SpanFromCtx(context), new NameRef(context.NAME().GetText(), SpanFromTerm(context.NAME())));
@@ -319,7 +322,10 @@ internal partial class IRVisitor
     #region Function Calls
 
     public override Node VisitCallChain(NebraParser.CallChainContext context)
-        => BuildSuffixChain(context.varOrExp() ?? (ParserRuleContext)context.number(), [.. context.children.Skip(1).OfType<ParserRuleContext>()]);
+        => BuildSuffixChain(context.varOrExp(), SuffixesBehind(context.varOrExp()));
+
+    public override Node VisitNumberCallChain(NebraParser.NumberCallChainContext context)
+        => BuildSuffixChain(context.number(), SuffixesBehind(context.number()));
 
     public override Node VisitSuperMethodCall(NebraParser.SuperMethodCallContext context)
         => SuperMethodCall(context, context.SUPER(), context.memberName(), context.args());

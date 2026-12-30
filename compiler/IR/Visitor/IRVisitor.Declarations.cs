@@ -17,9 +17,17 @@ internal partial class IRVisitor
         if (kindName == "get") return AccessorKind.Getter;
         if (kindName == "set") return AccessorKind.Setter;
 
-        if (kindName == "operator" && HasSyntaxError((Antlr4.Runtime.ParserRuleContext)token.Parent)) return AccessorKind.Getter;
-        diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor,
-            kindName == "method" ? "a method of a class is declared with `function`; the word `method` belongs to interfaces" : null, null, kindName);
+        if (kindName == "operator")
+        {
+            if (!HasSyntaxError((Antlr4.Runtime.ParserRuleContext)token.Parent))
+                diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrUnexpectedToken, Syntax.SyntaxMistake.OperatorHelp, null, "`operator` is followed by a symbol, not by a name");
+        }
+        else
+        {
+            diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor,
+                kindName == "method" ? "a method of a class is declared with `function`; the word `method` belongs to interfaces" : null, null, kindName);
+        }
+
         return parameters.Count == 0 ? AccessorKind.Getter : AccessorKind.Setter;
     }
 
@@ -42,11 +50,6 @@ internal partial class IRVisitor
     }
 
     /// <summary>
-    /// Tells whether a class member is declared with <c>operator</c>. <c>operator</c> is a
-    /// contextual keyword, so the grammar accepts any identifier in its place and anything else
-    /// is reported here.
-    /// </summary>
-    /// <summary>
     /// Reports a type parameter list on <paramref name="what"/>, a member that is never called
     /// with type arguments, so its type parameters could not be filled in. They are returned for
     /// the types that name them.
@@ -58,15 +61,15 @@ internal partial class IRVisitor
         return VisitTypeParamListContent(typeParams);
     }
 
-    /// <summary>
-    /// Whether a class carries the <c>sealed</c> modifier. Any other word before <c>class</c> is
-    /// reported, since <c>sealed</c> is the only modifier there.
-    /// </summary>
     private static bool IsContractKeyword(NebraParser.InterfaceKeywordContext keyword)
     {
         return keyword.NAME() != null;
     }
 
+    /// <summary>
+    /// Whether a class carries the <c>sealed</c> modifier. Any other word before <c>class</c> is
+    /// reported, since <c>sealed</c> is the only modifier there.
+    /// </summary>
     private bool IsSealedModifier(NebraParser.ClassModifierContext? modifier)
     {
         if (modifier == null) return false;
@@ -77,8 +80,14 @@ internal partial class IRVisitor
         return false;
     }
 
-    private bool IsOperatorKeyword(NebraParser.OperatorKeywordContext keyword)
+    /// <summary>
+    /// Tells whether a class member is declared with <c>operator</c> and one of the operators a
+    /// class can have. <c>operator</c> is a contextual keyword, so the grammar accepts any
+    /// identifier in its place and anything else is reported here.
+    /// </summary>
+    private bool IsOperator(NebraParser.OperatorKeywordContext keyword, NebraParser.OperatorSymbolContext symbol)
     {
+        if (HasSyntaxError(symbol)) return false;
         if (keyword.NAME().GetText() == "operator") return true;
         if (HasSyntaxError((Antlr4.Runtime.ParserRuleContext)keyword.Parent)) return false;
 
@@ -382,7 +391,7 @@ internal partial class IRVisitor
                 case NebraParser.DeclareClassOperatorMemberContext opMember:
                 {
                     var (parameters, returnType) = VisitFuncSignatureContent(opMember.funcSignature());
-                    if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
+                    if (!IsOperator(opMember.operatorKeyword(), opMember.operatorSymbol())) break;
                     var rejected = RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
@@ -544,7 +553,7 @@ internal partial class IRVisitor
                 case NebraParser.DeclareClassOperatorMemberContext opMember:
                 {
                     var (parameters, returnType) = VisitFuncSignatureContent(opMember.funcSignature());
-                    if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
+                    if (!IsOperator(opMember.operatorKeyword(), opMember.operatorSymbol())) break;
                     var rejected = RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
@@ -769,7 +778,7 @@ internal partial class IRVisitor
                 case NebraParser.ClassOperatorMemberContext opMember:
                 {
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(opMember.funcBody());
-                    if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
+                    if (!IsOperator(opMember.operatorKeyword(), opMember.operatorSymbol())) break;
                     var rejected = RejectTypeParams(opMember.funcBody().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
@@ -897,7 +906,7 @@ internal partial class IRVisitor
         (List<Parameter> Parameters, TypeRef? ReturnType, List<Stmt> Body, ReturnStmt? Return) op,
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
-        if (!IsOperatorKeyword(keyword)) return null;
+        if (!IsOperator(keyword, symbol)) return null;
         var rejected = RejectTypeParams(typeParams, "an operator");
 
         var metamethod = OperatorSymbolToMetamethod(symbol.GetText(), op.Parameters.Count, out var message);

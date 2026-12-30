@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Nebra.Diagnostics;
 
 namespace Nebra.LPS.Tests.Compiler;
@@ -29,6 +31,21 @@ public sealed class DiagnosticCodeTests
 
         bag.Report(TextSpan.Empty, code, arguments);
 
-        Assert.Single(bag.Diagnostics);
+        var diagnostic = Assert.Single(bag.Diagnostics);
+        Assert.DoesNotMatch("[\u2013\u2014]", diagnostic.Message + diagnostic.Help);
     }
+
+    [Fact]
+    public void EveryCodeIsReportedSomewhere()
+    {
+        var compiler = Path.Combine(RepositoryRoot(), "compiler");
+        var sources = Directory.EnumerateFiles(compiler, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && Path.GetFileName(file) != "DiagnosticCode.cs")
+            .Select(File.ReadAllText);
+        var reported = sources.SelectMany(source => Regex.Matches(source, @"DiagnosticCode\.(\w+)")).Select(match => match.Groups[1].Value).ToHashSet();
+
+        Assert.Empty(Enum.GetNames<DiagnosticCode>().Where(name => !reported.Contains(name)));
+    }
+
+    private static string RepositoryRoot([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../.."));
 }

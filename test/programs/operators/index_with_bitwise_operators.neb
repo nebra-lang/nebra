@@ -1,0 +1,8 @@
+local list = { 10, 20, 30, 40 }
+local value = 6
+print(list[value & 3])    --!!5.1,5.2: E1009
+print(list[value >> 1])    --!!5.1,5.2: E1009
+print(list[value ~ 7])    --!!5.1,5.2: E1009
+--> 30
+--> 40
+--> 20

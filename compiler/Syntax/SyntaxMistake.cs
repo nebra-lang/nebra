@@ -69,6 +69,36 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         NebraParser.EXPORT, NebraParser.DECLARE, NebraParser.GOTO, NebraParser.AT, NebraParser.INC, NebraParser.DEC,
     ];
 
+    /// <summary>The tokens behind which only a value can stand.</summary>
+    private static readonly HashSet<int> OperatorsInFrontOfValue =
+    [
+        NebraParser.PLUS, NebraParser.MINUS, NebraParser.STAR, NebraParser.SLASH, NebraParser.DSLASH, NebraParser.PERCENT,
+        NebraParser.CARET, NebraParser.CONCAT, NebraParser.EQ, NebraParser.NEQ, NebraParser.BANGEQ, NebraParser.LTE, NebraParser.GTE,
+        NebraParser.AND, NebraParser.OR, NebraParser.ANDAND, NebraParser.OROR, NebraParser.QQ, NebraParser.NOT, NebraParser.HASH,
+        NebraParser.LSHIFT, NebraParser.ASSIGN,
+    ];
+
+    /// <summary>What to declare instead of an operator Lua has no metamethod for.</summary>
+    private static readonly Dictionary<int, string> OperatorsNotDeclared = new()
+    {
+        [NebraParser.GT] = "declare `operator <`: `a > b` calls it on `b` with `a`",
+        [NebraParser.GTE] = "declare `operator <=`: `a >= b` calls it on `b` with `a`",
+        [NebraParser.NEQ] = "declare `operator ==`: `a ~= b` is `not (a == b)`",
+        [NebraParser.BANGEQ] = "declare `operator ==`: `a != b` is `not (a == b)`",
+        [NebraParser.AND] = OperatorHelp,
+        [NebraParser.OR] = OperatorHelp,
+        [NebraParser.NOT] = OperatorHelp,
+        [NebraParser.ANDAND] = OperatorHelp,
+        [NebraParser.OROR] = OperatorHelp,
+        [NebraParser.BANG] = OperatorHelp,
+        [NebraParser.QQ] = OperatorHelp,
+        [NebraParser.INC] = OperatorHelp,
+        [NebraParser.DEC] = OperatorHelp,
+    };
+
+    /// <summary>The operators a class can declare.</summary>
+    public const string OperatorHelp = "a class can declare + - * / // % ^ .. == < <= # & | ~ << >> [] []= and ()";
+
     /// <summary>
     /// Finds the mistake behind the error <paramref name="message"/> of <paramref name="parser"/> at
     /// <paramref name="token"/>. Code taken out of a file ends at the bracket <paramref name="end"/>.
@@ -77,7 +107,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? AccessorModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
+            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -92,6 +122,9 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (IsMistakenForName(token, previous, expected))
             return Unexpected($"unexpected {found}", $"{found} is a keyword and cannot be used as a name here");
         if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
+
+        if (previous != null && error is NoViableAltException && OperatorsInFrontOfValue.Contains(previous.Type))
+            return Unexpected($"unexpected {found}", "expected an expression here");
 
         var description = expected.Count == 1 && expected.Contains(TokenConstants.EOF) && end != null ? $"`{end}`" : Describe(expected);
         if (description == null || startsLine && ClosesOnlyBracket(expected))
@@ -162,6 +195,17 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>An operator that is derived from others or has no metamethod, such as <c>operator ></c>.</summary>
+    private static SyntaxMistake? UnknownOperator(Parser parser, IToken token, IToken? previous)
+    {
+        var symbol = previous is { Type: NebraParser.GT } ? previous : token;
+        if (PreviousToken(parser, symbol) is not { Text: "operator" } || !OperatorsNotDeclared.TryGetValue(symbol.Type, out var help)) return null;
+
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.ClassDeclContext or NebraParser.DeclareClassContext or NebraParser.ExtendDeclContext or NebraParser.BlockContext)) context = context.Parent;
+        return context is null or NebraParser.BlockContext ? null : Unexpected($"an operator `{symbol.Text}` cannot be declared", help) with { Token = symbol };
     }
 
     /// <summary>A getter or setter declared with a word that belongs to methods, such as <c>static get count()</c>.</summary>

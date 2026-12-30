@@ -34,6 +34,15 @@ public sealed class SideTests
         end
         """;
 
+    [Fact]
+    public void ASymbolOfAnotherSideHasACodeOfItsOwn()
+    {
+        var build = ProjectBuild.Run(config => { config.Globals = ["host.d.neb"]; config.Sides["src/client/**"] = ["client"]; },
+            ("host.d.neb", Host), ("src/client/main.neb", "print(Database)\n"));
+
+        Assert.Equal([DiagnosticCode.ErrSymbolWrongSide], build.Errors.Select(error => error.Code));
+    }
+
     private static List<string> Errors(string source, string name = "src/client/main.neb", params (string Name, string Source)[] others)
     {
         var build = ProjectBuild.Run(config =>

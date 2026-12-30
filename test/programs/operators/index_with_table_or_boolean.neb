@@ -1,0 +1,9 @@
+local map: any = {}
+local object: any = {}
+local flag: any = true
+map[object] = "table"
+map[flag] = "boolean"
+print(map[object], map[flag])    --> table	boolean
+local missing: any = nil
+local made: any = { [missing ?? "key"] = 5, [missing or 1] = 6 }
+print(made.key, made[1])    --> 5	6

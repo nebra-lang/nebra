@@ -1,4 +1,4 @@
---- @log — prepends a `print("[log] ...")` statement to a function's body so
+--- @log - prepends a `print("[log] ...")` statement to a function's body so
 --- every call announces itself at runtime. Demonstrates the annotation
 --- pipeline: the compiler hands `apply` the encoded FunctionDecl, the
 --- annotation mutates it via the `ir` helpers, and the rewritten node is

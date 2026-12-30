@@ -2124,7 +2124,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private TypID SynthesizeShortCircuitRight(PassContext pc, BinaryExpr bin, TypID expected)
     {
-        var left = AnalyzeCondition(pc, bin.Left);
+        var left = AnalyzeLeftOfChain(pc, bin.Left);
         return Knowing(bin.Op == BinaryOp.And ? left.True : left.False, () => SynthesizeFor(pc, bin.Right, expected));
     }
 

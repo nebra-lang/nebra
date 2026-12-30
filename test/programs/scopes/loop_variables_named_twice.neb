@@ -1,0 +1,5 @@
+print("first line")
+for key, key in pairs({}) do end    --!! E1001
+local first, first = 1, 2    --!! E1001
+local add = function(value: number, value: number): number return value end    --!! E1001
+print(first, add)

@@ -1,0 +1,5 @@
+local long: number = 0x13121110090807060504030201
+local function given(value: number): number return value end
+print(long > 0, given(0x13121110090807060504030201) == long)    --> true	true
+local full: number = 0xffffffffffffffff
+print(full == 0xffffffffffffffff, given(0xffffffffffffffff) == full)    --> true	true
