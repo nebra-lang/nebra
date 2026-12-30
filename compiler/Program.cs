@@ -733,9 +733,8 @@ internal static class Program
             ? Path.Combine(Environment.CurrentDirectory, config.Source)
             : (nebraFiles.Count == 1 ? Path.GetDirectoryName(nebraFiles[0])! : FindCommonParent(nebraFiles));
 
-        var outDir = projectMode
-            ? Path.Combine(Environment.CurrentDirectory, config.Output)
-            : Path.Combine(Path.GetTempPath(), "nebra-run-" + Guid.NewGuid().ToString("N")[..8]);
+        using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
+        var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
 
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
@@ -777,17 +776,10 @@ internal static class Program
         if (Directory.Exists(modulesDir))
             runtime.AddPackagePath(modulesDir);
 
-        PushCommandLineArgs(runtime, passThroughArgs);
+        runtime.SetArguments(passThroughArgs);
+        if (temporary != null) runtime.BeforeExit(temporary.Delete);
 
-        var ok = runtime.RunFile(entryPath);
-
-        if (!projectMode)
-        {
-            try { Directory.Delete(outDir, recursive: true); }
-            catch { /* best-effort cleanup */ }
-        }
-
-        return ok ? 0 : 1;
+        return runtime.RunFile(entryPath) ? 0 : 1;
     }
 
     private static string? ResolveDefaultEntry(string outDir, string baseDir, List<string> nebraFiles)
@@ -806,13 +798,6 @@ internal static class Program
         }
 
         return null;
-    }
-
-    private static void PushCommandLineArgs(NebraRuntime runtime, List<string> args)
-    {
-        if (args.Count == 0) return;
-        var escaped = string.Join(", ", args.Select(a => "\"" + a.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""));
-        runtime.RunChunk($"arg = {{ {escaped} }}", "<nebra-run-args>");
     }
 
     private static async Task<int> RunLpsAsync()
