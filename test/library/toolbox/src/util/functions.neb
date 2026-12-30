@@ -43,6 +43,10 @@ end
 export local double = function(x: number = 2): number return x * 2 end
 export local isNumber = function(x: any): x is number return type(x) == "number" end
 export local wait = async function(ms: number): number return ms end
+export function waiter(offset: number)
+    return async function(ms: number): number return ms + offset end
+end
+export local tasks = { pause = async function() end, pair = async function(first: number): (number, string) return first, "second" end }
 export local handlers = { log = function(text: string, ...: any): nil print(text, ...) end, count = 1 }
 export local mode: "fast" | "slow" = "fast"
 

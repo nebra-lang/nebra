@@ -581,7 +581,8 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
 
     /// <summary>
     /// A function type. It has no place for defaults, so a parameter with one becomes one that may
-    /// be <c>nil</c>, which callers can leave out as well.
+    /// be <c>nil</c>, which callers can leave out as well. It has none for <c>async</c> either: the
+    /// type names the callback such a function takes in the generated code, which <c>await</c> passes.
     /// </summary>
     private string FormatFunction(FunctionType function)
     {
@@ -592,8 +593,18 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             return function.ParamNames[index] is { Length: > 0 } written && written != "arg" + index ? $"{written}: {text}" : text;
         }).ToList();
         if (function.IsVararg) parameters.Add("..." + (function.VarargType != null ? Type.Grouped(function.VarargType, Format(function.VarargType)) : "any"));
-        return $"({string.Join(", ", parameters)}) -> {Format(function.ReturnType)}";
+        if (!function.IsAsync || function.IsVararg) return $"({string.Join(", ", parameters)}) -> {Format(function.ReturnType)}";
+
+        parameters.Add($"done: (({string.Join(", ", ResultsOf(function).Select(Format))}) -> void) | nil");
+        return $"({string.Join(", ", parameters)}) -> void";
     }
+
+    private static IEnumerable<Type> ResultsOf(FunctionType function) => function.ReturnType switch
+    {
+        TupleType several => several.Fields.Select(field => field.Type),
+        { Kind: TypeKind.PrimitiveNil } => [],
+        var single => [single],
+    };
 
     #endregion
 }

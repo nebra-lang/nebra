@@ -1,0 +1,25 @@
+class Resource
+    name: string = "resource"
+
+    function release(): nil
+        print("released " .. self.name)
+    end
+
+    async function finish(): nil
+        print("finished")
+    end
+end
+
+class File extends Resource
+    override function release(): nil
+        defer super:release()
+        print("closing")
+        super:release()
+    end
+end
+
+local file = new File()
+file:release()
+--> closing
+--> released resource
+--> released resource

@@ -2,7 +2,7 @@ import { Entity, Player, HasName, Kind, clamp, delayed, version, limits, spawn, 
 import { registryOf, Entity as Same } from "toolbox/model/entity"
 import { Id } from "toolbox/model/id"
 import { Actor, Final, Locked } from "toolbox/model/player"
-import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, handlers, mode, handle } from "toolbox/util/functions"
+import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, waiter, tasks, handlers, mode, handle } from "toolbox/util/functions"
 import { Shape, Round, Circle, Settings, measure } from "toolbox/util/contracts"
 import { Box, Numbers } from "toolbox/shapes"
 import { Item, Base, Level } from "toolbox/same"
@@ -84,5 +84,9 @@ print(reflect.get("model/player::Player").name, reflect.get("main::Boss").base)
 print(reflect.get("model/player::Player").base, reflect.get("util/functions::clamp") == nil, #reflect.implementorsOf("util/contracts::Shape"))
 async function main(): nil
     print(await delayed(1), await wait(2), await player:wait(4))
+    local run = waiter(3)
+    local result: number = await run(4)
+    await tasks.pause()
+    print(result, await tasks.pair(5))
 end
 main()

@@ -28,3 +28,4 @@ HEY!	HEY!!	3	7200	ababab	hi rob
 Player	model/player::Actor
 model/player::Actor	false	1
 2	2	8
+7	5	second

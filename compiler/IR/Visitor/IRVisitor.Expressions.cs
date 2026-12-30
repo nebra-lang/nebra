@@ -331,6 +331,9 @@ internal partial class IRVisitor
         return new FunctionCallExpr(NewNodeID, SpanFromCtx(context), callee, VisitArgsContent(context.args()));
     }
 
+    public override Node VisitSuperMethodCall(NebraParser.SuperMethodCallContext context)
+        => SuperMethodCall(context, context.SUPER(), context.memberName(), context.args());
+
     public override Node VisitSuperMethodVarOrExp(NebraParser.SuperMethodVarOrExpContext context)
         => SuperMethodCall(context, context.SUPER(), context.memberName(), context.args());
 

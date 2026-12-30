@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Nebra.Syntax;
 
@@ -14,7 +15,8 @@ public static class DiagnosticRenderer
     private static readonly bool UseColor =
         Environment.GetEnvironmentVariable("NO_COLOR") == null && !Console.IsErrorRedirected;
 
-    private static readonly Dictionary<string, string[]> FileLineCache = new();
+    /// <summary>The lines of the files quoted so far, each with the time the file had been written then.</summary>
+    private static readonly ConcurrentDictionary<string, (DateTime Written, string[] Lines)> QuotedFiles = new();
 
     private const string Reset = "[0m";
     private const string Bold = "[1m";
@@ -96,22 +98,18 @@ public static class DiagnosticRenderer
     private static string? SourceLine(TextSpan span)
     {
         if (span.File == null) return null;
-        if (!FileLineCache.TryGetValue(span.File, out var lines))
-        {
-            try
-            {
-                lines = File.Exists(span.File)
-                    ? Lines(SourceEncoding.Read(span.File))
-                    : [];
-            }
-            catch
-            {
-                lines = [];
-            }
-            FileLineCache[span.File] = lines;
-        }
 
-        return LineOf(lines, span);
+        try
+        {
+            var written = File.GetLastWriteTimeUtc(span.File);
+            if (!QuotedFiles.TryGetValue(span.File, out var quoted) || quoted.Written != written)
+                QuotedFiles[span.File] = quoted = (written, Lines(SourceEncoding.Read(span.File)));
+            return LineOf(quoted.Lines, span);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static string[] Lines(string source) => source.Replace("\r\n", "\n").Split('\n');

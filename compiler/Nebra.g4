@@ -95,7 +95,6 @@ stmt
     | interfaceDecl                                             # InterfaceDeclStat
     | extendDecl                                                # ExtendDeclStat
     | SUPER LPAREN exprList? RPAREN                             # SuperCallStat
-    | SUPER COLON memberName args                               # SuperMethodStat
     ;
 
 // --- Block Statements ---
@@ -978,6 +977,7 @@ var
 functionCall
     : varOrExp suffix* args                                     # DirectCall
     | varOrExp suffix* COLON memberName args                    # MethodCall
+    | SUPER COLON memberName args                               # SuperMethodCall
     ;
 
 // --- Call Arguments ---

@@ -9,19 +9,32 @@ namespace Nebra.LPS.Tests.Compiler;
 /// <summary>The library <c>http</c>, called from Lua against a server of the test.</summary>
 public sealed class HttpLibraryTests : IDisposable
 {
-    private readonly HttpListener _listener = new();
-    private readonly string _url;
+    private HttpListener _listener = new();
+    private string _url = "";
 
     public HttpLibraryTests()
     {
-        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        while (!_listener.IsListening)
         {
-            probe.Start();
-            _url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}/";
+            _url = $"http://127.0.0.1:{FreePort()}/";
+            _listener.Prefixes.Clear();
+            _listener.Prefixes.Add(_url);
+            try
+            {
+                _listener.Start();
+            }
+            catch (HttpListenerException)
+            {
+                _listener = new HttpListener();
+            }
         }
+    }
 
-        _listener.Prefixes.Add(_url);
-        _listener.Start();
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
 
     public void Dispose() => _listener.Close();

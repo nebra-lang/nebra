@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -462,7 +463,7 @@ public sealed class IRLuaCodec
     #region Reflection helpers
 
     private static readonly Dictionary<string, System.Type> TypeIndex = BuildTypeIndex();
-    private static readonly Dictionary<System.Type, PropertyInfo[]> PropCache = new();
+    private static readonly ConcurrentDictionary<System.Type, PropertyInfo[]> SerializableProperties = new();
 
     private static Dictionary<string, System.Type> BuildTypeIndex()
     {
@@ -500,13 +501,8 @@ public sealed class IRLuaCodec
 
     private static PropertyInfo[] GetSerializableProperties(System.Type type)
     {
-        if (PropCache.TryGetValue(type, out var cached)) return cached;
-        var props = type
-            .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-            .Where(p => !IsSkipped(p))
-            .ToArray();
-        PropCache[type] = props;
-        return props;
+        return SerializableProperties.GetOrAdd(type, static node =>
+            node.GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(property => !IsSkipped(property)).ToArray());
     }
 
     private static string CamelCase(string s)
