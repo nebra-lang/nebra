@@ -72,6 +72,7 @@ public static class NodeTree
                 children.AddRange(function.Parameters);
                 break;
             case DeclareModuleDecl module:
+                children.AddRange(module.Imports);
                 children.AddRange(module.Members);
                 break;
             case LocalDecl local:

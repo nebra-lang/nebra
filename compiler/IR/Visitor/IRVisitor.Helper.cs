@@ -189,7 +189,7 @@ internal partial class IRVisitor
     private (List<Parameter> parameters, TypeRef? returnType) VisitFuncSignatureContent(
         NebraParser.FuncSignatureContext ctx)
     {
-        var parameters = VisitParamListContent(ctx.paramList());
+        var parameters = VisitSignatureParamListContent(ctx.signatureParamList());
         var returnType = VisitFuncReturnOpt(ctx.funcReturn());
         return (parameters, returnType);
     }
@@ -222,53 +222,52 @@ internal partial class IRVisitor
         {
             case NebraParser.ParamListWithNamesContext withNames:
             {
-                var result = withNames.param().Select(p =>
-                {
-                    var param = new Parameter(
-                        NewNodeID,
-                        NameRefFromTerm(p.NAME()),
-                        VisitTypeAnnotationOpt(p.typeAnnotation()),
-                        false,
-                        p.expr() != null ? (Expr)Visit(p.expr()) : null,
-                        SpanFromCtx(p));
-                    param.Annotations = VisitAnnotationListContent(p.annotationList());
-                    return param;
-                }).ToList();
-
-                if (withNames.varargParam() != null)
-                {
-                    var vp = withNames.varargParam();
-                    var span = SpanFromCtx(vp);
-                    var varargName = vp.NAME() != null ? NameRefFromTerm(vp.NAME()) : NameRefFromText("...", span);
-                    result.Add(new Parameter(NewNodeID, varargName, VisitTypeAnnotationOpt(vp.typeAnnotation()), true, null, span));
-                }
-
+                var result = withNames.param()
+                    .Select(p => NamedParameter(p, NameRefFromTerm(p.NAME()), p.typeAnnotation(), p.expr(), p.annotationList())).ToList();
+                if (withNames.varargParam() is { } rest) result.Add(VarargParameter(rest));
                 return result;
             }
             case NebraParser.ParamListVarargContext vararg:
-            {
-                var vp = vararg.varargParam();
-                var span = SpanFromCtx(vp);
-                var varargName = vp.NAME() != null ? NameRefFromTerm(vp.NAME()) : NameRefFromText("...", span);
-                return [new Parameter(NewNodeID, varargName, VisitTypeAnnotationOpt(vp.typeAnnotation()), true, null, span)];
-            }
+                return [VarargParameter(vararg.varargParam())];
             default:
                 return [];
         }
     }
 
+    private List<Parameter> VisitSignatureParamListContent(NebraParser.SignatureParamListContext? ctx)
+    {
+        if (ctx == null) return [];
+
+        var result = ctx.signatureParam()
+            .Select(p => NamedParameter(p, NameRefFromMember(p.memberName()), p.typeAnnotation(), p.expr(), p.annotationList())).ToList();
+        if (ctx.varargParam() is { } rest) result.Add(VarargParameter(rest));
+        return result;
+    }
+
+    private Parameter NamedParameter(ParserRuleContext ctx, NameRef name, NebraParser.TypeAnnotationContext? type,
+        NebraParser.ExprContext? defaultValue, NebraParser.AnnotationListContext annotations)
+    {
+        return new Parameter(NewNodeID, name, VisitTypeAnnotationOpt(type), false, defaultValue != null ? (Expr)Visit(defaultValue) : null, SpanFromCtx(ctx))
+        {
+            Annotations = VisitAnnotationListContent(annotations)
+        };
+    }
+
+    private Parameter VarargParameter(NebraParser.VarargParamContext ctx)
+    {
+        var span = SpanFromCtx(ctx);
+        var name = ctx.NAME() != null ? NameRefFromTerm(ctx.NAME()) : NameRefFromText("...", span);
+        return new Parameter(NewNodeID, name, VisitTypeAnnotationOpt(ctx.typeAnnotation()), true, null, span);
+    }
+
     private (List<NameRef> namePath, NameRef? methodName) VisitFuncNameContent(NebraParser.FuncNameContext ctx)
     {
-        var allNames = new List<NameRef> { NameRefFromTerm(ctx.NAME()) };
-        allNames.AddRange(ctx.memberName().Select(NameRefFromMember));
-        NameRef? methodName = null;
-        if (ctx.COLON() != null && allNames.Count > 0)
-        {
-            methodName = allNames[^1];
-            allNames.RemoveAt(allNames.Count - 1);
-        }
+        return SplitFuncName([NameRefFromTerm(ctx.NAME()), ..ctx.memberName().Select(NameRefFromMember)], ctx.COLON() != null);
+    }
 
-        return (allNames, methodName);
+    private static (List<NameRef> namePath, NameRef? methodName) SplitFuncName(List<NameRef> names, bool isMethod)
+    {
+        return isMethod ? (names[..^1], names[^1]) : (names, null);
     }
 
     private List<AttribVar> VisitAttribNameListContent(NebraParser.AttribNameListContext ctx)

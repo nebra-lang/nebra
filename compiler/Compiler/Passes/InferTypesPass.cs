@@ -363,11 +363,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             foreach (var file in pkg.Files)
             {
-                foreach (var stmt in file.Hir.Body)
+                foreach (var import in file.Hir.Imports)
                 {
-                    if (stmt is not ImportStmt import) continue;
-                    var key = $"import_resolved:{file.Filename}:{import.Module.Name}";
-                    if (!context.Cache.TryGetValue(key, out var obj) || obj is not ResolvedModule resolved) continue;
+                    if (!context.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var obj) || obj is not ResolvedModule resolved) continue;
                     if (resolved.File == null) continue;
                     if (!fileToPkg.TryGetValue(resolved.File, out var depPkg)) continue;
                     if (depPkg == pkg) continue;

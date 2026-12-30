@@ -4,7 +4,24 @@ using Nebra.IR;
 namespace Nebra.Compiler;
 
 /// <summary>An import together with the file it is written in, the module it was resolved to and the package holding that module.</summary>
-public sealed record ResolvedImport(PackageContext Package, PreparsedFile File, ImportStmt Import, ResolvedModule Module, PackageContext SourcePackage);
+public sealed record ResolvedImport(PackageContext Package, PreparsedFile File, ImportStmt Import, ResolvedModule Module, PackageContext SourcePackage)
+{
+    /// <summary>
+    /// The <c>declare module</c> describing the imported module, if there is one. A declaration file
+    /// next to the code may leave out the path in the name of its only module.
+    /// </summary>
+    public DeclareModuleDecl? DeclaredModule { get; } = Module.DeclareModule ?? DeclaredIn(Module, Import.Module.Name);
+
+    private static DeclareModuleDecl? DeclaredIn(ResolvedModule module, string name)
+    {
+        if (module.Kind != ModuleKind.Declaration) return null;
+
+        var body = module.File!.Hir.Body;
+        var declared = body.OfType<DeclareModuleDecl>().ToList();
+        var isOnlyModule = declared.Count == body.Count && declared.DistinctBy(candidate => candidate.ModuleName.Name).Count() == 1;
+        return declared.FirstOrDefault(candidate => isOnlyModule || candidate.ModuleName.Name == name);
+    }
+}
 
 /// <summary>
 /// What a module gives to the modules importing it: the symbol behind every exported name, and the
@@ -27,7 +44,7 @@ public sealed class ImportGraph
 
     private readonly List<ResolvedImport> _ordered = [];
     private readonly HashSet<ResolvedImport> _visited = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<PreparsedFile, List<ResolvedImport>> _reExports = new();
+    private readonly Dictionary<(PreparsedFile File, string? DeclaredModule), List<ResolvedImport>> _reExports = new();
 
     private ImportGraph(PassContext context)
     {
@@ -53,7 +70,9 @@ public sealed class ImportGraph
 
         foreach (var import in imports.Where(import => import.Import.IsReExport))
         {
-            if (!_reExports.TryGetValue(import.File, out var reExports)) _reExports[import.File] = reExports = [];
+            var module = import.File.Hir.Body.OfType<DeclareModuleDecl>().FirstOrDefault(module => module.Imports.Contains(import.Import));
+            var key = (import.File, module?.ModuleName.Name);
+            if (!_reExports.TryGetValue(key, out var reExports)) _reExports[key] = reExports = [];
             reExports.Add(import);
         }
 
@@ -81,7 +100,7 @@ public sealed class ImportGraph
         if (!_visited.Add(import)) return;
 
         var names = import.Import.Specifiers.Select(specifier => specifier.Name.Name).ToHashSet(StringComparer.Ordinal);
-        foreach (var reExport in _reExports.GetValueOrDefault(import.Module.File!, []))
+        foreach (var reExport in _reExports.GetValueOrDefault((import.Module.File!, import.DeclaredModule?.ModuleName.Name), []))
         {
             if (reExport.Import.Specifiers.Any(specifier => names.Contains((specifier.Alias ?? specifier.Name).Name))) Visit(reExport);
         }

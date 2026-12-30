@@ -450,6 +450,14 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             {
                 var moduleScope = BindModule(ctx, declareModuleDecl, scope);
 
+                foreach (var import in declareModuleDecl.Imports)
+                {
+                    if (!BindStmtScopes(ctx, import, moduleScope))
+                    {
+                        return false;
+                    }
+                }
+
                 foreach (var member in declareModuleDecl.Members)
                 {
                     if (!BindDeclScopes(ctx, member, moduleScope))

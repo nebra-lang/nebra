@@ -289,32 +289,24 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
                 LinkImportedOverloads(ctx, import, exports, exported, importName);
             }
 
-            if (import.Import.Alias is { } alias && DeclaredModuleOf(import) is { } module)
+            if (import.Import.Alias is { } alias && import.DeclaredModule is { } module)
                 CopySymbolType(import.SourcePackage, module.ModuleName.Sym, import.Package, alias.Sym);
         }
-    }
-
-    /// <summary>The <c>declare module</c> describing the imported module, if there is one.</summary>
-    private static DeclareModuleDecl? DeclaredModuleOf(ResolvedImport import)
-    {
-        if (import.Module.DeclareModule is { } resolved) return resolved;
-        if (import.Module.Kind != ModuleKind.Declaration) return null;
-
-        return import.Module.File!.Hir.Body.OfType<DeclareModuleDecl>().FirstOrDefault(module => module.ModuleName.Name == import.Import.Module.Name);
     }
 
     private static ModuleExports? ExportsOf(ResolvedImport import)
     {
         var package = import.SourcePackage;
         var file = import.Module.File!;
-        if (DeclaredModuleOf(import) is not { } module)
+        if (import.DeclaredModule is not { } module)
         {
             var fileScope = file.BindingScopeOverride ?? package.Root;
             return new ModuleExports(package, fileScope, ExportedSymbols(package, fileScope, file.Hir.Body, file.IsDeclarationFile));
         }
 
         return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
-            ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope].SelectMany(block => block.Members), true))
+            ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope]
+                .SelectMany(block => block.Members.Concat<Stmt>(block.Imports)), true))
             : null;
     }
 
@@ -346,7 +338,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     private static Dictionary<string, SymID> ExportedSymbols(PackageContext package, ScopeID scope, IEnumerable<Stmt> statements, bool isDeclared)
     {
         var body = statements.ToList();
-        var exported = body.Any(statement => statement is ExportStmt or ImportStmt { IsReExport: true }) || !isDeclared
+        var exported = body.Any(statement => statement is ExportStmt) || !isDeclared
             ? body.OfType<ExportStmt>().Select(export => export.Declaration)
             : body.OfType<Decl>();
         var names = body.OfType<ImportStmt>().Where(import => import.IsReExport)

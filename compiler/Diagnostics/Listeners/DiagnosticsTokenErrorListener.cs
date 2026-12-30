@@ -40,7 +40,7 @@ internal sealed partial class DiagnosticsTokenErrorListener(DiagnosticsBag diag,
     {
         for (var context = parser.Context; context != null; context = context.Parent as ParserRuleContext)
         {
-            if (context is NebraParser.ExportFromContext export && export.RBRACE() is { } brace)
+            if (context is NebraParser.ExportFromStatContext export && export.RBRACE() is { } brace)
                 return (brace.Symbol, "`export { ... }` passes on the names of another module and needs a `from`",
                     "to export something this file declares, write `export` before its declaration");
         }

@@ -286,7 +286,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, OriginOf(decl, decl.Name, decl.IsDeclare));
         enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
         enumType.DeclaredAt ??= decl.Name;
-        enumType.IsDeclared = decl.IsDeclare;
+        enumType.IsDeclared = decl.IsDeclare && members.Any(member => member.Value == null);
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);
     }
 
