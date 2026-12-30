@@ -739,6 +739,7 @@ internal partial class IRVisitor
                     var isProtected = method.PROTECTED() != null;
                     var isOverride = method.OVERRIDE() != null;
                     var methodName = MethodName(method.memberName());
+                    if (methodName.Name == "constructor" && !isOverride) diag.Report(methodName.Span, DiagnosticCode.WarnMethodCalledConstructor);
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(method.funcBody());
                     var regMethodTypeParams = VisitTypeParamListContent(method.funcBody().typeParamList());
                     var regMethodNode = new ClassMethodNode(methodName, parameters, returnType, body, ret, isLocal, isStatic, isAsync, isProtected, isOverride, false, SpanFromCtx(method));

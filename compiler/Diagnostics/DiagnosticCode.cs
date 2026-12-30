@@ -854,6 +854,12 @@ public enum DiagnosticCode
     [Help("assign it through the class, as in '{1}.{0} = ...'")]
     WarnStaticFieldOfInstance = 0x407A,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("this is a method called 'constructor', which 'new' does not call")]
+    [Help("the constructor of a class is declared without `function`: `constructor(...) ... end`")]
+    WarnMethodCalledConstructor = 0x407B,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]

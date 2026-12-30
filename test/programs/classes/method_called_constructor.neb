@@ -1,0 +1,13 @@
+class A
+    x: number = 0
+    function constructor(): nil self.x = 7 end    --!! W407B
+end
+class B
+    x: number = 0
+    static function constructor(): B return new B() end    --!! W407B
+    constructor() self.x = 1 end
+end
+class C extends A
+    override function constructor(): nil self.x = 8 end
+end
+print(new A().x, new B().x, B.constructor().x, new C().x)    --> 0	1	1	0
