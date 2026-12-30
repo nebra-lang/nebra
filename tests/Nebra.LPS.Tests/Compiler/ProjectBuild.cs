@@ -42,6 +42,23 @@ internal sealed class ProjectBuild
         return new ProjectBuild(compiler, root);
     }
 
+    /// <summary>
+    /// Compiles the project again with a file nobody may read; <c>null</c> where permissions do not
+    /// keep the tests from reading it.
+    /// </summary>
+    public ProjectBuild? WithUnreadable(string name)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+
+        File.SetUnixFileMode(Path.Combine(Root, name), UnixFileMode.None);
+        if (Environment.UserName == "root") return null;
+
+        var compiler = new NebraCompiler { Config = Compiler.Config };
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.neb", SearchOption.AllDirectories)) compiler.AddSource(file, File.ReadAllText(file));
+        compiler.Compile();
+        return new ProjectBuild(compiler, Root);
+    }
+
     /// <summary>The Lua generated for the source file at <paramref name="name"/>.</summary>
     public string Lua(string name)
     {

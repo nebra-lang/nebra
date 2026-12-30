@@ -51,16 +51,17 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
 
     private void LoadDirectory(PassContext context, AnnotationRegistry registry, IEnumerable<string> files, Config author, bool isOwn)
     {
-        foreach (var file in files.Where(file => !PreparsedFile.IsDeclarationPath(file) && LooksLikeAnnotationFile(file)).Order(StringComparer.Ordinal))
+        foreach (var file in files.Where(file => !PreparsedFile.IsDeclarationPath(file) && LooksLikeAnnotationFile(file, isOwn)).Order(StringComparer.Ordinal))
             LoadAnnotationFile(context, registry, file, author, isOwn);
     }
 
     /// <summary>
     /// Cheap textual heuristic that tells annotation files from the helper modules next to them,
     /// and avoids compiling every <c>.neb</c> file in a package. An annotation file exports an
-    /// <c>annotation</c> table and an <c>apply</c> function.
+    /// <c>annotation</c> table and an <c>apply</c> function. A file of the project that cannot be
+    /// read counts as one, so that this is reported.
     /// </summary>
-    private static bool LooksLikeAnnotationFile(string path)
+    private static bool LooksLikeAnnotationFile(string path, bool isOwn)
     {
         try
         {
@@ -68,7 +69,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return isOwn;
         }
     }
 

@@ -1,0 +1,27 @@
+local function pack(...)
+    local t = { ... }
+    t.n = select("#", ...)
+    return t
+end
+print(pack(1, 2, 3).n, #pack(1, 2))    --> 3	2
+local function named(...)
+    local t = { ... }
+    for i = 0, #t - 1 do
+        t["arg " .. i] = t[i]
+        t[i] = nil
+    end
+    return t
+end
+print(named("a", "b")["arg 1"])    --> b
+local list = { 1, 2, 3 }
+list.name = "numbers"
+print(list.name, #list)    --> numbers	3
+list["other"] = 5
+print(list.other)    --> 5
+local key = "third"
+list[key] = 7    --!! E2001
+local seen = {}
+seen[1] = "a"
+seen["b"] = 2
+seen[key] = true
+print(seen[1], seen.b, seen.third)    --> a	2	true

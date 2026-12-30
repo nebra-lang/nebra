@@ -1142,7 +1142,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (_currentConstructor == null || _currentClass?.BaseClass == null)
             pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperOutsideConstructor);
-        else if (_currentConstructor.Body[0] is not ExprStmt { Expression: SuperCallExpr first } || first != superCall)
+        else if (_currentConstructor.Body.FirstOrDefault() is not ExprStmt { Expression: SuperCallExpr first } || first != superCall)
             pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperNotFirst);
     }
 
@@ -1194,7 +1194,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void CheckSuperCall(PassContext pc, ClassDecl cd, ClassType classType, ClassConstructorNode ctor)
     {
         if (classType.BaseClass == null || HasArgumentlessConstructor(classType.BaseClass)) return;
-        if (ctor.Body.Any(statement => NodeTree.Index(statement).Values.Any(node => node is SuperCallExpr))) return;
+        if (ctor.Body.Concat<Node>(ctor.ReturnStmt?.Values ?? []).Any(part => NodeTree.Index(part).Values.Any(node => node is SuperCallExpr))) return;
 
         pc.Diag.Report(ctor.Span, Diagnostics.DiagnosticCode.ErrMissingSuperCall, cd.Name.Name);
     }
@@ -2659,6 +2659,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         switch (baseType)
         {
+            case TableArrayType when idx.Index is StringLiteralExpr:
+                return pc.Types.PrimAny.ID;
             case TableArrayType at:
                 if (!IsTypeAssignable(pc, pc.Types.PrimNumber.ID, indexTyp) && indexTyp != pc.Types.PrimAny.ID)
                 {

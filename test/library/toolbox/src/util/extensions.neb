@@ -4,6 +4,9 @@ export extend string
     function shout(times: number = 1): string
         return string.upper(self) .. string.rep("!", times)
     end
+    async function doubled(): string
+        return self .. self
+    end
     get size(): number
         return #self
     end

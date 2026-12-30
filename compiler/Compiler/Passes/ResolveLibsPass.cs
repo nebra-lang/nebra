@@ -49,11 +49,11 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
             if (Directory.Exists(fullPath))
             {
                 foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-                    LoadDeclFile(context, file);
+                    LoadGlobalFile(context, file);
             }
             else if (context.Config.SourceExists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
             {
-                LoadDeclFile(context, fullPath);
+                LoadGlobalFile(context, fullPath);
             }
             else
             {
@@ -118,7 +118,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         {
             return ParseTreeCache.Parse(context.Config.ReadSource(file)).block()?.stmt().Any(statement => statement is NebraParser.ExportStat_Context) == true;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return true;
         }
@@ -248,19 +248,29 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         }
     }
 
-    private static void LoadDeclFile(PassContext context, string filePath)
+    /// <summary>Loads a file named by <c>globals</c>, with a warning when it cannot be read.</summary>
+    private static void LoadGlobalFile(PassContext context, string filePath)
+    {
+        if (LoadDeclFile(context, filePath)) return;
+
+        var name = Path.GetRelativePath(context.Config.ProjectRoot, filePath).Replace('\\', '/');
+        context.Diag.Report(TextSpan.Empty, DiagnosticCode.WrnGlobalsWithoutEffect, name, "cannot be read");
+    }
+
+    private static bool LoadDeclFile(PassContext context, string filePath)
     {
         string source;
         try
         {
             source = context.Config.ReadSource(filePath);
         }
-        catch
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return;
+            return false;
         }
 
         LoadDeclSource(context, filePath, source, disabled: null);
+        return true;
     }
 
     /// <summary>

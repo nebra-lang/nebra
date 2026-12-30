@@ -166,11 +166,13 @@ public sealed partial class InferTypesPass
     /// Types a table literal entry by entry, for keys of type <paramref name="key"/> and values of
     /// type <paramref name="value"/> where a list or map is wanted. It is of the type
     /// <paramref name="shape"/> when every entry fits, and of all it holds itself otherwise, so the
-    /// entry that does not fit is found.
+    /// entry that does not fit is found. A list of unknown values such as <c>{ ... }</c> is any table,
+    /// as nothing is known about what is done with it.
     /// </summary>
     private TypID InferEntries(PassContext pc, TableConstructorExpr table, TypID key, TypID value, Type? shape)
     {
         var entries = new List<TableEntry>();
+        var takesUnknownValues = false;
         foreach (var field in table.Fields)
         {
             var keyType = field.Key != null ? FirstValue(pc, SynthesizeFor(pc, field.Key, key))
@@ -186,12 +188,14 @@ public sealed partial class InferTypesPass
 
             var (values, rest) = ValuesOf(pc, field.Value, type);
             if (rest is { } further) values.Add(further);
+            takesUnknownValues = rest == pc.Types.PrimAny.ID;
             entries.AddRange(values.Select(each => new TableEntry(field, keyType, each)));
         }
 
         var isWrittenFor = shape != null && !ContainsTypeParameter(shape);
         if (isWrittenFor && entries.All(entry => IsTypeAssignable(pc, key, entry.Key) && IsTypeAssignable(pc, value, entry.Value))) return shape!.ID;
 
+        if (takesUnknownValues) return pc.Types.MapOf(pc.Types.PrimAny, pc.Types.PrimAny);
         if (table.Fields.All(field => field.Kind == TableFieldKind.Positional))
             return pc.Types.ArrayOf(GetType(pc, TypeOfAll(entries.Select(entry => entry.Value))));
         if (table.Fields.All(field => field.Kind == TableFieldKind.Named))

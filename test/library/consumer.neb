@@ -88,5 +88,6 @@ async function main(): nil
     local result: number = await run(4)
     await tasks.pause()
     print(result, await tasks.pair(5))
+    print(await ("ab"):doubled())
 end
 main()

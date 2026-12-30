@@ -28,6 +28,17 @@ public sealed class ConfigEffectTests
     }
 
     [Fact]
+    public void GlobalsThatCannotBeReadAreReported()
+    {
+        var readable = ProjectBuild.Run(config => config.Globals = ["types"], ("types/engine.d.neb", "declare engine: string\n"), ("src/main.neb", "print(1)\n"));
+        if (readable.WithUnreadable("types/engine.d.neb") is not { } build) return;
+
+        var warning = Assert.Single(build.Compiler.Diagnostics.Diagnostics);
+        Assert.Equal(DiagnosticCode.WrnGlobalsWithoutEffect, warning.Code);
+        Assert.Contains("'types/engine.d.neb' in 'globals' of nebra.toml cannot be read", warning.Message);
+    }
+
+    [Fact]
     public void OnlyNamesTheStandardLibraryDoesNotHaveAreReported()
     {
         var warnings = Warnings(config => config.Stdlib.Disabled = ["io", "print", "string.dump", "math.pi", "json", "nothere", "string.nothere"]);

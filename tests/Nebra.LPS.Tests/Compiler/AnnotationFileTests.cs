@@ -130,6 +130,36 @@ public sealed class AnnotationFileTests
     }
 
     [Fact]
+    public void AnAnnotationPathThatDoesNotExistIsReported()
+    {
+        var error = Assert.Single(ProjectBuild.Run(config => config.Annotations = ["annotations"], ("src/main.neb", "print(1)\n")).Errors);
+
+        Assert.Equal(DiagnosticCode.ErrAnnotationPathNotFound, error.Code);
+        Assert.Contains("'annotations'", error.Message);
+    }
+
+    [Fact]
+    public void TwoAnnotationsOfOneNameAreReported()
+    {
+        var error = Assert.Single(Build(("Mark.neb", Meta + Apply), ("more/Mark.neb", Meta + Apply)).Errors);
+
+        Assert.Equal(DiagnosticCode.ErrAnnotationDuplicateName, error.Code);
+        Assert.Contains("Mark.neb", error.Message);
+        Assert.Contains(Path.Combine("more", "Mark.neb"), error.Message);
+    }
+
+    [Fact]
+    public void AnAnnotationFileThatCannotBeReadIsReported()
+    {
+        var readable = ProjectBuild.Run(config => config.Annotations = ["annotations"], ("annotations/Mark.neb", Meta + Apply), ("src/main.neb", "print(1)\n"));
+        if (readable.WithUnreadable("annotations/Mark.neb") is not { } build) return;
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal(DiagnosticCode.ErrAnnotationFileUnreadable, error.Code);
+        Assert.Contains("Mark.neb", error.Message);
+    }
+
+    [Fact]
     public void AMistakeInAFileOfGlobalsIsTheOnlyOneReported()
     {
         var build = ProjectBuild.Run(config =>
