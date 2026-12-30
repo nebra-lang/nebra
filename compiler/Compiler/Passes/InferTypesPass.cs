@@ -5285,7 +5285,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Whether a function fits where <paramref name="dst"/> is expected: it accepts every argument
     /// a caller passes, so each of its parameters takes the matching parameter type, and what it
     /// returns fits the expected return type. It may declare fewer parameters, as a Lua callback
-    /// that ignores trailing arguments does.
+    /// that ignores trailing arguments does. What it declares beyond the parameters of a vararg
+    /// type takes the type of the varargs.
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
@@ -5294,6 +5295,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
         {
             if (!IsTypeAssignable(pc, src.ParamTypes[i].ID, dst.ParamTypes[i].ID)) return false;
+        }
+
+        if (dst.VarargType is { } rest)
+        {
+            var takingRest = src.ParamTypes.Skip(dst.ParamTypes.Count).Append(src.VarargType).OfType<Type>();
+            if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
         return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
@@ -5373,7 +5380,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return true;
             case FunctionType af when tb is FunctionType bf:
-                if (af.ParamTypes.Count != bf.ParamTypes.Count) return false;
+                if (af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
                 for (var i = 0; i < af.ParamTypes.Count; i++)
                 {
                     if (af.ParamTypes[i].ID != bf.ParamTypes[i].ID) return false;

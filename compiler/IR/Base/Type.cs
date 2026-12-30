@@ -1552,10 +1552,12 @@ public sealed partial class TypeTable
                     if (!ReferenceEquals(np, pt2)) changed = true;
                     newParams.Add(np);
                 }
+                var newVararg = fn.VarargType == null ? null : Substitute(fn.VarargType, subst);
+                if (!ReferenceEquals(newVararg, fn.VarargType)) changed = true;
                 var newRet = Substitute(fn.ReturnType, subst);
                 if (!ReferenceEquals(newRet, fn.ReturnType)) changed = true;
                 return changed
-                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, fn.VarargType, fn.DefaultParams, fn.IsAsync))
+                    ? DeclareType(new FunctionType(newParams, fn.ParamNames, newRet, fn.IsVararg, newVararg, fn.DefaultParams, fn.IsAsync))
                     : t;
             }
             default:
