@@ -70,26 +70,15 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 
     private static void CollectOrganizeImports(AnalysisResult result, List<CommandOrCodeAction> actions)
     {
-        var edits = OrganizeImports.Compute(result);
-        if (edits.Count == 0) return;
+        var edit = OrganizeImports.Compute(result);
+        if (edit.IsEmpty) return;
 
         actions.Add(new CommandOrCodeAction(new CodeAction
         {
             Title = "Organize imports",
             Kind = CodeActionKind.SourceOrganizeImports,
-            Edit = SingleFileEdit(result, edits)
+            Edit = edit.ToWorkspaceEdit()
         }));
-    }
-
-    private static WorkspaceEdit SingleFileEdit(AnalysisResult result, IEnumerable<TextEdit> edits)
-    {
-        return new WorkspaceEdit
-        {
-            Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
-            {
-                [DocumentUri.Parse(result.Uri)] = edits.ToList()
-            }
-        };
     }
 
     /// <summary>
