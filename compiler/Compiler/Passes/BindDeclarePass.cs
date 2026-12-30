@@ -13,6 +13,8 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
 {
     public const string PassName = "BindDeclare";
 
+    private const SymbolFlags BlockVariable = SymbolFlags.Local | SymbolFlags.Parameter;
+
     private PassContext _context = null!;
     private PackageContext _package = null!;
     private ScopeID _fileScope = ScopeID.Invalid;
@@ -57,6 +59,8 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             case ExportStmt export:
                 if (scope != _fileScope) _context.Diag.Report(export.Span, DiagnosticCode.ErrNotAtTopLevel, "an export");
                 BindDeclaration(export.Declaration, scope);
+                if (export.Declaration is FunctionDecl { NamePath: [var exported] } && _package.Syms.GetByID(exported.Sym, out var symbol))
+                    symbol.Flags &= ~SymbolFlags.Global;
                 break;
             case ImportStmt import:
                 foreach (var specifier in import.Specifiers) BindImportName(scope, specifier.Alias ?? specifier.Name, import);
@@ -122,7 +126,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     {
         var catchScope = _package.Scopes.NewScope(scope);
         _package.Scopes.BindNode(clause.ID, catchScope);
-        if (clause.Name != null) Declare(catchScope, clause.Name, SymbolKind.Variable, clause.ID, SymbolFlags.Parameter);
+        if (clause.Name != null) Declare(catchScope, clause.Name, SymbolKind.Variable, clause.ID, BlockVariable);
         BindStatements(clause.Body, catchScope);
     }
 
@@ -130,7 +134,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     {
         var loopScope = _package.Scopes.NewScope(scope);
         _package.Scopes.BindNode(loop.ID, loopScope);
-        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, SymbolFlags.Parameter);
+        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, BlockVariable);
         BindStatements(body, loopScope);
     }
 
@@ -143,7 +147,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         BindExpression(pattern.ValueExpr, scope);
         var armScope = _package.Scopes.NewScope(scope);
         if (pattern is { Kind: MatchPatternKind.TypeBinding, Binding: { } binding })
-            Declare(armScope, binding, SymbolKind.Variable, match.ID, SymbolFlags.Parameter);
+            Declare(armScope, binding, SymbolKind.Variable, match.ID, BlockVariable);
         BindExpression(guard, armScope);
         return armScope;
     }
@@ -262,7 +266,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     /// </summary>
     private void DeclareGlobalFunction(NameRef name, FunctionDecl function, ScopeID scope)
     {
-        Declare(_fileScope, name, SymbolKind.Function, function.ID, AsyncFlag(function.IsAsync), function.Annotations);
+        Declare(_fileScope, name, SymbolKind.Function, function.ID, AsyncFlag(function.IsAsync) | SymbolFlags.Global, function.Annotations);
         if (scope != _fileScope) _blockOfGlobal[name.Sym] = scope;
     }
 

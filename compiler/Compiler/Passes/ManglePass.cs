@@ -1,165 +1,65 @@
-﻿using Nebra.IR;
+using System.Text.RegularExpressions;
+using Nebra.Configuration;
+using Nebra.IR;
 
 namespace Nebra.Compiler.Passes;
 
 /// <summary>
-/// The mangle pass is responsible for mangling the names of variables, functions, and other symbols in the source code. 
+/// Gives the variables <c>[mangle]</c> covers short names: <c>a</c>, <c>b</c>, <c>c</c> and so on in
+/// the order they are declared, so two builds of the same sources give the same names. A name that
+/// code outside of the package may use stays as it is.
 /// </summary>
-public sealed class ManglePase() : Pass(PassName, PassScope.PerFile, true)
+public sealed partial class ManglePass() : Pass(PassName, PassScope.PerFile, true)
 {
     public const string PassName = "Mangle";
 
+    private const string Letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+    /// <summary>The words Lua keeps for itself that are made of letters alone and short enough to come up.</summary>
+    private static readonly HashSet<string> Keywords = ["and", "do", "end", "for", "if", "in", "nil", "not", "or"];
+
     public override bool Run(PassContext context)
     {
-        if (context.Pkg == null || context.File == null)
+        var settings = context.Config.Mangle;
+        if (!settings.Enabled || context.Pkg is not { IsLibrary: false } package || package.Files.FirstOrDefault() != context.File) return true;
+
+        var fileScopes = package.Files.Select(file => file.BindingScopeOverride ?? package.Root).ToHashSet();
+        var taken = package.Files.SelectMany(file => Identifier().Matches(file.Content)).Select(match => match.Value)
+            .Concat(context.Pkgs.SelectMany(other => other.Syms.ByID.Values).Where(IsFixed).Select(symbol => symbol.Name))
+            .ToHashSet(StringComparer.Ordinal);
+        var number = 0;
+        foreach (var symbol in package.Syms.ByID.Values.Where(symbol => IsMangled(symbol, fileScopes.Contains(symbol.Owner), settings)).OrderBy(symbol => symbol.ID.Value))
         {
-            return false;
+            string name;
+            do name = NameOf(number++);
+            while (Keywords.Contains(name) || taken.Contains(name));
+
+            context.Names.Add(symbol.ID, name);
         }
 
-        var mc = context.Config.Mangle;
-        var shouldMangle = mc.Enabled || context.Config.Minify;
-
-        foreach (var (id, sym) in context.Pkg.Syms.ByID)
-        {
-            if (sym.DeclaringNode == NodeID.Invalid)
-            {
-                context.Names.Add(id, sym.Name, sym.Name);
-                continue;
-            }
-
-            if (!shouldMangle || !ShouldMangleSymbol(context, mc, sym))
-            {
-                context.Names.Add(id, sym.Name, sym.Name);
-                continue;
-            }
-
-            var mangledName = sym.Kind == SymbolKind.Function
-                ? MangleFunctionName(context, sym)
-                : context.Names.RandName(GetManglePrefix(sym.Kind));
-
-            context.Names.Add(id, sym.Name, mangledName);
-        }
-        
         return true;
     }
 
-    private bool ShouldMangleSymbol(PassContext pc, Configuration.MangleSection mc, Symbol sym)
+    private static bool IsMangled(Symbol symbol, bool isTopLevel, MangleSection settings)
     {
-        // `self` is bound by Lua itself: a method emitted as `function Cls:name(...)` receives it
-        // implicitly, and an extension method takes it under that exact name. Renaming the symbol
-        // would leave the body reading a global that nothing ever assigns.
-        if (sym.Name == "self") return false;
+        if (IsFixed(symbol) || symbol.Name == "self" || symbol.Kind is SymbolKind.Interface or SymbolKind.TypeParam) return false;
+        if (symbol.Kind == SymbolKind.Function && settings.KeepFunctionNames) return false;
+        if (isTopLevel) return settings.MangleTopLevel;
 
-        // Anything a `declare` form introduced is supplied from outside the generated code, under
-        // the name it is written with. Renaming it would call something that does not exist.
-        if (sym.Flags.HasFlag(SymbolFlags.External)) return false;
-
-        var isTopLevel = sym.Owner == pc.Pkg!.Root;
-
-        if (sym.Kind == SymbolKind.Function)
-        {
-            if (mc.KeepFunctionNames) return false;
-            if (isTopLevel && !mc.MangleTopLevel) return false;
-            return true;
-        }
-
-        if (isTopLevel)
-            return mc.MangleTopLevel;
-
-        return mc.MangleLocals;
+        var isParameter = symbol.Flags.HasFlag(SymbolFlags.Parameter) && !symbol.Flags.HasFlag(SymbolFlags.Local);
+        return isParameter ? settings.MangleParams : settings.MangleLocals;
     }
 
-    private string GetManglePrefix(SymbolKind kind)
+    /// <summary>Whether something else than a variable of the package goes by the name: a declared one, a global function or a field of a class.</summary>
+    private static bool IsFixed(Symbol symbol) => (symbol.Flags & (SymbolFlags.External | SymbolFlags.Global | SymbolFlags.Static)) != 0;
+
+    private static string NameOf(int number)
     {
-        return kind switch
-        {
-            SymbolKind.Variable => "v",
-            SymbolKind.Function => "f",
-            SymbolKind.Class => "cls",
-            SymbolKind.Interface => "ifc",
-            _ => "unk"
-        };
+        var name = Letters[number % Letters.Length].ToString();
+        for (number /= Letters.Length; number > 0; number = (number - 1) / Letters.Length) name = Letters[(number - 1) % Letters.Length] + name;
+        return name;
     }
 
-    private string MangleFunctionName(PassContext pc, Symbol sym)
-    {
-        if (!pc.Pkg!.Types.GetByID(sym.Type, out var typ) || typ is not FunctionType funcType)
-        {
-            return pc.Names.RandName("fn");
-        }
-
-        var i = 0;
-        var sigSuffix = "";
-        foreach (var param in funcType.ParamTypes)
-        {
-            if (i > 0)
-            {
-                sigSuffix += "_";
-            }
-
-            sigSuffix += GetTypeName(pc, param);
-            i++;
-        }
-        
-        var baseName = pc.Names.RandName("fn");
-        if (sigSuffix.Length > 0)
-        {
-            baseName += "_" + sigSuffix;
-        }
-        return baseName;
-    }
-
-    private string GetTypeName(PassContext pc, TypID typID)
-    {
-        if (!pc.Pkg!.Types.GetByID(typID, out var typ))
-        {
-            return "unk";
-        }
-
-        switch (typ.Kind)
-        {
-            case TypeKind.PrimitiveAny:
-                return "a";
-            case TypeKind.PrimitiveNil:
-                return "n";
-            case TypeKind.PrimitiveString:
-                return "s";
-            case TypeKind.PrimitiveNumber:
-                return "f";
-            case TypeKind.PrimitiveBool:
-                return "b";
-            case TypeKind.TableArray:
-                if (typ is not TableArrayType tableArrayType)
-                {
-                    return "unk";
-                }
-                return "arr" + GetTypeName(pc, tableArrayType.ElementType);
-            case TypeKind.TableMap:
-                if (typ is not TableMapType tableMapType)
-                {
-                    return "unk";
-                }
-                return "map" + GetTypeName(pc, tableMapType.KeyType) + GetTypeName(pc, tableMapType.ValueType);
-            case TypeKind.Function:
-                return "fn";
-            case TypeKind.Tuple:
-                return "tup";
-            case TypeKind.Struct:
-                return "st";
-            case TypeKind.Enum:
-                return "en";
-            case TypeKind.Union:
-                if (typ is not UnionType unionType)
-                {
-                    return "unk";
-                }
-                return "u" + string.Join("", unionType.Types.Select(t => GetTypeName(pc, t)));
-            case TypeKind.Class:
-                return "cls";
-            case TypeKind.Interface:
-                return "ifc";
-            default:
-                return "unk";
-        }
-    }
+    [GeneratedRegex("[A-Za-z_][A-Za-z0-9_]*")]
+    private static partial Regex Identifier();
 }

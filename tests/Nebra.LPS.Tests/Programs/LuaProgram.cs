@@ -93,7 +93,8 @@ internal sealed partial class LuaProgram
         File.WriteAllText(file, _configuration);
         var config = Config.LoadFromFile(file)!;
         config.Target = ParseTarget(target);
-        config.Mangle.Enabled |= variant == "mangled";
+        if (variant == "mangled" && !config.Mangle.Enabled)
+            config.Mangle = new MangleSection { Enabled = true, MangleTopLevel = true, KeepFunctionNames = false };
         config.Minify |= variant == "minified";
 
         var compiler = new NebraCompiler { Config = config };
