@@ -1,0 +1,42 @@
+class Vector
+    x: number
+    y: number
+    constructor(x: number, y: number)
+        self.x = x
+        self.y = y
+    end
+    static get_zero: number = 0
+    static function polar(angle: number, length: number = 1): Vector
+        return new Vector(math.cos(angle) * length, math.sin(angle) * length)
+    end
+    operator +(o: Vector): Vector return new Vector(self.x + o.x, self.y + o.y) end
+    operator -(o: Vector): Vector return new Vector(self.x - o.x, self.y - o.y) end
+    operator -(): Vector return new Vector(-self.x, -self.y) end
+    operator *(k: number): Vector return new Vector(self.x * k, self.y * k) end
+    operator *(o: Vector): number return self.x * o.x + self.y * o.y end
+    operator ==(o: Vector): boolean return self.x == o.x and self.y == o.y end
+    operator ..(o: any): string return tostring(self) .. tostring(o) end
+    operator %(o: number): Vector return new Vector(self.x % o, self.y % o) end
+    get length(): number return (self * self) ^ 0.5 end
+    set length(value: number)
+        local factor = value / self.length
+        self.x = self.x * factor
+        self.y = self.y * factor
+    end
+    function __tostring(): string return string.format("(%g, %g)", self.x, self.y) end
+end
+class Vector3 extends Vector
+    z: number
+    constructor(x: number, y: number, z: number)
+        super(x, y)
+        self.z = z
+    end
+    operator +(o: Vector3): Vector3 return new Vector3(self.x + o.x, self.y + o.y, self.z + o.z) end
+    override function __tostring(): string return string.format("(%g, %g, %g)", self.x, self.y, self.z) end
+end
+local a, b = new Vector(3, 4), new Vector(1, 2)
+print(a + b, a - b, -a, a * 2, a * b, a % 2, a.length, a == new Vector(3, 4))    --> (4, 6)	(2, 2)	(-3, -4)	(6, 8)	11	(1, 0)	5	true
+a.length = 10
+print(a, a .. "!", a .. b, `{a}`)    --> (6, 8)	(6, 8)!	(6, 8)(1, 2)	(6, 8)
+local c = new Vector3(1, 1, 1)
+print(c + c, c + b, c * 2, c.length ^ 2 < 2.1)    --> (2, 2, 2)	(2, 3)	(2, 2)	true
