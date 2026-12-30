@@ -429,7 +429,7 @@ internal sealed partial class ModuleEmitter
         var text = _gen.Capture(() =>
         {
             _gen.Write("{");
-            if (_gen.Minify || fitsOneLine)
+            if (fitsOneLine)
             {
                 _gen.Write(" ");
                 WriteList(fields.ToArray());
@@ -442,11 +442,13 @@ internal sealed partial class ModuleEmitter
                 {
                     for (var i = 0; i < fields.Count; i++)
                     {
+                        _gen.MarkSourceLine(table.Fields[i].Span.StartLn);
                         _gen.Write(fields[i]);
                         if (i < fields.Count - 1) _gen.Write(",");
                         _gen.NewLine();
                     }
                 });
+                _gen.MarkSourceLine(table.Span.EndLn);
             }
             _gen.Write("}");
         });

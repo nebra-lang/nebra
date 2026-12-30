@@ -63,6 +63,76 @@ public sealed class SourceMapTests
         Assert.Equal(3, SourceLineOf(build, "print(value)"));
     }
 
+    private const string Marked = """
+        declare function at(name: string): any
+        declare none: any
+        class Base
+            get g(): any
+                return at("getter")
+            end
+            static function s(a: any = at("default of a parameter")): any
+                return a
+            end
+            n: any = at("field")
+            static k: any = at("static field")
+            constructor(x: any, y: any = at("default in a constructor"))
+                at("constructor")
+            end
+        end
+        class Derived extends Base
+            m: any = at("field of a derived class")
+            constructor()
+                super(at("super"))
+            end
+        end
+        class Plain
+            text: any = "a"
+            value: any = at("field of a class without a constructor")
+        end
+        if at("if") then
+            at("then")
+        elseif at("elseif") then
+            at("second branch")
+        elseif none?.x ?? at("elseif with statements before it") then
+            at("third branch")
+        end
+        repeat
+            local z = 1
+        until at("until") == z
+        while (none?.x ?? at("while")) == 2 do end
+        local broken = {
+            first = none?.x ?? at("table field with statements before it"),
+            second = "a text that makes the line long enough to be broken",
+            third = function(): any
+                return at("function in a table")
+            end,
+            fourth = at("last table field"),
+        }
+        print(Derived, Plain, broken,
+            none?.y ?? at("argument with statements before it"))
+        at("last statement")
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryPartOfAProgramMapsToItsOwnLine(bool minify)
+    {
+        var build = ProjectBuild.Run(config => config.Minify = minify, ("src/main.neb", Marked));
+
+        Assert.Empty(build.Errors);
+        var source = Marked.Split('\n');
+        var generated = build.Lua("src/main.neb").Split('\n');
+        var map = MapOf(build);
+        Assert.Equal(generated.Length, map.Length);
+
+        var names = System.Text.RegularExpressions.Regex.Matches(Marked, "at\\((\"[^\"]+\")\\)").Select(match => match.Groups[1].Value).ToList();
+        Assert.Equal(22, names.Count);
+        Assert.All(names, name => Assert.Equal(
+            Array.FindIndex(source, line => line.Contains(name)) + 1,
+            map[Array.FindIndex(generated, line => line.Contains(name))]));
+    }
+
     [Fact]
     public void TheFileNamesTheGeneratedFileAndItsSource()
     {

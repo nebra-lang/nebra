@@ -41,6 +41,7 @@ internal sealed partial class ModuleEmitter
                 break;
             }
 
+            if (i > 0) _gen.MarkSourceLine(span.StartLn);
             var code = _gen.Isolate(condition, out var prerequisites);
             if (i == 0)
             {
@@ -54,7 +55,6 @@ internal sealed partial class ModuleEmitter
                 depth++;
             }
 
-            if (i > 0) _gen.MarkSourceLine(span.StartLn);
             _gen.Write(i == 0 || prerequisites != null ? "if " : "elseif ");
             _gen.Write(code);
             _gen.BeginBlock(" then");
@@ -334,6 +334,7 @@ internal sealed partial class ModuleEmitter
         }
 
         var condition = _gen.Isolate(() => Lower(statement.Condition), out var prerequisites);
+        _gen.MarkSourceLine(statement.Condition.Span.StartLn);
         if (prerequisites != null) _gen.Place(prerequisites);
         _gen.Dedent();
         _gen.Write("until ");

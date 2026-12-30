@@ -53,6 +53,19 @@ public sealed class LuaGenerator(Config config)
     }
 
     /// <summary>
+    /// Runs <paramref name="produce"/> for a part of a statement that starts on line
+    /// <paramref name="sourceLine"/>, which the statements it needs before the expression then come from.
+    /// </summary>
+    public T AtSourceLine<T>(int sourceLine, Func<T> produce)
+    {
+        var enclosing = _sourceLine;
+        if (sourceLine > 0) _sourceLine = sourceLine;
+        var result = produce();
+        _sourceLine = enclosing;
+        return result;
+    }
+
+    /// <summary>
     /// The source line of every line <see cref="Finish"/> returns, in order, 0 for a line that
     /// comes from no source. A line carries on the source line before it, as one statement can
     /// expand over several lines.
@@ -103,7 +116,7 @@ public sealed class LuaGenerator(Config config)
 
     public void NewLine()
     {
-        Current.Append(Minify ? " " : "\n");
+        Current.Append("\n");
         _lineStart = true;
     }
 
@@ -155,12 +168,7 @@ public sealed class LuaGenerator(Config config)
         var text = Isolate(() => Capture(write), out var prerequisites);
         var closes = prerequisites is { DeclaresLocals: true } && !keepsScope;
         if (closes) BeginBlock("do");
-        if (prerequisites != null)
-        {
-            var line = _sourceLine;
-            Place(prerequisites, closes ? 1 : 0);
-            Current.MarkSourceLine(line);
-        }
+        if (prerequisites != null) Place(prerequisites, closes ? 1 : 0);
 
         if (text.Length > 0)
         {
@@ -216,16 +224,17 @@ public sealed class LuaGenerator(Config config)
             throw new InvalidOperationException("An expression needs statements before it, but no statement is being written.");
 
         var pending = _pending;
-        var (capture, indent, lineStart, blockStart) = (_capture, _indent, _lineStart, _blockStart);
+        var (capture, indent, lineStart, blockStart, sourceLine) = (_capture, _indent, _lineStart, _blockStart, _sourceLine);
         _capture = pending.Statements ??= new OutputBuffer();
         _pending = null;
         _indent = _statementIndent;
         _lineStart = true;
         _blockStart = 0;
+        _capture.MarkSourceLine(_sourceLine);
 
         write();
 
-        (_capture, _indent, _lineStart, _blockStart) = (capture, indent, lineStart, blockStart);
+        (_capture, _indent, _lineStart, _blockStart, _sourceLine) = (capture, indent, lineStart, blockStart, sourceLine);
         _pending = pending;
     }
 
@@ -258,7 +267,7 @@ public sealed class LuaGenerator(Config config)
     /// <summary>Returns what <paramref name="write"/> writes in the middle of a line instead of adding it to the output.</summary>
     public OutputBuffer Capture(Action write)
     {
-        var (capture, indent, statementIndent, lineStart, blockStart) = (_capture, _indent, _statementIndent, _lineStart, _blockStart);
+        var (capture, indent, statementIndent, lineStart, blockStart, sourceLine) = (_capture, _indent, _statementIndent, _lineStart, _blockStart, _sourceLine);
         var buffer = new OutputBuffer();
         _capture = buffer;
         _lineStart = false;
@@ -266,15 +275,19 @@ public sealed class LuaGenerator(Config config)
 
         write();
 
-        (_capture, _indent, _statementIndent, _lineStart, _blockStart) = (capture, indent, statementIndent, lineStart, blockStart);
+        (_capture, _indent, _statementIndent, _lineStart, _blockStart, _sourceLine) = (capture, indent, statementIndent, lineStart, blockStart, sourceLine);
         return buffer;
     }
 
-    /// <summary>Adds whole statements written before, <paramref name="deeper"/> levels deeper than they were written.</summary>
+    /// <summary>
+    /// Adds whole statements written before, <paramref name="deeper"/> levels deeper than they were
+    /// written. What follows them comes from the source line that was marked last.
+    /// </summary>
     public void Place(OutputBuffer statements, int deeper = 0)
     {
         if (deeper > 0 && !Minify) Current.Append(new string('\t', deeper));
         Current.Append(Indented(statements, deeper));
+        Current.MarkSourceLine(_sourceLine);
         _lineStart = true;
     }
 

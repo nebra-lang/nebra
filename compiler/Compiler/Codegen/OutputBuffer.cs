@@ -10,6 +10,7 @@ public sealed class OutputBuffer
 {
     private readonly StringBuilder _text = new();
     private readonly List<(int GeneratedLine, int SourceLine)> _sourceLines = [];
+    private int _marked;
 
     public int Length => _text.Length;
 
@@ -40,14 +41,34 @@ public sealed class OutputBuffer
         Line += other.Line;
     }
 
-    /// <summary>Records that the code written from here on comes from <paramref name="sourceLine"/>.</summary>
+    /// <summary>
+    /// Records that the code written from here on comes from <paramref name="sourceLine"/>. A line
+    /// counts as coming from where its first code does; marking again before any is written, such
+    /// as for a part of a statement, corrects the mark.
+    /// </summary>
     public void MarkSourceLine(int sourceLine) => AddSourceLine(Line, sourceLine);
 
     public override string ToString() => _text.ToString();
 
     private void AddSourceLine(int generatedLine, int sourceLine)
     {
-        if (_sourceLines.Count > 0 && _sourceLines[^1].GeneratedLine == generatedLine) return;
+        if (_sourceLines.Count > 0 && _sourceLines[^1].GeneratedLine == generatedLine)
+        {
+            if (generatedLine != Line || HasCodeSinceMark()) return;
+            _sourceLines.RemoveAt(_sourceLines.Count - 1);
+        }
+
         _sourceLines.Add((generatedLine, sourceLine));
+        _marked = Length;
+    }
+
+    private bool HasCodeSinceMark()
+    {
+        for (var index = _marked; index < Length; index++)
+        {
+            if (!char.IsWhiteSpace(_text[index])) return true;
+        }
+
+        return false;
     }
 }
