@@ -81,12 +81,15 @@ public static class QuickFixes
     private static IEnumerable<CodeAction> UseColon(AnalysisResult result, Diagnostic diagnostic)
     {
         var access = Nodes(result).OfType<DotAccessExpr>().FirstOrDefault(dot => StartsAt(dot.Span, diagnostic.Range.Start));
-        if (access == null) yield break;
+        if (access == null || access.IsOptional) yield break;
 
-        var dot = new Position(access.FieldName.Span.StartLn - 1, access.FieldName.Span.StartCol - 2);
+        var name = SourceText.Range(result.SourceText, access.FieldName.Span).Start;
+        var dot = SourceTokens.Of(result).LastOrDefault(token => token.End <= name && !token.IsComment);
+        if (dot?.Type != NebraLexer.DOT) yield break;
+
         yield return Fix("Call the method with ':'", result, diagnostic, new TextEdit
         {
-            Range = new Range(dot, new Position(dot.Line, dot.Character + 1)),
+            Range = new Range(SourceText.PositionAt(result.SourceText, dot.Start), SourceText.PositionAt(result.SourceText, dot.End)),
             NewText = ":"
         });
     }

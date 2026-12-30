@@ -93,6 +93,30 @@ public sealed class QuickFixTests
     }
 
     [Fact]
+    public async Task TheColonTakesThePlaceOfTheDotWhereverItStands()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("src/main.neb", "class Counter\n    function bump(): number return 1 end\nend\nlocal counter = new Counter()\nprint(counter -- the counter\n    . bump())\n"));
+
+        var changed = await ApplyFix(session, "src/main.neb", "ErrInstanceMethodNeedsColon", "Call the method with ':'");
+
+        Assert.EndsWith("print(counter -- the counter\n    : bump())\n", changed["src/main.neb"]);
+    }
+
+    [Fact]
+    public async Task AnOptionalCallKeepsItsDotBecauseItHasNoFormWithAColon()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("src/main.neb", "class Counter\n    function bump(): number return 1 end\nend\nlocal counter: Counter? = new Counter()\nprint(counter?.bump())\n"));
+
+        var diagnostics = await session.OpenAsync("src/main.neb");
+        var actions = await session.CodeActionsAsync("src/main.neb", diagnostics);
+
+        Assert.NotEmpty(diagnostics);
+        Assert.DoesNotContain(actions, action => action.Title.StartsWith("Call the method", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AnInterfaceMethodCalledWithADotIsCalledWithAColon()
     {
         await using var session = await LspSession.StartAsync(
