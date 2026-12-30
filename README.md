@@ -164,9 +164,9 @@ nebra migrate             # rename files and rewrite the matching tokens
 ```
 
 It renames `*.lux` to `*.neb`, `lux.toml` to `nebra.toml`, `lux.lock` to `nebra.lock`, and rewrites
-a fixed set of tokens (`lux_modules`, `lux:test`, `LUX_*`, `__lux*`, CLI invocations in build
-scripts). Replacement is token-based rather than a blanket substitution, so your own identifiers and
-prose that merely contain the word survive untouched. A copy of the project is written to
+a fixed set of names (`lux_modules`, `lux:test`, `LUX_HOME` and the other variables of the tool,
+`__lux*`, CLI invocations in build scripts). In programs, file names are only replaced in strings and
+comments, so your own identifiers survive untouched. A copy of the project is written to
 `.nebra-migrate-backup/` first.
 
 `lux_modules/` is deliberately left alone because its contents are fetched, not authored. Delete it
