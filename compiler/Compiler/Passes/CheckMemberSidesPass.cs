@@ -6,18 +6,14 @@ using Type = Nebra.IR.Type;
 namespace Nebra.Compiler.Passes;
 
 /// <summary>
-/// Per-file pass that enforces <c>@side</c> on individual class / interface
-/// members. Runs after <see cref="InferTypesPass"/> so receiver types are
-/// resolved on every <see cref="DotAccessExpr"/> / <see cref="MethodCallExpr"/>
-/// / <see cref="NewExpr"/>. Looks the resolved member up on the receiver
-/// class/interface and reports <see cref="DiagnosticCode.ErrSymbolWrongSide"/>
-/// when the member's side doesn't cover the file's mask.
+/// Per-file pass that enforces <c>@side</c> on the members of classes and interfaces, reporting
+/// <see cref="DiagnosticCode.ErrSymbolWrongSide"/> for one the file cannot reach. Runs after
+/// <see cref="InferTypesPass"/>, which knows the type of every receiver and reports the operators
+/// itself, as it picks their overloads.
 /// </summary>
 /// <remarks>
-/// Companion to <see cref="CheckSidesPass"/>: that pass handles top-level
-/// <see cref="NameRef"/>s (typed before inference); this one handles member
-/// access (typed after inference). Both no-op when the project has no
-/// <c>[sides]</c> config or when the file's mask is <see cref="Side.All"/>.
+/// Companion to <see cref="CheckSidesPass"/>, which handles the names of symbols. Both do nothing
+/// when the project has no <c>[sides]</c> section or the file is in none of its globs.
 /// </remarks>
 public sealed class CheckMemberSidesPass()
     : Pass(PassName, PassScope.PerFile, noErrors: false, InferTypesPass.PassName)
@@ -35,354 +31,116 @@ public sealed class CheckMemberSidesPass()
             context.Config.ProjectRoot);
         if (fileMask == Side.All) return true;
 
-        VisitStmtList(context, context.File.Hir.Body, fileMask);
-        if (context.File.Hir.Return != null)
-            VisitStmt(context, context.File.Hir.Return, fileMask);
+        var nodes = NodeTree.Index(context.File.Hir).Values;
+        var written = nodes.OfType<AssignStmt>().SelectMany(assignment => assignment.Targets).ToHashSet();
+        var counted = nodes.OfType<IncDecExpr>().Select(count => count.Target).ToHashSet();
+        foreach (var node in nodes) Check(context, node, written.Contains(node), counted.Contains(node), fileMask);
         return true;
     }
 
-    private static void VisitStmtList(PassContext ctx, List<Stmt> stmts, Side fileMask)
+    private static void Check(PassContext ctx, Node node, bool isWritten, bool isCounted, Side fileMask)
     {
-        foreach (var stmt in stmts) VisitStmt(ctx, stmt, fileMask);
-    }
-
-    private static void VisitStmt(PassContext ctx, Stmt stmt, Side fileMask)
-    {
-        switch (stmt)
+        switch (node)
         {
-            case ExportStmt ex: VisitDecl(ctx, ex.Declaration, fileMask); break;
-            case Decl d: VisitDecl(ctx, d, fileMask); break;
-            case ExprStmt es: VisitExpr(ctx, es.Expression, fileMask); break;
-            case AssignStmt asg:
-                foreach (var t in asg.Targets) VisitExpr(ctx, t, fileMask);
-                foreach (var v in asg.Values) VisitExpr(ctx, v, fileMask);
+            case DotAccessExpr access:
+                CheckAccess(access.Object, access.FieldName.Name, access.FieldName.Span);
                 break;
-            case DoBlockStmt db: VisitStmtList(ctx, db.Body, fileMask); break;
-            case TryStmt tryStmt:
-                foreach (var block in tryStmt.Blocks) VisitStmtList(ctx, block, fileMask);
+            case IndexAccessExpr { Index: StringLiteralExpr key } access:
+                CheckAccess(access.Object, key.Value, key.Span);
                 break;
-            case WhileStmt w:
-                VisitExpr(ctx, w.Condition, fileMask);
-                VisitStmtList(ctx, w.Body, fileMask);
+            case MethodCallExpr call:
+                ReportsMember(ctx, TypeOf(ctx, call), call.MethodName.Name, call.MethodName.Span, isClass: false, MemberKind.Setter, fileMask);
                 break;
-            case RepeatStmt r:
-                VisitStmtList(ctx, r.Body, fileMask);
-                VisitExpr(ctx, r.Condition, fileMask);
+            case NewExpr creation when ctx.Pkg!.Syms.GetByID(creation.ClassName.Sym, out var symbol) && ctx.Pkg.Types.GetByID(symbol.Type, out var type):
+                CheckConstructor(ctx, type, creation.ClassName.Span, fileMask);
                 break;
-            case IfStmt ifs:
-                VisitExpr(ctx, ifs.Condition, fileMask);
-                VisitStmtList(ctx, ifs.Body, fileMask);
-                foreach (var clause in ifs.ElseIfs)
-                {
-                    VisitExpr(ctx, clause.Condition, fileMask);
-                    VisitStmtList(ctx, clause.Body, fileMask);
-                }
-                if (ifs.ElseBody != null) VisitStmtList(ctx, ifs.ElseBody, fileMask);
+            case ClassDecl { BaseClass: { } baseClass, Constructors: var constructors } when ctx.Pkg!.Syms.GetByID(baseClass.Sym, out var symbol) && ctx.Pkg.Types.GetByID(symbol.Type, out var type):
+                foreach (var call in constructors.SelectMany(constructor => constructor.Body).OfType<ExprStmt>().Select(statement => statement.Expression).OfType<SuperCallExpr>())
+                    CheckConstructor(ctx, type, call.Span, fileMask);
                 break;
-            case NumericForStmt nf:
-                VisitExpr(ctx, nf.Start, fileMask);
-                VisitExpr(ctx, nf.Limit, fileMask);
-                if (nf.Step != null) VisitExpr(ctx, nf.Step, fileMask);
-                VisitStmtList(ctx, nf.Body, fileMask);
-                break;
-            case GenericForStmt gf:
-                foreach (var it in gf.Iterators) VisitExpr(ctx, it, fileMask);
-                VisitStmtList(ctx, gf.Body, fileMask);
-                break;
-            case ReturnStmt rs:
-                foreach (var v in rs.Values) VisitExpr(ctx, v, fileMask);
-                break;
-            case MatchStmt ms:
-                VisitExpr(ctx, ms.Scrutinee, fileMask);
-                foreach (var arm in ms.Arms)
-                {
-                    if (arm.Pattern.ValueExpr != null) VisitExpr(ctx, arm.Pattern.ValueExpr, fileMask);
-                    if (arm.Guard != null) VisitExpr(ctx, arm.Guard, fileMask);
-                    VisitStmtList(ctx, arm.Body, fileMask);
-                }
-                break;
-            case DeferStmt ds:
-                if (ds.Call != null) VisitExpr(ctx, ds.Call, fileMask);
-                if (ds.Block != null) VisitStmtList(ctx, ds.Block, fileMask);
-                break;
-            case GuardStmt gs:
-                VisitExpr(ctx, gs.Condition, fileMask);
-                if (gs.ElseExpr != null) VisitExpr(ctx, gs.ElseExpr, fileMask);
-                break;
+        }
+
+        void CheckAccess(Expr receiver, string name, TextSpan span)
+        {
+            var type = ctx.Pkg!.Types.GetByID(receiver.Type, out var known) ? Definition(known) : null;
+            var isClass = receiver is NameExpr named && ctx.Pkg.Syms.GetByID(named.Name.Sym, out var symbol) && symbol.Kind == SymbolKind.Class;
+            if (!isWritten && ReportsMember(ctx, type, name, span, isClass, MemberKind.Setter, fileMask)) return;
+            if (isWritten || isCounted) ReportsMember(ctx, type, name, span, isClass, MemberKind.Getter, fileMask);
         }
     }
 
-    private static void VisitDecl(PassContext ctx, Decl decl, Side fileMask)
+    /// <summary>The type whose method <paramref name="call"/> calls, for <c>super:method()</c> the base class.</summary>
+    private static Type? TypeOf(PassContext ctx, MethodCallExpr call)
     {
-        switch (decl)
-        {
-            case FunctionDecl fd:
-                foreach (var p in fd.Parameters)
-                    if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                VisitStmtList(ctx, fd.Body, fileMask);
-                if (fd.ReturnStmt != null) VisitStmt(ctx, fd.ReturnStmt, fileMask);
-                break;
-            case LocalFunctionDecl lfd:
-                foreach (var p in lfd.Parameters)
-                    if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                VisitStmtList(ctx, lfd.Body, fileMask);
-                if (lfd.ReturnStmt != null) VisitStmt(ctx, lfd.ReturnStmt, fileMask);
-                break;
-            case LocalDecl ld:
-                foreach (var e in ld.Values) VisitExpr(ctx, e, fileMask);
-                break;
-            case ClassDecl cd:
-                foreach (var f in cd.Fields)
-                    if (f.DefaultValue != null) VisitExpr(ctx, f.DefaultValue, fileMask);
-                foreach (var classConstructor in cd.Constructors)
-                {
-                    foreach (var p in classConstructor.Parameters)
-                        if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                    VisitStmtList(ctx, classConstructor.Body, fileMask);
-                    if (classConstructor.ReturnStmt != null) VisitStmt(ctx, classConstructor.ReturnStmt, fileMask);
-                }
-                foreach (var m in cd.Methods)
-                {
-                    foreach (var p in m.Parameters)
-                        if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                    VisitStmtList(ctx, m.Body, fileMask);
-                    if (m.ReturnStmt != null) VisitStmt(ctx, m.ReturnStmt, fileMask);
-                }
-                foreach (var a in cd.Accessors)
-                {
-                    foreach (var p in a.Parameters)
-                        if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                    VisitStmtList(ctx, a.Body, fileMask);
-                }
-                break;
-        }
-    }
-
-    private static void VisitExpr(PassContext ctx, Expr? expr, Side fileMask)
-    {
-        if (expr == null) return;
-        switch (expr)
-        {
-            case DotAccessExpr dot:
-                VisitExpr(ctx, dot.Object, fileMask);
-                CheckMember(ctx, dot.Object, dot.FieldName, fileMask, isMethodCall: false);
-                break;
-            case MethodCallExpr mc:
-                VisitExpr(ctx, mc.Object, fileMask);
-                CheckMember(ctx, mc.Object, mc.MethodName, fileMask, isMethodCall: true);
-                foreach (var a in mc.Arguments) VisitExpr(ctx, a, fileMask);
-                break;
-            case NewExpr nw:
-                CheckConstructor(ctx, nw, fileMask);
-                foreach (var a in nw.Arguments) VisitExpr(ctx, a, fileMask);
-                break;
-            case FunctionCallExpr fc:
-                VisitExpr(ctx, fc.Callee, fileMask);
-                foreach (var a in fc.Arguments) VisitExpr(ctx, a, fileMask);
-                break;
-            case IndexAccessExpr idx:
-                VisitExpr(ctx, idx.Object, fileMask);
-                VisitExpr(ctx, idx.Index, fileMask);
-                break;
-            case BinaryExpr b:
-                VisitExpr(ctx, b.Left, fileMask);
-                VisitExpr(ctx, b.Right, fileMask);
-                break;
-            case UnaryExpr u: VisitExpr(ctx, u.Operand, fileMask); break;
-            case ParenExpr p: VisitExpr(ctx, p.Inner, fileMask); break;
-            case TableConstructorExpr tc:
-                foreach (var f in tc.Fields)
-                {
-                    if (f.Key != null) VisitExpr(ctx, f.Key, fileMask);
-                    VisitExpr(ctx, f.Value, fileMask);
-                }
-                break;
-            case InterpolatedStringExpr iss:
-                foreach (var part in iss.Parts)
-                    if (part is InterpExprPart ep) VisitExpr(ctx, ep.Expression, fileMask);
-                break;
-            case FunctionDefExpr fde:
-                foreach (var p in fde.Parameters)
-                    if (p.DefaultValue != null) VisitExpr(ctx, p.DefaultValue, fileMask);
-                VisitStmtList(ctx, fde.Body, fileMask);
-                if (fde.ReturnStmt != null) VisitStmt(ctx, fde.ReturnStmt, fileMask);
-                break;
-            case NonNilAssertExpr nna: VisitExpr(ctx, nna.Inner, fileMask); break;
-            case IncDecExpr inc: VisitExpr(ctx, inc.Target, fileMask); break;
-            case TypeCheckExpr tc2: VisitExpr(ctx, tc2.Inner, fileMask); break;
-            case TypeCastExpr tcx: VisitExpr(ctx, tcx.Inner, fileMask); break;
-            case TypeOfExpr to: VisitExpr(ctx, to.Inner, fileMask); break;
-            case InstanceOfExpr io: VisitExpr(ctx, io.Inner, fileMask); break;
-            case MatchExpr me:
-                VisitExpr(ctx, me.Scrutinee, fileMask);
-                foreach (var arm in me.Arms)
-                {
-                    if (arm.Pattern.ValueExpr != null) VisitExpr(ctx, arm.Pattern.ValueExpr, fileMask);
-                    if (arm.Guard != null) VisitExpr(ctx, arm.Guard, fileMask);
-                    VisitExpr(ctx, arm.Value, fileMask);
-                }
-                break;
-            case AwaitExpr aw: VisitExpr(ctx, aw.Expression, fileMask); break;
-            case SuperCallExpr sc:
-                foreach (var a in sc.Arguments) VisitExpr(ctx, a, fileMask);
-                break;
-        }
+        if (!ctx.Pkg!.Types.GetByID(call.Object.Type, out var type)) return null;
+        return call.IsSuper ? (Definition(type) as ClassType)?.BaseClass : Definition(type);
     }
 
     /// <summary>
-    /// Resolves the receiver's class/interface type (unwrapping nullable and
-    /// parameterized types) and looks up the member's side mask. When the
-    /// member belongs to an inherited type we walk up the base chain so a
-    /// <c>@side(server)</c> on <c>Entity.Kick</c> covers <c>Player.Kick</c>
-    /// too without needing to re-annotate.
+    /// Reports the member called <paramref name="name"/> nearest to <paramref name="type"/> when the
+    /// file cannot reach it, leaving out the half of a property that is not used. A class that
+    /// declares a member again without a side of its own offers it everywhere, whatever the class it
+    /// extends says.
     /// </summary>
-    private static void CheckMember(PassContext ctx, Expr receiver, NameRef memberName, Side fileMask, bool isMethodCall)
+    private static bool ReportsMember(PassContext ctx, Type? type, string name, TextSpan span, bool isClass, MemberKind unused, Side fileMask)
     {
-        var pkg = ctx.Pkg!;
-        if (!pkg.Types.GetByID(receiver.Type, out var recvType)) return;
+        var members = MembersNamed(ctx, type, name).ToList();
+        var member = (isClass ? members.Find(candidate => candidate.IsStatic) : null) ?? members.Find(candidate => candidate.Kind != unused);
+        if (member == null) return false;
 
-        // Unwrap nullable / parameterized to the underlying definition.
-        recvType = Unwrap(recvType);
+        var sides = SidesOf(member);
+        if (sides.Exists(side => side.IsAccessibleFrom(fileMask))) return false;
 
-        var isClassRef = receiver is NameExpr ne
-            && pkg.Syms.GetByID(ne.Name.Sym, out var s)
-            && s.Kind == SymbolKind.Class;
-
-        if (recvType is ClassType ct)
-        {
-            // Locate the class in the inheritance chain where the member is
-            // actually defined, then check THAT class's side map. A child
-            // class that shadows a member without an explicit @side means the
-            // override is unrestricted — we must not lift the parent's
-            // restriction up through the shadow.
-            for (var cur = ct; cur != null; cur = cur.BaseClass)
-            {
-                var name = memberName.Name;
-                if (isClassRef && cur.StaticMethods.ContainsKey(name))
-                {
-                    if (AnyOverloadAccessible(cur.StaticMethodOverloadSides, name, fileMask)) return;
-                    cur.StaticMethodSides.TryGetValue(name, out var ss);
-                    Report(ctx, memberName, fileMask, ss, cur.Name, name);
-                    return;
-                }
-                if (cur.InstanceFields.ContainsKey(name))
-                {
-                    cur.FieldSides.TryGetValue(name, out var fs);
-                    Report(ctx, memberName, fileMask, fs, cur.Name, name);
-                    return;
-                }
-                if (cur.Methods.ContainsKey(name))
-                {
-                    if (AnyOverloadAccessible(cur.MethodOverloadSides, name, fileMask)) return;
-                    cur.MethodSides.TryGetValue(name, out var ms);
-                    Report(ctx, memberName, fileMask, ms, cur.Name, name);
-                    return;
-                }
-                if (cur.Getters.ContainsKey(name))
-                {
-                    cur.GetterSides.TryGetValue(name, out var gs);
-                    Report(ctx, memberName, fileMask, gs, cur.Name, name);
-                    return;
-                }
-                if (cur.StaticMethods.ContainsKey(name))
-                {
-                    if (AnyOverloadAccessible(cur.StaticMethodOverloadSides, name, fileMask)) return;
-                    cur.StaticMethodSides.TryGetValue(name, out var ss2);
-                    Report(ctx, memberName, fileMask, ss2, cur.Name, name);
-                    return;
-                }
-            }
-        }
-        else if (recvType is InterfaceType it)
-        {
-            if (CheckInterfaceMember(ctx, memberName, fileMask, it)) return;
-            // Walk base interfaces breadth-first.
-            var visited = new HashSet<InterfaceType>();
-            var queue = new Queue<InterfaceType>(it.BaseInterfaces);
-            while (queue.TryDequeue(out var bi))
-            {
-                if (!visited.Add(bi)) continue;
-                if (CheckInterfaceMember(ctx, memberName, fileMask, bi)) return;
-                foreach (var p in bi.BaseInterfaces) queue.Enqueue(p);
-            }
-        }
+        Report(ctx, span, $"{member.OwnerName}.{name}", sides[^1], fileMask);
+        return true;
     }
 
-    private static bool CheckInterfaceMember(PassContext ctx, NameRef memberName, Side fileMask, InterfaceType it)
+    /// <summary>The members called <paramref name="name"/> of a class, an interface or what bounds a type parameter.</summary>
+    private static IEnumerable<ClassMember> MembersNamed(PassContext ctx, Type? type, string name) => type switch
     {
-        var name = memberName.Name;
-        if (it.Methods.ContainsKey(name))
+        ClassType classType => classType.MembersNamed(name),
+        InterfaceType contract => Type.BaseInterfacesOf(contract).Prepend(contract).SelectMany(current => current.OwnMembersNamed(name)),
+        TypeParameterType typeParameter => typeParameter.ImplementsBounds.Prepend(typeParameter.ExtendsBound ?? TypID.Invalid)
+            .SelectMany(bound => ctx.Pkg!.Types.GetByID(bound, out var boundType) ? MembersNamed(ctx, Definition(boundType), name) : []),
+        _ => [],
+    };
+
+    /// <summary>The sides of a member, of each overload of a method.</summary>
+    private static List<Side> SidesOf(ClassMember member)
+    {
+        var overloads = member.Owner switch
         {
-            if (AnyOverloadAccessible(it.MethodOverloadSides, name, fileMask)) return true;
-            it.MethodSides.TryGetValue(name, out var ms);
-            Report(ctx, memberName, fileMask, ms, it.Name, name);
-            return true;
-        }
-        if (it.Fields.ContainsKey(name))
+            ClassType classType => member.IsStatic ? classType.StaticMethodOverloadSides : classType.MethodOverloadSides,
+            InterfaceType contract => contract.MethodOverloadSides,
+            _ => [],
+        };
+        if (member.Kind == MemberKind.Method) return overloads.GetValueOrDefault(member.Name) ?? [Side.All];
+
+        var sides = (member.Owner, member.Kind) switch
         {
-            it.FieldSides.TryGetValue(name, out var fs);
-            Report(ctx, memberName, fileMask, fs, it.Name, name);
-            return true;
-        }
-        return false;
+            (ClassType classType, MemberKind.Field) => classType.FieldSides,
+            (ClassType classType, MemberKind.Getter) => classType.GetterSides,
+            (ClassType classType, _) => classType.SetterSides,
+            (InterfaceType contract, _) => contract.FieldSides,
+            _ => [],
+        };
+        return [sides.GetValueOrDefault(member.Name, Side.All)];
     }
 
-    /// <summary>
-    /// True when any overload of <paramref name="name"/> in
-    /// <paramref name="overloadSides"/> is reachable from
-    /// <paramref name="fileMask"/>. An overloaded method with at least one
-    /// side-appropriate variant is OK at the call site — <see cref="InferTypesPass"/>'s
-    /// overload dispatcher will pick that variant and surface a real diagnostic
-    /// (param-count / type mismatch) if no overload actually matches.
-    /// </summary>
-    private static bool AnyOverloadAccessible(Dictionary<string, List<Side>> overloadSides,
-        string name, Side fileMask)
+    private static void CheckConstructor(PassContext ctx, Type type, TextSpan span, Side fileMask)
     {
-        if (!overloadSides.TryGetValue(name, out var sides) || sides.Count <= 1) return false;
-        foreach (var s in sides)
-        {
-            if (s == Side.None || s == Side.All) return true;
-            if (s.IsAccessibleFrom(fileMask)) return true;
-        }
-        return false;
+        if (Definition(type) is ClassType classType && !classType.ConstructorSide.IsAccessibleFrom(fileMask))
+            Report(ctx, span, $"{classType.Name}.constructor", classType.ConstructorSide, fileMask);
     }
 
-    private static void CheckConstructor(PassContext ctx, NewExpr nw, Side fileMask)
+    /// <summary>The class or interface behind a type that may be <c>nil</c> or has type arguments.</summary>
+    private static Type Definition(Type type) => type switch
     {
-        if (nw.ClassName.Sym == SymID.Invalid) return;
-        var pkg = ctx.Pkg!;
-        if (!pkg.Syms.GetByID(nw.ClassName.Sym, out var sym)) return;
-        if (!pkg.Types.GetByID(sym.Type, out var raw)) return;
-        if (Unwrap(raw) is not ClassType ct) return;
-        var side = ct.ConstructorSide;
-        if (side == Side.All) return;
-        if (side.IsAccessibleFrom(fileMask)) return;
-        ctx.Diag.Report(nw.ClassName.Span, DiagnosticCode.ErrSymbolWrongSide,
-            $"{ct.Name}.constructor", side.Format(), fileMask.Format());
-    }
+        UnionType union when union.Types.FirstOrDefault(member => member.Kind != TypeKind.PrimitiveNil) is { } member => Definition(member),
+        ParameterizedType parameterized => parameterized.Definition,
+        _ => type,
+    };
 
-    private static Type Unwrap(Type t)
-    {
-        // `T?` is encoded as `T | nil` (a UnionType) — pull out the non-nil
-        // member so member lookup hits the class/interface. ParameterizedType
-        // is type-erased here; the side maps live on the raw definition.
-        if (t is UnionType u)
-        {
-            foreach (var member in u.Types)
-                if (member.Kind != TypeKind.PrimitiveNil)
-                    return Unwrap(member);
-        }
-        if (t is ParameterizedType pt) return pt.Definition;
-        return t;
-    }
-
-    private static void Report(PassContext ctx, NameRef memberName, Side fileMask, Side memberSide, string typeName, string member)
-    {
-        // `Side.None` (= 0) is the dictionary default for a key that was not
-        // explicitly stamped — treat as unrestricted.
-        if (memberSide == Side.None || memberSide == Side.All) return;
-        if (memberSide.IsAccessibleFrom(fileMask)) return;
-        ctx.Diag.Report(memberName.Span, DiagnosticCode.ErrSymbolWrongSide,
-            $"{typeName}.{member}", memberSide.Format(), fileMask.Format());
-    }
+    private static void Report(PassContext ctx, TextSpan span, string member, Side side, Side fileMask) =>
+        ctx.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, member, side.Format(), fileMask.Format());
 }

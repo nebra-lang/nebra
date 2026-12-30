@@ -9,16 +9,18 @@ internal partial class IRVisitor
     /// Maps an accessor keyword to its kind. The grammar accepts any identifier in that position,
     /// so anything other than <c>get</c> or <c>set</c> is reported rather than silently treated as
     /// a setter, which is what a mistyped <c>get</c> used to become. For <c>override operator +</c>
-    /// the syntax error says what is wrong.
+    /// the syntax error says what is wrong. A mistaken word counts as the kind that takes
+    /// <paramref name="parameters"/>, so nothing else is reported for the member.
     /// </summary>
-    private AccessorKind ResolveAccessorKind(string kindName, Antlr4.Runtime.Tree.ITerminalNode token)
+    private AccessorKind ResolveAccessorKind(string kindName, Antlr4.Runtime.Tree.ITerminalNode token, List<Parameter> parameters)
     {
         if (kindName == "get") return AccessorKind.Getter;
         if (kindName == "set") return AccessorKind.Setter;
 
         if (kindName == "operator" && HasSyntaxError((Antlr4.Runtime.ParserRuleContext)token.Parent)) return AccessorKind.Getter;
-        diag.Report(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor, kindName);
-        return AccessorKind.Getter;
+        diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor,
+            kindName == "method" ? "a method of a class is declared with `function`; the word `method` belongs to interfaces" : null, null, kindName);
+        return parameters.Count == 0 ? AccessorKind.Getter : AccessorKind.Setter;
     }
 
     private static bool HasSyntaxError(Antlr4.Runtime.ParserRuleContext context)
@@ -402,8 +404,8 @@ internal partial class IRVisitor
                 {
                     var kindName = accessor.NAME().GetText();
                     var propName = NameRefFromMember(accessor.memberName());
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(), parameters);
                     var rejected = RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
                     var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor)) { TypeParams = rejected };
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
@@ -564,8 +566,8 @@ internal partial class IRVisitor
                 {
                     var kindName = accessor.NAME().GetText();
                     var propName = NameRefFromMember(accessor.memberName());
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(), parameters);
                     var rejected = RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
                     var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor)) { TypeParams = rejected };
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
@@ -753,8 +755,8 @@ internal partial class IRVisitor
                     var isOverride = accessor.OVERRIDE() != null;
                     var kindName = accessor.NAME(0).GetText();
                     var propName = NameRefFromTerm(accessor.NAME(1));
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0));
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(accessor.funcBody());
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0), parameters);
                     var rejected = RejectTypeParams(accessor.funcBody().typeParamList(), "a getter or setter");
                     var accNode = new ClassAccessorNode(kind, propName, parameters, returnType, body, ret, isOverride, SpanFromCtx(accessor)) { TypeParams = rejected };
                     accNode.Annotations = VisitAnnotationListContent(accessor.annotationList());

@@ -3773,8 +3773,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var fn = fns[i];
             var side = i < sides.Count ? sides[i] : Side.All;
-            // A symbol with side X is reachable from a file with mask F when
-            // every bit of X is in F (see SideExtensions.IsAccessibleFrom).
             if (!side.IsAccessibleFrom(fileMask)) continue;
 
             // Method overloads include the synthetic `self` parameter for

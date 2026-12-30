@@ -87,10 +87,9 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (type is not ClassType classType) return false;
 
-        var (overloads, sides) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
-        if (overloads.Count == 0) return false;
+        if (CollectMethodOverloads(pc, classType, name, staticOnly: false).Fns.Count == 0) return false;
 
-        var picked = PickOperator(pc, overloads, sides, arguments);
+        var picked = PickOperator(pc, classType, name, span, arguments);
         if (picked == null)
         {
             pc.Diag.Report(span, DiagnosticCode.ErrFuncParamMismatch, $"operator {OperatorSymbol(name)}", arguments.Count);

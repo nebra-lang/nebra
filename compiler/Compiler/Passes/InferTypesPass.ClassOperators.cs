@@ -27,7 +27,7 @@ public sealed partial class InferTypesPass
 
         if (OperatorsOf(pc, receiverType, metamethod) is { Overloads.Count: > 0 } declared)
         {
-            if (PickOperator(pc, declared.Overloads, declared.Sides, [argumentType]) is not { } picked)
+            if (PickOperator(pc, declared.Class, metamethod, binary.Span, [argumentType]) is not { } picked)
             {
                 var accepted = declared.Overloads.Where(overload => overload.ParamTypes.Count > 1)
                     .Select(overload => TypeName(pc, overload.ParamTypes[1].ID)).Distinct();
@@ -65,7 +65,7 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (UnaryOpToMetamethod(unary.Op) is not { } metamethod) return false;
         if (OperatorsOf(pc, operand, metamethod) is not { Overloads.Count: > 0 } declared) return false;
-        if (PickOperator(pc, declared.Overloads, declared.Sides, []) is not { } picked) return false;
+        if (PickOperator(pc, declared.Class, metamethod, unary.Span, []) is not { } picked) return false;
 
         result = SpecializedReturn(pc, picked, [operand]);
         return true;
@@ -75,22 +75,28 @@ public sealed partial class InferTypesPass
     /// The overloads of the operator <paramref name="metamethod"/> that a value of
     /// <paramref name="operand"/> has: those of its class, or of the class bounding a type parameter.
     /// </summary>
-    private (ClassType Class, List<FunctionType> Overloads, List<Side> Sides)? OperatorsOf(PassContext pc, TypID operand, string metamethod)
+    private (ClassType Class, List<FunctionType> Overloads)? OperatorsOf(PassContext pc, TypID operand, string metamethod)
     {
         if (!pc.Pkg!.Types.GetByID(MemberTypeOf(pc, operand), out var type) || type is not ClassType classType) return null;
 
-        var (overloads, sides) = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false);
-        return (classType, overloads, sides);
+        return (classType, CollectMethodOverloads(pc, classType, metamethod, staticOnly: false).Fns);
     }
 
     /// <summary>
-    /// The overload that takes the operands. One of a side this file does not run on is only picked
-    /// when no other fits, and reported by the check of the sides later.
+    /// The overload of the operator <paramref name="metamethod"/> that takes the operands. One of a
+    /// side this file does not run on is only picked when no other fits, and reported.
     /// </summary>
-    private FunctionType? PickOperator(PassContext pc, List<FunctionType> overloads, List<Side> sides, List<TypID> arguments)
+    private FunctionType? PickOperator(PassContext pc, ClassType classType, string metamethod, TextSpan span, List<TypID> arguments)
     {
-        return PickOverload(pc, overloads, sides, arguments, prefixSelf: true)
-            ?? PickOverload(pc, overloads, overloads.ConvertAll(_ => Side.All), arguments, prefixSelf: true);
+        var (overloads, sides) = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false);
+        if (PickOverload(pc, overloads, sides, arguments, prefixSelf: true) is { } picked) return picked;
+
+        var fileMask = ResolveFileSideMask(pc);
+        var index = sides.FindIndex(side => !side.IsAccessibleFrom(fileMask));
+        if (index < 0 || PickOverload(pc, overloads, overloads.ConvertAll(_ => Side.All), arguments, prefixSelf: true) is not { } hidden) return null;
+
+        pc.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, $"{classType.Name}.operator {OperatorSymbol(metamethod)}", sides[index].Format(), fileMask.Format());
+        return hidden;
     }
 
     /// <summary>

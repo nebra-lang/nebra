@@ -109,4 +109,16 @@ public sealed class ClassMemberTests
 
         Assert.Equal(DiagnosticCode.ErrTypeMismatch, Assert.Single(errors).Code);
     }
+
+    [Theory]
+    [InlineData("method kick(): nil", "a method of a class is declared with `function`; the word `method` belongs to interfaces")]
+    [InlineData("method kick(reason: string): nil", "a method of a class is declared with `function`; the word `method` belongs to interfaces")]
+    [InlineData("gett name(): nil", null)]
+    public void AnUnknownWordBeforeAMemberIsReportedOnce(string head, string? help)
+    {
+        var error = Assert.Single(Check($"class Player\n    {head}\n    end\nend\nprint(Player)\n"));
+
+        Assert.Equal(DiagnosticCode.ErrInvalidAccessor, error.Code);
+        Assert.Equal(help, error.Help);
+    }
 }
