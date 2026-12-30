@@ -93,6 +93,51 @@ public sealed class GeneratedDeclarationTests
         Assert.Empty(build.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));
     }
 
+    private const string LibraryWithMarkers = "@track\nexport class Player\n    @track\n    function name(): string return \"p\" end\nend\n@track\nexport function spawn(): Player return new Player() end\n@track\n@side(client)\nexport local limit = 1\n";
+
+    private const string MarkingAnnotation = "export local annotation = { targets = { \"Class\", \"Function\", \"Variable\", \"ClassMethod\" } }\n\nexport function apply(target: any): any\n    target.annotations[#target.annotations + 1] = ir.annotation(\"seen\", {})\n    return target\nend\n";
+
+    private static string GenerateWithMarkers()
+    {
+        var library = ProjectBuild.Run(config =>
+        {
+            config.Name = "lib";
+            config.Annotations = ["annotations"];
+        }, ("annotations/track.neb", MarkingAnnotation), ("src/model/player.neb", LibraryWithMarkers), ("src/util.neb", "export function clamp(value: number): number return value end\n"));
+
+        Assert.Empty(library.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));
+        return (string)library.Compiler.Cache["GeneratedDeclarations"]!;
+    }
+
+    /// <summary>The marker is an entry for the reflection of the library, and its name is unknown to other projects or means something else there.</summary>
+    [Fact]
+    public void AMarkerAnAnnotationLeftBehindIsNoPartOfTheDeclaration()
+    {
+        Assert.StartsWith(Lines(
+            "declare module \"lib/model/player\"",
+            "    @compiled(\"model/player\")",
+            "    class Player",
+            "        function name(): string",
+            "    end",
+            "    function spawn(): Player",
+            "    @side(client)",
+            "    limit: number",
+            "end"), GenerateWithMarkers());
+    }
+
+    [Theory]
+    [InlineData("types/lib.d.neb")]
+    [InlineData("nebra_modules/lib/lib.d.neb")]
+    public void TheIdsOfALibraryAreKnownWhereverItsDeclarationIs(string place)
+    {
+        var build = ProjectBuild.Run(config => config.Globals = place.StartsWith("types/", StringComparison.Ordinal) ? ["types/"] : [],
+            (place, GenerateWithMarkers()),
+            ("src/main.neb", "import \"lib/model/player\"\nprint(reflect.get(\"model/player::Player\"), reflect.get(\"model/player::spawn\"), reflect.get(\"util::clamp\"))\nprint(reflect.get(\"model/other::Player\"))\n"));
+
+        var warning = Assert.Single(build.Compiler.Diagnostics.Diagnostics);
+        Assert.Equal((DiagnosticCode.WarnUnknownReflectionId, 3), (warning.Code, warning.Span.StartLn));
+    }
+
     /// <summary>
     /// A subclass in another project cannot see the body of the base constructor, so the declaration
     /// says whether that constructor shows its instance and is there as an initializer.

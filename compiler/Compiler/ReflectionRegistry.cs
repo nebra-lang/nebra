@@ -105,7 +105,10 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
     /// </summary>
     public static string IdInBlock(string id, NameRef name) => $"{id}@{name.Span.StartLn}:{name.Span.StartCol}";
 
-    /// <summary>The namespaces the installed packages register their declarations under, whether they come as sources or as generated declarations.</summary>
+    /// <summary>
+    /// The namespaces other projects register their declarations under, whether they come as sources or
+    /// as generated declarations, and whether those are installed or found through <c>globals</c>.
+    /// </summary>
     private static HashSet<string> DependencyModules(PassContext context)
     {
         var modules = new HashSet<string>(StringComparer.Ordinal);
@@ -117,9 +120,11 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
                 continue;
             }
 
-            if (!InstalledPackages.Of(context.Cache, context.Config).Any(package => ModulePath(file.Filename, package.RootPath) != null)) continue;
+            if (file.Filename == null || file.Filename.StartsWith(ResolveLibsPass.EmbeddedRoot, StringComparison.Ordinal)) continue;
 
-            foreach (var module in file.Hir.Body.OfType<DeclareModuleDecl>().Select(module => PathInPackage(module.ModuleName.Name)))
+            var declared = file.Hir.Body.OfType<DeclareModuleDecl>().ToList();
+            modules.UnionWith(declared.SelectMany(module => module.Members).Concat(file.Hir.Body).OfType<IAnnotated>().Select(member => BuiltinAnnotations.ExtractCompiled(member.Annotations)).OfType<string>());
+            foreach (var module in declared.Select(module => PathInPackage(module.ModuleName.Name)))
             {
                 modules.Add(module.Length == 0 ? "init" : module);
                 if (module.Length > 0) modules.Add(module + "/init");

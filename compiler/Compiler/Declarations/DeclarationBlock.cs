@@ -382,7 +382,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         var indent = _indent + Indent;
         foreach (var field in declaration.Fields)
         {
-            WriteHeader(text, indent, field.Doc, field.Annotations);
+            WriteHeader(text, indent, field.Doc, field.Annotations, hasRules: declaration.IsContract);
             text.Append(indent).Append(Type.FieldLabel(field.Name.Name)).Append(": ").Append(Format(field.TypeAnnotation)).Append('\n');
         }
 
@@ -429,14 +429,16 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     #region Headers
 
     /// <summary>
-    /// Writes what stands above a declaration: its documentation and the annotations that are part
-    /// of it. Those a project defines itself have done their work on the sources already.
+    /// Writes what stands above a declaration: its documentation and the annotations the compiler
+    /// knows itself. Those a project defines have done their work on the sources already, and a marker
+    /// one of them left behind has a name that only means something there.
     /// </summary>
-    private void WriteHeader(StringBuilder text, string indent, Doc.DocComment? doc, List<Annotation> annotations, string? mark = null)
+    /// <param name="hasRules">Whether it is a field of a contract, where every annotation is a rule.</param>
+    private void WriteHeader(StringBuilder text, string indent, Doc.DocComment? doc, List<Annotation> annotations, string? mark = null, bool hasRules = false)
     {
         DocCommentWriter.Write(text, indent, doc);
         if (mark != null) text.Append(indent).Append(mark).Append('\n');
-        foreach (var annotation in annotations.Where(annotation => annotation.Name.Name != BuiltinAnnotations.Compiled))
+        foreach (var annotation in annotations.Where(annotation => annotation.Name.Name != BuiltinAnnotations.Compiled && (hasRules || BuiltinAnnotations.IsBuiltin(annotation.Name.Name))))
         {
             var arguments = annotation.Args.Select(argument => (argument.Name == null ? "" : argument.Name + " = ") + ArgumentText(argument.Value)).ToList();
             text.Append(indent).Append('@').Append(annotation.Name.Name);
