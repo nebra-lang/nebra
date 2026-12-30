@@ -1,0 +1,12 @@
+local function first()
+    defer do late("outer") end
+end
+first();    --!! E403A
+(function()
+    defer do late("inner") end    --!! E403A
+end)()
+local function outer()
+    defer show()    --!! E403A
+    local function show() end
+end
+local function late(text: string) print(text) end

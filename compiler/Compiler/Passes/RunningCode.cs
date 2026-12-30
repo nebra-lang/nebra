@@ -113,7 +113,8 @@ internal sealed class RunningCode
 
     /// <summary>
     /// The references a statement makes while it runs. Function bodies run later and are
-    /// left out; a class runs its base class lookup and its static field defaults right away.
+    /// left out, and so are the blocks of a <c>defer</c>, which run when the function is left; a class runs its base
+    /// class lookup and its static field defaults right away.
     /// </summary>
     public IEnumerable<Reference> ReferencesOf(Stmt statement)
     {
@@ -125,29 +126,33 @@ internal sealed class RunningCode
                 var defaults = declaration.Fields.Where(field => field is { IsStatic: true, DefaultValue: not null }).SelectMany(field => ReferencesOf(field.DefaultValue!));
                 return declaration.BaseClass is { } baseClass ? defaults.Prepend(new Reference(baseClass.Sym, baseClass.Name, baseClass.Span)) : defaults;
             default:
-                return RunningNodes(statement).SelectMany(ReferencesOf);
+                return RunningNodes(statement, withDeferred: false).SelectMany(ReferencesOf);
         }
     }
 
-    private IEnumerable<Reference> ReferencesOf(Expr expression) => RunningNodes(expression).SelectMany(ReferencesOf);
+    private IEnumerable<Reference> ReferencesOf(Expr expression) => RunningNodes(expression, withDeferred: false).SelectMany(ReferencesOf);
 
     /// <summary>What a call of <paramref name="function"/> reaches. What an async function does after its first <c>await</c> may happen later.</summary>
     private List<Reference> ReferencesOf(FunctionParts function, bool isAsync)
     {
         IEnumerable<Node> statements = function.Return == null ? function.Body : [.. function.Body, function.Return];
-        var nodes = function.Parameters.Select(parameter => parameter.DefaultValue).OfType<Node>().Concat(statements).SelectMany(RunningNodes);
+        var nodes = function.Parameters.Select(parameter => parameter.DefaultValue).OfType<Node>().Concat(statements).SelectMany(node => RunningNodes(node, withDeferred: true));
         return (isAsync ? nodes.TakeWhile(node => node is not AwaitExpr) : nodes).SelectMany(ReferencesOf).ToList();
     }
 
     /// <summary>
     /// What runs beneath <paramref name="node"/> and then <paramref name="node"/> itself, without the bodies of functions,
-    /// unless they are called where they stand.
+    /// unless they are called where they stand. The blocks of a <c>defer</c> only count <paramref name="withDeferred"/>,
+    /// where the function around them is left as well.
     /// </summary>
-    private static IEnumerable<Node> RunningNodes(Node node)
+    private static IEnumerable<Node> RunningNodes(Node node, bool withDeferred)
     {
+        if (node is DeferStmt { Block: not null } && !withDeferred) yield break;
+
         if (node is not (FunctionDecl or LocalFunctionDecl or FunctionDefExpr or ClassDecl or InterfaceDecl or ExtendDecl))
         {
-            foreach (var nested in RunningChildren(node).SelectMany(RunningNodes)) yield return nested;
+            foreach (var nested in RunningChildren(node).SelectMany(child => RunningNodes(child, withDeferred))) yield return nested;
+            foreach (var nested in CalledAtOnce(node).SelectMany(child => RunningNodes(child, withDeferred: true))) yield return nested;
         }
 
         yield return node;
@@ -155,10 +160,13 @@ internal sealed class RunningCode
 
     private static IEnumerable<Node> RunningChildren(Node node) => node switch
     {
-        FunctionCallExpr { Callee: var callee } when Unwrap(callee) is FunctionDefExpr { IsAsync: false } called => NodeTree.Children(node).Concat(NodeTree.Children(called)),
         AssignStmt assignment => assignment.Targets.SelectMany(target => target is DotAccessExpr or IndexAccessExpr ? NodeTree.Children(target) : [target]).Concat(assignment.Values),
         _ => NodeTree.Children(node),
     };
+
+    /// <summary>What a function that is called where it stands is made of.</summary>
+    private static IEnumerable<Node> CalledAtOnce(Node node) =>
+        node is FunctionCallExpr { Callee: var callee } && Unwrap(callee) is FunctionDefExpr { IsAsync: false } called ? NodeTree.Children(called) : [];
 
     private static Expr Unwrap(Expr expression) => expression is ParenExpr { Inner: var inner } ? Unwrap(inner) : expression;
 

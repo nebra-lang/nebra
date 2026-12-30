@@ -70,6 +70,17 @@ public sealed class TypeCompletionTests
         Assert.Equal(["\"id\"", "\"name\"", "\"email\""], items.Select(item => item.Label));
     }
 
+    [Theory]
+    [InlineData("local a: Pick<Account, {|cursor|}")]
+    [InlineData("local a: keyof Account = {|cursor|}")]
+    public async Task TheKeysOfAClassAreItsPublicFields(string source)
+    {
+        var items = await ItemsAsync("class Account name: string = \"\" local token: string = \"\" protected mail: string = \"\" end\n" + source);
+
+        var keys = items.Select(item => item.Label).Where(label => label.StartsWith('"'));
+        Assert.Equal(["\"name\""], keys);
+    }
+
     [Fact]
     public async Task AKeyTypedInsideAStringReplacesTheWholeString()
     {

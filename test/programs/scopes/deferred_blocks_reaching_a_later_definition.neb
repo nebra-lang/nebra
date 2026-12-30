@@ -1,0 +1,25 @@
+local function f()
+    defer do show("block") end
+    local function show(text: string) print(text) end
+    print("body")
+end
+f()
+local function g()
+    defer do late("outer") end
+    print("g")
+end
+local function run() g() end
+local function late(text: string) print(text) end
+run()
+class Door
+    function open() defer do self:close() end print("open") end
+    function close() print(closing()) end
+end
+local function closing() return "closed" end
+new Door():open()
+--> body
+--> block
+--> g
+--> outer
+--> open
+--> closed
