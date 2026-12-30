@@ -136,14 +136,14 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private LuaCode LowerParentheses(ParenExpr paren, Destination? destination)
     {
-        return CutToOneValue(paren.Inner, Lower(paren.Inner, destination)).AtLeast(Precedence.Literal);
+        return CutToOneValue(paren.Inner, Lower(paren.Inner, destination?.ForOneValue())).AtLeast(Precedence.Literal);
     }
 
     /// <summary>The operand of <c>as</c> or <c>!</c>, which speak of one value, where <paramref name="isOpen"/> says that all of a call would be used.</summary>
     private LuaCode LowerAsOneValue(Expr operand, Destination? destination, bool isOpen)
     {
-        var code = Lower(operand, destination);
-        return isOpen && destination is not { IsUsed: true } && MayGiveSeveralValues(operand) ? CutToOneValue(operand, code) : code;
+        var code = Lower(operand, destination?.ForOneValue());
+        return isOpen && destination is not { IsUsed: true } && MayLeaveSeveralValues(operand) ? CutToOneValue(operand, code) : code;
     }
 
     /// <summary>Whether <paramref name="cast"/> names a type for each of several values, as <c>load() as (number, string)</c> does, and so keeps them all.</summary>
@@ -152,7 +152,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>Puts the Lua of <paramref name="expression"/> in parentheses if it could have several values.</summary>
     private static LuaCode CutToOneValue(Expr expression, LuaCode code)
     {
-        var isOpen = Unwrap(expression) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !code.IsName;
+        var isOpen = Unwrap(expression) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !code.IsName && code.Precedence >= Precedence.Literal;
         return isOpen ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code;
     }
 
@@ -356,6 +356,7 @@ internal sealed partial class ModuleEmitter
         void WriteCall() => _gen.Statement(() =>
         {
             var code = CallPresent(expression, call, callee);
+            if (destination is { IsForOneValue: true, TakesAllValues: true } && MayGiveSeveralValues(expression)) code = CutToOneValue(expression, code);
             _gen.Write(destination?.Store(code) ?? code);
         }, keepsScope: true);
 

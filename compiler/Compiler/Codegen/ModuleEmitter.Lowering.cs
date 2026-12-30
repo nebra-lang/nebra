@@ -48,8 +48,11 @@ internal sealed partial class ModuleEmitter
 
         public bool IsReturn => Names.Length == 0;
 
-        /// <summary>Whether the destination takes every value of the expression, not only the first.</summary>
+        /// <summary>Whether the statement storing the value takes every value of a call it ends with, not only the first.</summary>
         public bool TakesAllValues => Names.Length != 1;
+
+        /// <summary>Whether the expression stands for its first value only, as in parentheses and in an arm of a match.</summary>
+        public bool IsForOneValue { get; set; }
 
         public LuaCode Result => IsReturn ? "nil" : Names[0];
 
@@ -64,7 +67,14 @@ internal sealed partial class ModuleEmitter
         public static Destination Returning(string start) => new([], start);
 
         /// <summary>The same place for one of several expressions that may store the value.</summary>
-        public Destination ForBranch() => new(Names, _start) { IsVisible = IsVisible, HoldsNil = HoldsNil, Variables = Variables };
+        public Destination ForBranch() => new(Names, _start) { IsVisible = IsVisible, HoldsNil = HoldsNil, Variables = Variables, IsForOneValue = true };
+
+        /// <summary>This destination for an expression that stands for its first value only.</summary>
+        public Destination ForOneValue()
+        {
+            IsForOneValue = true;
+            return this;
+        }
 
         public LuaCode Store(LuaCode value) => LuaCode.Join(Precedence.Or, _start, value);
 
@@ -138,7 +148,7 @@ internal sealed partial class ModuleEmitter
         {
             var branch = destination.ForBranch();
             var code = Lower(value, branch);
-            if (!branch.IsUsed) _gen.Write(branch.Store(branch.TakesAllValues && MayGiveSeveralValues(value) ? CutToOneValue(value, code) : code));
+            if (!branch.IsUsed) _gen.Write(branch.Store(branch.TakesAllValues && MayLeaveSeveralValues(value) ? CutToOneValue(value, code) : code));
             else if (branch is { IsReturn: true, IsComplete: false }) _gen.Write(branch.Store("nil"));
         }, keepsScope: true);
     }
@@ -395,6 +405,18 @@ internal sealed partial class ModuleEmitter
             ? union.Types.Any(member => member.Kind != TypeKind.PrimitiveNil && IsOpenEnded(member))
             : type is TupleType or VariadicType || type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveNil or TypeKind.TypeParameter;
     }
+
+    /// <summary>
+    /// Whether the Lua of <paramref name="expression"/>, of which only the first value counts, may give
+    /// several: that of a call does, also where <c>!</c> or a cast makes one value of it.
+    /// </summary>
+    private bool MayLeaveSeveralValues(Expr expression) => expression switch
+    {
+        ParenExpr => false,
+        NonNilAssertExpr assertion => MayLeaveSeveralValues(assertion.Inner),
+        TypeCastExpr cast when !NamesSeveralTypes(cast) => MayLeaveSeveralValues(cast.Inner),
+        _ => MayGiveSeveralValues(expression),
+    };
 
     #endregion
 }

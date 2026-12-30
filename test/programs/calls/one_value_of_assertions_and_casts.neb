@@ -1,0 +1,49 @@
+local function maybe(): (string?, number?) return "x", 1 end
+local function two(): (string, number) return "y", 2 end
+local function count(...: any): number return select("#", ...) end
+local v: any = nil
+local function a(k: number): string return match k case 1 then maybe()! case _ then "z" end end
+local function b(k: number): string return match k case 1 then two() as string case _ then "z" end end
+local function c(k: number): string return match k case 1 then (match k case 1 then maybe()! case _ then "q" end) case _ then "z" end end
+local function d(k: number): any return match k case 1 then (two() as any) case _ then "z" end end
+local function e(k: number): any return v ?? two() as string end
+local function f(k: number): any return v ?? maybe()! end
+local function g(k: number): any return match k case 1 then two()! as string case _ then "z" end end
+local function h(k: number): any return match k case 1 then two() case _ then "z" end end
+local function i(...: any): any return match 1 case 1 then ... as string case _ then "z" end end
+local function j(...: any): any return match 1 case 1 then ...! case _ then "z" end end
+local fn: (() -> (string, number))? = two
+local function l(): any return match 1 case 1 then fn?()! case _ then "z" end end
+local function m(): any return match 1 case 1 then fn?() as string case _ then "z" end end
+local function n(): any return v ?? fn?()! end
+print(count(a(1)), count(b(1)), count(c(1)), count(d(1)), count(e(1)), count(f(1)), count(g(1)), count(h(1)))    --> 1	1	1	1	1	1	1	1
+print(count(i(1, 2)), count(j(1, 2)), count(l()), count(m()), count(n()))    --> 1	1	1	1	1
+class Box
+    function pair(): (string, number) return "p", 3 end
+    function one(k: number): string return match k case 1 then self:pair()! case _ then "z" end end
+    function cast(k: number): string return match k case 1 then self:pair() as string case _ then "z" end end
+end
+local box = new Box()
+print(count(box:one(1)), count(box:cast(1)))    --> 1	1
+local async function pair(): (string, number) return "p", 3 end
+local async function run(k: number): string return match k case 1 then (await pair())! case _ then "z" end end
+local async function run2(k: number): string return match k case 1 then await pair() as string case _ then "z" end end
+local async function main(): nil
+    print(count(await run(1)), count(await run2(1)))    --> 1	1
+end
+main()
+local p, q = match 1 case 1 then two()! case _ then "z" end
+print(p, q)    --> y	nil
+local function o(): any return fn?()! end
+local function p1(): any return (fn?()) end
+local function q1(): any return two()! as string end
+local function r1(): any return nil ?? fn?() end
+local function s1(): any return match 1 case 1 then fn?() case _ then "z" end end
+local function t1(): any return (two()!) end
+print(count(o()), count(p1()), count(q1()), count(r1()), count(s1()), count(t1()), count(fn?()!), count(two()! as any))    --> 1	1	1	1	1	1	1	1
+local function u(): (string, number)? return fn?() end
+print(count(u()), count(fn?()), count(two() as (string, number)))    --> 2	2	2
+local a1, a2 = fn?()!
+local b1, b2 = fn?()
+local c1, c2 = match 1 case 1 then fn?() case _ then "z" end
+print(a1, a2, b1, b2, c1, c2)    --> y	nil	y	2	y	nil

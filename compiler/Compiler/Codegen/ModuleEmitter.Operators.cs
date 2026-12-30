@@ -114,7 +114,7 @@ internal sealed partial class ModuleEmitter
     {
         var (left, right) = (binary.Left, binary.Right);
         if (_folder.TryFold(left, out var constant))
-            return constant.Value == null ? CutToOneValue(right, Lower(right, destination)) : Lower(left);
+            return constant.Value == null ? CutToOneValue(right, Lower(right, destination?.ForOneValue())) : Lower(left);
 
         var type = TypeOf(left);
         if (_folder.TryFold(right, out var other))
