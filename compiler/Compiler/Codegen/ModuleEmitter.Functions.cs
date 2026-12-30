@@ -86,6 +86,11 @@ internal sealed partial class ModuleEmitter
     private void EmitPlainBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement)
     {
         EmitParameterPreamble(parameters);
+        EmitPlainBody(parameters.Any(parameter => parameter.IsVararg), body, returnStatement);
+    }
+
+    private void EmitPlainBody(bool hasVarargs, List<Stmt> body, ReturnStmt? returnStatement)
+    {
         if (!DeferStmt.AnyIn(body))
         {
             _function = new FunctionContext();
@@ -94,7 +99,7 @@ internal sealed partial class ModuleEmitter
         }
 
         var list = _gen.InternalName("__defers");
-        var varargs = parameters.Any(parameter => parameter.IsVararg) && UsesVarargs(body, returnStatement) ? "..." : "";
+        var varargs = hasVarargs && UsesVarargs(body, returnStatement) ? "..." : "";
         _gen.WriteStatement($"local {list} = {{}}");
         _gen.Write($"return {_gen.GetDeferFinishHelper()}({list}, {_gen.Global("pcall")}(function");
         WriteFunction(varargs, () =>
@@ -228,7 +233,7 @@ internal sealed partial class ModuleEmitter
     {
         var varargs = VariableUsage.UsesVarargs(block) ? "..." : "";
         _gen.Write(varargs.Length > 0 ? $"{_gen.GetDeferHelper()}({list}, function" : $"{list}[#{list} + 1] = function");
-        WriteFunction(varargs, () => EmitPlainBody([], block, null));
+        WriteFunction(varargs, () => EmitPlainBody(varargs.Length > 0, block, null));
         if (varargs.Length > 0) _gen.Write(", ...)");
         _gen.EndStatement();
     }
