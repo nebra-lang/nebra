@@ -88,9 +88,22 @@ public sealed class SourceMapTests
     [InlineData(".../out/server/main.lua:2: boom", "src/server/main.neb:3: boom")]
     [InlineData("in function </project/out/server/main.lua:3>", "in function <src/server/main.neb:7>")]
     [InlineData("stack traceback:\n\t/project/out/server/main.lua:2: in function 'run'\n\t[C]: in ?", "stack traceback:\n\tsrc/server/main.neb:3: in function 'run'\n\t[C]: in ?")]
+    [InlineData("/project/out///server/main.lua:2: boom", "src/server/main.neb:3: boom")]
+    [InlineData("...ct/out////server//main.lua:2: boom", "src/server/main.neb:3: boom")]
+    [InlineData("server/main.lua:2: called by out/server/main.lua:3: boom", "src/server/main.neb:3: called by src/server/main.neb:7: boom")]
     public void APositionInAGeneratedFileIsTranslated(string text, string expected)
     {
         Assert.Equal(expected, Locations().Translate(text));
+    }
+
+    [Fact]
+    public void ADirectoryWithASpaceOrABracketIsPartOfThePosition()
+    {
+        var locations = new SourceLocations();
+        locations.Add("/my [old] project/out/main.lua", "src/main.neb", [0, 3]);
+
+        Assert.Equal("error in src/main.neb:3: boom", locations.Translate("error in /my [old] project/out/main.lua:2: boom"));
+        Assert.Equal("src/main.neb:3: boom", locations.Translate("...d] project/out/main.lua:2: boom"));
     }
 
     [Theory]
@@ -98,6 +111,9 @@ public sealed class SourceMapTests
     [InlineData("/project/out/server/main.lua:9: past the end")]
     [InlineData("/somewhere/other.lua:2: not ours")]
     [InlineData("nothing to see: 12")]
+    [InlineData("/other/server/main.lua:2: not ours")]
+    [InlineData("domain.lua:2: not ours")]
+    [InlineData("C:\\project\\out/server/main.lua:2: not ours")]
     public void AnythingElseIsLeftAlone(string text)
     {
         Assert.Equal(text, Locations().Translate(text));
