@@ -4,8 +4,10 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Nebra.PackageManager;
 
 namespace Nebra;
 
@@ -18,7 +20,13 @@ internal static class Upgrader
 
     public static async Task<int> RunUpgradeAsync(string[] args)
     {
-        var force = args.Contains("--force") || args.Contains("-f");
+        if (FindObstacle(args, Environment.ProcessPath) is { } obstacle)
+        {
+            await Console.Error.WriteLineAsync(obstacle);
+            return 1;
+        }
+
+        var force = args.Length > 0;
 
         Console.WriteLine("Checking for updates...");
         GitHubRelease? release;
@@ -43,7 +51,7 @@ internal static class Upgrader
 
         WriteCache(latest);
 
-        if (!force && CompareSemver(current, latest) >= 0)
+        if (!force && !IsNewer(latest, current))
         {
             Console.WriteLine($"nebra is already at the latest version ({current}).");
             return 0;
@@ -74,6 +82,17 @@ internal static class Upgrader
         {
             await DownloadAsync(asset.BrowserDownloadUrl, tempArchive);
 
+            var checksum = release.Assets?.FirstOrDefault(a => a.Name == assetName + ".sha256");
+            if (checksum == null)
+            {
+                Console.WriteLine($"Release '{release.TagName}' has no checksum for {assetName}, so the download is not verified.");
+            }
+            else if (!await MatchesChecksumAsync(tempArchive, await DownloadTextAsync(checksum.BrowserDownloadUrl)))
+            {
+                await Console.Error.WriteLineAsync($"The checksum of {assetName} does not match the one of the release. Nothing was installed.");
+                return 1;
+            }
+
             Console.WriteLine("Extracting...");
             Directory.CreateDirectory(tempDir);
             await ExtractAsync(tempArchive, tempDir);
@@ -87,13 +106,7 @@ internal static class Upgrader
                 return 1;
             }
 
-            var currentPath = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(currentPath))
-            {
-                await Console.Error.WriteLineAsync("Could not determine the current executable path.");
-                return 1;
-            }
-
+            var currentPath = Environment.ProcessPath!;
             Console.WriteLine($"Installing to {currentPath}...");
             try
             {
@@ -110,7 +123,7 @@ internal static class Upgrader
             catch (Exception inPlaceEx)
             {
                 Console.WriteLine($"In-place replace failed ({inPlaceEx.GetType().Name}: {inPlaceEx.Message}).");
-                Console.WriteLine("Scheduling deferred upgrade — a helper will apply it once this process exits.");
+                Console.WriteLine("Scheduling deferred upgrade - a helper will apply it once this process exits.");
                 SpawnDeferredHelper(currentPath, newBinary);
                 Console.WriteLine($"Update will land at {currentPath} shortly. Run `nebra version` afterwards to confirm.");
                 return 0;
@@ -129,6 +142,35 @@ internal static class Upgrader
             try { if (File.Exists(tempArchive)) File.Delete(tempArchive); } catch { }
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Describes why this call must not upgrade: an argument it does not know, or a program that is
+    /// not an installed <c>nebra</c>. The program is the <c>dotnet</c> host when <c>nebra.dll</c>
+    /// was started with it, and has that file next to it when it comes from a build of the sources.
+    /// </summary>
+    internal static string? FindObstacle(string[] arguments, string? program)
+    {
+        if (arguments.FirstOrDefault(argument => argument is not ("--force" or "-f")) is { } unknown)
+            return $"error: unexpected argument '{unknown}'. Usage: nebra upgrade [--force]";
+        if (string.IsNullOrEmpty(program)) return "Could not determine the current executable path.";
+
+        var isDotnet = Path.GetFileNameWithoutExtension(program).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        return isDotnet || File.Exists(Path.Combine(Path.GetDirectoryName(program)!, "nebra.dll"))
+            ? "error: this nebra was built from its sources and is not an installed release. Update the sources and build them again."
+            : null;
+    }
+
+    /// <summary>
+    /// Compares the file with the checksum the release publishes, which is written as
+    /// <c>shasum</c> does: the hash, then the name of the file.
+    /// </summary>
+    internal static async Task<bool> MatchesChecksumAsync(string path, string checksum)
+    {
+        await using var stream = File.OpenRead(path);
+        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+        var expected = checksum.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return actual.Equals(expected, StringComparison.OrdinalIgnoreCase);
     }
 
     public static async Task<int> RunCheckAsync()
@@ -157,7 +199,7 @@ internal static class Upgrader
         WriteCache(latest);
 
         Console.WriteLine($"Latest:  {latest}");
-        if (CompareSemver(current, latest) >= 0)
+        if (!IsNewer(latest, current))
         {
             Console.WriteLine("nebra is up to date.");
             return 0;
@@ -168,8 +210,14 @@ internal static class Upgrader
         return 0;
     }
 
+    /// <summary>
+    /// Tells a person at the terminal about a newer release. GitHub is asked once a day, whether it
+    /// answers or not, and never when the output goes to another program.
+    /// </summary>
     public static async Task MaybeShowUpdateNoticeAsync()
     {
+        if (Console.IsOutputRedirected) return;
+
         try
         {
             var cache = ReadCache();
@@ -192,7 +240,7 @@ internal static class Upgrader
             }
             catch
             {
-                // Offline / rate-limited — stay silent.
+                WriteCache(cache?.LatestVersion ?? current);
             }
         }
         catch
@@ -202,14 +250,11 @@ internal static class Upgrader
     }
 
     /// <summary>
-    /// Notfall-Pfad. Wird aufgerufen wenn <see cref="ReplaceBinary"/> trotz aller
-    /// Vorsicht knallt (z.B. weil das Ziel als Text-Segment gemappt ist und das
-    /// Filesystem keine atomare Replace-Operation hergibt). Wir kopieren das neue
-    /// Binary in einen unabhängigen Temp-Ordner und starten es als
-    /// <c>_upgrade_apply</c>-Helper. Der wartet auf das Sterben des aktuellen
-    /// Prozesses, kopiert dann das (ebenfalls gestagete) Binary über das Ziel
-    /// und räumt sich selbst auf. Wichtig: der Helper darf NICHT aus dem Pfad
-    /// laufen den er gleich überschreibt — sonst trifft ihn dasselbe ETXTBSY.
+    /// The way out when <see cref="ReplaceBinary"/> fails, for example because the file system
+    /// cannot replace a program that is running. The new binary is copied to a directory of its own
+    /// and started there as <c>_upgrade_apply</c>. It waits for this process to end, copies the
+    /// staged binary over the target and removes its directory. It must not run from the path it
+    /// is going to overwrite, or it fails for the same reason.
     /// </summary>
     private static void SpawnDeferredHelper(string currentPath, string newBinary)
     {
@@ -239,7 +284,7 @@ internal static class Upgrader
             FileName = helperBinary,
             UseShellExecute = false,
             CreateNoWindow = true,
-            // No stdin/stdout/stderr inheritance — once the parent exits those
+            // No stdin/stdout/stderr inheritance - once the parent exits those
             // handles close and writes would fail. The helper logs to log.txt
             // inside its own dir for debugging instead.
             RedirectStandardOutput = true,
@@ -264,10 +309,9 @@ internal static class Upgrader
     }
 
     /// <summary>
-    /// Helper-Entry-Point. Wartet bis der aufrufende nebra-Prozess weg ist, dann
-    /// überschreibt das Ziel mit der Staged-Source. Mehrere Retries weil
-    /// andere nebra-Prozesse (z.B. ein parallel laufender <c>nebra lps</c> im VS
-    /// Code) das Ziel kurzzeitig noch mappen können.
+    /// What the helper runs: waits until the <c>nebra</c> that started it is gone, then copies the
+    /// staged binary over the target. It tries several times, as another <c>nebra</c>, such as the
+    /// language server of an editor, may still be using the target.
     /// </summary>
     public static async Task<int> RunDeferredApplyAsync(string[] args)
     {
@@ -311,11 +355,11 @@ internal static class Upgrader
             }
             catch (ArgumentException)
             {
-                // Parent already gone — fine, fall through to the replace.
+                // Parent already gone - fine, fall through to the replace.
             }
             catch (Exception ex)
             {
-                Log(logPath, $"wait error: {ex.Message} — proceeding anyway");
+                Log(logPath, $"wait error: {ex.Message} - proceeding anyway");
             }
         }
 
@@ -351,7 +395,7 @@ internal static class Upgrader
         }
 
         Log(logPath, $"giving up after 10 attempts. last error: {lastError}");
-        // Don't clean up the dir on failure — keeps the log around for the
+        // Don't clean up the dir on failure - keeps the log around for the
         // user to inspect.
         return 1;
     }
@@ -384,7 +428,7 @@ internal static class Upgrader
 
     private static void EmitNotice(string current, string latest)
     {
-        if (CompareSemver(current, latest) >= 0) return;
+        if (!IsNewer(latest, current)) return;
         Console.WriteLine();
         Console.WriteLine($"A new version of nebra is available: {current} -> {latest}");
         Console.WriteLine("Run `nebra upgrade` to update.");
@@ -399,6 +443,13 @@ internal static class Upgrader
         resp.EnsureSuccessStatusCode();
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
         return await JsonSerializer.DeserializeAsync<GitHubRelease>(stream, cancellationToken: ct);
+    }
+
+    private static async Task<string> DownloadTextAsync(string url)
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        return await http.GetStringAsync(url);
     }
 
     private static async Task DownloadAsync(string url, string destPath)
@@ -552,25 +603,14 @@ internal static class Upgrader
         }
     }
 
-    private static int CompareSemver(string a, string b)
+    /// <summary>
+    /// Whether <paramref name="version"/> is a later one than <paramref name="other"/>. A version
+    /// that cannot be compared counts as later when it differs.
+    /// </summary>
+    internal static bool IsNewer(string version, string other)
     {
-        var ad = a.IndexOf('-');
-        var bd = b.IndexOf('-');
-        var aCore = ad >= 0 ? a[..ad] : a;
-        var bCore = bd >= 0 ? b[..bd] : b;
-
-        if (!System.Version.TryParse(aCore, out var av) || !System.Version.TryParse(bCore, out var bv))
-            return string.CompareOrdinal(a, b);
-
-        var cmp = av.CompareTo(bv);
-        if (cmp != 0) return cmp;
-
-        var aHasPre = ad >= 0;
-        var bHasPre = bd >= 0;
-        if (aHasPre && !bHasPre) return -1;
-        if (!aHasPre && bHasPre) return 1;
-        if (!aHasPre && !bHasPre) return 0;
-        return string.CompareOrdinal(a[(ad + 1)..], b[(bd + 1)..]);
+        if (SemVer.TryParse(version, out var left) && SemVer.TryParse(other, out var right)) return left!.CompareTo(right) > 0;
+        return version != other;
     }
 
     private static string GetCachePath()

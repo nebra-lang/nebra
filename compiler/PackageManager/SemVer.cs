@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Nebra.PackageManager;
 
 /// <summary>
@@ -51,16 +53,27 @@ public sealed class SemVer : IComparable<SemVer>
     public int CompareTo(SemVer? other)
     {
         if (other is null) return 1;
-        var c = Major.CompareTo(other.Major);
-        if (c != 0) return c;
-        c = Minor.CompareTo(other.Minor);
-        if (c != 0) return c;
-        c = Patch.CompareTo(other.Patch);
-        if (c != 0) return c;
-        if (PreRelease is null && other.PreRelease is null) return 0;
-        if (PreRelease is null) return 1;
-        if (other.PreRelease is null) return -1;
-        return string.Compare(PreRelease, other.PreRelease, StringComparison.Ordinal);
+        var numbers = (Major, Minor, Patch).CompareTo((other.Major, other.Minor, other.Patch));
+        if (numbers != 0) return numbers;
+        if (PreRelease is null || other.PreRelease is null) return (PreRelease is null).CompareTo(other.PreRelease is null);
+        return ComparePreReleases(PreRelease.Split('.'), other.PreRelease.Split('.'));
+    }
+
+    /// <summary>Compares identifier by identifier: numbers by value and before words, the shorter list first.</summary>
+    private static int ComparePreReleases(string[] left, string[] right)
+    {
+        for (var index = 0; index < Math.Min(left.Length, right.Length); index++)
+        {
+            var leftIsNumber = int.TryParse(left[index], NumberStyles.None, CultureInfo.InvariantCulture, out var leftNumber);
+            var rightIsNumber = int.TryParse(right[index], NumberStyles.None, CultureInfo.InvariantCulture, out var rightNumber);
+
+            var comparison = leftIsNumber && rightIsNumber ? leftNumber.CompareTo(rightNumber)
+                : leftIsNumber != rightIsNumber ? rightIsNumber.CompareTo(leftIsNumber)
+                : string.CompareOrdinal(left[index], right[index]);
+            if (comparison != 0) return comparison;
+        }
+
+        return left.Length.CompareTo(right.Length);
     }
 
     public override string ToString() => Raw;

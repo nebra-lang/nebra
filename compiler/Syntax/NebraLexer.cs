@@ -68,7 +68,7 @@ public partial class NebraLexer
 
     private void ReportUnclosed(string what, int length)
     {
-        foreach (var listener in ErrorListeners.OfType<SyntaxErrorListener>())
+        foreach (var listener in ErrorListeners.OfType<IUnclosedTextListener>())
             listener.ReportUnclosed(what, TokenStartLine, TokenStartColumn, length);
     }
 }

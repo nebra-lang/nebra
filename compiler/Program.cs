@@ -42,8 +42,9 @@ internal static class Program
         Upgrader.CleanupStaleBackup();
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "help";
+        if (command == "--version") command = "version";
 
-        var exit = command switch
+        var exit = CommandHelp.TryAnswer(command, args.Skip(1).ToArray()) ?? command switch
         {
             "build" => await RunBuildAsync(args.Skip(1).ToArray()),
             "watch" => await RunWatchAsync(args.Skip(1).ToArray()),
@@ -73,12 +74,10 @@ internal static class Program
             "use" => Trampoline.RunUse(args.Skip(1).ToArray()),
             "unuse" => Trampoline.RunUnuse(),
             "version" => RunVersion(),
-            "help" or "--help" or "-h" => RunHelp(),
             _ => RunUnknown(command)
         };
 
-        if (command is "version" or "help" or "--help" or "-h")
-            await Upgrader.MaybeShowUpdateNoticeAsync();
+        if (command is "version" or "help") await Upgrader.MaybeShowUpdateNoticeAsync();
 
         return exit;
     }
@@ -191,6 +190,8 @@ internal static class Program
 
         Console.WriteLine($"Build SUCCESS — {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
 
+        if (runScripts && !await WriteConfiguredDocsAsync(config)) return 1;
+
         if (runScripts && !RunScripts(config.Scripts.PostBuild, "post-build"))
             return 1;
 
@@ -232,7 +233,13 @@ internal static class Program
         }
 
         Console.WriteLine($"Types-only project — {declarationFiles.Length} declaration file(s) checked.");
-        return 0;
+        return await WriteConfiguredDocsAsync(config) ? 0 : 1;
+    }
+
+    /// <summary>Writes the docs next to the output of a build when <c>generate_docs</c> asks for them.</summary>
+    private static async Task<bool> WriteConfiguredDocsAsync(Config config)
+    {
+        return !config.GenerateDocs || await WriteDocsAsync(config, Path.Combine(config.Output, "docs"));
     }
 
     /// <summary>
@@ -877,82 +884,35 @@ internal static class Program
         return asm.GetName().Version?.ToString(3) ?? "0.0.0";
     }
 
-    private static int RunHelp()
-    {
-        Console.WriteLine("Usage: nebra <command> [args]");
-        Console.WriteLine();
-        Console.WriteLine("Commands:");
-        Console.WriteLine("  build              Compile the project (reads nebra.toml)");
-        Console.WriteLine("                     Flags: --no-clean (keep files from earlier builds)");
-        Console.WriteLine("  build <files...>   Compile specific .neb files (optional nebra.toml)");
-        Console.WriteLine("  watch              Recompile the project whenever a *.neb file changes");
-        Console.WriteLine("                     Flags: --debounce <ms> (default 300)");
-        Console.WriteLine("  run                Compile and execute the project via embedded Lua");
-        Console.WriteLine("  run <files...>     Compile and execute specific .neb files");
-        Console.WriteLine("  init               Create a new Nebra project in the current directory");
-        Console.WriteLine("  migrate [dir]      Convert a project from the old 'lux' toolchain to Nebra");
-        Console.WriteLine("                     Flags: --dry-run, --no-backup");
-        Console.WriteLine("  create <spec>      Scaffold a new project from a template (git spec, setup URL, local setup script or directory)");
-        Console.WriteLine("                     Flags: [dir], --skip-setup, --offline, --no-cache");
-        Console.WriteLine("  install            Install declared dependencies into nebra_modules/");
-        Console.WriteLine("  add <spec>         Add a dependency (e.g. github:owner/repo@v1)");
-        Console.WriteLine("                     Monorepo: github:owner/repo/path/to/pkg@v1 picks one package");
-        Console.WriteLine("                     Flags: --dev, --peer");
-        Console.WriteLine("  remove <name>      Remove a declared dependency");
-        Console.WriteLine("  pm prune [spec]    Wipe cached bare clones / snapshots so next install re-fetches");
-        Console.WriteLine("  pm update [name]   Re-resolve every (or one named) dependency against origin");
-        Console.WriteLine("  pm refresh-registry  Refresh the cached alias registry index");
-        Console.WriteLine("  docs               Generate documentation site (Markdown + HTML)");
-        Console.WriteLine("                     Flags: --out <dir>, --no-html, --no-md");
-        Console.WriteLine("  test [filter]      Discover and run unit/integration tests");
-        Console.WriteLine("                     Flags: --quiet (suppress per-test ticks)");
-        Console.WriteLine("  compile            Bundle the project into a standalone native binary");
-        Console.WriteLine("                     Flags: --out <path>, --name <appname>, --target <rid>,");
-        Console.WriteLine("                            --aot (experimental), --keep-build");
-        Console.WriteLine("  repl               Start an interactive Nebra session (Ctrl+D or :quit to exit)");
-        Console.WriteLine("  lps                Start the language server (LSP via stdio)");
-        Console.WriteLine("  check              Check whether a newer Nebra release is available");
-        Console.WriteLine("  upgrade            Download and install the latest Nebra release");
-        Console.WriteLine("                     Flags: --force (reinstall even if already up to date)");
-        Console.WriteLine("  login              Log in to GitHub to publish packages (device flow in the browser)");
-        Console.WriteLine("  logout             Forget the GitHub login");
-        Console.WriteLine("  whoami             Show the GitHub account you are logged in as");
-        Console.WriteLine("  publish            Publish the project to the package registry as @scope/name");
-        Console.WriteLine("                     Flags: --scope <scope> (default: your GitHub account), --description <text>");
-        Console.WriteLine("  unpublish [pkg]    Remove a package from the registry (default: the current project)");
-        Console.WriteLine("  scope add-owner <scope> <user>     Let another GitHub account publish to a scope");
-        Console.WriteLine("  scope remove-owner <scope> <user>  Take that right away again");
-        Console.WriteLine("  use [path]         Forward every nebra call to another build, such as a local");
-        Console.WriteLine("                     nebra executable, nebra.dll or its directory; shows the current one");
-        Console.WriteLine("  unuse              Go back to the installed version");
-        Console.WriteLine("  version            Print the Nebra version");
-        Console.WriteLine("  help               Show this help message");
-        return 0;
-    }
-
     private static async Task<int> RunDocsAsync(string[] args)
     {
         var outDir = "docs";
         var emitHtml = true;
-        var emitMd = true;
+        var emitMarkdown = true;
 
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--out" when i + 1 < args.Length:
+                case "--out" when i + 1 < args.Length && !args[i + 1].StartsWith('-'):
                     outDir = args[++i];
                     break;
+                case "--out":
+                    await Console.Error.WriteLineAsync("error: --out expects a directory.");
+                    return 1;
                 case "--no-html":
                     emitHtml = false;
                     break;
                 case "--no-md":
-                    emitMd = false;
+                    emitMarkdown = false;
                     break;
+                default:
+                    await Console.Error.WriteLineAsync($"error: unexpected argument '{args[i]}'. Usage: nebra docs [--out <dir>] [--no-html] [--no-md]");
+                    return 1;
             }
         }
 
-        if (!emitHtml && !emitMd)
+        if (!emitHtml && !emitMarkdown)
         {
             await Console.Error.WriteLineAsync("error: nothing to emit (both --no-md and --no-html given).");
             return 1;
@@ -961,26 +921,44 @@ internal static class Program
         var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
         if (!TryLoadProjectConfig(configPath, out var config)) return 1;
 
-        var site = Doc.DocSiteBuilder.Build(config, Environment.CurrentDirectory, out var diagnostics);
-        foreach (var d in diagnostics) await Console.Error.WriteLineAsync(d);
+        return await WriteDocsAsync(config, outDir, emitMarkdown, emitHtml) ? 0 : 1;
+    }
 
-        var fullOut = Path.IsPathRooted(outDir) ? outDir : Path.Combine(Environment.CurrentDirectory, outDir);
-        Directory.CreateDirectory(fullOut);
-
-        if (emitMd)
+    /// <summary>
+    /// Documents the current project in <paramref name="outDir"/>. Returns whether that worked;
+    /// a project with errors or without sources is not documented.
+    /// </summary>
+    private static async Task<bool> WriteDocsAsync(Config config, string outDir, bool emitMarkdown = true, bool emitHtml = true)
+    {
+        var projectRoot = Environment.CurrentDirectory;
+        var sourceDirectory = Path.Combine(projectRoot, config.Source);
+        if (!Directory.Exists(sourceDirectory))
         {
-            var mdRenderer = new Doc.MarkdownDocRenderer();
-            mdRenderer.WriteTo(site, fullOut);
+            await Console.Error.WriteLineAsync($"error: source directory '{config.Source}' not found.");
+            return false;
         }
 
-        if (emitHtml)
+        if (Doc.DocSiteBuilder.SourceFiles(config, sourceDirectory).Count == 0)
         {
-            var htmlRenderer = new Doc.HtmlDocRenderer();
-            htmlRenderer.WriteTo(site, fullOut);
+            await Console.Error.WriteLineAsync($"error: no {(config.TypesOnly ? ".d.neb" : ".neb")} files found in '{config.Source}'.");
+            return false;
         }
+
+        var site = Doc.DocSiteBuilder.Build(config, projectRoot, out var diagnostics);
+        if (site == null)
+        {
+            foreach (var error in diagnostics.Where(diagnostic => diagnostic.Level == Diagnostics.DiagnosticLevel.Error))
+                await Console.Error.WriteLineAsync(Diagnostics.DiagnosticRenderer.Render(error) + "\n");
+            await Console.Error.WriteLineAsync("error: the project has errors, no docs were generated.");
+            return false;
+        }
+
+        var fullOut = Path.Combine(projectRoot, outDir);
+        if (emitMarkdown) new Doc.MarkdownDocRenderer().WriteTo(site, fullOut);
+        if (emitHtml) new Doc.HtmlDocRenderer().WriteTo(site, fullOut);
 
         Console.WriteLine($"Generated docs for {site.Modules.Count} module(s) in '{outDir}'.");
-        return 0;
+        return true;
     }
 
     private static async Task<int> RunTestAsync(string[] args)
@@ -1190,245 +1168,18 @@ internal static class Program
 
     private static async Task<int> RunReplAsync(string[] args)
     {
+        if (args.Length > 0)
+        {
+            await Console.Error.WriteLineAsync($"error: unknown argument '{args[0]}'. 'nebra repl' takes none.");
+            return 1;
+        }
+
         var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
         if (!TryLoadProjectConfig(configPath, out var config)) return 1;
 
-        NebraRuntime CreateRuntime()
-        {
-            var rt = new NebraRuntime();
-            var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
-            if (Directory.Exists(modulesDir)) rt.AddPackagePath(modulesDir);
-            return rt;
-        }
-
-        var runtime = CreateRuntime();
-        try
-        {
-            PrintReplHeader(config);
-
-            var buffer = new StringBuilder();
-            while (true)
-            {
-                Console.Write(buffer.Length == 0 ? "[36mnebra>[0m " : "[2m...>[0m ");
-                var line = Console.ReadLine();
-                if (line == null)
-                {
-                    Console.WriteLine();
-                    break;
-                }
-
-                if (buffer.Length == 0 && line.TrimStart().StartsWith(':'))
-                {
-                    var (action, replacement) = HandleReplCommand(line.Trim(), runtime, config);
-                    if (action == ReplCommandResult.Quit) break;
-                    if (action == ReplCommandResult.Reset)
-                    {
-                        runtime.Dispose();
-                        runtime = CreateRuntime();
-                        Console.WriteLine("REPL state cleared.");
-                    }
-                    if (replacement != null)
-                    {
-                        EvaluateRepl(runtime, config, replacement);
-                    }
-                    continue;
-                }
-
-                if (buffer.Length > 0) buffer.Append('\n');
-                buffer.Append(line);
-
-                if (IsReplInputIncomplete(buffer.ToString())) continue;
-
-                var input = buffer.ToString();
-                buffer.Clear();
-
-                if (string.IsNullOrWhiteSpace(input)) continue;
-
-                EvaluateRepl(runtime, config, input);
-            }
-        }
-        finally
-        {
-            runtime.Dispose();
-        }
-
+        var useColor = Environment.GetEnvironmentVariable("NO_COLOR") == null && !Console.IsOutputRedirected;
+        new Repl.ReplConsole(config, Console.In, Console.Out, Console.Error, useColor).Run();
         return 0;
-    }
-
-    private static void PrintReplHeader(Config config)
-    {
-        Console.WriteLine($"[1mNebra REPL[0m {GetNebraVersion()} (target {config.Target}). Type [36m:help[0m for commands, [36m:quit[0m to exit.");
-        Console.WriteLine("[2mNote: top-level `local` declarations don't persist between inputs — use `name = ...` for globals.[0m");
-    }
-
-    private enum ReplCommandResult { Continue, Quit, Reset }
-
-    private static (ReplCommandResult Action, string? Replacement) HandleReplCommand(
-        string cmd, NebraRuntime runtime, Config config)
-    {
-        var parts = cmd.Split(' ', 2);
-        switch (parts[0])
-        {
-            case ":quit":
-            case ":exit":
-            case ":q":
-                return (ReplCommandResult.Quit, null);
-            case ":help":
-            case ":h":
-            case ":?":
-                PrintReplHelp();
-                return (ReplCommandResult.Continue, null);
-            case ":clear":
-                Console.Clear();
-                return (ReplCommandResult.Continue, null);
-            case ":reset":
-                return (ReplCommandResult.Reset, null);
-            case ":load":
-            case ":l":
-                if (parts.Length < 2)
-                {
-                    Console.Error.WriteLine("Usage: :load <path-to-.neb-file>");
-                    return (ReplCommandResult.Continue, null);
-                }
-                var path = parts[1].Trim().Trim('"');
-                if (!File.Exists(path))
-                {
-                    Console.Error.WriteLine($":load: file not found: {path}");
-                    return (ReplCommandResult.Continue, null);
-                }
-                try
-                {
-                    return (ReplCommandResult.Continue, File.ReadAllText(path));
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine($":load: {ex.Message}");
-                    return (ReplCommandResult.Continue, null);
-                }
-            default:
-                Console.Error.WriteLine($"Unknown REPL command: {parts[0]}. Type :help for available commands.");
-                return (ReplCommandResult.Continue, null);
-        }
-    }
-
-    private static void PrintReplHelp()
-    {
-        Console.WriteLine("REPL commands:");
-        Console.WriteLine("  :help, :h        Show this help");
-        Console.WriteLine("  :quit, :q        Exit the REPL");
-        Console.WriteLine("  :clear           Clear the screen");
-        Console.WriteLine("  :reset           Drop all defined globals (fresh runtime)");
-        Console.WriteLine("  :load <path>     Read and evaluate a .neb file in this session");
-        Console.WriteLine();
-        Console.WriteLine("Tips:");
-        Console.WriteLine("  • A bare expression like `2 + 2` prints its value automatically.");
-        Console.WriteLine("  • Use `name = ...` (no `local`) to define a global that survives.");
-        Console.WriteLine("  • Multi-line input continues until brackets/blocks balance.");
-    }
-
-    private static void EvaluateRepl(NebraRuntime runtime, Config config, string input)
-    {
-        config.ReplMode = true;
-        if (TryCompileNebraToLua("return " + input, config, out var luaExpr, out _))
-        {
-            var wrapped = "do local __r = (function() " + luaExpr + " end)(); if __r ~= nil then print(__r) end end";
-            runtime.RunChunk(wrapped, "<repl>");
-            return;
-        }
-
-        if (TryCompileNebraToLua(input, config, out var luaStmt, out var stmtErrors))
-        {
-            runtime.RunChunk(luaStmt, "<repl>");
-            return;
-        }
-
-        foreach (var err in stmtErrors)
-            Console.Error.WriteLine(err);
-    }
-
-    private static bool TryCompileNebraToLua(string source, Config config,
-        out string luaSource, out List<string> errors)
-    {
-        luaSource = "";
-        errors = [];
-        var compiler = new NebraCompiler { Config = config };
-        compiler.AddRawSource(source);
-        if (!compiler.Compile())
-        {
-            errors = compiler.Diagnostics.Diagnostics.Select(d => d.ToString()).ToList();
-            return false;
-        }
-
-        foreach (var pkg in compiler.Packages.Values)
-        {
-            foreach (var file in pkg.Files)
-            {
-                if (!string.IsNullOrEmpty(file.GeneratedLua))
-                {
-                    luaSource = file.GeneratedLua;
-                    return true;
-                }
-            }
-        }
-
-        errors = ["compiler produced no Lua output"];
-        return false;
-    }
-
-    /// <summary>
-    /// Cheap heuristic that decides whether a REPL input chunk is still open
-    /// (more lines need to come) by walking the lex tokens and counting how many
-    /// block-openers are unmatched. Counts <c>function/do/if/for/while/match/class/
-    /// interface/enum/module/repeat</c> against <c>end/until</c>, plus
-    /// <c>(</c>/<c>)</c>, <c>[</c>/<c>]</c>, <c>{</c>/<c>}</c>.
-    /// </summary>
-    private static bool IsReplInputIncomplete(string source)
-    {
-        try
-        {
-            var input = new Antlr4.Runtime.AntlrInputStream(source);
-            var lexer = new NebraLexer(input);
-            lexer.RemoveErrorListeners();
-            var stream = new Antlr4.Runtime.CommonTokenStream(lexer);
-            stream.Fill();
-
-            var blockDepth = 0;
-            var parens = 0;
-            var brackets = 0;
-            var braces = 0;
-            foreach (var tok in stream.GetTokens())
-            {
-                switch (tok.Type)
-                {
-                    case NebraLexer.FUNCTION:
-                    case NebraLexer.DO:
-                    case NebraLexer.IF:
-                    case NebraLexer.FOR:
-                    case NebraLexer.WHILE:
-                    case NebraLexer.MATCH:
-                    case NebraLexer.CLASS:
-                    case NebraLexer.INTERFACE:
-                    case NebraLexer.ENUM:
-                    case NebraLexer.MODULE:
-                    case NebraLexer.REPEAT:
-                        blockDepth++; break;
-                    case NebraLexer.END:
-                    case NebraLexer.UNTIL:
-                        blockDepth--; break;
-                    case NebraLexer.LPAREN: parens++; break;
-                    case NebraLexer.RPAREN: parens--; break;
-                    case NebraLexer.LBRACK: brackets++; break;
-                    case NebraLexer.RBRACK: brackets--; break;
-                    case NebraLexer.LBRACE: braces++; break;
-                    case NebraLexer.RBRACE: braces--; break;
-                }
-            }
-            return blockDepth > 0 || parens > 0 || brackets > 0 || braces > 0;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     #endregion
@@ -1464,6 +1215,12 @@ internal static class Program
             }
         }
 
+        if (outPath != null && (Directory.Exists(outPath) || Path.EndsInDirectorySeparator(outPath)))
+        {
+            await Console.Error.WriteLineAsync($"error: --out needs the path of a file, but '{outPath}' is a directory.");
+            return 1;
+        }
+
         if (!await DetectDotnetSdkAsync())
         {
             await Console.Error.WriteLineAsync("error: dotnet SDK not found in PATH. Install .NET 10+ to compile Nebra binaries.");
@@ -1495,7 +1252,7 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine($"[1/5] Compiling {sourceFiles.Length} Nebra file(s)…");
+        Console.WriteLine($"[1/5] Compiling {sourceFiles.Length} Nebra file(s)...");
         var compiler = new NebraCompiler { Config = config };
         foreach (var f in sourceFiles) compiler.AddSource(f);
         var compiled = compiler.Compile();
@@ -1514,122 +1271,99 @@ internal static class Program
             return 1;
         }
 
-        var entryModule = ResolveEntryModule(config, srcDir);
-        if (entryModule == null)
-        {
-            await Console.Error.WriteLineAsync(
-                "error: cannot determine entry. Set [entry] in nebra.toml or add src/main.neb or src/index.neb.");
-            return 1;
-        }
-
-        appName ??= !string.IsNullOrEmpty(config.Name) ? config.Name : Path.GetFileNameWithoutExtension(entryModule);
-        appName = SanitizeAppName(appName);
-        targetRid ??= RuntimeInformation.RuntimeIdentifier;
-
-        if (targetRid != RuntimeInformation.RuntimeIdentifier)
+        targetRid ??= BinaryBuilder.CurrentTarget;
+        if (targetRid != BinaryBuilder.CurrentTarget)
         {
             await Console.Error.WriteLineAsync(
                 $"warning: --target {targetRid} is requested but cross-compile from " +
-                $"{RuntimeInformation.RuntimeIdentifier} may need additional .NET workloads.");
+                $"{BinaryBuilder.CurrentTarget} may need additional .NET workloads.");
         }
 
-        var outExt = targetRid.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? ".exe" : "";
-        outPath ??= Path.Combine(Environment.CurrentDirectory, appName + outExt);
-        outPath = Path.GetFullPath(outPath);
-
-        Console.WriteLine($"[2/5] Bundle target: {appName}{outExt} for {targetRid}{(aot ? " (AOT — experimental)" : "")}");
-
-        var modules = CollectBundleModules(compiler, srcDir);
-        if (modules.Count == 0)
-        {
-            await Console.Error.WriteLineAsync("error: compilation produced no bundle-able modules.");
-            return 1;
-        }
-        if (!modules.Any(m => m.ModuleName == entryModule))
-        {
-            await Console.Error.WriteLineAsync(
-                $"error: entry module '{entryModule}' was not produced by the compiler. " +
-                "Bundle aborted.");
-            return 1;
-        }
-
-        var tempDir = Path.Combine(Path.GetTempPath(), "nebra-compile-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(Path.Combine(tempDir, "resources"));
-
-        foreach (var m in modules)
-        {
-            var path = Path.Combine(tempDir, m.PhysicalName);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, m.LuaSource);
-        }
-
-        var nebraRuntimePath = ResolveNebraRuntimePath();
-        if (nebraRuntimePath == null)
+        var runtimeLibrary = ResolveNebraRuntimePath();
+        if (runtimeLibrary == null)
         {
             await Console.Error.WriteLineAsync(
                 "error: cannot locate Nebra.Runtime.dll next to the running nebra binary. " +
                 "If running from source, build the solution first ('dotnet build Nebra.sln'). " +
                 "If running a published binary, make sure the archive was fully extracted.");
-            try { Directory.Delete(tempDir, true); } catch { }
             return 1;
         }
 
-        WriteLauncherCsproj(tempDir, appName, targetRid, aot, nebraRuntimePath, modules);
-        WriteLauncherProgram(tempDir, modules, entryModule);
-
-        Console.WriteLine($"[3/5] Bundling {modules.Count} module(s) and publishing (this may take a while)…");
-        var publishOk = await RunDotnetPublishAsync(tempDir, targetRid);
-        if (!publishOk)
+        var workingDirectory = Directory.CreateTempSubdirectory("nebra-compile-").FullName;
+        try
         {
-            await Console.Error.WriteLineAsync("error: dotnet publish failed.");
-            if (keepBuild) await Console.Error.WriteLineAsync($"keep-build: temp dir at {tempDir}");
-            else try { Directory.Delete(tempDir, true); } catch { }
-            return 1;
-        }
-
-        Console.WriteLine("[4/5] Copying binary to output path…");
-        var publishedFile = Path.Combine(tempDir, "bin", "Release", "net10.0", targetRid, "publish", appName + outExt);
-        if (!File.Exists(publishedFile))
-        {
-            await Console.Error.WriteLineAsync($"error: published file not found at {publishedFile}");
-            if (keepBuild) await Console.Error.WriteLineAsync($"keep-build: temp dir at {tempDir}");
-            else try { Directory.Delete(tempDir, true); } catch { }
-            return 1;
-        }
-        File.Copy(publishedFile, outPath, overwrite: true);
-        if (!targetRid.StartsWith("win", StringComparison.OrdinalIgnoreCase))
-        {
-            try
+            var builder = new BinaryBuilder(workingDirectory);
+            await WriteOutputFilesAsync(compiler, srcDir, builder.OutputDirectory, config);
+            var entry = builder.FindEntry(config);
+            if (entry == null)
             {
-                File.SetUnixFileMode(outPath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                await Console.Error.WriteLineAsync(string.IsNullOrEmpty(config.Entry)
+                    ? $"error: cannot determine entry. Set `entry` in nebra.toml or add a main.neb or index.neb to '{config.Source}'."
+                    : $"error: entry '{config.Entry}' not found in '{config.Source}'.");
+                return 1;
             }
-            catch { /* best-effort */ }
-        }
 
-        if (!keepBuild)
-        {
-            try { Directory.Delete(tempDir, true); } catch { }
-        }
-        else
-        {
-            Console.WriteLine($"keep-build: temp dir retained at {tempDir}");
-        }
+            var name = SanitizeAppName(appName ?? (string.IsNullOrEmpty(config.Name) ? Path.GetFileNameWithoutExtension(entry) : config.Name));
+            var options = new BinaryOptions(name, targetRid, aot);
+            var target = Path.GetFullPath(outPath ?? options.FileName);
+            if (outPath == null && Directory.Exists(target))
+            {
+                await Console.Error.WriteLineAsync($"error: cannot write the binary to '{options.FileName}', which is a directory. Choose another path with --out.");
+                return 1;
+            }
 
-        var size = new FileInfo(outPath).Length / 1024.0 / 1024.0;
-        Console.WriteLine($"[5/5] Done — {appName}{outExt} ({size:0.0} MB) → {outPath}");
-        return 0;
+            Console.WriteLine($"[2/5] Bundle target: {options.FileName} for {targetRid}{(aot ? " (AOT - experimental)" : "")}");
+            var files = builder.CollectFiles(Path.Combine(Environment.CurrentDirectory, "nebra_modules"), GeneratedFrom(compiler, srcDir, builder.OutputDirectory));
+
+            Console.WriteLine($"[3/5] Bundling {files.Count} module(s) and publishing (this may take a while)...");
+            var published = await builder.PublishAsync(options, runtimeLibrary, entry, files);
+            if (published == null)
+            {
+                await Console.Error.WriteLineAsync("error: dotnet publish failed.");
+                return 1;
+            }
+
+            Console.WriteLine("[4/5] Copying binary to output path...");
+            var targetDirectory = Path.GetDirectoryName(target)!;
+            Directory.CreateDirectory(targetDirectory);
+            File.Copy(published[0], target, overwrite: true);
+            foreach (var library in published.Skip(1))
+            {
+                File.Copy(library, Path.Combine(targetDirectory, Path.GetFileName(library)), overwrite: true);
+                Console.WriteLine($"      {Path.GetFileName(library)} has to stay next to the binary.");
+            }
+
+            Console.WriteLine($"[5/5] Done - {options.FileName} ({new FileInfo(target).Length / 1024.0 / 1024.0:0.0} MB) -> {target}");
+            return 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            await Console.Error.WriteLineAsync($"error: {exception.Message}");
+            return 1;
+        }
+        finally
+        {
+            if (keepBuild) Console.WriteLine($"keep-build: temp dir retained at {workingDirectory}");
+            else Directory.Delete(workingDirectory, recursive: true);
+        }
     }
 
-    private readonly record struct BundleModule(string ModuleName, string LogicalName, string PhysicalName, string LuaSource);
+    /// <summary>Finds the source a file in <paramref name="outDir"/> was generated from, with the source line of each of its lines.</summary>
+    private static Func<string, (string Source, int[] Lines)?> GeneratedFrom(NebraCompiler compiler, string srcDir, string outDir)
+    {
+        var sources = compiler.Packages.Values.SelectMany(package => package.Files)
+            .Where(file => file.Filename != null && file.GeneratedLineSources != null)
+            .Select(file => (Output: OutputPathOf(file, srcDir, Path.GetFullPath(srcDir), outDir), File: file))
+            .Where(entry => entry.Output != null)
+            .ToDictionary(entry => entry.Output!, entry => (Path.GetRelativePath(Environment.CurrentDirectory, entry.File.Filename!).Replace('\\', '/'), entry.File.GeneratedLineSources!));
+        return path => sources.TryGetValue(path, out var source) ? source : null;
+    }
 
     /// <summary>
     /// Locates the Nebra.Runtime.dll that ships alongside the running <c>nebra</c>
     /// binary. <see cref="System.Reflection.Assembly.Location"/> returns an empty
     /// string when the assembly is embedded in a SingleFile bundle (warning
-    /// IL3000), so we fall back to <see cref="AppContext.BaseDirectory"/> — which
+    /// IL3000), so we fall back to <see cref="AppContext.BaseDirectory"/> - which
     /// in self-extracting SingleFile mode is the directory where all assemblies
     /// have been extracted to disk on first launch.
     /// </summary>
@@ -1642,96 +1376,6 @@ internal static class Program
         if (File.Exists(beside)) return beside;
 
         return null;
-    }
-
-    private static List<BundleModule> CollectBundleModules(NebraCompiler compiler, string srcDir)
-    {
-        var result = new List<BundleModule>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var modulesDir = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "nebra_modules"));
-        var normalizedSrc = Path.GetFullPath(srcDir);
-
-        foreach (var pkg in compiler.Packages.Values)
-        {
-            foreach (var file in pkg.Files)
-            {
-                if (string.IsNullOrEmpty(file.GeneratedLua)) continue;
-                if (file.Filename == null) continue;
-                if (!file.Filename.EndsWith(".neb", StringComparison.OrdinalIgnoreCase)) continue;
-                if (file.Filename.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!IsUnderDirectory(file.Filename, normalizedSrc)) continue;
-
-                var moduleName = ModuleNameFor(file.Filename, normalizedSrc, modulesDir);
-                if (moduleName == null) continue;
-                if (!seen.Add(moduleName)) continue;
-
-                var logicalName = moduleName + ".lua";
-                var physicalName = "resources/" + moduleName.Replace('/', '_') + ".lua";
-                result.Add(new BundleModule(moduleName, logicalName, physicalName, file.GeneratedLua));
-            }
-        }
-
-        // Pre-built .lua files inside nebra_modules/ (not produced by NebraCompiler).
-        // These are how pure-Lua packages or pre-compiled Nebra packages ship. A dependency's
-        // sources are compiled into the type universe but never bundled from there: it built its
-        // own output under its own configuration, and that is the code its callers expect.
-        if (Directory.Exists(modulesDir))
-        {
-            foreach (var luaPath in Directory.GetDirectories(modulesDir).SelectMany(pkgDir => InstalledPackages.EnumerateFilesSafely(pkgDir, "*.lua")))
-            {
-                var moduleName = ModuleNameFor(luaPath, normalizedSrc, modulesDir);
-                if (moduleName == null) continue;
-                if (!seen.Add(moduleName)) continue;
-
-                string luaSource;
-                try { luaSource = File.ReadAllText(luaPath); }
-                catch { continue; }
-
-                var logicalName = moduleName + ".lua";
-                var physicalName = "resources/" + moduleName.Replace('/', '_') + ".lua";
-                result.Add(new BundleModule(moduleName, logicalName, physicalName, luaSource));
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Maps a source file path to the Lua module name that <c>require(...)</c> would use.
-    /// Files under <paramref name="srcDir"/> use their relative path; files inside
-    /// <c>nebra_modules/&lt;pkg&gt;/</c> become <c>&lt;pkg&gt;</c> (for init.lua / init.neb) or
-    /// <c>&lt;pkg&gt;/&lt;rel&gt;</c>. Returns null for files outside both roots.
-    /// </summary>
-    private static string? ModuleNameFor(string filePath, string srcDir, string modulesDir)
-    {
-        var full = Path.GetFullPath(filePath);
-        if (full.StartsWith(srcDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-            || full.Equals(srcDir, StringComparison.OrdinalIgnoreCase))
-        {
-            var rel = Path.GetRelativePath(srcDir, full).Replace('\\', '/');
-            return StripNebraOrLuaExt(rel);
-        }
-
-        if (full.StartsWith(modulesDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-        {
-            var rel = Path.GetRelativePath(modulesDir, full).Replace('\\', '/');
-            // rel = "<pkg>/<sub-path>.lua" → split off pkg, then strip init.
-            var slash = rel.IndexOf('/');
-            if (slash < 0) return null;
-            var pkg = rel[..slash];
-            var inner = StripNebraOrLuaExt(rel[(slash + 1)..]);
-            if (inner == "init" || string.IsNullOrEmpty(inner)) return pkg;
-            return pkg + "/" + inner;
-        }
-
-        return null;
-    }
-
-    private static string StripNebraOrLuaExt(string rel)
-    {
-        if (rel.EndsWith(".neb", StringComparison.OrdinalIgnoreCase)) return rel[..^4];
-        if (rel.EndsWith(".lua", StringComparison.OrdinalIgnoreCase)) return rel[..^4];
-        return rel;
     }
 
     private static async Task<bool> DetectDotnetSdkAsync()
@@ -1770,28 +1414,6 @@ internal static class Program
         return hits;
     }
 
-    private static string? ResolveEntryModule(Config config, string srcDir)
-    {
-        string? entryFile = null;
-        if (!string.IsNullOrEmpty(config.Entry))
-        {
-            var candidate = Path.Combine(srcDir, config.Entry);
-            if (!Path.HasExtension(candidate)) candidate += ".neb";
-            if (File.Exists(candidate)) entryFile = candidate;
-        }
-        else
-        {
-            foreach (var c in new[] { "main.neb", "index.neb" })
-            {
-                var p = Path.Combine(srcDir, c);
-                if (File.Exists(p)) { entryFile = p; break; }
-            }
-        }
-        if (entryFile == null) return null;
-        var rel = Path.GetRelativePath(srcDir, entryFile).Replace('\\', '/');
-        return rel.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) ? rel[..^4] : rel;
-    }
-
     private static string SanitizeAppName(string name)
     {
         var sb = new StringBuilder();
@@ -1803,105 +1425,6 @@ internal static class Program
         var r = sb.ToString();
         if (r.Length == 0 || char.IsDigit(r[0])) r = "app_" + r;
         return r;
-    }
-
-    private static void WriteLauncherCsproj(
-        string tempDir, string appName, string rid, bool aot,
-        string nebraRuntimeDll, List<BundleModule> modules)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
-        sb.AppendLine("  <PropertyGroup>");
-        sb.AppendLine("    <OutputType>Exe</OutputType>");
-        sb.AppendLine("    <TargetFramework>net10.0</TargetFramework>");
-        sb.AppendLine("    <Nullable>enable</Nullable>");
-        sb.AppendLine("    <ImplicitUsings>enable</ImplicitUsings>");
-        sb.AppendLine($"    <AssemblyName>{appName}</AssemblyName>");
-        sb.AppendLine($"    <RuntimeIdentifier>{rid}</RuntimeIdentifier>");
-        sb.AppendLine("    <SelfContained>true</SelfContained>");
-        if (aot)
-        {
-            sb.AppendLine("    <PublishAot>true</PublishAot>");
-        }
-        else
-        {
-            sb.AppendLine("    <PublishSingleFile>true</PublishSingleFile>");
-            sb.AppendLine("    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>");
-            sb.AppendLine("    <InvariantGlobalization>true</InvariantGlobalization>");
-        }
-        sb.AppendLine("  </PropertyGroup>");
-        sb.AppendLine("  <ItemGroup>");
-        sb.AppendLine($"    <Reference Include=\"Nebra.Runtime\"><HintPath>{nebraRuntimeDll}</HintPath></Reference>");
-        sb.AppendLine("    <PackageReference Include=\"KeraLua\" Version=\"1.4.9\" />");
-        sb.AppendLine("  </ItemGroup>");
-        sb.AppendLine("  <ItemGroup>");
-        foreach (var m in modules)
-        {
-            sb.AppendLine($"    <EmbeddedResource Include=\"{m.PhysicalName}\" LogicalName=\"{m.LogicalName}\" />");
-        }
-        sb.AppendLine("  </ItemGroup>");
-        sb.AppendLine("</Project>");
-        File.WriteAllText(Path.Combine(tempDir, "Launcher.csproj"), sb.ToString());
-    }
-
-    private static void WriteLauncherProgram(string tempDir, List<BundleModule> modules, string entryModule)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("using Nebra.Runtime;");
-        sb.AppendLine();
-        sb.AppendLine("internal static class Program");
-        sb.AppendLine("{");
-        sb.AppendLine("    private static readonly (string Module, string Resource)[] _modules = new[]");
-        sb.AppendLine("    {");
-        foreach (var m in modules)
-        {
-            sb.AppendLine($"        (\"{EscapeCSharp(m.ModuleName)}\", \"{EscapeCSharp(m.LogicalName)}\"),");
-        }
-        sb.AppendLine("    };");
-        sb.AppendLine();
-        sb.AppendLine($"    private const string EntryModule = \"{EscapeCSharp(entryModule)}\";");
-        sb.AppendLine();
-        sb.AppendLine("    public static int Main(string[] args)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        using var rt = new NebraRuntime();");
-        sb.AppendLine("        var asm = typeof(Program).Assembly;");
-        sb.AppendLine("        foreach (var (mod, res) in _modules)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            if (!rt.RegisterEmbeddedModule(mod, asm, res))");
-        sb.AppendLine("            {");
-        sb.AppendLine("                Console.Error.WriteLine($\"failed to register module {mod}\");");
-        sb.AppendLine("                return 1;");
-        sb.AppendLine("            }");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        if (args.Length > 0)");
-        sb.AppendLine("        {");
-        sb.AppendLine("            var quoted = string.Join(\", \", args.Select(a => \"\\\"\" + a.Replace(\"\\\\\", \"\\\\\\\\\").Replace(\"\\\"\", \"\\\\\\\"\") + \"\\\"\"));");
-        sb.AppendLine("            rt.RunChunk(\"arg = { \" + quoted + \" }\", \"<args>\");");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        return rt.RequireAndRun(EntryModule) ? 0 : 1;");
-        sb.AppendLine("    }");
-        sb.AppendLine("}");
-        File.WriteAllText(Path.Combine(tempDir, "Program.cs"), sb.ToString());
-    }
-
-    private static string EscapeCSharp(string s)
-        => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
-    private static async Task<bool> RunDotnetPublishAsync(string projDir, string rid)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "dotnet",
-            Arguments = $"publish Launcher.csproj -c Release -r {rid} --nologo -v quiet",
-            WorkingDirectory = projDir,
-            UseShellExecute = false,
-        };
-        using var p = Process.Start(psi);
-        if (p == null) return false;
-        await p.WaitForExitAsync();
-        return p.ExitCode == 0;
     }
 
     #endregion

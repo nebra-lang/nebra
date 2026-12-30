@@ -14,4 +14,7 @@ public class IRScript(NodeID id, TextSpan span) : Node(id, span)
         DeclareModuleDecl module => module.Imports,
         _ => Enumerable.Empty<ImportStmt>(),
     });
+
+    /// <summary>The documentation of the file itself, from the comment at its top.</summary>
+    public Nebra.Doc.DocComment? Doc { get; set; }
 }

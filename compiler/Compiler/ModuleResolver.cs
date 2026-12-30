@@ -119,7 +119,7 @@ public sealed class ModuleResolver(Config config)
         foreach (var dir in searchDirs)
         {
             var dnebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".d.neb"));
-            if (File.Exists(dnebra))
+            if (config.SourceExists(dnebra))
             {
                 var file = LoadAndInject(dnebra, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -127,7 +127,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var nebra = Path.GetFullPath(Path.Combine(dir, moduleName + ".neb"));
-            if (File.Exists(nebra))
+            if (config.SourceExists(nebra))
             {
                 var file = LoadAndInject(nebra, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -135,7 +135,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var dnebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.d.neb"));
-            if (File.Exists(dnebraIdx))
+            if (config.SourceExists(dnebraIdx))
             {
                 var file = LoadAndInject(dnebraIdx, pkgs, diag, nodeAlloc);
                 if (file != null)
@@ -143,7 +143,7 @@ public sealed class ModuleResolver(Config config)
             }
 
             var nebraIdx = Path.GetFullPath(Path.Combine(dir, moduleName, "init.neb"));
-            if (File.Exists(nebraIdx))
+            if (config.SourceExists(nebraIdx))
             {
                 var file = LoadAndInject(nebraIdx, pkgs, diag, nodeAlloc);
                 if (file != null)

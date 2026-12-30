@@ -136,8 +136,8 @@ public sealed class GeneratedDeclarationTests
         Assert.Equal(Lines(
                 "declare module \"lib\"",
                 "    --- Opens the door.",
-                "    ---@param width - how far",
-                "    ---@return #whether it is open",
+                "    ---@param width how far",
+                "    ---@return whether it is open",
                 "    ---@deprecated use push",
                 "    @side(server)",
                 "    function open(width: number = 1): boolean",

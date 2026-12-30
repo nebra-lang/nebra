@@ -16,12 +16,15 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private const string StdLogicalName = "std.d.neb";
 
+    private const string EmbeddedRoot = "<stdlib>/";
+
     /// <summary>The environment of annotation files, loaded only while one is compiled.</summary>
     private const string AnnotationLogicalName = "annotation.d.neb";
 
     public override bool Run(PassContext context)
     {
         LoadDeclarationFiles(context);
+        DropReplacedVariables(context);
         return true;
     }
 
@@ -42,7 +45,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
                 foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     LoadDeclFile(context, file);
             }
-            else if (File.Exists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
+            else if (context.Config.SourceExists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
             {
                 LoadDeclFile(context, fullPath);
             }
@@ -131,15 +134,12 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// compiler assembly (see Nebra.csproj). Each resource is materialised with a
     /// pseudo path like "&lt;stdlib&gt;/http.d.neb" so diagnostics remain readable.
     /// The base Lua type definitions in <c>std.d.neb</c> can be partially or
-    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>.
+    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>, and the libraries of
+    /// the embedded runtime, such as <c>json</c>, by name.
     /// </summary>
     private static void LoadEmbeddedStdlibDeclarations(PassContext context, HashSet<string> inSource)
     {
         var stdlib = context.Config.Stdlib;
-        var disabled = stdlib.Disabled.Count > 0
-            ? new HashSet<string>(stdlib.Disabled, StringComparer.Ordinal)
-            : null;
-
         var asm = typeof(ResolveLibsPass).Assembly;
         foreach (var name in asm.GetManifestResourceNames())
         {
@@ -166,9 +166,30 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
                 continue;
             }
 
-            LoadDeclSource(context, $"<stdlib>/{logicalName}", source, isStd ? disabled : null);
+            var library = logicalName[..^".d.neb".Length];
+            var disabled = stdlib.Disabled.Where(entry => isStd || entry.Split('.')[0] == library).ToHashSet(StringComparer.Ordinal);
+            LoadDeclSource(context, EmbeddedRoot + logicalName, source, disabled);
         }
     }
+
+    /// <summary>
+    /// Drops the variables of the standard library that another declaration file declares as well,
+    /// such as the <c>utf8</c> of a platform whose Lua version has none.
+    /// </summary>
+    private static void DropReplacedVariables(PassContext context)
+    {
+        var files = context.Pkgs.SelectMany(package => package.Files).Where(file => file.IsDeclarationFile).ToLookup(IsEmbedded);
+        var replaced = files[false].Where(file => !file.Hir.Body.Any(statement => statement is ExportStmt))
+            .SelectMany(file => file.Hir.Body.OfType<DeclareVariableDecl>())
+            .Select(variable => variable.Name.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        if (replaced.Count == 0) return;
+
+        foreach (var file in files[true])
+            file.Hir.Body.RemoveAll(statement => statement is DeclareVariableDecl variable && replaced.Contains(variable.Name.Name));
+    }
+
+    private static bool IsEmbedded(PreparsedFile file) => file.Filename?.StartsWith(EmbeddedRoot, StringComparison.Ordinal) == true;
 
     /// <summary>
     /// The files of the standard library the project's sources hold themselves, under a directory

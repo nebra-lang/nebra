@@ -11,7 +11,7 @@ namespace Nebra.Runtime;
 /// Nebra-transpiled Lua code directly from the <c>nebra run</c> command. Instances of
 /// this class own a native Lua state - dispose them to free it.
 /// </summary>
-public sealed class NebraRuntime : IDisposable
+public sealed partial class NebraRuntime : IDisposable
 {
     /// <summary>
     /// Returns the text of any error value. An object with a <c>message</c>, such as an instance of an
@@ -252,8 +252,7 @@ public sealed class NebraRuntime : IDisposable
     /// Registers a Lua module under <c>package.preload[name]</c> from a source string.
     /// After this call, generated <c>require(name)</c> resolves to the supplied source
     /// without touching <c>package.path</c>. Used by <c>nebra test</c> for the built-in
-    /// <c>nebra:test</c> module and by standalone binaries to surface every bundled
-    /// project module via <see cref="RegisterEmbeddedModule"/>.
+    /// <c>nebra:test</c> module.
     /// </summary>
     public bool RegisterModule(string name, string luaSource)
     {
@@ -274,32 +273,20 @@ public sealed class NebraRuntime : IDisposable
 
     /// <summary>
     /// Convenience wrapper that reads an embedded resource from the given assembly
-    /// (matched by suffix-equality on <paramref name="resourceName"/>) and feeds it
-    /// to <see cref="RegisterModule"/>. Returns <c>false</c> if the resource is
-    /// missing or the source fails to load.
+    /// (named <paramref name="resourceName"/>, or so behind the namespace the build puts
+    /// in front) and feeds it to <see cref="RegisterModule"/>. Returns <c>false</c> if the
+    /// resource is missing or the source fails to load.
     /// </summary>
     public bool RegisterEmbeddedModule(string moduleName, Assembly asm, string resourceName)
     {
         var found = asm.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith(resourceName, StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(n => n == resourceName || n.EndsWith("." + resourceName, StringComparison.Ordinal));
         if (found == null) return false;
 
         using var stream = asm.GetManifestResourceStream(found);
         if (stream == null) return false;
         using var reader = new StreamReader(stream);
         return RegisterModule(moduleName, reader.ReadToEnd());
-    }
-
-    /// <summary>
-    /// Invokes <c>require(name)</c> on this runtime. Returns <c>true</c> on success;
-    /// prints any error to stderr and returns <c>false</c> otherwise. Used by the
-    /// standalone-binary launcher to kick off the bundled entry module after
-    /// <see cref="RegisterEmbeddedModule"/> has primed <c>package.preload</c>.
-    /// </summary>
-    public bool RequireAndRun(string moduleName)
-    {
-        var script = $"require({EscapeLuaString(moduleName)})";
-        return RunChunk(script, $"<require:{moduleName}>");
     }
 
     private static string EscapeLuaString(string s)

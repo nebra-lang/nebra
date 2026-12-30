@@ -8,7 +8,7 @@ namespace Nebra.Syntax;
 /// Reports what the lexer and the parser cannot read, in the words of <see cref="SyntaxMistake"/>.
 /// Errors that only follow from an earlier one are left out. Without a bag the errors are only counted.
 /// </summary>
-internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? filename) : BaseErrorListener, IAntlrErrorListener<int>
+internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? filename) : BaseErrorListener, IAntlrErrorListener<int>, IUnclosedTextListener
 {
     private int _lastLine;
     private bool _isInsideUnclosed;
@@ -44,10 +44,7 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, null, mistake.Message);
     }
 
-    /// <summary>
-    /// Reports a string or comment without an end at its opening, which is <paramref name="length"/>
-    /// characters long.
-    /// </summary>
+    /// <inheritdoc />
     public void ReportUnclosed(string what, int line, int column, int length)
     {
         Count++;

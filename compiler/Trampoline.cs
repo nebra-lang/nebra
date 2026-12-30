@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Nebra.PackageManager;
 
@@ -12,6 +13,8 @@ namespace Nebra;
 internal static class Trampoline
 {
     private const string ForwardedVariable = "NEBRA_FORWARDED";
+
+    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Commands that always run in the installed <c>nebra</c>: switching the target, and keeping
@@ -45,16 +48,19 @@ internal static class Trampoline
         var start = StartInfo(target, args);
         start.Environment[ForwardedVariable] = "1";
 
-        using var process = Process.Start(start);
-        if (process == null)
+        try
         {
-            Console.Error.WriteLine($"nebra: could not start {target}");
+            using var process = Process.Start(start)!;
+            Console.CancelKeyPress += (_, e) => e.Cancel = true;
+            process.WaitForExit();
+            return process.ExitCode;
+        }
+        catch (Win32Exception exception)
+        {
+            Console.Error.WriteLine($"nebra: could not start the build selected with 'nebra use': {exception.Message}");
+            Console.Error.WriteLine("nebra: run 'nebra unuse' to go back to the installed version.");
             return 1;
         }
-
-        Console.CancelKeyPress += (_, e) => e.Cancel = true;
-        process.WaitForExit();
-        return process.ExitCode;
     }
 
     /// <summary><c>nebra use [path]</c>: selects the build to forward to, or shows the current one.</summary>
@@ -67,6 +73,12 @@ internal static class Trampoline
                 ? "nebra: no build selected, the installed version is used."
                 : $"nebra: every call goes to {current} until 'nebra unuse'.");
             return 0;
+        }
+
+        if (args.Length > 1)
+        {
+            Console.Error.WriteLine($"nebra: 'nebra use' takes one path, but got '{args[1]}' as well.");
+            return 1;
         }
 
         var target = ResolveTarget(Path.GetFullPath(args[0]));
@@ -117,13 +129,49 @@ internal static class Trampoline
     /// </summary>
     private static string? ResolveTarget(string path)
     {
-        if (File.Exists(path)) return path;
-        if (!Directory.Exists(path)) return null;
+        if (!Directory.Exists(path)) return CanBeStarted(path) ? path : null;
 
         var executable = OperatingSystem.IsWindows() ? "nebra.exe" : "nebra";
         return new[] { executable, "nebra.dll" }
             .Select(name => Path.Combine(path, name))
-            .FirstOrDefault(File.Exists);
+            .FirstOrDefault(CanBeStarted);
+    }
+
+    private static bool CanBeStarted(string path)
+    {
+        if (!File.Exists(path)) return false;
+        if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) return Path.GetFileName(path).Equals("nebra.dll", StringComparison.OrdinalIgnoreCase);
+        return AnswersAsNebra(path);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="executable"/> prints a version as <c>nebra version</c> does. Its
+    /// name and permissions do not tell, as any file may have them.
+    /// </summary>
+    private static bool AnswersAsNebra(string executable)
+    {
+        var start = StartInfo(executable, ["version"]);
+        start.Environment[ForwardedVariable] = "1";
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+
+        try
+        {
+            using var process = Process.Start(start)!;
+            process.StandardInput.Close();
+            process.ErrorDataReceived += (_, _) => { };
+            process.BeginErrorReadLine();
+            var answer = process.StandardOutput.ReadLineAsync();
+            if (answer.Wait(AnswerTimeout)) return answer.Result?.StartsWith("nebra ", StringComparison.Ordinal) == true;
+
+            process.Kill();
+            return false;
+        }
+        catch (Win32Exception)
+        {
+            return false;
+        }
     }
 
     private static ProcessStartInfo StartInfo(string target, string[] args)

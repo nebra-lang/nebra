@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Nebra.Compiler;
+using Nebra.Runtime;
 
 namespace Nebra.LPS.Tests.Compiler;
 

@@ -40,6 +40,17 @@ public sealed class SharedLibraryTests
     }
 
     [Fact]
+    public void ADeclaredVariableReplacesTheOneOfTheLibrary()
+    {
+        var build = ProjectBuild.Run(_ => { },
+            ("src/platform.d.neb", "declare interface PlatformText\n    function encode(value: number): string\nend\ndeclare utf8: PlatformText\n"),
+            ("src/main.neb", "print(utf8.encode(5))\nprint(utf8.char(5))\n"));
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal((2, DiagnosticCode.ErrNoSuchMember), (error.Span.StartLn, error.Code));
+    }
+
+    [Fact]
     public void ATopLevelLocalHidesALibraryName()
     {
         var compiler = Check(("main.neb", "print(string.upper(\"a\"))\nlocal string = 5\nprint(string + 1)\n"));

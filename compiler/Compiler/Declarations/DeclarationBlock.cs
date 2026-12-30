@@ -23,6 +23,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     private readonly SortedDictionary<string, string> _hidden = new(StringComparer.Ordinal);
     private readonly List<string> _reExports = [];
     private readonly StringBuilder _text = new();
+    private readonly StringBuilder _doc = new();
     private readonly string _indent = name == null ? "" : Indent;
 
     public string? Name { get; } = name;
@@ -33,7 +34,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     public string Text()
     {
         var text = new StringBuilder();
-        if (Name != null) text.Append("declare module ").Append(LuaString.Quote(Name)).Append('\n');
+        if (Name != null) text.Append(_doc).Append("declare module ").Append(LuaString.Quote(Name)).Append('\n');
         foreach (var reExport in _reExports) text.Append(_indent).Append(reExport).Append('\n');
         foreach (var (module, names) in _imports)
             text.Append(_indent).Append($"import type {{ {string.Join(", ", names)} }} from {LuaString.Quote(module)}\n");
@@ -103,6 +104,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     public void WriteExports(PackageContext package, PreparsedFile file)
     {
         var exports = ExportsOf(file);
+        DocCommentWriter.Write(_doc, "", file.Hir.Doc);
         WriteReExports(package, exports.OfType<ImportStmt>());
         foreach (var statement in exports.Where(statement => statement is not ImportStmt))
         {
@@ -122,6 +124,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// <summary>Writes one block of a module that is declared by hand.</summary>
     public void WriteModule(PackageContext package, PreparsedFile file, DeclareModuleDecl module)
     {
+        DocCommentWriter.Write(_doc, "", module.Doc);
         WriteReExports(package, module.Imports.Where(import => import.IsReExport));
         foreach (var member in module.Members) Write(_text, package, member, module.Hidden.Contains(member) ? "local " : "");
     }
@@ -352,7 +355,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         var indent = _indent + Indent;
         foreach (var member in declaration.Methods)
         {
-            WriteHeader(text, indent, null, member.Annotations);
+            WriteHeader(text, indent, member.Doc, member.Annotations);
             text.Append(indent).Append(member.IsAsync ? "async " : "").Append(member.Kind switch
             {
                 ExtensionMemberKind.Getter => "get " + member.Name.Name,

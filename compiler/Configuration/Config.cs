@@ -122,6 +122,9 @@ public sealed class Config
         return SourceOverrides.TryGetValue(Path.GetFullPath(path), out var text) ? text : File.ReadAllText(path);
     }
 
+    /// <summary>Whether <see cref="ReadSource"/> has a source for <paramref name="path"/>.</summary>
+    public bool SourceExists(string path) => SourceOverrides.ContainsKey(Path.GetFullPath(path)) || File.Exists(path);
+
     /// <summary>
     /// When true, the project ships only <c>.d.neb</c> declaration files (a "types-only"
     /// package — like a TypeScript <c>@types/*</c> shim). <c>nebra build</c>, <c>compile</c>,

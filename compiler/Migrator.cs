@@ -1,12 +1,13 @@
+using Nebra.Configuration;
+
 namespace Nebra;
 
 /// <summary>
 /// Migrates a project written for the old <c>lux</c> toolchain to Nebra.
 /// <para>
 /// The rename touches file names (<c>*.lux</c>, <c>lux.toml</c>, <c>lux.lock</c>) and a fixed set
-/// of tokens inside text files. Replacement is deliberately token-based rather than a blanket
-/// <c>lux</c> to <c>nebra</c> substitution, so a user's own identifier called <c>lux</c> or a
-/// sentence mentioning lux meters survives untouched.
+/// of names inside text files, see <see cref="MigratedText"/>. A user's own identifier called
+/// <c>lux</c> or a sentence mentioning lux meters survives untouched.
 /// </para>
 /// </summary>
 public static class Migrator
@@ -29,42 +30,17 @@ public static class Migrator
     private static readonly string[] TextExtensions =
     [
         ".lux", ".neb", ".lua", ".toml", ".md", ".json", ".yml", ".yaml",
-        ".sh", ".fish", ".ps1", ".bat", ".cmd", ".txt", ".gitignore",
+        ".sh", ".fish", ".ps1", ".bat", ".cmd", ".txt", ".gitignore", ".gitattributes", ".editorconfig",
         ".js", ".mjs", ".cjs", ".ts", ".py"
-    ];
-
-    /// <summary>
-    /// Token replacements, applied longest-first so that the specific forms are consumed before
-    /// the generic ones can split them apart.
-    /// </summary>
-    private static readonly (string Old, string New)[] TokenRules =
-    [
-        ("lux_modules", "nebra_modules"),
-        ("lux.toml", "nebra.toml"),
-        ("lux.lock", "nebra.lock"),
-        ("lux:test", "nebra:test"),
-        ("__lux_reflect", "__nebra_reflect"),
-        ("__lux_", "__nebra_"),
-        ("__lux", "__nebra"),
-        ("LUX_", "NEBRA_"),
-        (".d.lux", ".d.neb"),
-        (".lux", ".neb"),
-    ];
-
-    /// <summary>
-    /// Subcommands that make a bare <c>lux</c> unambiguously a CLI invocation. Used to rewrite
-    /// build scripts and READMEs without touching prose that merely contains the word.
-    /// </summary>
-    private static readonly string[] Subcommands =
-    [
-        "build", "watch", "run", "init", "create", "install", "add", "remove", "rm",
-        "registry", "pm", "docs", "test", "compile", "repl", "lps", "check",
-        "upgrade", "version", "help", "migrate"
     ];
 
     private sealed record Rename(string From, string To);
 
-    private sealed record Edit(string Path, int Replacements);
+    /// <summary>The new content of a file, which is written after the file was renamed to <paramref name="Path"/>.</summary>
+    private sealed record Edit(string Path, byte[] Content, int Replacements);
+
+    /// <summary>The files of a project, and the symbolic links in it, which are not followed.</summary>
+    private sealed record ProjectTree(List<string> Files, List<string> Links);
 
     /// <summary>
     /// Entry point for <c>nebra migrate</c>. Accepts <c>--dry-run</c> to report the plan without
@@ -87,13 +63,10 @@ public static class Migrator
                 case "--no-backup":
                     noBackup = true;
                     break;
-                case "--help" or "-h":
-                    PrintUsage();
-                    return 0;
                 default:
-                    if (arg.StartsWith('-'))
+                    if (arg.StartsWith('-') || target != null)
                     {
-                        Console.Error.WriteLine($"Unknown flag '{arg}'. Run 'nebra migrate --help'.");
+                        Console.Error.WriteLine($"Unexpected argument '{arg}'. Run 'nebra migrate --help'.");
                         return 1;
                     }
                     target = arg;
@@ -101,16 +74,31 @@ public static class Migrator
             }
         }
 
-        var root = Path.GetFullPath(target ?? Environment.CurrentDirectory);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target ?? Environment.CurrentDirectory));
         if (!Directory.Exists(root))
         {
             Console.Error.WriteLine($"Directory not found: {root}");
             return 1;
         }
 
-        var legacyConfig = Path.Combine(root, "lux.toml");
-        var alreadyMigrated = File.Exists(Path.Combine(root, "nebra.toml"));
-        if (!File.Exists(legacyConfig) && !alreadyMigrated && !HasLegacySources(root))
+        try
+        {
+            return Migrate(root, dryRun, noBackup);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Migration stopped: {exception.Message}");
+            if (Directory.Exists(Path.Combine(root, BackupDirName)))
+                Console.Error.WriteLine($"The files as they were before are in {BackupDirName}/.");
+            return 1;
+        }
+    }
+
+    private static int Migrate(string root, bool dryRun, bool noBackup)
+    {
+        var tree = Collect(root);
+        var isProject = File.Exists(Path.Combine(root, "lux.toml")) || File.Exists(Path.Combine(root, "nebra.toml"));
+        if (!isProject && !tree.Files.Any(file => file.EndsWith(".lux", StringComparison.OrdinalIgnoreCase)))
         {
             Console.Error.WriteLine($"No lux.toml and no *.lux files under {root}.");
             Console.Error.WriteLine("Nothing to migrate. Point migrate at the project root.");
@@ -120,92 +108,66 @@ public static class Migrator
         Console.WriteLine($"Scanning {root}");
         Console.WriteLine();
 
-        var outputDir = ReadOutputDir(root);
-        var files = Collect(root, outputDir);
+        var renames = tree.Files.Select(path => new Rename(path, TargetName(path))).Where(rename => rename.From != rename.To).ToList();
+        var edits = tree.Files.Where(IsTextFile).Select(EditOf).OfType<Edit>().ToList();
 
-        var renames = new List<Rename>();
-        var edits = new List<Edit>();
+        foreach (var rename in renames)
+            Console.WriteLine($"  rename  {RelativePath(root, rename.From),-44} -> {RelativePath(root, rename.To)}");
+        foreach (var edit in edits)
+            Console.WriteLine($"  edit    {RelativePath(root, edit.Path),-44}    {edit.Replacements} replacement(s)");
+        foreach (var link in tree.Links)
+            Console.WriteLine($"  link    {RelativePath(root, link),-44}    not followed, check it by hand");
 
-        foreach (var path in files)
-        {
-            var renamed = TargetName(path);
-            if (renamed != path) renames.Add(new Rename(path, renamed));
-
-            if (!IsTextFile(path)) continue;
-            var replacements = CountReplacements(path);
-            if (replacements > 0) edits.Add(new Edit(renamed, replacements));
-        }
-
-        foreach (var r in renames)
-            Console.WriteLine($"  rename  {Rel(root, r.From),-44} -> {Rel(root, r.To)}");
-        foreach (var e in edits)
-            Console.WriteLine($"  edit    {Rel(root, e.Path),-44}    {e.Replacements} replacement(s)");
-
-        var legacyModules = Path.Combine(root, "lux_modules");
-        var hasLegacyModules = Directory.Exists(legacyModules);
-
+        var hasLegacyModules = Directory.Exists(Path.Combine(root, "lux_modules"));
         if (renames.Count == 0 && edits.Count == 0 && !hasLegacyModules)
         {
             Console.WriteLine("  nothing to do, this project already looks like Nebra");
             return 0;
         }
 
-        var totalReplacements = edits.Sum(e => e.Replacements);
         Console.WriteLine();
+        if (FindObstacles(root, renames, needsBackup: !dryRun && !noBackup) is { Count: > 0 } obstacles)
+        {
+            foreach (var obstacle in obstacles) Console.Error.WriteLine(obstacle);
+            Console.Error.WriteLine("Nothing written.");
+            return 1;
+        }
 
+        if (!dryRun && !noBackup)
+        {
+            CopyFiles(root, tree.Files, Path.Combine(root, BackupDirName));
+            Console.WriteLine($"Backup written to {BackupDirName}/");
+        }
+
+        if (!dryRun)
+        {
+            foreach (var rename in renames) File.Move(rename.From, rename.To);
+            foreach (var edit in edits) File.WriteAllBytes(edit.Path, edit.Content);
+        }
+
+        Console.WriteLine($"{renames.Count} rename(s), {edits.Count} file(s) edited, {edits.Sum(edit => edit.Replacements)} replacement(s).");
+        if (hasLegacyModules) PrintModulesNote();
         if (dryRun)
         {
-            Console.WriteLine($"{renames.Count} rename(s), {edits.Count} file(s) edited, {totalReplacements} replacement(s).");
-            if (hasLegacyModules) PrintModulesNote();
             Console.WriteLine("Nothing written (--dry-run).");
             return 0;
         }
 
-        if (!noBackup)
-        {
-            var backup = Path.Combine(root, BackupDirName);
-            if (Directory.Exists(backup))
-            {
-                Console.Error.WriteLine($"{BackupDirName}/ already exists. Remove it or pass --no-backup.");
-                return 1;
-            }
-
-            CopyTree(root, backup, outputDir);
-            Console.WriteLine($"Backup written to {BackupDirName}/");
-        }
-
-        foreach (var r in renames)
-        {
-            if (File.Exists(r.To))
-            {
-                Console.Error.WriteLine($"Refusing to overwrite existing {Rel(root, r.To)}.");
-                return 1;
-            }
-
-            File.Move(r.From, r.To);
-        }
-
-        foreach (var e in edits)
-            ApplyReplacements(e.Path);
-
-        Console.WriteLine($"{renames.Count} rename(s), {edits.Count} file(s) edited, {totalReplacements} replacement(s).");
-        if (hasLegacyModules) PrintModulesNote();
         Console.WriteLine();
         Console.WriteLine("Migration complete. Run 'nebra build' to verify.");
         return 0;
     }
 
-    private static void PrintUsage()
+    /// <summary>Describes everything that would stop the migration after it has begun.</summary>
+    private static List<string> FindObstacles(string root, List<Rename> renames, bool needsBackup)
     {
-        Console.WriteLine("Usage: nebra migrate [dir] [flags]");
-        Console.WriteLine();
-        Console.WriteLine("Converts a project built for the old 'lux' toolchain to Nebra:");
-        Console.WriteLine("renames *.lux to *.neb, lux.toml to nebra.toml, lux.lock to nebra.lock,");
-        Console.WriteLine("and rewrites the matching tokens inside text files.");
-        Console.WriteLine();
-        Console.WriteLine("Flags:");
-        Console.WriteLine("  -n, --dry-run    Report what would change without writing anything");
-        Console.WriteLine("      --no-backup  Skip the .nebra-migrate-backup/ copy");
+        var obstacles = renames.Where(rename => Path.Exists(rename.To))
+            .Select(rename => $"Refusing to overwrite existing {RelativePath(root, rename.To)} with {RelativePath(root, rename.From)}.").ToList();
+        obstacles.AddRange(renames.GroupBy(rename => rename.To).Where(group => group.Count() > 1)
+            .Select(group => $"More than one file would become {RelativePath(root, group.Key)}: {string.Join(", ", group.Select(rename => RelativePath(root, rename.From)))}."));
+        if (needsBackup && Path.Exists(Path.Combine(root, BackupDirName)))
+            obstacles.Add($"{BackupDirName}/ already exists. Remove it or pass --no-backup.");
+        return obstacles;
     }
 
     private static void PrintModulesNote()
@@ -215,172 +177,79 @@ public static class Migrator
         Console.WriteLine("        not authored. Delete it and run 'nebra install' to refetch.");
     }
 
-    private static bool HasLegacySources(string root)
-    {
-        try
-        {
-            return Directory.EnumerateFiles(root, "*.lux", SearchOption.AllDirectories).Any();
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>
-    /// Reads <c>output</c> out of an existing lux.toml or nebra.toml so the generated Lua is not
-    /// migrated. Falls back to <c>out</c>, which is the default for both.
+    /// Finds the directory of the generated Lua, which is not migrated. Returns null when the
+    /// sources are in it as well.
     /// </summary>
-    private static string ReadOutputDir(string root)
+    private static string? FindOutputDirectory(string root)
     {
-        foreach (var name in new[] { "lux.toml", "nebra.toml" })
-        {
-            var path = Path.Combine(root, name);
-            if (!File.Exists(path)) continue;
-            foreach (var line in File.ReadAllLines(path))
-            {
-                var trimmed = line.Trim();
-                if (!trimmed.StartsWith("output", StringComparison.Ordinal)) continue;
-                var eq = trimmed.IndexOf('=');
-                if (eq < 0) continue;
-                var value = trimmed[(eq + 1)..].Trim().Trim('"', '\'');
-                if (value.Length > 0) return value;
-            }
-        }
+        var config = Config.LoadFromFile(Path.Combine(root, "lux.toml")) ?? Config.LoadFromFile(Path.Combine(root, "nebra.toml")) ?? new Config();
+        var output = FullPath(config.Output);
+        var source = FullPath(config.Source);
+        return source == output || source.StartsWith(output + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? null : output;
 
-        return "out";
+        string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, path)));
     }
 
-    private static List<string> Collect(string root, string outputDir)
+    private static ProjectTree Collect(string root)
     {
-        var result = new List<string>();
-        var skipOutput = Path.GetFullPath(Path.Combine(root, outputDir));
-        Walk(root);
-        result.Sort(StringComparer.Ordinal);
-        return result;
+        var tree = new ProjectTree([], []);
+        var output = FindOutputDirectory(root);
+        Walk(new DirectoryInfo(root));
+        tree.Files.Sort(StringComparer.Ordinal);
+        tree.Links.Sort(StringComparer.Ordinal);
+        return tree;
 
-        void Walk(string dir)
+        void Walk(DirectoryInfo directory)
         {
-            foreach (var file in Directory.EnumerateFiles(dir))
-                result.Add(file);
-
-            foreach (var sub in Directory.EnumerateDirectories(dir))
+            foreach (var entry in directory.EnumerateFileSystemInfos())
             {
-                var name = Path.GetFileName(sub);
-                if (SkippedDirs.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                if (Path.GetFullPath(sub) == skipOutput) continue;
-                Walk(sub);
+                var isSkipped = entry is DirectoryInfo && (SkippedDirs.Contains(entry.Name, StringComparer.OrdinalIgnoreCase) || entry.FullName == output);
+                if (isSkipped) continue;
+
+                if (entry.LinkTarget != null) tree.Links.Add(entry.FullName);
+                else if (entry is DirectoryInfo child) Walk(child);
+                else tree.Files.Add(entry.FullName);
             }
         }
     }
 
     private static string TargetName(string path)
     {
-        var dir = Path.GetDirectoryName(path)!;
         var name = Path.GetFileName(path);
-
         var renamed = name switch
         {
             "lux.toml" => "nebra.toml",
             "lux.lock" => "nebra.lock",
-            _ => name.EndsWith(".lux", StringComparison.OrdinalIgnoreCase)
-                ? name[..^4] + ".neb"
-                : name
+            _ when name.EndsWith(".lux", StringComparison.OrdinalIgnoreCase) => name[..^4] + ".neb",
+            _ => name,
         };
 
-        return renamed == name ? path : Path.Combine(dir, renamed);
+        return Path.Combine(Path.GetDirectoryName(path)!, renamed);
     }
 
-    private static bool IsTextFile(string path)
+    private static bool IsTextFile(string path) => TextExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Returns the rewritten file, or null when nothing in it changes or it is not a text.</summary>
+    private static Edit? EditOf(string path)
     {
-        var name = Path.GetFileName(path);
-        if (name.Equals(".gitignore", StringComparison.OrdinalIgnoreCase)) return true;
-        var ext = Path.GetExtension(path);
-        return TextExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase);
+        var content = File.ReadAllBytes(path);
+        if (Array.IndexOf(content, (byte)0, 0, Math.Min(content.Length, 8000)) >= 0) return null;
+
+        var (rewritten, replacements) = MigratedText.Rewrite(content, Path.GetExtension(path));
+        return replacements > 0 ? new Edit(TargetName(path), rewritten, replacements) : null;
     }
 
-    private static string? ReadText(string path)
+    private static void CopyFiles(string root, List<string> files, string destination)
     {
-        try
+        Directory.CreateDirectory(destination);
+        foreach (var file in files)
         {
-            var bytes = File.ReadAllBytes(path);
-            if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, 8000)) >= 0) return null;
-            return System.Text.Encoding.UTF8.GetString(bytes);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static int CountReplacements(string path)
-    {
-        var text = ReadText(path);
-        if (text == null) return 0;
-        Rewrite(text, out var count);
-        return count;
-    }
-
-    private static void ApplyReplacements(string path)
-    {
-        var text = ReadText(path);
-        if (text == null) return;
-        var rewritten = Rewrite(text, out var count);
-        if (count > 0) File.WriteAllText(path, rewritten);
-    }
-
-    private static string Rewrite(string text, out int count)
-    {
-        count = 0;
-
-        foreach (var (oldToken, newToken) in TokenRules)
-        {
-            var occurrences = Occurrences(text, oldToken);
-            if (occurrences == 0) continue;
-            count += occurrences;
-            text = text.Replace(oldToken, newToken, StringComparison.Ordinal);
-        }
-
-        foreach (var sub in Subcommands)
-        {
-            foreach (var prefix in new[] { "lux ", "`lux ", "$ lux " })
-            {
-                var needle = prefix + sub;
-                var occurrences = Occurrences(text, needle);
-                if (occurrences == 0) continue;
-                count += occurrences;
-                text = text.Replace(needle, prefix.Replace("lux", "nebra") + sub, StringComparison.Ordinal);
-            }
-        }
-
-        return text;
-    }
-
-    private static int Occurrences(string haystack, string needle)
-    {
-        var n = 0;
-        var i = haystack.IndexOf(needle, StringComparison.Ordinal);
-        while (i >= 0)
-        {
-            n++;
-            i = haystack.IndexOf(needle, i + needle.Length, StringComparison.Ordinal);
-        }
-
-        return n;
-    }
-
-    private static void CopyTree(string root, string backup, string outputDir)
-    {
-        Directory.CreateDirectory(backup);
-
-        foreach (var file in Collect(root, outputDir))
-        {
-            var rel = Path.GetRelativePath(root, file);
-            var dest = Path.Combine(backup, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest, overwrite: true);
+            var copy = Path.Combine(destination, RelativePath(root, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
         }
     }
 
-    private static string Rel(string root, string path) => Path.GetRelativePath(root, path);
+    private static string RelativePath(string root, string path) => Path.GetRelativePath(root, path);
 }
