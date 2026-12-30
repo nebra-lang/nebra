@@ -25,7 +25,7 @@ public static class QuickFixes
         NebraLexer.INT, NebraLexer.HEX, NebraLexer.FLOAT, NebraLexer.HEX_FLOAT
     ];
 
-    public static IEnumerable<CodeAction> For(AnalysisResult result, WorkspaceSnapshot? workspace, Diagnostic diagnostic)
+    public static IEnumerable<CodeAction> For(AnalysisResult result, WorkspaceSnapshot workspace, Diagnostic diagnostic)
     {
         return diagnostic.Code?.String switch
         {
@@ -49,42 +49,39 @@ public static class QuickFixes
         if (!result.Snapshot.TryGetNode(symbol.DeclaringNode, out var node, out var file) || node is not LocalDecl { IsMutable: false } local) yield break;
         if (!string.Equals(file, result.FilePath, SourcePaths.Comparison)) yield break;
 
-        var keyword = SourceText.FindWord(result.SourceText, local.Span, "local");
-        if (keyword == null) yield break;
+        if (WordsOf(result, local.Span).Find(token => token.Type == NebraLexer.LOCAL) is not { } keyword) yield break;
 
-        yield return Fix($"Make '{symbol.Name}' mutable", result, diagnostic,
-            SourceText.Insert(new Position(keyword.Line, keyword.Character + "local".Length), " mut"));
+        yield return Fix($"Make '{symbol.Name}' mutable", diagnostic, new SourceEdit(result).Insert(keyword.End, " mut"));
     }
 
+    /// <summary>Behind <c>protected</c> and <c>static</c> and in front of <c>async</c>, the one place the grammar has for it.</summary>
     private static IEnumerable<CodeAction> AddOverride(AnalysisResult result, Diagnostic diagnostic)
     {
-        var method = MemberAt(result, diagnostic);
-        var keyword = method == null ? null : SourceText.FindWord(result.SourceText, method.Value.Span, "function");
-        if (keyword == null) yield break;
+        if (MemberAt(result, diagnostic) is not { } method) yield break;
 
-        yield return Fix("Mark the method 'override'", result, diagnostic, SourceText.Insert(keyword, "override "));
+        var words = WordsOf(result, method.Span);
+        if (words.Find(token => token.Type is not (NebraLexer.LOCAL or NebraLexer.PROTECTED or NebraLexer.STATIC)) is not { } next) yield break;
+
+        yield return Fix("Mark the method 'override'", diagnostic, new SourceEdit(result).Insert(next.Start, "override "));
     }
 
     private static IEnumerable<CodeAction> RemoveOverride(AnalysisResult result, Diagnostic diagnostic)
     {
-        var member = MemberAt(result, diagnostic);
-        var keyword = member == null ? null : SourceText.FindWord(result.SourceText, member.Value.Span, "override");
-        if (keyword == null) yield break;
+        if (MemberAt(result, diagnostic) is not { } member) yield break;
+        if (WordsOf(result, member.Span).Find(token => token.Type == NebraLexer.OVERRIDE) is not { } keyword) yield break;
 
-        yield return Fix("Remove 'override'", result, diagnostic, new TextEdit
-        {
-            Range = new Range(keyword, new Position(keyword.Line, keyword.Character + "override ".Length)),
-            NewText = string.Empty
-        });
+        var end = keyword.End;
+        while (char.IsWhiteSpace(result.SourceText[end])) end++;
+        yield return Fix("Remove 'override'", diagnostic, new SourceEdit(result).Remove(keyword.Start, end));
     }
 
+    /// <summary>Not offered for a <c>sealed</c> class, which nothing could extend to implement the method.</summary>
     private static IEnumerable<CodeAction> MakeClassAbstract(AnalysisResult result, Diagnostic diagnostic)
     {
-        var member = MemberAt(result, diagnostic);
-        var keyword = member == null ? null : SourceText.FindWord(result.SourceText, member.Value.Owner.Span, "class");
-        if (keyword == null) yield break;
+        if (MemberAt(result, diagnostic) is not { Owner: { IsSealed: false } owner }) yield break;
+        if (WordsOf(result, owner.Span).Find(token => token.Type == NebraLexer.CLASS) is not { } keyword) yield break;
 
-        yield return Fix($"Make '{member!.Value.Owner.Name.Name}' abstract", result, diagnostic, SourceText.Insert(keyword, "abstract "));
+        yield return Fix($"Make '{owner.Name.Name}' abstract", diagnostic, new SourceEdit(result).Insert(keyword.Start, "abstract "));
     }
 
     /// <summary>A receiver written as the first argument, as <c>value.method(value)</c> has it, is passed by the <c>:</c> then.</summary>
@@ -145,16 +142,16 @@ public static class QuickFixes
         return previous != null && !EndsStatement.Contains(previous.Type);
     }
 
-    private static IEnumerable<CodeAction> ExportDeclaration(AnalysisResult result, WorkspaceSnapshot? workspace, Diagnostic diagnostic)
+    private static IEnumerable<CodeAction> ExportDeclaration(AnalysisResult result, WorkspaceSnapshot workspace, Diagnostic diagnostic)
     {
         var import = result.Hir.Imports.FirstOrDefault(statement => SourceText.Contains(statement.Span, diagnostic.Range.Start));
         var specifier = import?.Specifiers.FirstOrDefault(candidate => SourceText.Contains(candidate.Span, diagnostic.Range.Start));
-        if (import == null || specifier == null || workspace == null) yield break;
+        if (import == null || specifier == null) yield break;
 
         var target = ImportEdits.Resolve(result.FilePath, import.Module.Name, ImportEdits.SourceRoot(result));
         var module = target == null ? null : workspace.GetResult(target);
         var declaration = module?.Hir.Body.FirstOrDefault(statement => Declares(statement, specifier.Name.Name));
-        if (module == null || declaration == null) yield break;
+        if (module == null || declaration == null || WordsOf(module, declaration.Span) is not [var first, ..]) yield break;
 
         yield return new CodeAction
         {
@@ -162,13 +159,7 @@ public static class QuickFixes
             Kind = CodeActionKind.QuickFix,
             Diagnostics = new Container<Diagnostic>(diagnostic),
             IsPreferred = true,
-            Edit = new WorkspaceEdit
-            {
-                Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
-                {
-                    [DocumentUri.Parse(module.Uri)] = [SourceText.Insert(new Position(declaration.Span.StartLn - 1, declaration.Span.StartCol - 1), "export ")]
-                }
-            }
+            Edit = new SourceEdit(module).Insert(first.Start, "export ").ToWorkspaceEdit()
         };
     }
 
@@ -221,6 +212,37 @@ public static class QuickFixes
         };
     }
 
+    /// <summary>
+    /// The code of a declaration behind its annotations, whose arguments may hold any word themselves
+    /// as comments and texts do.
+    /// </summary>
+    private static List<SourceToken> WordsOf(AnalysisResult result, TextSpan declaration)
+    {
+        var (start, end) = SourceText.Range(result.SourceText, declaration);
+        var tokens = SourceTokens.Of(result).Where(token => token.Start >= start && token.End <= end && !token.IsComment).ToList();
+
+        var first = 0;
+        while (first < tokens.Count && tokens[first].Type == NebraLexer.AT) first = AfterAnnotation(tokens, first);
+        return tokens[Math.Min(first, tokens.Count)..];
+    }
+
+    private static int AfterAnnotation(List<SourceToken> tokens, int start)
+    {
+        var next = start + 2;
+        if (next >= tokens.Count || tokens[next].Type != NebraLexer.LPAREN) return next;
+
+        var depth = 0;
+        do
+        {
+            if (tokens[next].Type == NebraLexer.LPAREN) depth++;
+            if (tokens[next].Type == NebraLexer.RPAREN) depth--;
+            next++;
+        }
+        while (depth > 0 && next < tokens.Count);
+
+        return next;
+    }
+
     /// <summary>The class member a diagnostic is reported on, with the class declaring it.</summary>
     private static (TextSpan Span, ClassDecl Owner)? MemberAt(AnalysisResult result, Diagnostic diagnostic)
     {
@@ -251,23 +273,6 @@ public static class QuickFixes
             Kind = CodeActionKind.QuickFix,
             Diagnostics = new Container<Diagnostic>(diagnostic),
             Edit = edit.ToWorkspaceEdit()
-        };
-    }
-
-    private static CodeAction Fix(string title, AnalysisResult result, Diagnostic diagnostic, TextEdit edit)
-    {
-        return new CodeAction
-        {
-            Title = title,
-            Kind = CodeActionKind.QuickFix,
-            Diagnostics = new Container<Diagnostic>(diagnostic),
-            Edit = new WorkspaceEdit
-            {
-                Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
-                {
-                    [DocumentUri.Parse(result.Uri)] = [edit]
-                }
-            }
         };
     }
 }

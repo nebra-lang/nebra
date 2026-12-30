@@ -103,11 +103,6 @@ public static class SourceText
         return text[start..end];
     }
 
-    public static TextEdit Insert(Position position, string newText)
-    {
-        return new TextEdit { Range = new Range(position, position), NewText = newText };
-    }
-
     public static TextEdit Replace(TextSpan span, string newText)
     {
         return new TextEdit { Range = NebraWorkspace.SpanToRange(span), NewText = newText };
@@ -117,27 +112,4 @@ public static class SourceText
     {
         return SourceRegions.Contains(span, position.Line + 1, position.Character + 1);
     }
-
-    /// <summary>
-    /// The position of the first occurrence of <paramref name="word"/> as a whole word inside
-    /// <paramref name="span"/>, or null when it does not appear there.
-    /// </summary>
-    public static Position? FindWord(string text, TextSpan span, string word)
-    {
-        var start = Offset(text, span.StartLn, span.StartCol);
-        var end = Offset(text, span.EndLn, span.EndCol);
-
-        for (var index = text.IndexOf(word, start, StringComparison.Ordinal);
-             index >= 0 && index + word.Length <= end;
-             index = text.IndexOf(word, index + 1, StringComparison.Ordinal))
-        {
-            var before = index == 0 || !IsIdentifier(text[index - 1]);
-            var after = index + word.Length >= text.Length || !IsIdentifier(text[index + word.Length]);
-            if (before && after) return PositionAt(text, index);
-        }
-
-        return null;
-    }
-
-    private static bool IsIdentifier(char character) => char.IsLetterOrDigit(character) || character == '_';
 }

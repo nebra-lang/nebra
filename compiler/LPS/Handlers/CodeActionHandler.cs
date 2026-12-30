@@ -27,7 +27,8 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 
         if (result != null && !result.Snapshot.IsStale(result.FilePath))
         {
-            CollectImportFixes(result, await workspace.ProjectFor(result.FilePath).GetSnapshotAsync(ct), request, actions);
+            var project = await workspace.ProjectFor(result.FilePath).GetSnapshotAsync(ct);
+            CollectImportFixes(result, project, request, actions);
             CollectMissingMembers(result, request, actions);
             CollectOrganizeImports(result, actions);
             CollectRefactorings(result, request, actions);
@@ -35,7 +36,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
             foreach (var diagnostic in request.Context.Diagnostics ?? [])
             {
                 var named = diagnostic with { Code = Diagnostics.DiagnosticCodes.Parse(diagnostic.Code?.String)?.ToString() };
-                actions.AddRange(QuickFixes.For(result, workspace.LatestSnapshotFor(result.FilePath), named)
+                actions.AddRange(QuickFixes.For(result, project, named)
                     .Select(fix => new CommandOrCodeAction(fix with { Diagnostics = new Container<Diagnostic>(diagnostic) })));
             }
         }
