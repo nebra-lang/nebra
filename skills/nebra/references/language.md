@@ -476,7 +476,7 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | `[rules] strict_nil`, `immutable_default`, `deep_freeze` | `false` | |
 | `[rules] exhaustive_match` | `none` | `relaxed`, `explicit` |
 | `[stdlib] disabled` | `[]` | such as `["io", "string.dump"]` |
-| `[reflection] mode` | `all` | `none` removes metadata from the output |
+| `[reflection] mode` | `all` | `none` removes metadata from the output. `reflect.Of(A)` of a class declared in a function is `nil` up to 0.5.25 |
 | `extends` | `[]` | base files; own values win, lists are joined. After 0.5.25 own values win even when equal to the default, and a missing base file is an error |
 | `[assets]` | none | `"src/legacy.lua" = "legacy.lua"` copies files. After 0.5.25 a missing one fails the build and `"legal/"` puts the file into that directory |
 | `[dependencies]`, `[dev_dependencies]`, `[peer_dependencies]` | none | written with underscores |

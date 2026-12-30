@@ -131,13 +131,13 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     }
 
     /// <summary>
-    /// The id reflection knows a type by. It records the types a file declares at its top level;
-    /// one of a block or function has an id of its own that is not recorded.
+    /// The id reflection knows a type by. One of a block or function carries its place, as a file may
+    /// declare several of its name.
     /// </summary>
     private string ReflectionIdOf(PackageContext pkg, Decl declaration, NameRef name, List<Annotation> annotations)
     {
         var id = $"{ReflectNamespace(pkg, declaration, name, annotations)}::{name.Name}";
-        return _depth == 0 ? id : $"{id}@{name.Span.StartLn}:{name.Span.StartCol}";
+        return _depth == 0 ? id : ReflectionRegistry.IdInBlock(id, name);
     }
 
     /// <summary>

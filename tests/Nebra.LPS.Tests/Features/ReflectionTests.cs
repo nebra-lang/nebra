@@ -89,6 +89,17 @@ public sealed class ReflectionTests
     }
 
     [Fact]
+    public async Task ATypeOfAFunctionIsKnownButNotOfferedByItsId()
+    {
+        await using var session = await LspSession.StartAsync(("nebra.toml", Config("all")),
+            ("src/main.neb", "do\n    class Inner\n    end\n    print(reflect.{|of|}Of(Inner))\nend\nprint(reflect.get(\"{|id|}\"))\n"));
+        await session.OpenAsync("src/main.neb");
+
+        Assert.Contains("Registered as `main::Inner@2:11`", await session.HoverAsync("of"));
+        Assert.DoesNotContain(await session.CompletionLabelsAsync("id"), label => label.Contains("Inner"));
+    }
+
+    [Fact]
     public async Task IdsFollowTheModulePathOfTheirFile()
     {
         await using var session = await LspSession.StartAsync(

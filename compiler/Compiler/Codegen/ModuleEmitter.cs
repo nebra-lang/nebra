@@ -281,7 +281,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
             if (_overloadGroups.TryGetValue(statement, out var overload)) EmitOverload(statement, overload);
             else EmitStatement(statement);
-            if (_blockDepth == 1) EmitReflectionFor(statement);
+            if (_blockDepth == 1 || IsRecordedInBlock(statement)) EmitReflectionFor(statement);
 
             if (!ClosesByHand(statement)) continue;
             EmitClosing((LocalDecl)statement, statements[(i + 1)..], returnStatement);

@@ -14,20 +14,40 @@ public sealed record ReflectionEntry(string Id, string Kind, string Name, Decl D
 
 /// <summary>
 /// The declarations a build describes to runtime reflection, with the ids <c>reflect.get</c>
-/// finds them under. Collected the way the code generator registers them: top-level classes,
-/// interfaces, enums, functions and variables of the project's own files, overloads once. What a
+/// finds them under. Collected the way the code generator registers them: top-level functions and
+/// variables of the project's own files, overloads once, and all classes, interfaces and enums. What a
 /// dependency registers is up to its own build, so of those only the modules are known.
 /// </summary>
-public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, IReadOnlySet<string>? dependencyModules = null)
+/// <param name="entries">The declarations at the top level of the files.</param>
+/// <param name="dependencyModules">The namespaces dependencies register theirs under.</param>
+/// <param name="blockEntries">The classes, interfaces and enums of blocks and functions.</param>
+/// <param name="isUsed">Whether any code of the build uses the <c>reflect</c> library.</param>
+public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, IReadOnlySet<string>? dependencyModules = null,
+    IReadOnlyList<ReflectionEntry>? blockEntries = null, bool isUsed = false)
 {
     public const string CacheKey = "Reflection";
 
+    private readonly Dictionary<string, ReflectionEntry> _blockEntries = (blockEntries ?? []).ToDictionary(entry => entry.Id, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The declarations with an id that code can be written with. That of a type in a block or function
+    /// changes with its place in the file, so it is only found by <see cref="Find"/>.
+    /// </summary>
     public IReadOnlyList<ReflectionEntry> Entries { get; } = entries;
+
+    /// <summary>
+    /// Whether the types of blocks and functions are recorded without being marked. Each run of the block
+    /// records them anew, which a program that never asks for them is spared.
+    /// </summary>
+    public bool IsUsed { get; } = isUsed;
 
     public ReflectionEntry? Find(string id)
     {
-        return Entries.FirstOrDefault(entry => entry.Id == id);
+        return Entries.FirstOrDefault(entry => entry.Id == id) ?? _blockEntries.GetValueOrDefault(id);
     }
+
+    /// <summary>The entry of a type that a block or function declares, or <c>null</c> for one declared elsewhere.</summary>
+    public ReflectionEntry? FindInBlock(string id) => _blockEntries.GetValueOrDefault(id);
 
     /// <summary>Whether <paramref name="id"/> names something in a module of a dependency.</summary>
     public bool IsOfDependency(string id)
@@ -39,17 +59,18 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
     public static ReflectionRegistry Collect(PassContext context)
     {
         var entries = new List<ReflectionEntry>();
+        var blockEntries = new List<ReflectionEntry>();
         var config = context.Config;
+        var isUsed = false;
 
-        var files = context.Pkgs
-            .Where(package => !package.IsLibrary)
-            .SelectMany(package => package.Files)
-            .Where(file => !file.IsDeclarationFile)
-            .Distinct();
-
-        foreach (var file in files)
+        foreach (var (package, file) in context.Pkgs.SelectMany(package => package.Files.Where(file => !file.IsDeclarationFile).Select(file => (package, file))).DistinctBy(source => source.file))
         {
+            var nodes = NodeTree.Index(file.Hir).Values;
+            isUsed = isUsed || ReflectLibrary.IsUsedBy(nodes, package);
             var prefix = Namespace(context, file.Filename);
+            blockEntries.AddRange(EntriesOfBlocks(file, nodes, prefix, config));
+            if (package.IsLibrary) continue;
+
             foreach (var statement in file.Hir.Body)
             {
                 var declaration = statement is ExportStmt export ? export.Declaration : statement as Decl;
@@ -57,8 +78,32 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
             }
         }
 
-        return new ReflectionRegistry(entries.DistinctBy(entry => entry.Id).ToList(), DependencyModules(context));
+        return new ReflectionRegistry(entries.DistinctBy(entry => entry.Id).ToList(), DependencyModules(context), blockEntries.DistinctBy(entry => entry.Id).ToList(), isUsed);
     }
+
+    private static IEnumerable<ReflectionEntry> EntriesOfBlocks(PreparsedFile file, IEnumerable<Node> nodes, string prefix, Config config)
+    {
+        var types = nodes.OfType<Decl>().Where(declaration => declaration is ClassDecl or InterfaceDecl or EnumDecl).ToList();
+        if (types.Count == 0) return [];
+
+        var top = file.Hir.Body.Select(statement => statement is ExportStmt export ? export.Declaration : statement as Decl).OfType<Decl>().ToHashSet<Decl>(ReferenceEqualityComparer.Instance);
+        return types.Where(declaration => !top.Contains(declaration)).SelectMany(declaration => EntriesOf(declaration, prefix, file.Filename, config))
+            .Select(entry => entry with { Id = IdInBlock(entry.Id, NameOf(entry.Declaration)) });
+    }
+
+    private static NameRef NameOf(Decl declaration) => declaration switch
+    {
+        ClassDecl declared => declared.Name,
+        InterfaceDecl declared => declared.Name,
+        EnumDecl declared => declared.Name,
+        _ => throw new InvalidOperationException($"{declaration.GetType().Name} is no type"),
+    };
+
+    /// <summary>
+    /// The id of a type that a block or function declares, made of the one it would have at the top level
+    /// and its place: a file may declare any number of them under one name.
+    /// </summary>
+    public static string IdInBlock(string id, NameRef name) => $"{id}@{name.Span.StartLn}:{name.Span.StartCol}";
 
     /// <summary>The namespaces the installed packages register their declarations under, whether they come as sources or as generated declarations.</summary>
     private static HashSet<string> DependencyModules(PassContext context)
@@ -136,10 +181,13 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
         return config.Reflection.Mode switch
         {
             ReflectionMode.All => true,
-            ReflectionMode.Annotated => annotations.Any(annotation => annotation.Name.Name == BuiltinAnnotations.Reflectable),
+            ReflectionMode.Annotated => IsMarked(annotations),
             _ => false
         };
     }
+
+    /// <summary>Whether <c>@reflectable</c> is among <paramref name="annotations"/>.</summary>
+    public static bool IsMarked(IEnumerable<Annotation> annotations) => annotations.Any(annotation => annotation.Name.Name == BuiltinAnnotations.Reflectable);
 
     private static IEnumerable<ReflectionEntry> EntriesOf(Decl? declaration, string prefix, string? file, Config config)
     {

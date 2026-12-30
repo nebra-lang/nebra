@@ -1,0 +1,76 @@
+do
+    class A
+        size: number = 1
+    end
+    enum Color
+        Red = 1
+    end
+    interface Named
+        name: string
+    end
+    print(reflect.Of(A).name, reflect.Of(new A()).name, reflect.Of(A).fields[0].name)    --> A	A	size
+    print(reflect.Of(Color).members[0].name, reflect.Of(Named).fields[0].name)    --> Red	name
+    print(reflect.typeOf(new A()).name, reflect.typeOf(Color).name)    --> A	Color
+    print(reflect.Of(A).ref == A, reflect.create(reflect.Of(A)) is A)    --> true	true
+end
+
+do
+    class A
+        other: number = 1
+    end
+    print(reflect.Of(A).fields[0].name, reflect.Of(A).ref == A)    --> other	true
+end
+
+local first = 0
+for _, info in ipairs(reflect.classes()) do
+    if info.name == "A" then first = first + 1 end
+end
+print(first)    --> 2
+
+local function make(label: string)
+    class Base
+        label: string = label
+    end
+    interface Marked
+    end
+    class Made extends Base implements Marked
+        function show(): string return self.label end
+    end
+    local info = reflect.Of(Made)
+    print(reflect.get(info.base!).ref == Base, reflect.implementorsOf(info.interfaces![0])[0].name)    --> true	Made
+    return {
+        create = function(): any return new Made() end,
+        describe = function() return reflect.Of(Made) end,
+        isMade = function(value: any): boolean return value is Made end,
+    }
+end
+
+local one, two = make("one"), make("two")    --> true	Made
+local made: any = one.create()
+print(reflect.typeOf(made).name, one.isMade(made), two.isMade(made))    --> Made	true	false
+print(one.isMade(reflect.create(reflect.typeOf(made))), two.isMade(reflect.create(reflect.typeOf(made))))    --> true	false
+print(one.isMade(reflect.create(one.describe())), two.isMade(reflect.create(two.describe())))    --> true	true
+print(one.describe().ref == two.describe().ref, #reflect.classes())    --> false	4
+
+class Holder
+    function run(): string
+        enum Mode
+            On = "on"
+        end
+        return reflect.Of(Mode).ref.On
+    end
+end
+print(new Holder():run())    --> on
+
+for index = 1, 2 do
+    class Looped
+        index: number = index
+    end
+    if index == 2 then print(new Looped().index, reflect.Of(Looped).ref == Looped) end    --> 2	true
+end
+
+local text = match #reflect.enums()
+    case 2 then "two"
+    case _ then "other"
+end
+print(text)    --> two

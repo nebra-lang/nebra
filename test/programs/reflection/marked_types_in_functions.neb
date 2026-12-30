@@ -1,0 +1,20 @@
+--! [reflection]
+--! mode = "annotated"
+local function run()
+    @reflectable
+    class Marked
+        size: number = 1
+    end
+    class Unmarked
+    end
+    @reflectable
+    enum Level
+        Low = 1
+    end
+    print(reflect.Of(Marked).name, reflect.Of(Level).name)    --> Marked	Level
+    local missing = reflect.Of(Unmarked)    --!! W7003
+    print(missing)    --> nil
+    print(reflect.typeOf(new Marked()).name, reflect.typeOf(new Unmarked()).name)    --> Marked	table
+end
+run()
+print(#reflect.all())    --> 2

@@ -21,11 +21,18 @@ internal sealed partial class ModuleEmitter
           function reflect.enums() return byKind("enum") end
           function reflect.functions() return byKind("function") end
           function reflect.variables() return byKind("variable") end
-          local function idOf(t) return type(t) == "table" and rawget(t, "__nebra") or nil end
+          local function entryOf(class)
+            local d = type(class) == "table" and R[rawget(class, "__nebra")]
+            if not d or rawequal(d.ref, class) then return d end
+            local own = {}
+            for k, x in pairs(d) do own[k] = x end
+            own.ref = class
+            return own
+          end
           function reflect.typeOf(v)
             local mt = getmetatable(v)
-            local id = idOf(mt) or type(mt) == "table" and idOf(rawget(mt, "__class")) or idOf(v)
-            if id and R[id] then return R[id] end
+            local entry = entryOf(mt) or type(mt) == "table" and entryOf(rawget(mt, "__class")) or entryOf(v)
+            if entry then return entry end
             if type(v) == "table" then
               for _, d in pairs(R) do if d.kind == "enum" and rawequal(d.ref, v) then return d end end
             end
@@ -65,13 +72,14 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitReflectionPrelude()
     {
-        if (ReflectLibrary.IsUsedBy(NodeTree.Index(file.Hir).Values, pkg))
+        var nodes = NodeTree.Index(file.Hir).Values;
+        if (ReflectLibrary.IsUsedBy(nodes, pkg))
         {
             _gen.Write(ReflectLibraryCode);
             _gen.NewLine();
         }
 
-        if (!RecordsMetadata || !file.Hir.Body.Any(IsRecorded)) return;
+        if (!RecordsMetadata || !file.Hir.Body.Any(IsRecorded) && !nodes.OfType<Stmt>().Any(IsRecordedInBlock)) return;
 
         _gen.WriteStatement($"local {Registry} = _G.__nebra_reflect or {{}}");
         _gen.WriteStatement($"_G.__nebra_reflect = {Registry}");
@@ -96,9 +104,18 @@ internal sealed partial class ModuleEmitter
         return annotations != null && !ShouldStrip(statement) && ReflectionRegistry.IsRecorded(ctx.Config, annotations);
     }
 
+    /// <summary>Whether <paramref name="statement"/> declares a type in a block or function that is recorded each time the block runs.</summary>
+    private bool IsRecordedInBlock(Stmt statement)
+    {
+        return RecordsMetadata && statement is ClassDecl or InterfaceDecl or EnumDecl && IsRecorded(statement)
+            && (_reflection is { IsUsed: true } || ReflectionRegistry.IsMarked(((IAnnotated)statement).Annotations));
+    }
+
+    private readonly ReflectionRegistry? _reflection = ctx.Cache.GetValueOrDefault(ReflectionRegistry.CacheKey) as ReflectionRegistry;
+
     /// <summary>
-    /// Writes the descriptor of a top-level declaration right after it, so the code below finds it
-    /// in the registry.
+    /// Writes the descriptor of a declaration right after it, so the code below finds it in the
+    /// registry.
     /// </summary>
     private void EmitReflectionFor(Stmt statement)
     {
@@ -134,7 +151,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>
     /// The Lua for <c>reflect.Of(x)</c>, which describes the static type of <c>x</c>: a class,
     /// interface or enum, or the name of one, is looked up by its id, any other type is described
-    /// on the spot. Only a value whose type is not known is looked at while running. Returns
+    /// on the spot. The name of a class in a function stands for the one this run of it made. Only a value whose type is not known is looked at while running. Returns
     /// <c>null</c> when the call is no <c>reflect.Of</c>.
     /// </summary>
     private LuaCode? LowerReflectOf(FunctionCallExpr call)
@@ -145,7 +162,7 @@ internal sealed partial class ModuleEmitter
         if (argument is NameExpr { Name: var name } && pkg.Syms.GetByID(name.Sym, out var symbol)
             && (symbol.ImportedKind ?? symbol.Kind) is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum
             && ctx.Types.GetByID(symbol.Type, out var named) && NamedTypeName(named) != null)
-            return Call("reflect.get", LuaString.Quote(NamedId(named)));
+            return named is ClassType && _reflection?.FindInBlock(NamedId(named)) is { Recorded: true } ? Call("reflect.typeOf", Lower(argument)) : Call("reflect.get", LuaString.Quote(NamedId(named)));
 
         return (Type.ClassOf(TypeOf(argument)) ?? TypeOf(argument)) switch
         {
