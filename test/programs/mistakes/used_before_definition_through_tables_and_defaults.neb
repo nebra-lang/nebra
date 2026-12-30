@@ -1,0 +1,36 @@
+class Timer function __call(): number return now() end end
+local timer = new Timer()
+print(timer())    --!! E403A
+interface Clock function tick(): number return now() end method tock(): number return now() end end
+class Watch implements Clock end
+print(Watch.tick())    --!! E403A
+print(new Watch().tick())    --!! E403A
+print(new Watch():tock())    --!! E403A
+local clock = { early = function(): number return now() end, deep = { tick = function(): number return now() end } }
+function clock.tick(): number return now() end
+function clock:tock(): number return self.tick() end
+print(clock.tick())    --!! E403A
+print(clock:tock())    --!! E403A
+print(clock.early())    --!! E403A
+print(clock.deep.tick())    --!! E403A
+local get = function(): number return now() end
+print(get())    --!! E403A
+local later
+later = function(): number return now() end
+print(later())    --!! E403A
+local replaced = function(): number return now() end
+replaced = function(): number return 2 end
+print(replaced())
+local hooks: any = {}
+if hooks.run then hooks.run() end
+function hooks.run(): number return now() end
+local stubs = { run = function(): number return now() end }
+stubs.run = function(): number return 3 end
+print(stubs.run())
+local table2: { [string]: () -> number } = { run = function(): number return now() end }
+local key = "run"
+table2[key] = function(): number return 4 end
+print(table2.run())
+for value in get do print(value) break end    --!! E403A
+local function now(): number return 1 end
+print(clock.tick(), clock:tock(), timer(), get(), later(), new Watch():tock())

@@ -8,7 +8,7 @@ namespace Nebra.Compiler.Passes;
 /// it calls, whose bodies run as well. A function that is only passed on or stored runs at a time nobody knows and
 /// is left out.
 /// </summary>
-internal sealed class RunningCode
+internal sealed partial class RunningCode
 {
     /// <summary>
     /// Something <paramref name="Name"/> stands for at <paramref name="Span"/>: a definition by its symbol or extension,
@@ -56,8 +56,17 @@ internal sealed class RunningCode
                 case ClassDecl { IsDeclare: false } classDecl:
                     AddClass(classDecl);
                     break;
+                case InterfaceDecl { IsDeclare: false } contract:
+                    foreach (var methods in contract.Methods.Where(method => method.IsDefault).GroupBy(method => method.Name.Name))
+                    {
+                        if (methods.ToList() is [var method])
+                            Add(new Member(contract.Name.Sym, method.Name.Name, MemberKind.Method), new FunctionParts(method.Parameters, method.Body!, method.ReturnStmt), method.IsAsync);
+                    }
+                    break;
             }
         }
+
+        AddHeldFunctions(statements);
     }
 
     private static IEnumerable<(string Name, MemberKind Kind)> MembersOf(ClassDecl declaration) =>
@@ -89,17 +98,17 @@ internal sealed class RunningCode
     private void Add(object body, FunctionParts function, bool isAsync) => _bodies.TryAdd(body, ReferencesOf(function, isAsync));
 
     /// <summary>
-    /// The first reference that <paramref name="call"/>, and what it calls in turn, makes to something
-    /// <paramref name="isMissing"/> holds for.
+    /// The first reference that <paramref name="call"/> in the statement at <paramref name="index"/>, and what it calls
+    /// in turn, makes to something <paramref name="isMissing"/> holds for.
     /// </summary>
-    public Reference? FirstMissing(Call call, Func<object, bool> isMissing)
+    public Reference? FirstMissing(Call call, int index, Func<object, bool> isMissing)
     {
         var visited = new HashSet<object>();
         var pending = new Stack<object>();
         pending.Push(call.Body);
         while (pending.TryPop(out var current))
         {
-            if (!visited.Add(current) || !_bodies.TryGetValue(current, out var references)) continue;
+            if (!visited.Add(current) || !_bodies.TryGetValue(current, out var references) || _heldSince.GetValueOrDefault(current, -1) >= index) continue;
 
             foreach (var reference in references)
             {
@@ -192,10 +201,11 @@ internal sealed class RunningCode
         MatchExpr match => match.Arms.SelectMany(arm => TypeNames(arm.Pattern.TypeRef)),
         AssignStmt assignment => assignment.Targets.SelectMany(AssignmentTo),
         IncDecExpr step => AssignmentTo(step.Target),
+        GenericForStmt { Joined: null, Iterators: [var iterator, ..] } when _types.GetByID(iterator.Type, out var type) && type is FunctionType => Called(Unwrap(iterator), iterator.Span),
         FunctionCallExpr { Extension: { } extension } => Extended(extension, "operator ()", node.Span),
         FunctionCallExpr call => Called(Unwrap(call.Callee), call.Span),
         MethodCallExpr { Extension: { } extension, MethodName: var name } => Extended(extension, name.Name, name.Span),
-        MethodCallExpr { MethodName: var name } call => MemberOf(call.Object, name.Name, MemberKind.Method, name.Name, name.Span, call.IsSuper),
+        MethodCallExpr { MethodName: var name } call => MemberOf(call.Object, name.Name, MemberKind.Method, name.Name, name.Span, call.IsSuper).Concat(HeldBy(call.Object, name)),
         DotAccessExpr { Extension: { } extension, FieldName: var name } => Extended(extension, name.Name, name.Span),
         DotAccessExpr { FieldName: var name } access => MemberOf(access.Object, name.Name, MemberKind.Getter, name.Name, name.Span),
         IndexAccessExpr { Extension: { } extension } => Extended(extension, "operator []", node.Span),
@@ -218,10 +228,13 @@ internal sealed class RunningCode
 
     private IEnumerable<Reference> Called(Expr callee, TextSpan span) => callee switch
     {
-        NameExpr { Name: var name } => OperatorOf(callee, "__op_call", span).Prepend(new Reference(new Call(name.Sym), name.Name, callee.Span)),
-        DotAccessExpr { FieldName: var name } access => MemberOf(access.Object, name.Name, MemberKind.Method, name.Name, name.Span),
-        _ => OperatorOf(callee, "__op_call", span),
+        NameExpr { Name: var name } => CallOperatorOf(callee, span).Prepend(new Reference(new Call(name.Sym), name.Name, callee.Span)),
+        DotAccessExpr { FieldName: var name } access => [.. MemberOf(access.Object, name.Name, MemberKind.Method, name.Name, name.Span), .. HeldBy(access.Object, name), .. CallOperatorOf(callee, span)],
+        _ => CallOperatorOf(callee, span),
     };
+
+    private IEnumerable<Reference> CallOperatorOf(Expr callee, TextSpan span) =>
+        OperatorOf(callee, "__op_call", span).Concat(MemberOf(callee, "__call", MemberKind.Method, "__call", span));
 
     private static IEnumerable<Reference> Extended(ExtensionMethodNode extension, string name, TextSpan span) =>
         [new Reference(extension, name, span), new Reference(new Call(extension), name, span)];
@@ -241,6 +254,7 @@ internal sealed class RunningCode
         if (!_types.GetByID(receiver.Type, out var type) || Nebra.IR.Type.ClassOf(type) is not { } classType) return [];
 
         var owner = Nebra.IR.Type.ClassChainOf(classType).Skip(isSuper ? 1 : 0).FirstOrDefault(current => current.OwnMembersNamed(name).Any(member => member.Kind == kind));
-        return owner?.Definition.DeclaredAt is { } declared ? [new Reference(new Call(new Member(declared.Sym, name, kind)), shown, span)] : [];
+        var taken = owner?.Definition.InheritedDefaults.Find(method => kind == MemberKind.Method && method.Name == name);
+        return (taken?.Contract.DeclaredAt ?? owner?.Definition.DeclaredAt) is { } declared ? [new Reference(new Call(new Member(declared.Sym, name, kind)), shown, span)] : [];
     }
 }

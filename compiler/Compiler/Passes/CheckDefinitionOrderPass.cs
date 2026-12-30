@@ -76,7 +76,7 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
             {
                 if (reference.Target is RunningCode.Call call)
                 {
-                    if (code.FirstMissing(call, IsMissing) is { } late && reported.Add(reference.Span))
+                    if (code.FirstMissing(call, index, IsMissing) is { } late && reported.Add(reference.Span))
                         context.Diag.Report(reference.Span, DiagnosticCode.ErrUsedBeforeDefinition, $"'{reference.Name}' uses '{late.Name}' before its {kinds[late.Target]} below has run");
                 }
                 else if (IsMissing(reference.Target) && reported.Add(reference.Span))
