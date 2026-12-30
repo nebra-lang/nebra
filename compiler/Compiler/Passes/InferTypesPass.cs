@@ -2373,13 +2373,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private TypID MemberTypeOf(PassContext pc, TypID type, string? name = null)
     {
-        type = ApparentType(pc, type);
-        if (pc.Pkg!.Types.GetByID(type, out var shown) && LiteralBase(shown) is { } literalBase) return literalBase.ID;
-        if (!pc.Pkg!.Types.GetByID(type, out var resolved) || resolved is not TypeParameterType typeParameter) return type;
+        var passed = new HashSet<TypID>();
+        while (true)
+        {
+            type = ApparentType(pc, type);
+            if (!pc.Pkg!.Types.GetByID(type, out var resolved)) return type;
+            if (LiteralBase(resolved) is { } literalBase) return literalBase.ID;
+            if (resolved is not TypeParameterType typeParameter || !passed.Add(type)) return type;
 
-        var bounds = BoundsOf(typeParameter);
-        if (bounds.Count > 1 && name != null && bounds.Exists(HasMember)) return bounds.Find(HasMember);
-        return bounds.Count == 0 ? type : bounds[0];
+            var bounds = BoundsOf(typeParameter);
+            if (bounds.Count == 0) return type;
+
+            type = bounds.Count > 1 && name != null && bounds.Exists(HasMember) ? bounds.Find(HasMember) : bounds[0];
+        }
 
         bool HasMember(TypID bound) => MemberOf(pc, GetType(pc, bound), name!) != null;
     }

@@ -376,6 +376,7 @@ public sealed partial class InferTypesPass
         if (destination is UnionType || source is UnionType) return null;
         if (destination is KeyOfType { Target: TypeParameterType } keyOf && source is LiteralType { Value.StringValue: { } key })
             return Type.PublicFieldNamesOf(FieldsOfBound(pc, keyOf.Target))?.Contains(key) == true;
+        if (source is KeyOfType && destination is not KeyOfType) return IsTypeAssignable(pc, destination.ID, pc.Types.PrimString.ID);
         if (source is LiteralType sourceLiteral)
             return destination is LiteralType ? destination.ID == source.ID : IsTypeAssignable(pc, destination.ID, sourceLiteral.BaseType.ID);
         if (destination is LiteralType) return false;

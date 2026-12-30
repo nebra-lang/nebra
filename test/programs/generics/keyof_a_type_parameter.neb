@@ -1,0 +1,44 @@
+function name<T>(value: T, key: keyof T): string
+    return key
+end
+print(name({ a = 1 }, "a"))    --> a
+class Emitter<E>
+    handlers: { [string]: any } = {}
+    function on<K extends keyof E>(name: K, handler: E[K]): nil
+        self.handlers[name] = handler
+        local text: string = name
+        local other: string = self.handlers[name] and name or "none"
+        print(#name, name:upper(), name .. "!", text == other)
+        local wrong: number = name    --!! E2001
+        for key, value in pairs(self.handlers) do
+            local k: keyof E = key    --!! E2001
+        end
+    end
+end
+interface Events
+    open: (number) -> nil
+end
+local e = new Emitter() as Emitter<Events>
+e:on("open", function(n) end)
+local function both<T>(value: T, a: keyof T, b: keyof T): string[] return { a, b } end
+print(#both({ x = 1, y = 2 }, "x", "y"))    --> 2
+local function pick<T, K extends keyof T>(value: T, key: K): T[K]
+    local names: { [string]: boolean } = {}
+    names[key] = true
+    names[key .. "x"] = true
+    return value[key]
+end
+print(pick({ b = 3 }, "b"))    --> 3
+local function chained<J extends keyof Events, K extends J>(key: K): string return key:upper() end
+print(chained("open"))    --> OPEN
+local function size<K extends "ab" | "c">(key: K): number return #key + #key:rep(2) end
+print(size("ab"))    --> 6
+interface Named name: string end
+local function nameOf<A extends Named, B extends A>(value: B): string return value.name end
+print(nameOf({ name = "n" }))    --> n
+local function wrong<T>(value: T): keyof T return "x" end    --!! E2001
+local keys: keyof Events = "open"
+local text: string = keys
+local function wrongName<A extends Named, B extends A>(value: B): number return value.name end    --!! E2001
+local function noName<A extends Named, B extends A>(value: B): number return value.nam end    --!! E4045
+local function cyc<A extends B, B extends A>(value: B) return value.nam end    --!! E2032
