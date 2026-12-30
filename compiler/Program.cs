@@ -532,12 +532,12 @@ internal static class Program
             target = "5.4"
 
             """;
-        File.WriteAllText(configPath, toml);
-
-        Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Source));
-        Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Output));
-
+        using var changes = new FileChanges();
+        changes.Write(configPath, Encoding.UTF8.GetBytes(toml));
+        changes.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Source));
+        changes.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Output));
         GitIgnore.Add(Environment.CurrentDirectory, defaults.Output, InstalledPackages.ModulesDirName);
+        changes.Finish();
 
         Console.WriteLine("Initialized Nebra project:");
         Console.WriteLine($"  nebra.toml");

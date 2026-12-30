@@ -8,7 +8,7 @@ namespace Nebra.PackageManager;
 /// </summary>
 internal sealed class NewProjectDirectory : IDisposable
 {
-    private readonly bool _isNew;
+    private readonly List<string> _created;
     private readonly TerminationHandler _termination;
     private bool _isFinished;
 
@@ -21,12 +21,20 @@ internal sealed class NewProjectDirectory : IDisposable
         Path = System.IO.Path.GetFullPath(path);
         if (File.Exists(Path)) throw new PackageManagerException($"target path '{Path}' exists as a file.");
 
-        _isNew = !Directory.Exists(Path);
-        if (!_isNew && !IsEmpty)
+        _created = MissingAt(Path);
+        if (_created.Count == 0 && !IsEmpty)
             throw new PackageManagerException($"target directory '{Path}' already exists and is not empty.");
 
         Directory.CreateDirectory(Path);
         _termination = new TerminationHandler(Clear);
+    }
+
+    /// <summary>The directories that do not exist yet, <paramref name="path"/> itself first and those above it after it.</summary>
+    private static List<string> MissingAt(string path)
+    {
+        var missing = new List<string>();
+        for (var directory = path; !string.IsNullOrEmpty(directory) && !Directory.Exists(directory); directory = System.IO.Path.GetDirectoryName(directory)) missing.Add(directory);
+        return missing;
     }
 
     public bool IsEmpty => !Directory.EnumerateFileSystemEntries(Path).Any();
@@ -44,11 +52,11 @@ internal sealed class NewProjectDirectory : IDisposable
     {
         if (_isFinished || !Directory.Exists(Path)) return;
 
-        if (DirectoryTree.IsInside(Environment.CurrentDirectory, Path)) Environment.CurrentDirectory = System.IO.Path.GetDirectoryName(Path)!;
+        if (DirectoryTree.IsInside(Environment.CurrentDirectory, Path)) Environment.CurrentDirectory = System.IO.Path.GetDirectoryName(_created.LastOrDefault() ?? Path)!;
         try
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(Path).ToList()) ModulesDirectory.Delete(entry);
-            if (_isNew) Directory.Delete(Path);
+            foreach (var directory in _created.TakeWhile(directory => !Directory.EnumerateFileSystemEntries(directory).Any())) Directory.Delete(directory);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

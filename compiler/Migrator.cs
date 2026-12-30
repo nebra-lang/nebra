@@ -82,22 +82,35 @@ public static class Migrator
             return 1;
         }
 
+        var changes = new FileChanges();
         try
         {
-            return Migrate(root, dryRun, noBackup);
+            var exitCode = Migrate(root, dryRun, noBackup, changes);
+            changes.Finish();
+            return exitCode;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            changes.Dispose();
             Console.Error.WriteLine($"Migration stopped: {exception.Message}");
-            if (Directory.Exists(Path.Combine(root, BackupDirName)))
-                Console.Error.WriteLine($"The files as they were before are in {BackupDirName}/.");
+            if (changes.Problem == null) Console.Error.WriteLine("The project is as it was before.");
+            else ReportHalfMigrated(root, changes.Problem);
             return 1;
         }
     }
 
-    private static int Migrate(string root, bool dryRun, bool noBackup)
+    private static void ReportHalfMigrated(string root, string problem)
     {
-        var tree = Collect(root);
+        Console.Error.WriteLine($"What was changed so far could not be undone: {problem}");
+        if (Directory.Exists(Path.Combine(root, BackupDirName)))
+            Console.Error.WriteLine($"The files as they were before are in {BackupDirName}/.");
+    }
+
+    private static int Migrate(string root, bool dryRun, bool noBackup, FileChanges changes)
+    {
+        if (!TryFindOutputDirectory(root, out var output)) return 1;
+
+        var tree = Collect(root, output);
         var isProject = File.Exists(Path.Combine(root, "lux.toml")) || File.Exists(Path.Combine(root, "nebra.toml"));
         if (!isProject && !tree.Files.Any(file => file.EndsWith(".lux", StringComparison.OrdinalIgnoreCase)))
         {
@@ -136,14 +149,14 @@ public static class Migrator
 
         if (!dryRun && !noBackup)
         {
-            CopyFiles(root, tree.Files, Path.Combine(root, BackupDirName));
+            CopyFiles(root, tree.Files, Path.Combine(root, BackupDirName), changes);
             Console.WriteLine($"Backup written to {BackupDirName}/");
         }
 
         if (!dryRun)
         {
-            foreach (var rename in renames) File.Move(rename.From, rename.To);
-            foreach (var edit in edits) File.WriteAllBytes(edit.Path, edit.Content);
+            foreach (var rename in renames) changes.Move(rename.From, rename.To);
+            foreach (var edit in edits) changes.Write(edit.Path, edit.Content);
         }
 
         Console.WriteLine($"{renames.Count} rename(s), {edits.Count} file(s) edited, {edits.Sum(edit => edit.Replacements)} replacement(s).");
@@ -179,23 +192,31 @@ public static class Migrator
     }
 
     /// <summary>
-    /// Finds the directory of the generated Lua, which is not migrated. Returns null when the
-    /// sources are in it as well.
+    /// Finds the directory of the generated Lua, which is not migrated: null when the sources are in
+    /// it as well. Nobody knows where it is when the configuration cannot be read, which is reported.
     /// </summary>
-    private static string? FindOutputDirectory(string root)
+    private static bool TryFindOutputDirectory(string root, out string? output)
     {
-        var config = Config.LoadFromFile(Path.Combine(root, "lux.toml")) ?? Config.LoadFromFile(Path.Combine(root, "nebra.toml")) ?? new Config();
-        var output = FullPath(config.Output);
-        var source = FullPath(config.Source);
-        return SourcePaths.IsInside(source, output) ? null : output;
+        output = null;
+        var configPath = new[] { "lux.toml", "nebra.toml" }.Select(name => Path.Combine(root, name)).FirstOrDefault(File.Exists);
+        var config = configPath == null ? new Config() : Config.LoadFromFile(configPath);
+        if (config == null)
+        {
+            Console.Error.WriteLine($"{RelativePath(root, configPath!)} says which files are generated, so it has to be correct before the project can be migrated.");
+            Console.Error.WriteLine("Nothing written.");
+            return false;
+        }
+
+        var generated = FullPath(config.Output);
+        if (!SourcePaths.IsInside(FullPath(config.Source), generated)) output = generated;
+        return true;
 
         string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, path)));
     }
 
-    private static ProjectTree Collect(string root)
+    private static ProjectTree Collect(string root, string? output)
     {
         var tree = new ProjectTree([], []);
-        var output = FindOutputDirectory(root);
         Walk(new DirectoryInfo(root));
         tree.Files.Sort(StringComparer.Ordinal);
         tree.Links.Sort(StringComparer.Ordinal);
@@ -241,9 +262,9 @@ public static class Migrator
         return replacements > 0 ? new Edit(TargetName(path), rewritten, replacements) : null;
     }
 
-    private static void CopyFiles(string root, List<string> files, string destination)
+    private static void CopyFiles(string root, List<string> files, string destination, FileChanges changes)
     {
-        Directory.CreateDirectory(destination);
+        changes.CreateDirectory(destination);
         foreach (var file in files)
         {
             var copy = Path.Combine(destination, RelativePath(root, file));
