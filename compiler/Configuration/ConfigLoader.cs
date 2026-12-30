@@ -70,8 +70,21 @@ internal sealed class ConfigLoader
         if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
             throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
 
+        CheckAutomaticImports(config);
         WarnAboutExtension(config);
         return config;
+    }
+
+    /// <summary>Reports two modules of <c>auto_imports</c> that get the same name, which may come from different files.</summary>
+    private static void CheckAutomaticImports(Config config)
+    {
+        var clash = config.Code.AutoImports.Where(entry => !string.IsNullOrWhiteSpace(entry)).DistinctBy(AutomaticImports.ModuleOf)
+            .GroupBy(AutomaticImports.NameOf).FirstOrDefault(modules => modules.Count() > 1);
+        if (clash == null) return;
+
+        var place = ConfigPlaces.Of(config, "code", "auto_imports");
+        throw new ConfigException(place.File,
+            $"({place.StartLn},{place.StartCol}): {string.Join(" and ", clash.Select(module => $"'{module}'"))} are both known as '{clash.Key}', and a file can only have one of them");
     }
 
     /// <summary>Warns about an <c>import_extension</c> that names files no loader looks for, by the settings of all files together.</summary>
@@ -231,12 +244,6 @@ internal sealed class ConfigLoader
         {
             throw new ConfigException(path,
                 $"{syntax.PositionOf("code", "concat_operator")}: '{config.Code.ConcatOperator}' cannot join strings. Expected one of: + - * / // % ^ ..");
-        }
-
-        foreach (var modules in config.Code.AutoImports.Where(entry => !string.IsNullOrWhiteSpace(entry)).Distinct().GroupBy(AutomaticImports.NameOf).Where(modules => modules.Count() > 1))
-        {
-            throw new ConfigException(path,
-                $"{syntax.PositionOf("code", "auto_imports")}: {string.Join(" and ", modules.Select(module => $"'{module}'"))} are both known as '{modules.Key}', and a file can only have one of them");
         }
 
         foreach (var (pattern, names) in config.Sides)

@@ -112,6 +112,33 @@ public sealed class AutomaticImportTests
     }
 
     [Theory]
+    [InlineData("\"util/greet\", \"util/greet\"")]
+    [InlineData("\"util/greet\", \"./util/greet\", \"util/greet.neb\"")]
+    [InlineData("\"util/greet\", \"util/greet/init\", \" util\\\\greet \"")]
+    public void AModuleNamedAgainIsImportedOnce(string modules)
+    {
+        var build = BuildFrom($"[code]\nauto_imports = [{modules}]\n", ("src/util/greet.neb", Value), ("src/main.neb", "print(greet.value)\n"));
+
+        Assert.Empty(build.Compiler.Diagnostics.Diagnostics);
+        Assert.Contains("local greet = require(\"util/greet\")\n", build.Lua("src/main.neb"));
+    }
+
+    [Fact]
+    public void ModulesOfOneNameInDifferentFilesAreReportedInTheConfiguration()
+    {
+        var directory = Directory.CreateTempSubdirectory("nebra-config").FullName;
+        File.WriteAllText(Path.Combine(directory, "base.toml"), "[code]\nauto_imports = [\"Shared\", \"a/greet\"]\n");
+        var path = Path.Combine(directory, "nebra.toml");
+
+        File.WriteAllText(path, "extends = [\"base.toml\"]\n[code]\nauto_imports = [\"b/greet\"]\n");
+        var exception = Assert.Throws<ConfigException>(() => ConfigLoader.LoadProject(path, out _));
+        Assert.Equal((path, "(3,1): 'a/greet' and 'b/greet' are both known as 'greet', and a file can only have one of them"), (exception.File, exception.Message));
+
+        File.WriteAllText(path, "extends = [\"base.toml\"]\n[code]\nauto_imports = [\"./a/greet\"]\n");
+        Assert.Equal(3, ConfigLoader.LoadProject(path, out _).Code.AutoImports.Count);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void AModuleThatDoesNotExistIsReportedOnceForTheConfiguration(bool isEmitted)

@@ -26,7 +26,7 @@ internal sealed class AutomaticImports
         _config = context.Config;
         _resolver = ModuleResolver.Of(context);
         _resolver.AutomaticImports = this;
-        _entries = _config.Code.AutoImports.Where(entry => !string.IsNullOrWhiteSpace(entry)).Select(Normalized)
+        _entries = _config.Code.AutoImports.Where(entry => !string.IsNullOrWhiteSpace(entry)).DistinctBy(ModuleOf).Select(Normalized)
             .Select(module => new Entry(module, NameOf(module), _resolver.FindOwnSource(module, _resolver.ProjectImporter)))
             .ToList();
         if (_config.Code.AutoImportsEmit) CollectNeeded(context);
@@ -73,6 +73,13 @@ internal sealed class AutomaticImports
         var module = entry.Trim().Replace('\\', '/');
         if (module.EndsWith(".neb", StringComparison.OrdinalIgnoreCase)) module = module[..^4];
         return module.StartsWith("./", StringComparison.Ordinal) ? module[2..] : module;
+    }
+
+    /// <summary>The module <paramref name="entry"/> names, the same for every way to write its path.</summary>
+    public static string ModuleOf(string entry)
+    {
+        var module = Normalized(entry);
+        return module.EndsWith("/init", StringComparison.Ordinal) ? module[..^"/init".Length] : module;
     }
 
     /// <summary>The name a module is known by: the last part of its path, or the one before for the <c>init</c> or <c>Index</c> of a directory.</summary>
