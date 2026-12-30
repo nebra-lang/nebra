@@ -181,8 +181,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
+        var graph = ImportGraph.Of(context);
         foreach (var pkg in ordered)
         {
+            ResolveImportsPass.PropagateImportTypes(context, graph.WrittenIn(pkg));
             foreach (var file in pkg.Files)
             {
                 var fileCtx = MakeFileContext(context, pkg, file);
@@ -190,8 +192,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ResolveStmts(fileCtx, file.Hir.Body, file.Hir.Return);
             }
 
-            ResolveImportsPass.PropagateImportTypes(context);
+            ResolveImportsPass.PropagateImportTypes(context, graph.TakenFrom(pkg));
         }
+
+        ResolveImportsPass.PropagateImportTypes(context);
 
         ReportUnresolvedNames();
         return true;

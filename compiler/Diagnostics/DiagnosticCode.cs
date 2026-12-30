@@ -215,6 +215,12 @@ public enum DiagnosticCode
     [Help("rename the file or directory without the dot, or set 'import_statement' to a loader that takes the path as it is")]
     WrnModuleNameWithDot = 0x1016,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("this `(` calls the value the line above ends with")]
+    [Help("to start a new statement, end the line above with `;`; to call the value, write `(` on its line")]
+    WrnCallOnNextLine = 0x1017,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]

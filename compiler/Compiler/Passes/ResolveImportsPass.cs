@@ -299,9 +299,12 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// <see cref="ResolveTypeRefsPass"/> once class, interface and enum types are declared, and
     /// again by <see cref="InferTypesPass"/> whenever more symbols have their type.
     /// </summary>
-    public static void PropagateImportTypes(PassContext ctx)
+    public static void PropagateImportTypes(PassContext ctx) => PropagateImportTypes(ctx, ImportGraph.Of(ctx).Imports);
+
+    /// <summary>Copies the types of what <paramref name="imports"/> name onto the names they bind.</summary>
+    public static void PropagateImportTypes(PassContext ctx, IEnumerable<ResolvedImport> imports)
     {
-        foreach (var import in ImportGraph.Of(ctx).Imports)
+        foreach (var import in imports)
         {
             if (ExportsOf(import) is not { } exports) continue;
 

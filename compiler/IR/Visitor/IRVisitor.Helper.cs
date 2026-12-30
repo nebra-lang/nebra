@@ -279,6 +279,9 @@ internal partial class IRVisitor
 
     private List<Expr> VisitArgsContent(NebraParser.ArgsContext ctx)
     {
+        if (ctx is NebraParser.ParenArgsContext { Parent: NebraParser.DirectCallContext or NebraParser.CallSuffixContext } call)
+            ReportCallOnNextLine(call);
+
         return ctx switch
         {
             NebraParser.ParenArgsContext paren =>
@@ -289,6 +292,19 @@ internal partial class IRVisitor
                 [ExpressionOf(str.str())],
             _ => []
         };
+    }
+
+    /// <summary>Warns about a `(` that starts a line and so continues the statement above it, which Lua 5.1 rejects.</summary>
+    private void ReportCallOnNextLine(NebraParser.ParenArgsContext call)
+    {
+        RuleContext node = call;
+        while (node.Parent is ParserRuleContext parent && parent.GetChild(0) == node) node = parent;
+        if (node.Parent is not ParserRuleContext owner) return;
+
+        var before = owner.children[owner.children.IndexOf(node) - 1];
+        var last = before is ParserRuleContext rule ? rule.Stop : ((ITerminalNode)before).Symbol;
+        if (last.Line + last.Text.Count(character => character == '\n') < call.LPAREN().Symbol.Line)
+            diag.Report(SpanFromTerm(call.LPAREN()), DiagnosticCode.WrnCallOnNextLine);
     }
 
     private Expr BuildSuffixChain(NebraParser.VarOrExpContext varOrExp, NebraParser.SuffixContext[] suffixes)

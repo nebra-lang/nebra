@@ -1,0 +1,25 @@
+local function returning(name: string): any
+    return function(value: any): any
+        print(name .. " got " .. tostring(value))
+        return value
+    end
+end
+
+local value = 5
+local first = returning("first")    --> first got 5
+(value)    --!! W1017
+
+returning("second")    --> second got 5
+(value)    --!! W1017
+
+returning("third");
+(print)(value)    --> 5
+
+returning("fourth")(
+    value    --> fourth got 5
+)
+
+local text = returning([[
+fifth]])(value)    --> fifth got 5
+
+print(first, text ~= nil)    --> 5	true

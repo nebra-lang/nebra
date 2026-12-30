@@ -45,6 +45,8 @@ public sealed class ImportGraph
     private readonly List<ResolvedImport> _ordered = [];
     private readonly HashSet<ResolvedImport> _visited = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(PreparsedFile File, string? DeclaredModule), List<ResolvedImport>> _reExports = new();
+    private readonly ILookup<PackageContext, ResolvedImport> _writtenIn;
+    private readonly ILookup<PackageContext, ResolvedImport> _takenFrom;
 
     private ImportGraph(PassContext context)
     {
@@ -77,10 +79,18 @@ public sealed class ImportGraph
         }
 
         foreach (var import in imports) Visit(import);
+        _writtenIn = _ordered.ToLookup(import => import.Package);
+        _takenFrom = _ordered.ToLookup(import => import.SourcePackage);
     }
 
     /// <summary>Every resolved import of the build, each after the re-exports its names come from.</summary>
     public IReadOnlyList<ResolvedImport> Imports => _ordered;
+
+    /// <summary>The imports written in <paramref name="package"/>, in the order of <see cref="Imports"/>.</summary>
+    public IEnumerable<ResolvedImport> WrittenIn(PackageContext package) => _writtenIn[package];
+
+    /// <summary>The imports that take names from <paramref name="package"/>, in the order of <see cref="Imports"/>.</summary>
+    public IEnumerable<ResolvedImport> TakenFrom(PackageContext package) => _takenFrom[package];
 
     /// <summary>The key <see cref="ResolveImportsPass"/> stores the module of an import under.</summary>
     public static string ResolutionKey(PreparsedFile file, ImportStmt import) => $"import_resolved:{file.Filename}:{import.Module.Name}";
