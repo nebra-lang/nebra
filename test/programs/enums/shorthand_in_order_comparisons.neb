@@ -1,0 +1,12 @@
+enum Level Low = 1 Middle = 2 High = 3 end
+enum Grade A = "a" B = "b" end
+local level: Level = High
+print(level > Low, level < Low, Low <= level, High >= level)    --> true	false	true	true
+local grade: Grade = B
+print(grade > A, A < grade)    --> true	true
+if level >= Low and level <= Middle then print("low") else print("high") end    --> high
+local levels: Level[] = { High, Low }
+table.sort(levels, function(a, b) return a < b end)
+print(levels[0] == Low, levels[0] < Middle)    --> true	true
+local Low = 3
+print(level > Low)    --> false

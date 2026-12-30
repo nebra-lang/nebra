@@ -11,6 +11,7 @@ local board = new Board()
 print(board[Left], board * Left, board + Up, board - Up)    --!! E1002 E1002 E1002 E1002
 print(board[Side.Up])    --!! E2001
 print(5 * Up)    --!! E1002
+print(5 < Up)    --!! E1002
 board[Left] = { x = 1 }    --!! E1002
 board[Up] = Down    --!! E1002
 board[Up] = { x = "a" }    --!! E2001

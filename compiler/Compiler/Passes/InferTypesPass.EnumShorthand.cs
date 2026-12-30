@@ -66,12 +66,12 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// Reads an operand of <c>==</c> or <c>~=</c> that is a name without a declaration as a member
+    /// Reads an operand of a comparison that is a name without a declaration as a member
     /// of the enum the other operand is, as <c>color == RED</c>.
     /// </summary>
     private void AdoptComparedEnumMember(PassContext pc, BinaryExpr bin, TypID left, TypID right)
     {
-        if (bin.Op is not (BinaryOp.Eq or BinaryOp.Neq)) return;
+        if (bin.Op is not (BinaryOp.Eq or BinaryOp.Neq or BinaryOp.Lt or BinaryOp.Gt or BinaryOp.Lte or BinaryOp.Gte)) return;
 
         AdoptComparedType(bin.Right, left);
         AdoptComparedType(bin.Left, right);
