@@ -1228,7 +1228,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsAsync) _asyncDepth--;
         }
 
-        classType.IsCompiledFromSource = !cd.IsDeclare;
+        classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
 
         foreach (var accessor in cd.Accessors)
         {
@@ -1829,7 +1829,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// local, an import, a call) would be looked up in the wrong scope there and silently come
     /// back nil. Literals and compositions of literals carry no such reference.
     /// </summary>
-    private static bool IsSelfContainedDefault(Expr expr)
+    internal static bool IsSelfContainedDefault(Expr expr)
     {
         switch (expr)
         {

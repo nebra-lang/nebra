@@ -72,10 +72,13 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// The reflection namespace for a package: the module path of its file, so same-named types in
-    /// different files get distinct ids. See <see cref="ReflectionRegistry.Namespace"/>.
+    /// different files get distinct ids. See <see cref="ReflectionRegistry.Namespace"/>. The
+    /// declarations of a library compiled by Nebra carry the namespace its own build used.
     /// </summary>
-    private string ReflectNamespace(PackageContext pkg, Decl declaration, NameRef declared)
+    private string ReflectNamespace(PackageContext pkg, Decl declaration, NameRef declared, List<Annotation> annotations)
     {
+        if (Annotations.BuiltinAnnotations.ExtractCompiled(annotations) is { } compiled) return compiled;
+
         return _declaringModule.TryGetValue(declaration.ID, out var module)
             ? module
             : ReflectionRegistry.Namespace(_ctx, declared.Span.File, pkg.IsLibrary);
@@ -161,7 +164,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var classType = pkg.Types.ClassOf(decl.Name.Name, isAbstract: decl.IsAbstract, origin: origin);
         classType.IsSealed = decl.IsSealed;
         classType.HasLocalConstructor = decl.Constructors.Count > 0 && decl.Constructors.All(constructor => constructor.IsLocal);
-        classType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        classType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name, decl.Annotations)}::{decl.Name.Name}";
         classType.DeclaredAt ??= decl.Name;
         pkg.Syms.SetType(decl.Name.Sym, classType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"class:{decl.Name.Name}@{origin}", classType.TypeParams, ScopeOfDecl(decl.ID));
@@ -176,7 +179,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
-        interfaceType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        interfaceType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name, decl.Annotations)}::{decl.Name.Name}";
         interfaceType.DeclaredAt ??= decl.Name;
         pkg.Syms.SetType(decl.Name.Sym, interfaceType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"iface:{decl.Name.Name}@{origin}", interfaceType.TypeParams, ScopeOfDecl(decl.ID));
@@ -284,7 +287,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         pkg.Types.GetByID(pkg.Types.UnionOf([pkg.Types.PrimNumber, pkg.Types.PrimString]), out var either);
         var baseType = !hasText ? pkg.Types.PrimNumber : hasNumbers ? either : pkg.Types.PrimString;
         var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, OriginOf(decl, decl.Name, decl.IsDeclare));
-        enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
+        enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name, decl.Annotations)}::{decl.Name.Name}";
         enumType.DeclaredAt ??= decl.Name;
         enumType.IsDeclared = decl.IsDeclare && members.Any(member => member.Value == null);
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);

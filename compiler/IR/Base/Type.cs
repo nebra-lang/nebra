@@ -755,8 +755,9 @@ public sealed class ClassType(
     public bool IsAbstract { get; } = isAbstract;
 
     /// <summary>
-    /// Whether this class is compiled from Nebra source in this build, rather than only declared
-    /// for code compiled elsewhere, so codegen decides how its methods are emitted.
+    /// Whether the Lua of this class is written by Nebra, in this build or in that of the library
+    /// whose generated declarations describe it, so it is known how its members are emitted. False
+    /// for a class declared for Lua written otherwise.
     /// </summary>
     public bool IsCompiledFromSource { get; set; }
 

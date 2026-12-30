@@ -304,9 +304,10 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             return new ModuleExports(package, fileScope, ExportedSymbols(package, fileScope, file.Hir.Body, file.IsDeclarationFile));
         }
 
+        var isSameLibrary = import.File == file;
         return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
             ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope]
-                .SelectMany(block => block.Members.Concat<Stmt>(block.Imports)), true))
+                .SelectMany(block => block.Members.Where(member => isSameLibrary || !block.Hidden.Contains(member)).Concat<Stmt>(block.Imports)), true))
             : null;
     }
 
@@ -356,7 +357,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     }
 
     /// <summary>The names a declaration adds to its module.</summary>
-    private static IEnumerable<NameRef> DeclaredNames(Decl declaration) => declaration switch
+    internal static IEnumerable<NameRef> DeclaredNames(Decl declaration) => declaration switch
     {
         FunctionDecl { NamePath.Count: > 0 } function => [function.NamePath[0]],
         LocalFunctionDecl function => [function.Name],

@@ -548,7 +548,7 @@ funcReturn
 // --- Declare Module Block ---
 // Contains function signatures, typed variable declarations and the types that go with them.
 // No executable code, no values. Types of other modules are imported, and names of other modules
-// passed on with `export { ... } from`.
+// passed on with `export { ... } from`. A `local` type is used by the module without being exported.
 //
 // Examples:
 //   declare module "math"
@@ -570,11 +570,11 @@ declareEnumMember
 declareModuleMember
     : annotationList ASYNC? FUNCTION declareFuncName funcSignature # ModuleDeclareFunction
     | annotationList memberName typeAnnotation                   # ModuleDeclareVariable
-    | annotationList ENUM NAME declareEnumMember+ END            # ModuleDeclareEnum
-    | annotationList ABSTRACT? classModifier? CLASS NAME typeParamList? (EXTENDS classRef)? (IMPLEMENTS classRef (COMMA classRef)*)?
+    | annotationList LOCAL? ENUM NAME declareEnumMember+ END     # ModuleDeclareEnum
+    | annotationList LOCAL? ABSTRACT? classModifier? CLASS NAME typeParamList? (EXTENDS classRef)? (IMPLEMENTS classRef (COMMA classRef)*)?
       declareClassMember*
       END                                                        # ModuleDeclareClass
-    | annotationList interfaceKeyword NAME typeParamList? (EXTENDS classRef (COMMA classRef)*)?
+    | annotationList LOCAL? interfaceKeyword NAME typeParamList? (EXTENDS classRef (COMMA classRef)*)?
       declareInterfaceMember*
       END                                                        # ModuleDeclareInterface
     | annotationList EXTEND typeExpr declareExtendMethod* END     # ModuleDeclareExtend

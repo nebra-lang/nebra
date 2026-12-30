@@ -24,7 +24,14 @@ public static class BuiltinAnnotations
     /// </summary>
     public const string Reflectable = "reflectable";
 
-    private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable };
+    /// <summary>
+    /// Written into generated declarations: Nebra compiled the Lua of the class, interface or enum,
+    /// so code using it is compiled the way it is beside its source. On a method of an interface it
+    /// names the export holding the default implementation.
+    /// </summary>
+    public const string Compiled = "compiled";
+
+    private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
 
     public static bool IsBuiltin(string name) => Names.Contains(name);
 
@@ -155,6 +162,15 @@ public static class BuiltinAnnotations
     public static string? ExtractOverrideIs(List<Annotation>? annotations)
     {
         return ExtractTemplate(annotations, OverrideIs);
+    }
+
+    /// <summary>
+    /// The argument of <c>@compiled("...")</c>, the namespace the library's own build registers the
+    /// declaration under for reflection, or <c>null</c> without the annotation.
+    /// </summary>
+    public static string? ExtractCompiled(List<Annotation>? annotations)
+    {
+        return ExtractTemplate(annotations, Compiled);
     }
 
     private static string? ExtractTemplate(List<Annotation>? annotations, string annotationName)
