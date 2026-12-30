@@ -639,7 +639,7 @@ internal static class Program
         var common = dirs[0];
         foreach (var dir in dirs.Skip(1))
         {
-            while (!dir.StartsWith(common, StringComparison.OrdinalIgnoreCase) && common.Length > 0)
+            while (common.Length > 0 && !IsUnderDirectory(dir, common))
             {
                 common = Path.GetDirectoryName(common) ?? "";
             }
@@ -998,7 +998,7 @@ internal static class Program
                     quiet = true;
                     break;
                 default:
-                    if (a.StartsWith("--"))
+                    if (a.StartsWith('-') && a.Length > 1 && !a.Contains(' '))
                     {
                         await Console.Error.WriteLineAsync($"error: unknown flag '{a}'");
                         return 1;
@@ -1062,8 +1062,8 @@ internal static class Program
             return 1;
         }
 
-        var outDir = Path.Combine(Path.GetTempPath(), "nebra-test-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(outDir);
+        using var temporary = new TemporaryDirectory("nebra-test");
+        var outDir = temporary.Path;
         var baseDir = FindCommonParent([.. allNebraFiles]);
         await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
 
@@ -1072,36 +1072,47 @@ internal static class Program
         {
             var rel = Path.GetRelativePath(baseDir, nebraPath);
             var luaPath = Path.Combine(outDir, Path.ChangeExtension(rel, ".lua"));
-            if (File.Exists(luaPath)) compiledPaths.Add((luaPath, Path.GetRelativePath(Environment.CurrentDirectory, nebraPath).Replace('\\', '/')));
-            else await Console.Error.WriteLineAsync($"nebra test: compiled output missing for {nebraPath}");
+            if (!File.Exists(luaPath))
+            {
+                await Console.Error.WriteLineAsync($"nebra test: compiled output missing for {nebraPath}");
+                return 1;
+            }
+
+            compiledPaths.Add((luaPath, Path.GetRelativePath(Environment.CurrentDirectory, nebraPath).Replace('\\', '/')));
         }
 
-        if (compiledPaths.Count == 0)
-        {
-            await Console.Error.WriteLineAsync("nebra test: no compiled test files to execute.");
-            try { Directory.Delete(outDir, recursive: true); } catch { }
-            return 1;
-        }
-
-        var locations = SourceLocationsOf(compiler, baseDir, outDir);
-        using var runtime = new NebraRuntime { ErrorTranslator = locations.Translate };
-        runtime.AddPackagePath(outDir);
+        using var runtime = new NebraRuntime { Command = "nebra test", ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
+        runtime.AddPackagePath(TestPackageRoots(config, baseDir, outDir));
         var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
         if (Directory.Exists(modulesDir)) runtime.AddPackagePath(modulesDir);
-        Nebra.Runtime.Bindings.NebraBindings.SetGlobal(runtime, "__nebra_locate", new Func<string, string>(locations.Translate));
+        runtime.SetArguments([]);
 
         if (!runtime.RegisterEmbeddedModule("nebra:test", typeof(Program).Assembly, "test_runtime.lua"))
         {
             await Console.Error.WriteLineAsync("nebra test: failed to register nebra:test runtime module.");
-            try { Directory.Delete(outDir, recursive: true); } catch { }
             return 1;
         }
 
-        var runnerScript = BuildTestRunnerScript(compiledPaths, filter, quiet);
-        var ok = runtime.RunChunk(runnerScript, "<nebra-test-runner>");
+        var succeeded = false;
+        Nebra.Runtime.Bindings.NebraBindings.SetGlobal(runtime, "__nebra_finish", new Action<bool>(result => succeeded = result));
+        runtime.ExposeErrorText("__nebra_error_text");
+        return runtime.RunChunk(BuildTestRunnerScript(compiledPaths, filter, quiet), "<nebra-test-runner>") && succeeded ? 0 : 1;
+    }
 
-        try { Directory.Delete(outDir, recursive: true); } catch { }
-        return ok ? 0 : 1;
+    /// <summary>
+    /// Where the compiled modules a test imports are looked up: beneath the source directory, as in
+    /// the project itself, beneath the directory everything was compiled to, and beneath the
+    /// directories of the tests.
+    /// </summary>
+    private static string[] TestPackageRoots(Config config, string baseDir, string outDir)
+    {
+        return new[] { config.Source }.Concat(config.Test.Dirs)
+            .Select(directory => Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, directory)))
+            .Where(directory => IsUnderDirectory(directory, Path.GetFullPath(baseDir)))
+            .Select(directory => Path.GetFullPath(Path.Combine(outDir, Path.GetRelativePath(baseDir, directory))))
+            .Append(outDir)
+            .Distinct()
+            .ToArray();
     }
 
     internal static List<string> DiscoverTestFiles(Config config, IEnumerable<string> sourceFiles)
@@ -1157,20 +1168,16 @@ internal static class Program
     private static string BuildTestRunnerScript(List<(string Lua, string Source)> compiledFiles, string? filter, bool quiet)
     {
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("local _T = require(\"nebra:test\")");
-        sb.AppendLine("_T.__set_locate(__nebra_locate)");
-        if (quiet) sb.AppendLine("_T.__set_quiet(true)");
-        if (!string.IsNullOrEmpty(filter))
-            sb.AppendLine($"_T.__set_filter({EscapeLuaString(filter)})");
+        sb.AppendLine("local _T, _finish = require(\"nebra:test\"), __nebra_finish");
+        sb.AppendLine($"_T.__start({{ errorText = __nebra_error_text, quiet = {(quiet ? "true" : "false")}, filter = {EscapeLuaString(filter ?? "")} }})");
+        sb.AppendLine("__nebra_finish, __nebra_error_text = nil, nil");
 
         foreach (var (lua, source) in compiledFiles)
         {
-            sb.AppendLine($"_T.__begin_file({EscapeLuaString(source)})");
-            sb.AppendLine($"dofile({EscapeLuaString(lua)})");
+            sb.AppendLine($"_T.__run_file({EscapeLuaString(lua)}, {EscapeLuaString(source)})");
         }
 
-        sb.AppendLine("_T.__summary()");
-        sb.AppendLine("if _T.__results().failed > 0 then os.exit(1) end");
+        sb.AppendLine("_finish(_T.__summary())");
         return sb.ToString();
     }
 
