@@ -104,6 +104,19 @@ public sealed class SemanticTokenTests
         Assert.All(tokens.Where(token => token.Text is "get" or "set" or "from" or "method" or "type"), token => Assert.Equal(Variable, token.Type));
     }
 
+    [Theory]
+    [InlineData("operator", "local operator = 5\nprint(operator + (1), operator(2), operator[1])\nlocal x = operator - (3)\n")]
+    [InlineData("get", "local get, print2 = 1, print\nlocal x = get\nprint2(x)\n")]
+    [InlineData("contract", "local contract = 1\nlocal x = contract\nx = 5\n")]
+    [InlineData("type", "import type from \"lib\"\nprint(type)\n")]
+    [InlineData("from", "local from = print\nfrom \"here\"\n")]
+    public async Task AContextualKeywordIsANameInEveryOtherPlace(string name, string source)
+    {
+        var tokens = await TokensAsync(source);
+
+        Assert.All(tokens.Where(token => token.Text == name), token => Assert.NotEqual(Keyword, token.Type));
+    }
+
     [Fact]
     public async Task ACommentOfSeveralLinesIsHighlightedLineByLine()
     {
