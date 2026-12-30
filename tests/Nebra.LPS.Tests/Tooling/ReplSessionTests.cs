@@ -326,7 +326,7 @@ public sealed class ReplSessionTests : IDisposable
         var errors = new StringWriter();
         var input = new StringReader("class Dog\nage: number = 3\nend\nnew Dog().age\nfunction f(\n:reset\n1 +\n2\n:nope\n:load\nif x then\n");
 
-        new ReplConsole(new Config { ProjectRoot = _root }, input, output, errors, useColor: false).Run();
+        new ReplConsole(new Config { ProjectRoot = _root }, input.ReadLine, output, errors, useColor: false).Run();
 
         Assert.Contains("nebra> ...> ...> nebra> 3", output.ToString());
         Assert.Contains("Input dropped.", output.ToString());

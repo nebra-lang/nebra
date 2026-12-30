@@ -51,8 +51,7 @@ public sealed class ConsoleLib
 
     /// <summary>
     /// Reads a line from stdin. If <paramref name="defaultValue"/> is provided,
-    /// an empty input falls back to it. Non-interactive runs return the default
-    /// (or empty string) without blocking.
+    /// an empty line falls back to it, and so does an input that has ended.
     /// </summary>
     [NebraExport("input")]
     public static string Input(string prompt, string? defaultValue = null)
@@ -60,16 +59,10 @@ public sealed class ConsoleLib
         var suffix = defaultValue != null ? $" {Dim}[{defaultValue}]{Reset}" : "";
         SysConsole.Write($"{Cyan}?{Reset} {prompt}{suffix} ");
 
-        if (SysConsole.IsInputRedirected)
-        {
-            var piped = SysConsole.In.ReadLine();
-            var pipedResult = !string.IsNullOrEmpty(piped) ? piped : defaultValue ?? "";
-            SysConsole.WriteLine(pipedResult);
-            return pipedResult;
-        }
-
-        var line = SysConsole.ReadLine() ?? "";
-        return string.IsNullOrEmpty(line) ? defaultValue ?? "" : line;
+        var line = StandardInput.ReadLine();
+        var answer = string.IsNullOrEmpty(line) ? defaultValue ?? "" : line;
+        if (SysConsole.IsInputRedirected) SysConsole.WriteLine(answer);
+        return answer;
     }
 
     /// <summary>
@@ -83,7 +76,7 @@ public sealed class ConsoleLib
 
         if (SysConsole.IsInputRedirected)
         {
-            var line = SysConsole.In.ReadLine() ?? "";
+            var line = StandardInput.ReadLine() ?? "";
             SysConsole.WriteLine();
             return line;
         }
@@ -119,7 +112,7 @@ public sealed class ConsoleLib
         while (true)
         {
             SysConsole.Write($"{Cyan}?{Reset} {prompt} {Dim}{hint}{Reset} ");
-            var line = SysConsole.In.ReadLine();
+            var line = StandardInput.ReadLine();
             if (SysConsole.IsInputRedirected || line == null) SysConsole.WriteLine(line);
             if (line == null && misunderstood != null) throw new ArgumentException($"confirm: the answer '{misunderstood}' is neither yes nor no");
             if (ParseBool(line ?? "", defaultValue) is { } answer) return answer;

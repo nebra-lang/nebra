@@ -4,7 +4,8 @@ using Nebra.Configuration;
 namespace Nebra.Repl;
 
 /// <summary>The prompt of <c>nebra repl</c>: reads inputs and commands and shows what they give.</summary>
-internal sealed class ReplConsole(Config config, TextReader input, TextWriter output, TextWriter errors, bool useColor)
+/// <param name="readLine">Reads the next line typed, or returns <c>null</c> at the end of the input.</param>
+internal sealed class ReplConsole(Config config, Func<string?> readLine, TextWriter output, TextWriter errors, bool useColor)
 {
     private const string Cyan = "\e[36m";
     private const string Bold = "\e[1m";
@@ -20,7 +21,7 @@ internal sealed class ReplConsole(Config config, TextReader input, TextWriter ou
         while (true)
         {
             output.Write(_pending.Length == 0 ? Styled(Cyan, "nebra>") + " " : Styled(Dim, "...>") + " ");
-            var line = input.ReadLine();
+            var line = readLine();
             if (line == null)
             {
                 output.WriteLine();

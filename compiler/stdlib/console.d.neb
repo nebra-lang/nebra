@@ -52,9 +52,9 @@ declare interface ConsoleLib
     function dim(message: string): nil
     --- Prints an empty line.
     function blank(): nil
-    --- Asks for a line of text. Without an interactive terminal it returns the default without waiting.
+    --- Asks for a line of text. Input that is piped in is read line by line, the lines `io.read` takes from it included.
     --- @param prompt string the question
-    --- @param defaultValue string? what an empty answer stands for
+    --- @param defaultValue string? what an empty answer and an input that has ended stand for
     --- @return string the answer
     function input(prompt: string, defaultValue: string?): string
     --- Asks for a secret without echoing what is typed.

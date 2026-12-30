@@ -861,7 +861,7 @@ internal static class Program
         var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
         if (!TryLoadProjectConfig(configPath, out var config)) return 1;
 
-        new Repl.ReplConsole(config, Console.In, Console.Out, Console.Error, Terminal.OutputHasColors).Run();
+        new Repl.ReplConsole(config, StandardInput.ReadLine, Console.Out, Console.Error, Terminal.OutputHasColors).Run();
         return 0;
     }
 
