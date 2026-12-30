@@ -27,11 +27,12 @@ public sealed partial class InferTypesPass
         if (CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: false)) _handlingEveryCase.Add(match);
     }
 
-    private void CheckExhaustiveMatch(PassContext pc, MatchExpr match)
+    /// <summary>Checks a <c>match</c> that yields a value, and returns whether it has one for everything it may be given.</summary>
+    private bool CheckExhaustiveMatch(PassContext pc, MatchExpr match)
     {
         var hasDefault = match.Arms.Any(arm => arm is { Guard: null, Pattern.Kind: MatchPatternKind.Wildcard });
         var tests = match.Arms.Where(arm => arm.Guard == null).Select(arm => TestOf(pc, arm.Pattern)).OfType<MatchTest>().ToList();
-        CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: true);
+        return CheckEveryCase(pc, FirstValue(pc, match.Scrutinee.Type), tests, match.Span, hasDefault, yieldsValue: true);
     }
 
     /// <summary>

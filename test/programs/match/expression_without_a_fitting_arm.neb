@@ -1,0 +1,14 @@
+--! [rules]
+--! strict_nil = true
+enum Color Red Green Blue end
+local x = 5
+local a: string = match x case 1 then "a" end    --!! E2001
+local b: string = match x case 1 then "a" case _ then "b" end
+local color: Color = Color.Red
+local c: string = match color case Color.Red then "red" case Color.Green then "green" end    --!! E2001
+local d: string = match color case Color.Red then "red" case Color.Green then "green" case Color.Blue then "blue" end
+local value: string | number = 4
+local e: string = match value case s: string then s case n: number then "n" .. n end
+local f: string = match value case s: string then s case n: number when n > 3 then "n" .. n end    --!! E2001
+local g = match x case 1 then "a" end ?? "none"
+local h: string = match x == 5 case true then "yes" case false then "no" end

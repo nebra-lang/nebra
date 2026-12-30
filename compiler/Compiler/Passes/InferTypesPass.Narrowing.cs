@@ -635,7 +635,7 @@ public sealed partial class InferTypesPass
         }
 
         _narrowed = enclosing;
-        CheckExhaustiveMatch(pc, match);
+        if (!CheckExhaustiveMatch(pc, match) && pc.Config.Rules.StrictNil) values.Add(pc.Types.PrimNil);
 
         var given = values.Where(value => value.Kind != TypeKind.PrimitiveNever).DistinctBy(value => value.ID).ToList();
         if (given.Count == 0) return values.Count > 0 ? pc.Types.PrimNever.ID : pc.Types.PrimAny.ID;
