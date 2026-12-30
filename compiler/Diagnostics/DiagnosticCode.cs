@@ -904,7 +904,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("'{0}' cannot leave a try, catch or finally block")]
-    [Help("keep the loop it ends inside the block, or move the '{0}' out of the try")]
+    [Help("keep the loop or label it leads to inside of the block, or move the '{0}' out of the try")]
     ErrJumpOutOfTry = 0x4040,
 
     [Level(DiagnosticLevel.Error)]
