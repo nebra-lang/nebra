@@ -91,7 +91,8 @@ public sealed partial class InferTypesPass
         var receivers = inner is MethodCallExpr && function.ParamNames is ["self", ..] ? 1 : 0;
         if (function.IsAsync)
         {
-            if (!function.IsVararg) awaitExpr.CallbackPosition = function.ParamTypes.Count - receivers;
+            awaitExpr.CallbackPosition = function.ParamTypes.Count - receivers;
+            awaitExpr.CalleeHasVarargs = function.IsVararg;
             return result;
         }
 

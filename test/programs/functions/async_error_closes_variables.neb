@@ -1,0 +1,32 @@
+class Resource
+    name: string
+    constructor(name: string)
+        self.name = name
+    end
+    function __close(problem: any): nil
+        print("close", self.name, problem)
+    end
+end
+async function fails(name: string): nil
+    local outer <close> = new Resource(name)
+    local inner <close> = new Resource(name .. " inner")
+    error("broken", 0)
+end
+async function fine(): string
+    local resource <close> = new Resource("fine")
+    return "result"
+end
+async function main(): nil
+    print(await fine())
+    await fails("a")
+end
+print(pcall(main))
+print(pcall(fails, "b"))
+--> close	fine	nil
+--> result
+--> close	a inner	broken
+--> close	a	broken
+--> false	broken
+--> close	b inner	broken
+--> close	b	broken
+--> false	broken
