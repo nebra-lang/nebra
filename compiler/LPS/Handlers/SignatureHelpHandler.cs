@@ -48,7 +48,7 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
 
         return new SignatureInformation
         {
-            Label = $"{signature.Name}{NebraProject.FormatTypeParameters(result.Types, signature.TypeParameters)}({string.Join(", ", parameters.Select(parameter => parameter.Label.Label))}) -> {NebraProject.FormatResult(result.Types, function)}",
+            Label = $"{signature.Name}{NebraProject.FormatTypeParameters(result.Types, signature.TypeParameters)}({string.Join(", ", parameters.Select(parameter => parameter.Label.Label))}) -> {(signature.Created is { } created ? workspace.FormatType(result.Types, created) : NebraProject.FormatResult(result.Types, function))}",
             Parameters = new Container<ParameterInformation>(parameters),
             Documentation = signature.Doc is { IsEmpty: false } ? Markdown(Doc.DocMarkdown.Render(signature.Doc)) : null,
             ActiveParameter = Math.Min(argument, Math.Max(0, parameters.Count - 1))

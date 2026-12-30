@@ -125,8 +125,8 @@ public sealed class GenericSignatureTests
     [InlineData("inEmpty", "empty<T>(value: T) -> T")]
     [InlineData("inBox", "Box<T>(value: T) -> Box<T>")]
     [InlineData("inPair", "Pair<K, V extends Named>(key: K, value: V) -> Pair<K, V>")]
-    [InlineData("inChild", "Child<Z>(value: Z) -> ")]
-    [InlineData("inNumbers", "Numbers(value: number) -> ")]
+    [InlineData("inChild", "Child<Z>(value: Z) -> Child<Z>")]
+    [InlineData("inNumbers", "Numbers(value: number) -> Numbers")]
     public async Task TheSignatureHelpShowsTheTypeParameters(string marker, string expected)
     {
         await using var session = await StartAsync();

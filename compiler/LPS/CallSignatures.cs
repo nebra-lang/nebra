@@ -30,6 +30,9 @@ public sealed record CallSignature(FunctionType Function, string Name, DocCommen
     /// <summary>The type parameters a call fills in: those of the function, or those of the class it creates an object of.</summary>
     public IReadOnlyList<TypeParameterType> TypeParameters { get; init; } = Function.TypeParams;
 
+    /// <summary>The class a constructor creates an object of, which may inherit the constructor from <see cref="Owner"/>; null for every other function.</summary>
+    public ClassType? Created { get; init; }
+
     /// <summary>The indexes of the parameters arguments are written for.</summary>
     public IEnumerable<int> Parameters => Enumerable.Range(0, Function.ParamTypes.Count).Skip(TakesReceiver ? 1 : 0);
 
@@ -264,10 +267,11 @@ public static class CallSignatures
 
             var declared = (result.Snapshot.Names.DeclarationOf(current) as ClassDecl)?.Constructors ?? [];
             var owner = current;
+            var created = name == "super" ? null : classType;
             IReadOnlyList<TypeParameterType> parameters = classType is { GenericDefinition: null } ? classType.TypeParams : [];
             return current.ConstructorOverloads.Select((constructor, index) => declared.ElementAtOrDefault(index) is { } node
-                ? new CallSignature(constructor, name, node.Doc, false) { Declaration = node.Name, DeclaredParameters = node.Parameters, Owner = owner, TypeParameters = parameters }
-                : new CallSignature(constructor, name, null, false) { Owner = owner, TypeParameters = parameters });
+                ? new CallSignature(constructor, name, node.Doc, false) { Declaration = node.Name, DeclaredParameters = node.Parameters, Owner = owner, Created = created, TypeParameters = parameters }
+                : new CallSignature(constructor, name, null, false) { Owner = owner, Created = created, TypeParameters = parameters });
         }
 
         return [];
