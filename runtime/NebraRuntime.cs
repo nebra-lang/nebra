@@ -20,14 +20,15 @@ public sealed partial class NebraRuntime : IDisposable
     private const string ErrorTextSource = """
         local type, tostring, pcall, getmetatable = type, tostring, pcall, getmetatable
         local function textOf(value)
-            local text = tostring(value)
-            if type(value) ~= "table" then return text end
-            local metatable = getmetatable(value)
-            if type(metatable) == "table" and metatable.__tostring ~= nil then return text end
-            local message = value.message
-            if type(message) ~= "string" then return text end
-            local name = type(metatable) == "table" and metatable.__name
-            return type(name) == "string" and name .. ": " .. message or message
+            local kind, metatable, name = type(value), getmetatable(value), nil
+            if kind == "string" or kind == "number" then return tostring(value) end
+            if type(metatable) == "table" then
+                if metatable.__tostring ~= nil then return tostring(value) end
+                name = type(metatable.__name) == "string" and metatable.__name or nil
+            end
+            local message = kind == "table" and value.message
+            if type(message) == "string" then return name and name .. ": " .. message or message end
+            return "(error object is a " .. (name or kind) .. " value)"
         end
         return function(value)
             local succeeded, text = pcall(textOf, value)

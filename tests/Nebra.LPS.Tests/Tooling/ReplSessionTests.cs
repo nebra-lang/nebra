@@ -236,6 +236,7 @@ public sealed class ReplSessionTests : IDisposable
         Values("function fail()\n\nerror(\"inside\")\nend");
         Assert.Equal("error: <input 3>:3: inside", Error("fail()"));
         Assert.Equal("error: (error object is a table value)", Error("error({ code = 1 })"));
+        Assert.Equal("error: broken", Error("error({ message = \"broken\" })"));
     }
 
     [Fact]

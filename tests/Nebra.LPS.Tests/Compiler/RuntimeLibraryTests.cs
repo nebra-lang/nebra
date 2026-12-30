@@ -574,6 +574,19 @@ public sealed class RuntimeLibraryTests
     }
 
     [Fact]
+    public void AnErrorObjectWithoutATextIsNamedByItsType()
+    {
+        using var runtime = new NebraRuntime();
+
+        Assert.Equal("(error object is a table value)", runtime.LoadAndRun("error({ code = 1 })", "main"));
+        Assert.Equal("(error object is a E value)", runtime.LoadAndRun("error(setmetatable({ message = 1 }, { __name = 'E' }))", "main"));
+        Assert.Equal("(error object is a nil value)", runtime.LoadAndRun("error()", "main"));
+        Assert.Equal("(error object is a function value)", runtime.LoadAndRun("error(print)", "main"));
+        Assert.Equal("5", runtime.LoadAndRun("error(5)", "main"));
+        Assert.Equal("shown", runtime.LoadAndRun("error(setmetatable({}, { __tostring = function() return 'shown' end }))", "main"));
+    }
+
+    [Fact]
     public void AnErrorObjectIsShownByItsMessage()
     {
         using var runtime = new NebraRuntime();

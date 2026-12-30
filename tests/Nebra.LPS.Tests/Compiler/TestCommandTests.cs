@@ -81,6 +81,36 @@ public sealed class TestCommandTests
     }
 
     [Fact]
+    public void QuietTestsShowOnlyWhatFailed()
+    {
+        using var project = Project(
+            ("tests/a.neb", "test(\"fine\", function(): nil end)\nskip(\"later\", function(): nil end)\n"),
+            ("tests/b.neb", """
+                describe("group", function(): nil
+                    test("works", function(): nil end)
+                    test("breaks", function(): nil error({ code = 1 }) end)
+                end)
+                describe("fine", function(): nil test("too", function(): nil end) end)
+                """));
+
+        var (exitCode, output, _) = project.Run("test", "--quiet");
+
+        var lines = output.ReplaceLineEndings("\n").Split('\n').Where(line => line.Trim().Length > 0).ToList();
+        var traceback = lines.IndexOf("      stack traceback:");
+        Assert.Equal(1, exitCode);
+        Assert.Equal(["--- tests/b.neb ---", "group", "  ✗ breaks", "      (error object is a table value)"], lines[..traceback]);
+        Assert.Equal(["✗ 1 failed, 3 passed (4 total), 1 skipped", "  • group > breaks", "    tests/b.neb"], lines[^3..]);
+    }
+
+    [Fact]
+    public void QuietTestsThatPassAreOneLine()
+    {
+        using var project = Project(("tests/a.neb", "test(\"fine\", function(): nil end)\n"));
+
+        Assert.Equal((0, "✓ all 1 test(s) passed\n"), (project.Run("test", "-q").ExitCode, project.Run("test", "-q").Output.ReplaceLineEndings("\n")));
+    }
+
+    [Fact]
     public void AnErrorOutsideOfATestFailsItsFileOnly()
     {
         using var project = Project(

@@ -41,7 +41,7 @@ public sealed class TestMatcherTests
 
     [Theory]
     [InlineData("expect(raises):toThrow(\"other\")", "expected error to contain \"other\", got \"Problem!\" with the message \"broken\"")]
-    [InlineData("expect(function() error({}) end):toThrow(\"nil\")", "expected error to contain \"nil\", got \"table: ")]
+    [InlineData("expect(function() error({}) end):toThrow(\"nil\")", "expected error to contain \"nil\", got \"(error object is a table value)\"")]
     [InlineData("expect({}):toThrow()", "toThrow requires a function or a callable table, got {}")]
     [InlineData("expect(nil):toThrow()", "toThrow requires a function or a callable table, got nil")]
     [InlineData("expect(raises):toThrow({} as any)", "toThrow requires the text the error contains, got {}")]

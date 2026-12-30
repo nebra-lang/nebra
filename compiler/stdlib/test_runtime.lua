@@ -49,15 +49,11 @@ local function matchesFilter(name)
     return string.find(name, state.filter, 1, true) ~= nil
 end
 
-local function printLine(text)
-    if not state.quiet then print(text) end
-end
-
 local function printFileHeading()
     if state.isFilePrinted then return end
     state.isFilePrinted = true
-    printLine("")
-    printLine(DIM .. "--- " .. state.currentFile .. " ---" .. RESET)
+    print("")
+    print(DIM .. "--- " .. state.currentFile .. " ---" .. RESET)
 end
 
 local function printHeadings()
@@ -66,7 +62,7 @@ local function printHeadings()
         local group = state.groups[depth]
         if not group.isPrinted then
             group.isPrinted = true
-            printLine(indentOf(depth - 1) .. group.name)
+            print(indentOf(depth - 1) .. group.name)
         end
     end
 end
@@ -74,9 +70,9 @@ end
 local function printResult(color, mark, name, details)
     printHeadings()
     local indent = indentOf(#state.groups)
-    printLine(indent .. color .. mark .. RESET .. " " .. name)
+    print(indent .. color .. mark .. RESET .. " " .. name)
     for line in (details or ""):gmatch("[^\r\n]+") do
-        printLine(indent .. "    " .. DIM .. line .. RESET)
+        print(indent .. "    " .. DIM .. line .. RESET)
     end
 end
 
@@ -180,7 +176,7 @@ end
 
 function M.test(name, fn)
     if not matchesFilter(fullName(name)) then return end
-    printHeadings()
+    if not state.quiet then printHeadings() end
 
     local errors = {}
     guarded(errors, function() runTest(errors, fn) end)
@@ -188,7 +184,7 @@ function M.test(name, fn)
         recordFailure(name, errors)
     else
         state.passed = state.passed + 1
-        printResult(GREEN, "✓", name)
+        if not state.quiet then printResult(GREEN, "✓", name) end
     end
 end
 
@@ -197,7 +193,7 @@ M.it = M.test
 function M.skip(name, _fn)
     if not matchesFilter(fullName(name)) then return end
     state.skipped = state.skipped + 1
-    printResult(YELLOW, "○", name .. DIM .. " (skipped)" .. RESET)
+    if not state.quiet then printResult(YELLOW, "○", name .. DIM .. " (skipped)" .. RESET) end
 end
 
 function M.describe(name, fn)
@@ -224,10 +220,15 @@ local function quoted(text)
     return (string.format("%q", text):gsub("\\\n", "\\n"))
 end
 
+local function textOf(key)
+    local isReadable, text = pcall(tostring, key)
+    return isReadable and text or state.errorText(key)
+end
+
 local function compareKeys(a, b)
     if type(a) == "number" and type(b) == "number" then return a < b end
     if type(a) ~= type(b) then return type(a) < type(b) end
-    return state.errorText(a) < state.errorText(b)
+    return textOf(a) < textOf(b)
 end
 
 local function sortedKeys(value)
@@ -266,7 +267,7 @@ local function fmt(value, enclosing)
         elseif type(key) == "string" and string.find(key, "^[%a_][%w_]*$") then
             text = key .. " = " .. text
         else
-            text = "[" .. (type(key) == "string" and quoted(key) or state.errorText(key)) .. "] = " .. text
+            text = "[" .. (type(key) == "string" and quoted(key) or textOf(key)) .. "] = " .. text
         end
         parts[#parts + 1] = text
     end
@@ -473,7 +474,7 @@ function M.__run_file(path, source)
     state.currentFile = source
     state.groups = { newGroup() }
     state.isFilePrinted = false
-    if state.filter == "" then printFileHeading() end
+    if state.filter == "" and not state.quiet then printFileHeading() end
 
     local errors = {}
     guarded(errors, function() run(errors, dofile, path) end)
@@ -490,8 +491,10 @@ local function printFailures()
 end
 
 function M.__summary()
-    printLine("")
-    printLine("-----------------------------------------")
+    if not state.quiet or state.failed > 0 then
+        print("")
+        print("-----------------------------------------")
+    end
 
     local skipped = state.skipped > 0 and " (" .. state.skipped .. " skipped)" or ""
     local total = state.passed + state.failed

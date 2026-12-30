@@ -34,7 +34,7 @@ public sealed partial class NebraRuntime
         try
         {
             if (State.LoadBuffer(module.Source, module.ChunkName) != LuaStatus.OK || State.PCall(0, -1, 0) != LuaStatus.OK)
-                return new Evaluation([], true, ErrorText());
+                return new Evaluation([], true, PopError());
 
             var count = State.GetTop() - top;
             if (moduleName != null) StoreLoadedModule(moduleName, count > 0 ? top + 1 : 0);
@@ -64,21 +64,6 @@ public sealed partial class NebraRuntime
         var type = State.RawGet(-2);
         State.Pop(2);
         return type != LuaType.Nil;
-    }
-
-    /// <summary>
-    /// The text of the error on top of the stack. A table without a <c>__tostring</c> metamethod
-    /// has none, so it is named by what it is instead of by its address.
-    /// </summary>
-    private string ErrorText()
-    {
-        var type = State.Type(-1);
-        if (type is LuaType.String or LuaType.Number) return State.ToString(-1, false) ?? "";
-        if (State.GetMetaField(-1, "__tostring") == LuaType.Nil) return $"(error object is a {State.TypeName(type)} value)";
-
-        State.Pop(1);
-        TryDescribe(State.GetTop(), out var text);
-        return text;
     }
 
     /// <summary>Keeps Lua's own <c>tostring</c>, which the evaluated code may replace.</summary>
