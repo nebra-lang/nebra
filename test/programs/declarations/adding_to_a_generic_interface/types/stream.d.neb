@@ -1,0 +1,4 @@
+declare interface Stream<T>
+    method read(): T
+end
+declare function open(): Stream<number>

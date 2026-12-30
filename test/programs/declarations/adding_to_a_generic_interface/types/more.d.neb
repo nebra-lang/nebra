@@ -1,0 +1,7 @@
+declare interface Stream<Item>
+    method peek(): Item
+    last: Item
+end
+declare interface Stream
+    method size(): number
+end

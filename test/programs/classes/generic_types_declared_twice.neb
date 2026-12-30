@@ -1,0 +1,22 @@
+class Box<T>
+    static function of<U>(value: U): Box<U> return new Box() end
+    value: T? = nil
+end
+class Box<T>    --!! E1001
+end
+print(Box.of(1))
+class A<T> end
+class A<U>    --!! E1001
+    x: U? = nil
+end
+local a: A<string>? = nil
+interface I<T> end
+interface I<T> end    --!! E1001
+class C implements I<number> end
+class D extends A<number> end
+class E<T> end
+class E end    --!! E1001
+local e: E<number>? = nil
+class F end
+class F<T> end    --!! E1001
+local f: F? = nil

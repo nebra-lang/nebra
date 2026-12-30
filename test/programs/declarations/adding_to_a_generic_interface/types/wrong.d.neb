@@ -1,0 +1,2 @@
+declare interface Stream<A, B>    --!! E4021
+end

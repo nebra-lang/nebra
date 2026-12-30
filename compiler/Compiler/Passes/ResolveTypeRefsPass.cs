@@ -215,9 +215,10 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var classType = pkg.Types.ClassOf(decl.Name.Name, isAbstract: decl.IsAbstract, origin: origin);
         classType.IsSealed = decl.IsSealed;
         classType.HasLocalConstructor = decl.Constructors.Count > 0 && decl.Constructors.All(constructor => constructor.IsLocal);
+        var isRepeated = classType.DeclaredAt != null;
         NameType(pkg, classType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
         pkg.Syms.SetType(decl.Name.Sym, classType.ID);
-        MaterializeTypeParams(pkg, decl.TypeParams, $"class:{decl.Name.Name}@{origin}", classType.TypeParams, ScopeOfDecl(decl.ID));
+        MaterializeTypeParams(pkg, decl.TypeParams, $"class:{decl.Name.Name}@{origin}", isRepeated ? [.. classType.TypeParams] : classType.TypeParams, ScopeOfDecl(decl.ID));
     }
 
     private void DeclareInterfaceType(PackageContext pkg, InterfaceDecl decl)
@@ -230,9 +231,21 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (decl.IsIntrinsic) CheckIntrinsicType(decl);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
+        var isRepeated = interfaceType.DeclaredAt != null;
         NameType(pkg, interfaceType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
         pkg.Syms.SetType(decl.Name.Sym, interfaceType.ID);
-        MaterializeTypeParams(pkg, decl.TypeParams, $"iface:{decl.Name.Name}@{origin}", interfaceType.TypeParams, ScopeOfDecl(decl.ID));
+        MaterializeTypeParams(pkg, decl.TypeParams, $"iface:{decl.Name.Name}@{origin}", isRepeated ? [.. interfaceType.TypeParams] : interfaceType.TypeParams, ScopeOfDecl(decl.ID));
+    }
+
+    /// <summary>
+    /// Lets <paramref name="declaration"/>, which adds members to the interface <paramref name="extended"/>, name the
+    /// type parameters of that one. The first of its own stands for the first there, whatever they are called.
+    /// </summary>
+    private void AddToInterface(PackageContext pkg, InterfaceDecl declaration, InterfaceType extended)
+    {
+        MaterializeTypeParams(pkg, declaration.TypeParams, $"iface:{extended.Name}@{extended.Origin}", extended.TypeParams, ScopeOfDecl(declaration.ID));
+        if (declaration.TypeParams.Count > 0 && declaration.TypeParams.Count != extended.TypeParams.Count)
+            _ctx.Diag.Report(declaration.Name.Span, DiagnosticCode.ErrTypeParamArityMismatch, extended.Name, extended.TypeParams.Count, declaration.TypeParams.Count);
     }
 
     /// <summary>
@@ -341,15 +354,20 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var typeParameter in sink) typeParameter.BelongsToFunction = true;
     }
 
+    /// <summary>
+    /// Creates the types of the type parameters <paramref name="defs"/> and adds them to <paramref name="sink"/>. If those of
+    /// a type declared more than once are in there already, each stands for the one at its position.
+    /// </summary>
     private void MaterializeTypeParams(PackageContext pkg, List<TypeParamDef> defs, string ownerKey, List<TypeParameterType> sink, ScopeID declScope)
     {
         SeparateTypeParams(pkg, defs, declScope);
+        var declared = sink.ToList();
         for (var i = 0; i < defs.Count; i++)
         {
             var def = defs[i];
-            var tp = pkg.Types.TypeParamOf(def.Name.Name, ownerKey, i);
+            var tp = declared.ElementAtOrDefault(i) ?? pkg.Types.TypeParamOf(def.Name.Name, ownerKey, i);
             def.ResolvedType = tp.ID;
-            sink.Add(tp);
+            if (declared.Count == 0) sink.Add(tp);
 
             if (declScope != ScopeID.Invalid
                 && pkg.Scopes.LookupOnlyCurrent(declScope, def.Name.Name, out var tpSymId)

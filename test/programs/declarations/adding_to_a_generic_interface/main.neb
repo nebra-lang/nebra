@@ -1,0 +1,6 @@
+--! globals = ["src/types"]
+local stream = open()
+local first: string = stream:read()    --!! E2001
+local next: string = stream:peek()    --!! E2001
+local last: string = stream.last    --!! E2001
+local size: string = stream:size()    --!! E2001

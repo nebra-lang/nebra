@@ -171,7 +171,7 @@ internal sealed partial class LuaProgram
                     if (match.Groups[1].Length > 0 && !match.Groups[1].Value.Split(',').Contains(target)) continue;
 
                     foreach (var code in match.Groups[2].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                        yield return $"{code} in {name}:{index + 1}:";
+                        yield return $"{code} in {Path.GetFileName(name)}:{index + 1}:";
                 }
             }
         }
