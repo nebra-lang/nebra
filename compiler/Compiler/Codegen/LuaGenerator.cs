@@ -545,17 +545,15 @@ public sealed class LuaGenerator(Config config)
     #region Import Helpers
 
     /// <summary>
-    /// The Lua loading a module, as the configured import statement writes it, with
-    /// <paramref name="require"/> for the function of this name.
+    /// The Lua loading a module, as the configured import statement writes it, with what
+    /// <paramref name="global"/> gives for the name of a global it uses, such as <c>require</c>.
     /// </summary>
-    public string ImportExpression(string modulePath, string require)
+    public string ImportExpression(string modulePath, Func<string, string> global)
     {
         if (modulePath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
             modulePath = modulePath[..^4];
         modulePath += config.Code.ImportExtension;
-        var template = config.Code.ImportStatement;
-        if (template.StartsWith("require(", StringComparison.Ordinal)) template = require + template["require".Length..];
-        return template.Replace("%s", IR.LuaString.Quote(modulePath));
+        return LuaTemplate.WithGlobals(config.Code.ImportStatement, global).Replace("%s", IR.LuaString.Quote(modulePath));
     }
 
     #endregion

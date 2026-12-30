@@ -155,7 +155,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         _gen.WriteStatement("}");
         if (!setsGlobal) return;
 
-        foreach (var statement in RuntimeGlobal.Export(ctx.Config, table)) _gen.WriteStatement(statement);
+        foreach (var statement in RuntimeGlobal.Export(ctx.Config, table, HostGlobal)) _gen.WriteStatement(statement);
         _gen.WriteStatement($"return {marker}{table}");
     }
 
@@ -461,7 +461,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (specifiers.Count == 0 && import.Specifiers.Count > 0) return;
 
         var runtimeGlobal = RuntimeGlobalOf(import);
-        var module = runtimeGlobal ?? _gen.ImportExpression(_names.PathOf(import, ResolvedImport(import), file.Filename!), RequireFor(import));
+        var module = runtimeGlobal ?? _gen.ImportExpression(_names.PathOf(import, ResolvedImport(import), file.Filename!), name => GlobalFor(import, name));
         var extensions = ImportedExtensions(import).Select(extension => new ImportedName(Binding(extension), extension.LuaName, () => true)).ToList();
         var keepsAll = !ctx.Config.Code.StripUnused || import.IsReExport || _defaultExports.Count > 0;
         var isWhole = import.Kind is ImportKind.Default or ImportKind.Namespace;
@@ -480,17 +480,6 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         });
 
         bool IsUsed(NameRef name) => keepsAll || IsEnvironment(name) || _reExported.Contains(name.Sym) || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
-    }
-
-    /// <summary>
-    /// What <paramref name="import"/> calls to load its module. The imports a file starts with run
-    /// before it can change the globals.
-    /// </summary>
-    private string RequireFor(ImportStmt import)
-    {
-        const string require = "require";
-        var isLeading = file.Hir.Body.TakeWhile(statement => statement is ImportStmt).Contains(import);
-        return isLeading && !_gen.IsDeclared(require) ? require : _gen.Global(require);
     }
 
     /// <summary>Writes the imports of a block in front of the code that followed them, from the last to the first so each still finds its place.</summary>
@@ -552,16 +541,6 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// The global an import reads instead of loading a file, when it imports the root module of a
-    /// package that declares a <c>runtime_global</c>. A missing global fails with the package's
-    /// name rather than as an index of <c>nil</c> wherever an imported name is used.
-    /// </summary>
-    private string? RuntimeGlobalOf(ImportStmt import)
-    {
-        return ResolvedImport(import) is { RuntimeGlobal: { } global, IsPackageRoot: true } resolved ? ReadGlobal(global, resolved.RuntimePackage ?? "") : null;
     }
 
     private ResolvedModule? ResolvedImport(ImportStmt import)
