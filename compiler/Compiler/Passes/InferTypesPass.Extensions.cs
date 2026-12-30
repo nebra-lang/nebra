@@ -1,4 +1,5 @@
 using Nebra.Compiler.Annotations;
+using Nebra.Compiler.Declarations;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -298,13 +299,14 @@ public sealed partial class InferTypesPass
     private static bool IsSameFile(string first, string second) =>
         string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.Ordinal);
 
+    /// <summary>The path an import names the module declaring <paramref name="member"/> by, which starts at the source directory or with the name of a package.</summary>
     private static string ModuleLabel(PassContext pc, ExtensionMethodNode member)
     {
         if (member.DeclaringModule != null) return member.DeclaringModule.ModuleName.Name;
 
         var source = Path.GetFullPath(Path.Combine(pc.Config.ProjectRoot, pc.Config.Source));
-        var relative = Path.GetRelativePath(source, Path.GetFullPath(member.DeclaringFile!));
-        return Path.ChangeExtension(relative, null).Replace('\\', '/');
+        var file = Path.GetFullPath(member.DeclaringFile!);
+        return SourcePaths.ModuleBelow(source, file) ?? new ModuleNames(pc).Of(file) ?? SourcePaths.WithoutExtension(Path.GetRelativePath(source, file)).Replace('\\', '/');
     }
 
     /// <summary>
