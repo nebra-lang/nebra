@@ -54,6 +54,7 @@ These compile. Search for each one.
 | `goto` on target 5.1 | the jump is removed up to 0.5.24; an error later | `goto` | a loop, `continue` or a function |
 
 - Both `..` and `+` depend on the static types. Between untyped values they behave as in Lua, so adding annotations to working code can change its result. Check them again after typing.
+- Arithmetic does not make its result a number the compiler knows when an operand has no type: `(x * 2) .. y` still concatenates after 0.5.25. Up to 0.5.25 `x * 2 .. y * 2` in a function without annotations builds a range.
 - `a .. "," .. b` works. `"x" .. a .. b` with numbers `a` and `b` is an error, because `..` is right-associative and `a .. b` becomes a range first. Convert numbers that stand next to each other.
 - Do not migrate to `index_base = 0` as part of the conversion. Library functions stay 1-based, so `t[#t]` and `for i = 1, #t` would all need rewriting.
 
@@ -63,18 +64,18 @@ These compile. Search for each one.
 |---|---|---|
 | `local match = ...`, also `new class is as type case export import module static super try continue` | reserved word or built-in | rename the variable; members such as `t.new` stay |
 | `goto continue` with `::continue::` | `continue` is a keyword; reported as `missing a name` | the `continue` statement |
-| `s:upper()`, `("%d"):format(x)` | no string methods on `string` | `string.upper(s)`, `string.format("%d", x)` |
-| `f(1)` for `function f(a, b)` | missing argument | `b: any?` or a default |
+| `s:upper()`, `("%d"):format(x)` | no string methods on `string` up to 0.5.25 | `string.upper(s)`, `string.format("%d", x)` |
+| `f(1)` for `function f(a, b)` | missing argument, up to 0.5.25 also where `b` has no type | `b: T?` or a default |
 | `return true` for `(boolean, string?)` | missing return value | `return true, nil` |
 | `return nil, message` or `return key, value` | checking `key` does not narrow `value` | return `(Result?, string?)` with an interface `Result` |
 | `text * 1`, `text - 0` | arithmetic on `string` | `tonumber(text)` |
 | `counter = 5` | undeclared global | `local`, an export, or a declaration |
 | `local x = 1` twice in one scope | redeclaration | rename or assign |
-| `local x = nil`, later `x = 5` | the type is `nil` | `local x: number? = nil` |
+| `local x = nil`, later `x = 5` | the type is `nil` up to 0.5.25; untyped later | `local x: number? = nil` |
 | `local x = 5`, later `x = "a"` | the type is `number` | `local x: number \| string = 5` |
-| `local t = { a = 1 }`, later `t.b = 2` | field not declared | annotate, or build the table in one step |
-| `t[key]` on a table with named fields | struct without dynamic keys | `{ [string]: T }` |
-| `name = name or "x"`, then use | still nullable | default parameter, or a new local |
+| `local t = { a = 1 }`, later `t.b = 2` | field not declared, up to 0.5.25 or through another variable | annotate, or build the table in one step |
+| `t[key]` on a table with named fields | struct without dynamic keys, up to 0.5.25 | `{ [string]: T }` |
+| `name = name or "x"`, then use | still nullable, up to 0.5.25 | default parameter, or a new local |
 | `"text\z"` over several lines | not in the lexer | concatenate, or `[[...]]` |
 | `~~x` as double bitwise not | decrement operator | `~ ~x` |
 | `& \| ~ << >>` on target 5.1 | not available | a library or arithmetic |
@@ -118,7 +119,7 @@ export local function getCount(): number
 end
 ```
 
-As an intermediate step, `local M: any = {}` with `return M` compiles unchanged and can be imported with `import * as M from "./m"`. It gives no type checks, so replace it later.
+As an intermediate step, `local M = {}` with `return M` compiles unchanged, up to 0.5.25 as `local M: any = {}`, and can be imported with `import * as M from "./m"`. An empty table gives no type checks, so replace it later.
 
 ### Metatable class
 

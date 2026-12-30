@@ -36,7 +36,7 @@ These produce no error, so check them deliberately.
 3. **`goto` is dropped on the 5.1 target up to 0.5.24.** The jump disappears from the output without a diagnostic. Later versions report E1012. Use loops and `continue`.
 4. **`is`, `instanceof`, `typeof` and type patterns fail for classes with accessors up to 0.5.24.** Later versions are fixed. If a class or one of its bases declares a `get` or `set`, the checks return false even for its own instances and `typeof` gives `"table"`. Use a method instead of the accessor, or a `kind` field, when the type must be tested.
 5. **`+` concatenates when a side is typed `string`.** `"10" + 5` is `"105"`, while Lua gives 15. Convert with `tonumber` first.
-6. **`allow_any = false` is not enforced up to 0.5.24**, so `preset = "strict"` does not find leftover `any`. Later versions report `any` types (E2014) and locals inferred as `any` (E2015): annotate the local, as in `local ok: boolean, message: string? = pcall(run)`. Where `any` is needed, set `allow_any = true` under `[rules]`, which wins over the preset.
+6. **`allow_any = false` is not enforced up to 0.5.24**, so `preset = "strict"` does not find leftover `any`. Later versions report `any` types (E2014) and locals inferred as `any` (E2015), after 0.5.25 also parameters and results of named functions and methods: annotate them, as in `local ok: boolean, message: string? = pcall(run)`. Where `any` is needed, set `allow_any = true` under `[rules]`, which wins over the preset.
 7. **`export function` also creates a runtime global up to 0.5.24.** Two modules exporting the same function name overwrite each other, even for calls inside each module. Later versions keep it local. `export local function` is safe in every version. Classes are not affected.
 8. **An `override` is not checked against the base signature up to 0.5.24.** Different parameter types add an overload and leave the base method reachable; a different return type fails at runtime. Later versions report E404D, E404E and E404F. Keep the parameter types and `async` equal and return a type that fits; only optional parameters may be added.
 9. **Without `strict_nil`, nil fits any type** when assigned or passed. Turn it on for new code.
@@ -44,16 +44,16 @@ These produce no error, so check them deliberately.
 ## Rules that prevent most compile errors
 
 - Create instances with `new Name(...)`. Call instance methods with `:`, static ones with `.`.
-- Call string functions as `string.upper(s)`. `s:upper()` is an error on a value typed `string`.
-- Every parameter without `?` or a default value is required, including untyped ones.
+- `s:upper()` works on strings after 0.5.25. Up to then it is an error on a value typed `string`: call `string.upper(s)`.
+- Every parameter with a type but without `?` or a default value is required. One without a type may be left out after 0.5.25, unless `allow_any = false`.
 - The optional marker belongs to the type: `name: string?`, not `name?: string`.
-- `local t = { x = 1 }` has exactly the field `x`. Annotate tables that grow, such as `local t: { [string]: number } = {}`.
+- `local t = { x = 1 }` has the field `x` and, after 0.5.25, those the file assigns to `t` by name (`t.y = 2`, `function t.f()`). Up to then it has exactly the field `x`. Annotate tables that grow by computed keys, such as `local t: { [string]: number } = {}`.
 - Declare names once per scope. Versions up to 0.5.25 also refuse `local type = type` at the top level of a file.
 - Declare a local above the functions that use it: nothing written before the declaration sees it. Up to 0.5.25 such a use compiled and read a nil global.
 - Assigning a global needs a declaration. Prefer `export local` and `import`.
 - Keywords such as `match`, `new`, `class`, `is`, `as` and `continue` cannot name variables. They work as members: `t.new`, `string.match(...)`. The full list is in `references/language.md`.
 - Return every declared value: a function returning `(boolean, string?)` needs `return true, nil`.
-- Reassigning does not narrow: after `name = name ?? "x"` the type is still `string?`. Use a default parameter or a new local.
+- Up to 0.5.25 reassigning does not narrow: after `name = name ?? "x"` the type is still `string?`. Use a default parameter or a new local there.
 
 ## Preferred style
 
