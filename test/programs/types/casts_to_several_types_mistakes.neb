@@ -1,0 +1,18 @@
+local function two() return 1, "b" end
+local function take(a: number, b: string) print(a, b) end
+local a, b = two() as (number, string)
+local wrong: string = b
+local wrong2: number = b    --!! E2001
+take(two() as (number, string))
+take(two() as (string, string))    --!! E2001
+take(two() as number)    --!! E2004
+local function both(): (number, string) return two() as (number, string) end
+local function bad(): (number, number) return two() as (number, string) end    --!! E2001
+local t = { two() as (number, string) }
+local x, y, z = 1, two() as (number, string)
+print(y + 1, z:upper())
+print((two() as (number, string)) + 1)
+local list: number[] = { two() as (number, number) }
+for i, v in (ipairs({ 1 }) as ((any, any) -> (number, number), any, number)) do end
+local first = two() as (number, string)
+print(first + 1)

@@ -464,7 +464,7 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Whether <paramref name="expression"/> may give more than <paramref name="count"/> values at the
-    /// end of a list. Parentheses, casts and assertions leave one.
+    /// end of a list. Parentheses, assertions and casts to one type leave one.
     /// </summary>
     private bool MayGiveMoreValuesThan(Expr expression, int count)
     {
@@ -479,7 +479,8 @@ internal sealed partial class ModuleEmitter
         };
     }
 
-    private static bool IsCall(Expr expression) => expression is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr;
+    private static bool IsCall(Expr expression) => expression is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr
+        || expression is TypeCastExpr cast && NamesSeveralTypes(cast) && IsCall(cast.Inner);
 
     private bool RunsCode(Expr expression) => EffectsOf([expression]).RunsCode;
 

@@ -1838,14 +1838,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         FirstValue(pc, SynthesizeFor(pc, expression, expected ?? TypID.Invalid));
 
     /// <summary>
-    /// Calls and varargs are the only expressions that Lua allows to spread
-    /// into multiple values at the end of an assignment list. Everything else
-    /// — parenthesised expressions included — collapses to a single value.
+    /// Whether <paramref name="expression"/> may give several values at the end of a list: a call, <c>...</c>, and
+    /// one of them cast to several types. Everything else, one in parentheses included, gives one value.
     /// </summary>
-    private static bool IsMultiReturnExpr(Expr e)
+    private static bool IsMultiReturnExpr(Expr expression) => expression switch
     {
-        return e is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr;
-    }
+        FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr => true,
+        TypeCastExpr { TargetType: TupleTypeRef or VariadicTypeRef } cast => IsMultiReturnExpr(cast.Inner),
+        _ => false,
+    };
 
     private Type ResolveParamType(PassContext pc, Parameter param)
     {

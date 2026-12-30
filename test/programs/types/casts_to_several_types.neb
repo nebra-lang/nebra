@@ -15,6 +15,22 @@ local function rest(...) return ... as (number, string) end
 print(rest(1, "z", 3))
 local function sum(...: number) return select("#", ...) end
 print(sum(1, two() as (number, number)))
+local async function add(a: number, b: number?, c: number?): number return a + (b ?? 100) + (c ?? 1000) end
+local function three() return 1, 2, 3, 4 end
+local function shown(value: number) print(value) end
+add(three() as (number, number, number, any))
+add(1, 2, 3, shown)
+local async function run()
+    print(await add(three() as (number, number)))
+    print(await add(1, three() as number))
+    return await add(5) as (number)
+end
+run()
+local function last(): (number, string) return pcall(three) as (number, string) end
+print(last())
+local maybe: ((number) -> (number, string))? = nil
+print(maybe?(1) as (number, string))
+print(select("#", maybe?(1) as (number, string)))
 --> 1	b
 --> 1	b
 --> 1	b
@@ -25,3 +41,9 @@ print(sum(1, two() as (number, number)))
 --> 1	x
 --> 1	z	3
 --> 3
+--> 6
+--> 6
+--> 1002
+--> true	1	2	3	4
+--> nil
+--> 1

@@ -38,7 +38,7 @@ internal sealed partial class ModuleEmitter
                 return LowerParentheses(paren, destination);
             case NonNilAssertExpr assertion:
                 return LowerAsOneValue(assertion.Inner, destination, isOpen);
-            case TypeCastExpr cast when ctx.Types.GetByID(cast.TargetType.ResolvedType, out var type) && type is TupleType or VariadicType:
+            case TypeCastExpr cast when NamesSeveralTypes(cast):
                 return Lower(cast.Inner, destination, isOpen);
             case TypeCastExpr cast:
                 return LowerAsOneValue(cast.Inner, destination, isOpen);
@@ -132,6 +132,9 @@ internal sealed partial class ModuleEmitter
         var code = Lower(operand, destination);
         return isOpen && destination is not { IsUsed: true } && MayGiveSeveralValues(operand) ? CutToOneValue(operand, code) : code;
     }
+
+    /// <summary>Whether <paramref name="cast"/> names a type for each of several values, as <c>load() as (number, string)</c> does, and so keeps them all.</summary>
+    private static bool NamesSeveralTypes(TypeCastExpr cast) => cast.TargetType is TupleTypeRef or VariadicTypeRef;
 
     /// <summary>Puts the Lua of <paramref name="expression"/> in parentheses if it could have several values.</summary>
     private static LuaCode CutToOneValue(Expr expression, LuaCode code)
