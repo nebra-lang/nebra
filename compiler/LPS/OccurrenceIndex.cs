@@ -58,15 +58,7 @@ public sealed class OccurrenceIndex
         All = snapshot.ProjectResults().OrderBy(file => file.FilePath, StringComparer.Ordinal).SelectMany(OccurrencesIn).ToList();
         foreach (var occurrence in All) _byName.TryAdd(occurrence.Written.Name, occurrence);
 
-        _scoped = snapshot.ProjectResults()
-            .SelectMany(file => file.Hir.Body)
-            .SelectMany(statement => statement switch
-            {
-                ExportStmt export => [export.Declaration],
-                DeclareModuleDecl module => module.Members,
-                _ => Enumerable.Empty<Node>(),
-            })
-            .ToHashSet<Node>(ReferenceEqualityComparer.Instance);
+        _scoped = ScopedIn(snapshot.ProjectResults().Select(file => file.Hir));
 
         LinkOccurrences();
         LinkLineages();
@@ -254,11 +246,46 @@ public sealed class OccurrenceIndex
 
         return occurrence.Written switch
         {
-            { Role: WrittenRole.Declaration, Owner: FunctionDecl or DeclareFunctionDecl or DeclareVariableDecl } =>
-                !_scoped.Contains((Node)occurrence.Written.Owner),
+            { Role: WrittenRole.Declaration, Owner: FunctionDecl or DeclareFunctionDecl or DeclareVariableDecl } => DeclaresGlobal(occurrence.Written, _scoped),
             _ => occurrence.Targets.Any(target => target is PathTarget path && !path.Path.Contains('.')
                 && _snapshot.TryGetSymbol(path.Root, out var root) && root.Name == "_G"),
         };
+    }
+
+    /// <summary>Whether <paramref name="occurrence"/> gives a global its name, a class or an enum of the host included.</summary>
+    public bool NamesGlobal(Occurrence occurrence) => IsGlobal(occurrence) || IsTypeOfHost(occurrence.Written, _scoped);
+
+    /// <summary>Whether a library outside the project makes <paramref name="name"/> a global, as the standard library does with <c>print</c>.</summary>
+    public bool IsGlobalOutside(string name)
+    {
+        var programs = _snapshot.LibraryPrograms().ToList();
+        var scoped = ScopedIn(programs);
+        return programs.SelectMany(NameWalker.In).Any(written => written.Name.Name == name && (DeclaresGlobal(written, scoped) || IsTypeOfHost(written, scoped)));
+    }
+
+    private static bool DeclaresGlobal(WrittenName written, HashSet<Node> scoped)
+    {
+        return written is { Role: WrittenRole.Declaration, Owner: FunctionDecl or DeclareFunctionDecl or DeclareVariableDecl } && !scoped.Contains((Node)written.Owner);
+    }
+
+    /// <summary>Whether <paramref name="written"/> declares a class or an enum the host has as a global table.</summary>
+    private static bool IsTypeOfHost(WrittenName written, HashSet<Node> scoped)
+    {
+        return written is { Role: WrittenRole.Declaration, Owner: ClassDecl { IsDeclare: true } or EnumDecl { IsDeclare: true } } && !scoped.Contains((Node)written.Owner);
+    }
+
+    /// <summary>The declarations that belong to a module: what a file exports and what a <c>declare module</c> holds.</summary>
+    private static HashSet<Node> ScopedIn(IEnumerable<IRScript> programs)
+    {
+        return programs
+            .SelectMany(program => program.Body)
+            .SelectMany(statement => statement switch
+            {
+                ExportStmt export => [export.Declaration],
+                DeclareModuleDecl module => module.Members,
+                _ => Enumerable.Empty<Node>(),
+            })
+            .ToHashSet<Node>(ReferenceEqualityComparer.Instance);
     }
 
     private void LinkAliases()

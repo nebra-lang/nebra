@@ -148,15 +148,12 @@ public sealed partial class RenamePlanner(WorkspaceSnapshot snapshot)
         }
 
         if (!_index.WrittenAlike(occurrence).Any(_index.IsGlobal)) return null;
-        if (_index.All.FirstOrDefault(other => other.Name == newName && _index.IsGlobal(other)) is { } global)
+        if (_index.All.FirstOrDefault(other => other.Name == newName && _index.NamesGlobal(other)) is { } global)
         {
             return $"there already is a global '{newName}', at {snapshot.Describe(global.Written.Name.Span)}";
         }
 
-        return snapshot.Symbols.Any(symbol => symbol.Name == newName && snapshot.Names.DeclarationsOf(new SymbolTarget(symbol.ID)) is [var declaration, ..] && snapshot.IsOutside(declaration)
-                && symbol.Kind is SymbolKind.Variable or SymbolKind.Function)
-            ? $"'{newName}' is a global of the standard library or a package"
-            : null;
+        return _index.IsGlobalOutside(newName) ? $"'{newName}' is a global of the standard library or a package" : null;
     }
 
     private bool TryCollectEdits(Occurrence renamed, string newName, out IReadOnlyList<RenameEdit> edits, [NotNullWhen(false)] out string? obstacle)
