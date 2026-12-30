@@ -350,6 +350,8 @@ public sealed partial class InferTypesPass
         var missing = keys.FirstOrDefault(key => !names.Contains(key));
         if (missing != null)
         {
+            if (baseType is StructType table && FieldBehindIndex(pc, table) is { } inherited) return inherited;
+
             pc.Diag.Report(idx.Index.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseType.ID), LiteralValue.Of(missing).Text,
                 string.Join(", ", names.Select(name => LiteralValue.Of(name).Text)));
             return pc.Types.PrimAny.ID;

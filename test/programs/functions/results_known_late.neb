@@ -1,0 +1,42 @@
+local function name(): string?
+    local result
+    pcall(function() result = "x" end)
+    return result
+end
+local function untyped()
+    local result
+    pcall(function() result = "x" end)
+    return result
+end
+local value = untyped()
+if value ~= "" then value = value .. "." end
+print(name(), value)    --> x	x.
+local found
+for _, item in ipairs({ 1, 2, 3 }) do if item == 2 then found = item end end
+print(found + 1)    --> 3
+local late
+local function set() late = { size = 4 } end
+set()
+print(late.size)    --> 4
+local handler
+local function run() return handler("a") end
+handler = function(text) return text .. "!" end
+print(run())    --> a!
+function lookup(x)
+    if x == nil then return nil end
+    local result
+    pcall(function() result = "ns" end)
+    return result;
+end
+local ns = lookup(5)
+if ns ~= "" then ns = ns .. "." end
+print(ns)    --> ns.
+function late_text(x)
+    if x == nil then return 1 end
+    local result
+    pcall(function() result = "ns" end)
+    return result
+end
+local text = late_text(5)
+text = "a" .. text
+print(text)    --> ans

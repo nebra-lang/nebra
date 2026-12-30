@@ -217,13 +217,15 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Checks the values that may follow the known ones of a last argument giving several, such as
     /// <c>table.unpack(numbers)</c>, against the parameters left for them. How many there are is not
-    /// known, so they may just as well be enough.
+    /// known: they may just as well be enough, and need not reach a parameter that can be left out,
+    /// such as the base in <c>tonumber(text:match("%d+"))</c>.
     /// </summary>
     private void CheckFurtherArguments(PassContext pc, FunctionType function, CallArguments arguments)
     {
         if (arguments.Rest is not { } rest || arguments.Written.Count == 0) return;
 
-        var parameters = function.ParamTypes.Skip(arguments.Types.Count).Append(function.VarargType).OfType<Type>();
+        var known = arguments.Types.Count;
+        var parameters = function.ParamTypes.Where((_, position) => position == known || position > known && position < function.MinParamCount).Append(function.VarargType).OfType<Type>();
         var given = StripNil(pc, rest);
         if (parameters.FirstOrDefault(parameter => !IsTypeAssignable(pc, parameter.ID, given)) is { } mismatch)
             CheckValue(pc, arguments.Written[^1], arguments.Written[^1].Span, ExpectedForMessage(pc, mismatch.ID), given);

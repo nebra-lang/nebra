@@ -38,6 +38,8 @@ public sealed partial class InferTypesPass
         _ => null,
     };
 
+    private bool IsLibraryFunction(PassContext pc, Expr expression) => LibraryNameOf(pc, Unparen(expression)) != null && GetType(pc, expression.Type) is FunctionType;
+
     /// <summary>What <c>assert(value, ...)</c> returns: its arguments, the first of them neither nil nor false.</summary>
     private TypID AssertedValues(PassContext pc, FunctionCallExpr call)
     {
@@ -48,12 +50,21 @@ public sealed partial class InferTypesPass
         return SeveralValues(pc, values, further);
     }
 
-    /// <summary>What <c>select(n, ...)</c> returns: the number of values for <c>"#"</c>, otherwise some of them.</summary>
+    /// <summary>
+    /// What <c>select(n, ...)</c> returns: the number of values for <c>"#"</c>, the ones from
+    /// <c>n</c> on when it is written as a number, otherwise some of them.
+    /// </summary>
     private TypID SelectedValues(PassContext pc, FunctionCallExpr call)
     {
         if (call.Arguments[0] is StringLiteralExpr { Value: "#" }) return pc.Types.PrimNumber.ID;
 
         var (values, further) = PassedValues(pc, call, 1);
+        if (call.Arguments[0] is NumberLiteralExpr { Kind: NumberKind.Int } literal && int.TryParse(literal.Raw, out var position) && position > 0)
+        {
+            var selected = values.Skip(position - 1).ToList();
+            return selected.Count > 0 ? SeveralValues(pc, selected, further) : further ?? pc.Types.PrimAny.ID;
+        }
+
         var types = (further is { } rest ? values.Append(rest) : values).ToList();
         return types.Count == 0 ? pc.Types.PrimAny.ID : pc.Types.DeclareType(new VariadicType(GetType(pc, CommonType(pc, types)))).ID;
     }

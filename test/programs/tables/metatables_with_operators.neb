@@ -1,0 +1,39 @@
+local meta = { __index = { shared = "s" }, __tostring = function(self) return self.name .. self.shared end }
+local function make(name) return setmetatable({ name = name }, meta) end
+print(tostring(make("a")), make("b").shared)    --> as	s
+local M = { version = 1 }
+M.__index = function(self, key) return key .. self.tag end
+M.__call = function(self, x) return self.tag .. x end
+local object = setmetatable({ tag = "t" }, M)
+print(object.other, object("y"))    --> othert	ty
+local Vector = { zero = 0 }
+Vector.__index = Vector
+Vector.__add = function(a, b) return Vector.new(a.x + b.x) end
+Vector.__eq = function(a, b) return a.x == b.x end
+function Vector.new(x)
+    local v = { x = x }
+    setmetatable(v, Vector)
+    return v
+end
+function Vector:length() return self.x + self.zero end
+function Vector:scaled(by) return Vector.new(self.x * by) end
+local v = Vector.new(1) + Vector.new(2)
+print(v.x, v:length(), v:scaled(3).x, v == Vector.new(3))    --> 3	3	9	true
+do local meta = { meta = 1 }
+print(meta.meta)    --> 1
+local typed: { meta __index: (any, any) -> number, meta: string } = { meta = "m" } as any
+print(typed.meta) end    --> m
+local Point = {}
+Point.__index = Point
+Point.__add = function(a, b) return Point.new(a.x + b.x) end
+function Point.new(x)
+    local p = {}
+    p.x = x
+    setmetatable(p, Point)
+    return p
+end
+function Point:show() return "p" .. self.x end
+print((Point.new(1) + Point.new(2)):show())    --> p3
+local child = { own = 1 }
+setmetatable(child, { __index = { inherited = 2 } })
+print(child.own, child.inherited)    --> 1	2

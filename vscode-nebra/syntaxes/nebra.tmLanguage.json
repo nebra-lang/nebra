@@ -210,7 +210,7 @@
         },
         {
           "name": "variable.other.property.nebra",
-          "match": "\\b(?:as|declare|enum|export|import|is|case|match|meta|module|mut|when|async|await|abstract|class|interface|extends|extend|implements|constructor|static|new|override|protected|typeof|instanceof|keyof|defer|guard|try|catch|finally|continue)\\b(?=\\s*(?:=(?!=)|:\\s))"
+          "match": "\\b(?:as|declare|enum|export|import|is|case|match|module|mut|when|async|await|abstract|class|interface|extends|extend|implements|constructor|static|new|override|protected|typeof|instanceof|keyof|defer|guard|try|catch|finally|continue)\\b(?=\\s*(?:=(?!=)|:\\s))"
         }
       ]
     },
@@ -400,7 +400,7 @@
         },
         {
           "name": "storage.modifier.nebra",
-          "match": "\\b(local|mut|static|protected|abstract|override|declare|meta)\\b|\\bsealed(?=\\s+class\\b)"
+          "match": "\\b(local|mut|static|protected|abstract|override|declare)\\b|\\bsealed(?=\\s+class\\b)|\\bmeta(?=\\s+\\w+\\s*:)"
         },
         {
           "name": "storage.type.nebra",

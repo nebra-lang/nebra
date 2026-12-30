@@ -1,0 +1,11 @@
+--! [code]
+--! index_base = 1
+local flux = { _version = "1", tweens = {} }
+flux.__index = flux
+function flux.group() return setmetatable({}, flux) end
+function flux:add(x) self[#self + 1] = x return self end
+function flux:get(i) return self[i] end
+function flux:swap(a, b) self[a], self[b] = self[b], self[a] end
+local g = flux.group():add("a"):add("b")
+g:swap(1, 2)
+print(g:get(1), g:get(2), #g)    --> b	a	2

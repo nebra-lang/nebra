@@ -1,0 +1,7 @@
+local text = "5x"
+print(tonumber(text:match("%d")), tonumber((text):match("%d")) or 0)    --> 5	5
+print(tonumber(string.match(text, "%d")) + 1)    --> 6
+print(math.floor(tonumber(text:match("(%d)")) / 2))    --> 2
+print(tostring(text:match("x")), #text:match("%d"))    --> x	1
+print(string.rep(text:match("x"), 3), (text:gsub("x", "y")))    --> xxx	5y
+print(tonumber(select(2, "a", "7")))    --> 7

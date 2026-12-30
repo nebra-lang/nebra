@@ -1,0 +1,10 @@
+local function pair(first: string, second: number): nil print(first, second) end
+local function optional(first: string, second: number?): nil print(first, second) end
+local function all(...: number): nil print(...) end
+local function first(value: number?): nil print(value) end
+local text = "ab"
+pair(text:match("(.)(.)"))    --!! E2001
+optional(text:match("(.)(.)"))
+all(text:match("(.)(.)"))    --!! E2001
+first(text:match("(.)(.)"))    --!! E2001
+first(tonumber(text:match("%d")))

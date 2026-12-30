@@ -823,7 +823,12 @@ tableType
     ;
 
 structField
-    : META? fieldName COLON typeExpr
+    : metaModifier? fieldName COLON typeExpr
+    ;
+
+// Only a modifier in front of the name of a field, so Lua code keeps its variables called `meta`.
+metaModifier
+    : {TokenStream.LT(1).Text == "meta"}? NAME
     ;
 
 fieldName
@@ -968,7 +973,7 @@ invocation
 // so a library may well use one of them as a member name, such as string.match or ffi.new.
 memberName
     : NAME
-    | AS | DECLARE | ENUM | EXPORT | IMPORT | IS | CASE | MATCH | META | MODULE | MUT | WHEN
+    | AS | DECLARE | ENUM | EXPORT | IMPORT | IS | CASE | MATCH | MODULE | MUT | WHEN
     | ASYNC | AWAIT | ABSTRACT | CLASS | INTERFACE | EXTENDS | EXTEND | IMPLEMENTS | CONSTRUCTOR
     | STATIC | NEW | SUPER | OVERRIDE | PROTECTED | TYPEOF | INSTANCEOF | KEYOF | DEFER | GUARD
     | TRY | CATCH | FINALLY
@@ -1103,7 +1108,6 @@ IMPORT   : 'import';
 IS       : 'is';
 CASE     : 'case';
 MATCH    : 'match';
-META     : 'meta';
 MODULE   : 'module';
 MUT      : 'mut';
 WHEN     : 'when';

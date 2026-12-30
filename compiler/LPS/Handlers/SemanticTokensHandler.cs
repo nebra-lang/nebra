@@ -121,7 +121,7 @@ public sealed class SemanticTokensHandler(NebraWorkspace workspace) : SemanticTo
                 or NebraLexer.THEN or NebraLexer.TRUE or NebraLexer.UNTIL or NebraLexer.WHILE
                 or NebraLexer.AS or NebraLexer.IS or NebraLexer.DECLARE or NebraLexer.EXPORT
                 or NebraLexer.ASYNC or NebraLexer.AWAIT or NebraLexer.CASE or NebraLexer.ENUM
-                or NebraLexer.IMPORT or NebraLexer.MATCH or NebraLexer.META or NebraLexer.MODULE
+                or NebraLexer.IMPORT or NebraLexer.MATCH or NebraLexer.MODULE
                 or NebraLexer.MUT or NebraLexer.WHEN or NebraLexer.CLASS or NebraLexer.INTERFACE
                 or NebraLexer.EXTENDS or NebraLexer.EXTEND or NebraLexer.IMPLEMENTS or NebraLexer.CONSTRUCTOR
                 or NebraLexer.STATIC or NebraLexer.NEW or NebraLexer.SUPER

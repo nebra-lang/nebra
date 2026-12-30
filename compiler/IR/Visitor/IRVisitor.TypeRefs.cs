@@ -155,7 +155,7 @@ internal partial class IRVisitor
         var fields = context.structField().Select(f => new StructTypeField(
             NameRefFromField(f.fieldName()),
             TypeOf(f.typeExpr()),
-            f.META() != null,
+            f.metaModifier() != null,
             SpanFromCtx(f)
         )).ToList();
         return new StructTypeRef(NewNodeID, SpanFromCtx(context), fields);

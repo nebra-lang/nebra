@@ -1,0 +1,23 @@
+local o = { a = 1, b = 2 }
+local k = "a"
+local any: any = "b"
+print(o[k], o[any])    --> 1	2
+for name, value in pairs({ a = 5, c = 6 }) do o[name] = o[name] or value end
+print(o.a)    --> 1
+o[any] = 7
+print(o.b)    --> 7
+local i = 1
+
+print(select(2, pcall(tostring, 5)) .. "x")    --> 5x
+print(select(2, 1, "b"):upper())    --> B
+print(select("#", 1, 2) + 1)    --> 3
+local first: number, second: string = select(1, 1, "b")
+print(first, second)    --> 1	b
+local n = 2
+print(select(n, "a", 1) + 1)    --> 2
+print(select(-1, "a", 1) + 1)    --> 2
+local compile = loadstring or load
+local f = (loadstring or load)("return 5", "chunk", nil, nil)
+print(f(), compile("return 6")())    --> 5	6
+local unpack = table.unpack or unpack
+print(unpack({ 1, 2 }))    --> 1	2

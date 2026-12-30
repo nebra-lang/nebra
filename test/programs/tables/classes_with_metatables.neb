@@ -1,0 +1,16 @@
+local Base = { kind = "base" }
+Base.__index = Base
+function Base.new(name) return setmetatable({ name = name }, Base) end
+function Base:show() return self.kind .. self.name end
+function Base:greet() return self:show() .. "!" end
+local Derived = setmetatable({ kind = "derived" }, { __index = Base })
+Derived.__index = Derived
+function Derived.new(name, size)
+    local self = Base.new(name)
+    self.size = size
+    return setmetatable(self, Derived)
+end
+function Derived:show() return Base.show(self) .. self.size end
+function Derived:both() return self:greet() .. self.name .. self["size"] end
+local d = Derived.new("x", 5)
+print(d:both(), d.size, d:greet())    --> derivedx5!x5	5	derivedx5!

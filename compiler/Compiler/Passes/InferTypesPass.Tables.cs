@@ -225,13 +225,14 @@ public sealed partial class InferTypesPass
         }
     }
 
-    /// <summary>The widest of <paramref name="types"/>, or <c>any</c> when they have nothing in common.</summary>
+    /// <summary>The widest of <paramref name="types"/>, or <c>any</c> when they have nothing in common or one of them is unknown.</summary>
     private TypID CommonType(PassContext pc, IEnumerable<TypID> types)
     {
         TypID? common = null;
         var holdsNil = false;
         foreach (var type in types)
         {
+            if (type == pc.Types.PrimAny.ID) return type;
             if (type == pc.Types.PrimNil.ID)
                 holdsNil = true;
             else if (common == null || !IsTypeAssignable(pc, common.Value, type))

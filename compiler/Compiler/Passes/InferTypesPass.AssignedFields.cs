@@ -13,6 +13,7 @@ public sealed partial class InferTypesPass
     {
         private readonly Dictionary<AccessPath, Dictionary<string, List<(NameRef Name, Node Source)>>> _fields = [];
         private readonly Dictionary<SymID, AccessPath> _receivers = [];
+        private readonly HashSet<AccessPath> _objects = [];
 
         public FieldAssignments(PackageContext package, IRScript script)
         {
@@ -22,6 +23,9 @@ public sealed partial class InferTypesPass
         /// <summary>The fields given to <paramref name="table"/>, each with the functions and assignments that do.</summary>
         public IReadOnlyDictionary<string, List<(NameRef Name, Node Source)>> Of(AccessPath table) =>
             _fields.GetValueOrDefault(Resolve(table)) ?? [];
+
+        /// <summary>Whether <c>setmetatable</c> gives <paramref name="table"/> a metatable, through which it may have any field and operator.</summary>
+        public bool HasMetatable(AccessPath table) => _objects.Contains(Resolve(table));
 
         /// <summary><paramref name="place"/> with the <c>self</c> of a method as the table it is declared on.</summary>
         public AccessPath Resolve(AccessPath place) => place switch
@@ -49,6 +53,10 @@ public sealed partial class InferTypesPass
                             Add(field.Base, target is DotAccessExpr access ? access.FieldName : new NameRef(field.Field, target.Span), assignment);
                     }
 
+                    break;
+                case FunctionCallExpr { Callee: NameExpr { Name: { Name: "setmetatable" } function }, Arguments: [var changed, ..] }
+                    when package.Syms.GetByID(function.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.External) && GetAccessPath(changed) is { } path:
+                    _objects.Add(Resolve(path));
                     break;
             }
 
@@ -79,14 +87,16 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// The type of the table <paramref name="value"/> creates in <paramref name="place"/>, which has
     /// no type of its own: the fields written in it and those the file gives to it further down, as
-    /// Lua code builds its modules and objects.
+    /// Lua code builds its modules and objects. One that gets a metatable may be anything.
     /// </summary>
     private TypID WithAssignedFields(PassContext pc, AccessPath place, Expr value, TypID type)
     {
-        if (Unparen(value) is not TableConstructorExpr table || GetType(pc, type) is not StructType { Fields.Count: > 0 } structure) return type;
-        if (AssignmentsOf(pc) is not { } assignments) return type;
+        if (Unparen(value) is not TableConstructorExpr table || AssignmentsOf(pc) is not { } assignments) return type;
 
         place = assignments.Resolve(place);
+        if (assignments.HasMetatable(place)) return pc.Types.PrimAny.ID;
+        if (GetType(pc, type) is not StructType { Fields.Count: > 0 } structure) return type;
+
         var written = table.Fields.Where(field => TableFieldName(field) != null).GroupBy(field => TableFieldName(field)!).ToDictionary(group => group.Key, group => group.Last().Value);
         var fields = structure.Fields.Select(field => written.TryGetValue(field.Name.Name, out var inner)
             ? new StructType.Field(field.Name, GetType(pc, WithAssignedFields(pc, new FieldPath(place, field.Name.Name), inner, field.Type.ID)), field.IsMeta)
@@ -125,6 +135,17 @@ public sealed partial class InferTypesPass
         type = WithoutLiterals(pc, type);
         ReplaceField(pc, place, value == null ? type : WithAssignedFields(pc, place, value, type));
     }
+
+    /// <summary>
+    /// The type of a field a table with an <c>__index</c> does not have itself, as such a table is
+    /// the metatable of objects that have further ones. <c>null</c> for a table without it.
+    /// </summary>
+    private static TypID? FieldBehindIndex(PassContext pc, StructType table) => table.Fields.Find(field => field.Name.Name == "__index") switch
+    {
+        null => null,
+        { IsMeta: true, Type: FunctionType lookup } => lookup.ReturnType.ID,
+        _ => pc.Types.PrimAny.ID,
+    };
 
     private void ReplaceField(PassContext pc, FieldPath place, TypID type)
     {

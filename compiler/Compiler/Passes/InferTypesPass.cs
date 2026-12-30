@@ -1505,10 +1505,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return (FunctionType)GetType(pc, pc.Types.FuncOf(parameters, returnType, function.IsVararg, function.VarargType, defaults, function.IsAsync, function.Predicate));
     }
 
-    /// <summary>The type shared by everything a body returns: the widest of them, or <c>any</c> when they have nothing in common.</summary>
+    /// <summary>
+    /// The type shared by everything a body returns: the widest of them, or <c>any</c> when they have
+    /// nothing in common or one of them is unknown.
+    /// </summary>
     private Type InferReturnType(PassContext pc, List<TypID> collected)
     {
         if (collected.Count == 0) return pc.Types.PrimNil;
+        if (collected.Contains(pc.Types.PrimAny.ID)) return pc.Types.PrimAny;
 
         var inferred = collected[0];
         foreach (var returned in collected.Skip(1))
@@ -1683,15 +1687,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             else
             {
                 finalType = inferred == TypID.Invalid ? pc.Types.PrimAny.ID : i < ld.Values.Count ? TypeStartingWith(pc, ld.Values[i], inferred) : inferred;
+                if (variable.Name.Sym != SymID.Invalid && i < ld.Values.Count) finalType = WithAssignedFields(pc, new SymPath(variable.Name.Sym), ld.Values[i], finalType);
                 if (finalType == pc.Types.PrimAny.ID && variable.Name.Name != "_" && RejectsAny(pc, variable.Span))
                     pc.Diag.Report(variable.Span, DiagnosticCode.ErrInferredAnyNotAllowed, variable.Name.Name);
             }
 
-            if (variable.Name.Sym != SymID.Invalid)
-            {
-                if (annotated == TypID.Invalid && i < ld.Values.Count) finalType = WithAssignedFields(pc, new SymPath(variable.Name.Sym), ld.Values[i], finalType);
-                pc.Pkg!.Syms.SetType(variable.Name.Sym, finalType);
-            }
+            if (variable.Name.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(variable.Name.Sym, finalType);
         }
     }
 
@@ -2256,11 +2257,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// The type of <c>l or r</c>: <paramref name="l"/> when it is truthy, else <paramref name="r"/>,
     /// so the nil of <paramref name="l"/> never reaches the result. In the conditional idiom
-    /// <c>cond and a or b</c> the result is <c>a</c> or <c>b</c>, whatever <c>cond</c> is.
+    /// <c>cond and a or b</c> the result is <c>a</c> or <c>b</c>, whatever <c>cond</c> is. A
+    /// function of the library may be missing in some versions of Lua, so <c>loadstring or load</c>
+    /// is either of them.
     /// </summary>
     private TypID InferOr(PassContext pc, BinaryExpr bin, TypID l, TypID r)
     {
-        if (!CanBeFalsy(pc, l)) return l;
+        if (!CanBeFalsy(pc, l)) return l == r || !IsLibraryFunction(pc, bin.Left) ? l : pc.Types.PrimAny.ID;
 
         var truthy = TruthyPartOf(pc, bin.Left);
         if (truthy == pc.Types.PrimAny.ID || truthy == r) return r == pc.Types.PrimAny.ID ? truthy : r;
@@ -2539,6 +2542,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (field == null)
                 {
                     if (ReportsMissingExport(pc, dot)) return pc.Types.PrimAny.ID;
+                    if (FieldBehindIndex(pc, st) is { } inherited) return inherited;
 
                     pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseTyp), $"'{dot.FieldName.Name}'",
                         string.Join(", ", st.Fields.Where(candidate => !candidate.IsMeta).Select(candidate => $"'{candidate.Name.Name}'")));
@@ -2678,6 +2682,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return EntryOfUnion(pc, union);
             case not null when Type.FieldNamesOf(baseType) != null && TakesUnknownKey(pc, indexTyp):
                 return pc.Types.PrimAny.ID;
+            case StructType table when FieldBehindIndex(pc, table) is { } inherited:
+                return inherited;
             default:
                 pc.Diag.Report(idx.Object.Span, DiagnosticCode.ErrTypeNotIndexable, TypeName(pc, baseTyp));
                 return pc.Types.PrimAny.ID;
@@ -2933,6 +2939,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (objType is UnionType union && MethodsOfEveryMember(pc, union, mc.MethodName.Name) is { } memberMethods)
                 return CallMemberMethods(pc, memberMethods, arguments);
+
+            if (objType is StructType table && FieldBehindIndex(pc, table) != null) return pc.Types.PrimAny.ID;
 
             if (objType.Kind != TypeKind.PrimitiveAny && MemberOf(pc, objType, mc.MethodName.Name)?.Kind != TypeKind.PrimitiveAny)
             {

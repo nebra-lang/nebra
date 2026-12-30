@@ -1,0 +1,6 @@
+local plain = { size = 1 }
+print(plain.other)    --!! E403D
+plain:run()    --!! E2011
+local typed: { meta __index: (any, any) -> number, size: string } = setmetatable({ size = "s" }, { __index = function() return 5 end })
+local other: string = typed.other    --!! E2001
+print(other, typed["more"] + 1, typed.size)
