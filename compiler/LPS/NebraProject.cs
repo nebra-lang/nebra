@@ -40,6 +40,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private readonly ConcurrentDictionary<string, string> _lastParsed = new(PathComparer);
     private readonly ConcurrentDictionary<string, byte> _touched = new(PathComparer);
     private readonly Dictionary<string, string> _published = new(PathComparer);
+    private readonly Dictionary<string, HashSet<(string Code, string Message)>> _reliable = new(PathComparer);
     private readonly SemaphoreSlim _buildGate = new(1, 1);
     private readonly Dictionary<string, (long Version, Task<WorkspaceSnapshot> Build)> _documentSnapshots = new(PathComparer);
     private readonly SemaphoreSlim _publishGate = new(1, 1);
@@ -625,7 +626,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                     ? await GetDocumentSnapshotAsync(path, snapshot.Version).ConfigureAwait(false)
                     : snapshot;
                 var diagnostics = configProblems[path].Select(ToLspDiagnostic)
-                    .Concat(inWorkspace ? source.DiagnosticsFor(path).Select(ToLspDiagnostic) : []).ToList();
+                    .Concat(inWorkspace ? ReliableMessages(source, path).Select(ToLspDiagnostic) : []).ToList();
                 var fingerprint = string.Join("\n", diagnostics.Select(d => $"{d.Range}|{d.Code}|{d.Message}"));
 
                 var changed = !_published.TryGetValue(path, out var previous) || previous != fingerprint;
@@ -652,6 +653,25 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             _publishGate.Release();
         }
     }
+
+    /// <summary>
+    /// The messages about <paramref name="path"/> that do not follow from a syntax error. As long as there is one, in the
+    /// file or in what it imports, only the messages stay that were there before it.
+    /// </summary>
+    private IEnumerable<NebraDiagnostic> ReliableMessages(WorkspaceSnapshot snapshot, string path)
+    {
+        var messages = snapshot.DiagnosticsFor(path);
+        if (!snapshot.IsBehindSyntaxError(path))
+        {
+            _reliable[path] = messages.Select(Known).ToHashSet();
+            return messages;
+        }
+
+        var known = _reliable.GetValueOrDefault(path, []);
+        return messages.Where(message => WorkspaceSnapshot.IsSyntaxError(message) || message.Code == Nebra.Diagnostics.DiagnosticCode.ErrCompilerFailed || known.Contains(Known(message)));
+    }
+
+    private static (string Code, string Message) Known(NebraDiagnostic message) => (DiagnosticCodes.Text(message.Code), message.Message);
 
     /// <summary>A problem of a configuration file, marked from its place to the end of the line.</summary>
     private static LspDiagnostic ToLspDiagnostic(ConfigProblem problem)

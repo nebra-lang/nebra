@@ -24,11 +24,20 @@ internal static class SourceLoader
         var hasSyntaxErrors = false;
         var script = DeepStack.Run(() => Lower(filename, source, nodes, errors, config, out hasSyntaxErrors));
         if (script != null && PreparsedFile.IsDeclarationPath(filename)) DeclarationFileCheck.Apply(script, errors);
-        if (errors.Diagnostics.Count > 0 && !IsReported(diagnostics, filename)) diagnostics.AddRange(errors);
+        if (errors.Diagnostics.Count > 0 && !IsReported(diagnostics, filename)) Report(errors, diagnostics, hasSyntaxErrors);
         if (script == null) return null;
 
         DocBinder.Bind(script, source);
         return new PreparsedFile(filename, source) { Hir = script, HasSyntaxErrors = hasSyntaxErrors, Settings = config };
+    }
+
+    /// <summary>Passes the errors on. Beside a syntax error those about the meaning of the code may be about what the parser made of it.</summary>
+    private static void Report(DiagnosticsBag errors, DiagnosticsBag diagnostics, bool hasSyntaxErrors)
+    {
+        foreach (var error in errors.Diagnostics)
+        {
+            if (!hasSyntaxErrors || error.Category is not (DiagnosticCategory.Semantic or DiagnosticCategory.Type)) diagnostics.Add(error);
+        }
     }
 
     private static bool IsReported(DiagnosticsBag diagnostics, string? filename)

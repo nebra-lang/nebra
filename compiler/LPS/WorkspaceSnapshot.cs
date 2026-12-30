@@ -32,6 +32,7 @@ public sealed class WorkspaceSnapshot
     private readonly ConcurrentDictionary<string, AnalysisResult?> _results = new(PathComparer);
     private NameResolver? _names;
     private OccurrenceIndex? _occurrences;
+    private Tuple<HashSet<string>, bool>? _behindSyntaxErrors;
 
     /// <summary>The workspace version this snapshot was built for.</summary>
     public long Version { get; }
@@ -277,6 +278,35 @@ public sealed class WorkspaceSnapshot
         return _diagnostics.TryGetValue(Path.GetFullPath(path), out var list) ? list : [];
     }
 
+    /// <summary>
+    /// Whether messages about <paramref name="path"/> may follow from a syntax error alone: one in the file, in a module
+    /// it imports, directly or through others, or in a declaration file every file sees.
+    /// </summary>
+    public bool IsBehindSyntaxError(string path)
+    {
+        var (files, isEverywhere) = LazyInitializer.EnsureInitialized(ref _behindSyntaxErrors, () => new(FilesBehindSyntaxErrors(out var reachesAll), reachesAll))!;
+        return isEverywhere || files.Contains(Path.GetFullPath(path));
+    }
+
+    private HashSet<string> FilesBehindSyntaxErrors(out bool reachesAll)
+    {
+        var broken = _diagnostics
+            .Where(entry => entry.Value.Any(IsSyntaxError) && !_staleFiles.Contains(entry.Key) && !Compiler.SourcePaths.IsInstalled(entry.Key))
+            .Select(entry => entry.Key).ToList();
+        var importers = Imports.Values.Where(import => import.File.Filename != null && import.Module.File?.Filename != null)
+            .ToLookup(import => Path.GetFullPath(import.Module.File!.Filename!), import => Path.GetFullPath(import.File.Filename!), PathComparer);
+        reachesAll = broken.Any(path => PreparsedFile.IsDeclarationPath(path) && !importers.Contains(path));
+
+        var reached = new HashSet<string>(broken, PathComparer);
+        var open = new Queue<string>(broken);
+        while (open.TryDequeue(out var path))
+        {
+            foreach (var importer in importers[path].Where(reached.Add)) open.Enqueue(importer);
+        }
+
+        return reached;
+    }
+
     /// <summary>Whether <paramref name="path"/> was compiled from its last parsable version rather than its current text.</summary>
     public bool IsStale(string path) => _staleFiles.Contains(Path.GetFullPath(path));
 
@@ -492,7 +522,7 @@ public sealed class WorkspaceSnapshot
         return symbols;
     }
 
-    private static bool IsSyntaxError(Diagnostic diagnostic) => diagnostic is { Category: DiagnosticCategory.Syntax, Level: DiagnosticLevel.Error };
+    internal static bool IsSyntaxError(Diagnostic diagnostic) => diagnostic is { Category: DiagnosticCategory.Syntax, Level: DiagnosticLevel.Error };
 
     /// <summary>
     /// The diagnostics of each file. In a line that cannot be read, only the syntax error is one: the

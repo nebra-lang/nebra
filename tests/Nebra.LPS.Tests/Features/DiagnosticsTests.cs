@@ -44,6 +44,20 @@ public sealed class DiagnosticsTests
         Assert.True(error.Range.Start.Line > 0);
     }
 
+    [Theory]
+    [InlineData("interface A\n    x: string = \"\"\n    y: number\nend\nclass Y implements A\n    x: string = \"a\"\n    y: number = 1\nend\n")]
+    [InlineData("class A\n    : number\n    : string\nend\nprint(A)\n")]
+    [InlineData("class A\n    set (first: number, second: number) end\nend\nprint(A)\n")]
+    [InlineData("local x: = 2\nprint(x)\n")]
+    public async Task ASyntaxErrorIsNotFollowedByMessagesAboutWhatItLeavesOut(string source)
+    {
+        await using var session = await LspSession.StartAsync(("nebra.toml", "name = \"app\"\ntarget = \"5.4\"\npreset = \"strict\"\n"), ("src/main.neb", source));
+
+        var diagnostics = await session.OpenAsync("src/main.neb");
+
+        Assert.All(diagnostics, diagnostic => Assert.StartsWith("E0", diagnostic.Code?.String));
+    }
+
     [Fact]
     public async Task DeclarationsFromAnInstalledDependencyResolve()
     {

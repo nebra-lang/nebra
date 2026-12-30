@@ -3,7 +3,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 namespace Nebra.LPS.Tests.Features;
 
-/// <summary>While a name is not written yet, the rest of the file keeps its mistakes, its outline and its completion.</summary>
+/// <summary>While a name is not written yet, the rest of the file keeps the mistakes it had, its outline and its completion.</summary>
 public sealed class MissingNameTests
 {
     private const string Declarations = "class Circle\n    radius: number = 1\nend\nlocal circle = new Circle()\n";
@@ -39,10 +39,13 @@ public sealed class MissingNameTests
     [InlineData("declare module \"m\"\n    function :foo(): nil\nend")]
     public async Task OnlyTheSyntaxErrorSaysThatANameIsMissing(string code)
     {
-        await using var session = await LspSession.StartAsync(("src/main.neb", "local first: number = \"text\"\n" + Declarations + code + "\n"));
+        const string Before = "local first: number = \"text\"\n" + Declarations;
+        await using var session = await LspSession.StartAsync(("src/main.neb", Before));
+        await session.OpenAsync("src/main.neb");
 
-        var diagnostics = await session.OpenAsync("src/main.neb");
+        var diagnostics = await session.ChangeAsync("src/main.neb", Before + code + "\n", 2);
 
+        Assert.All(diagnostics.Skip(1), diagnostic => Assert.StartsWith("E0", diagnostic.Code?.String));
         Assert.Equal("E2001", diagnostics.OrderBy(diagnostic => diagnostic.Range.Start.Line).First().Code?.String);
         Assert.Contains(diagnostics, diagnostic => diagnostic.Code?.String is "E0001" or "E0002");
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Code?.String == "EFFFB" || diagnostic.Message.Contains("''") || diagnostic.Message.Contains("<missing"));
