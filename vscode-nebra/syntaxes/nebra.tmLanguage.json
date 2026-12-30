@@ -77,9 +77,10 @@
           "begin": "`",
           "end": "`",
           "patterns": [
+            { "include": "#string-escapes" },
             {
               "name": "constant.character.escape.nebra",
-              "match": "\\\\[`{}abfnrtvz\\\"'\\\\]"
+              "match": "\\\\[`{}]"
             },
             {
               "name": "meta.template.expression.nebra",
@@ -110,7 +111,12 @@
       "patterns": [
         {
           "name": "constant.character.escape.nebra",
-          "match": "\\\\(?:[abfnrtvz\\\"'\\\\]|$|[0-2]\\d\\d|\\d{1,2}|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\})"
+          "begin": "\\\\z",
+          "end": "(?=\\S)"
+        },
+        {
+          "name": "constant.character.escape.nebra",
+          "match": "\\\\(?:[abfnrtv\\\"'\\\\]|$|25[0-5]|2[0-4]\\d|[01]\\d\\d|\\d{1,2}|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\})"
         }
       ]
     },
@@ -141,7 +147,7 @@
         },
         {
           "name": "constant.numeric.float.nebra",
-          "match": "(?<!\\w)(?:\\d+(?:\\.\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+)|(?<!\\.)\\.\\d+(?:[eE][+-]?\\d+)?)"
+          "match": "(?<!\\w)(?:\\d+(?:\\.(?:\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+|(?![.\\w]))|[eE][+-]?\\d+)|(?<!\\.)\\.\\d+(?:[eE][+-]?\\d+)?)"
         },
         {
           "name": "constant.numeric.integer.nebra",
