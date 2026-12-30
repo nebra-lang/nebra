@@ -124,4 +124,14 @@ public sealed class SemanticTokenTests
 
         Assert.Equal(["--[[ first", "second", "    third ]]"], tokens.Where(token => token.Type == Comment).Select(token => token.Text));
     }
+
+    [Fact]
+    public async Task CodeBehindABlockCommentIsHighlighted()
+    {
+        var tokens = await TokensAsync("--[[ x ]] local a = 1\nprint(a)\n");
+
+        Assert.Equal("--[[ x ]]", Assert.Single(tokens, token => token.Type == Comment).Text);
+        Assert.Contains(tokens, token => token is { Text: "local", Type: Keyword });
+        Assert.Equal(2, tokens.Count(token => token is { Text: "a", Type: Variable }));
+    }
 }
