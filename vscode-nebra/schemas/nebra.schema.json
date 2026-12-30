@@ -93,7 +93,7 @@
     },
     "assets": {
       "type": "object",
-      "description": "Files copied into the output. Keys are paths from the project root, values paths in the output.",
+      "description": "Files copied into the output. Keys are paths from the project root, values paths in the output. A target ending in `/` is a directory the file is put into.",
       "additionalProperties": { "type": "string" }
     },
     "dependencies": {

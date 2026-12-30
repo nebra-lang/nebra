@@ -190,7 +190,7 @@ and run `nebra install` afterwards.
 | `nebra install`            | Install dependencies into `nebra_modules/`                 |
 | `nebra add <spec>`         | Add a runtime dependency (e.g. `github:owner/repo@v1`)   |
 | `nebra remove <name>`      | Remove a declared dependency                             |
-| `nebra registry refresh`   | Refresh the cached alias registry                        |
+| `nebra pm refresh-registry` | Refresh the cached alias registry                        |
 | `nebra lps`                | Start the LSP language server over stdio                 |
 | `nebra migrate [dir]`      | Convert a project from the old `lux` toolchain to Nebra   |
 | `nebra version`            | Print the Nebra version                                  |
