@@ -8,9 +8,10 @@ internal sealed partial class ModuleEmitter
 {
     /// <summary>
     /// One overload a dispatcher can pick: its signature and the Lua function holding it, which is
-    /// given <paramref name="Receiver"/>, <c>self</c> or nothing, before the arguments.
+    /// given <paramref name="Receiver"/>, <c>self</c> or nothing, before the arguments. The one that
+    /// <paramref name="IsFallback"/> gets the calls that fit no overload, and one that <paramref name="TakesMissing"/> values those without a value it asks for.
     /// </summary>
-    private sealed record OverloadBranch(FunctionType Function, bool HasSelf, string Callee, string Receiver);
+    private sealed record OverloadBranch(FunctionType Function, bool HasSelf, string Callee, string Receiver, bool IsFallback = false, bool TakesMissing = false);
 
     /// <summary>What the tests of a dispatcher look at, so it only names what they use.</summary>
     private sealed class DispatcherArguments(LuaGenerator gen)
@@ -47,21 +48,28 @@ internal sealed partial class ModuleEmitter
     /// <see cref="DispatchOrder"/> gives. Arguments beyond the parameters of an overload do not
     /// keep it from being called, as Lua drops them.
     /// </summary>
-    private void EmitOverloadDispatcher(string header, string name, List<OverloadBranch> branches)
+    private void EmitOverloadDispatcher(string header, string name, List<OverloadBranch> branches) =>
+        EmitOrderedDispatcher(header, name, OverloadOrder.Sort(branches, branch => branch.Function, branch => branch.HasSelf));
+
+    /// <summary>Writes a dispatcher like <see cref="EmitOverloadDispatcher"/> that tries <paramref name="ordered"/> in the order they are given.</summary>
+    private void EmitOrderedDispatcher(string header, string name, List<OverloadBranch> ordered)
     {
-        var ordered = OverloadOrder.Sort(branches, branch => branch.Function, branch => branch.HasSelf);
-        var overloads = ordered.Select(branch => new DispatchedOverload(branch.Function, branch.HasSelf, ctx.Types)).ToList();
+        var overloads = ordered.ConvertAll(branch => new DispatchedOverload(branch.Function, branch.HasSelf, ctx.Types, branch.TakesMissing));
         var placesCallback = CallbacksDiffer(overloads);
         var arguments = new DispatcherArguments(_gen);
 
+        var fallback = ordered.FindIndex(branch => branch.IsFallback);
+        var order = WithoutFallback(DispatchOrder.Of(overloads), ordered, overloads, fallback);
         var tested = new List<(string? Condition, string Call)>();
-        var order = DispatchOrder.Of(overloads);
         foreach (var (position, branch) in order.Index())
         {
-            var later = order.Skip(position + 1).Select(other => overloads[other.Overload]).Distinct().ToList();
+            var later = order.Skip(position + 1).Select(other => other.Overload).Append(fallback).Where(other => other >= 0 && ordered[other].Callee != ordered[branch.Overload].Callee)
+                .Distinct().Select(other => overloads[other]).ToList();
             tested.Add((BranchCondition(overloads, branch, later, arguments), CallOf(ordered[branch.Overload], overloads[branch.Overload], placesCallback, arguments)));
             if (tested[^1].Condition == null) break;
         }
+
+        if (fallback >= 0 && tested[^1].Condition != null) tested.Add((null, CallOf(ordered[fallback], overloads[fallback], placesCallback, arguments)));
 
         _gen.Write(header);
         WriteFunction("...", () =>
@@ -79,6 +87,25 @@ internal sealed partial class ModuleEmitter
                 _gen.WriteStatement($"{_gen.Global("error")}({LuaString.Quote($"no overload of '{SourceNameOf(name)}' takes these arguments")}, 2)");
         });
         _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// The branches of <paramref name="order"/> without those that call the same function as the
+    /// <paramref name="fallback"/>, which gets their arguments anyway, unless another one behind them would take some.
+    /// </summary>
+    private static List<DispatchOrder.Branch> WithoutFallback(List<DispatchOrder.Branch> order, List<OverloadBranch> ordered, List<DispatchedOverload> overloads, int fallback)
+    {
+        if (fallback < 0) return order;
+
+        var kept = new List<DispatchOrder.Branch>();
+        foreach (var branch in Enumerable.Reverse(order))
+        {
+            var isNeeded = ordered[branch.Overload].Callee != ordered[fallback].Callee
+                || kept.Exists(later => ordered[later.Overload].Callee != ordered[fallback].Callee && overloads[branch.Overload].MayShareCallsWith(overloads[later.Overload], branch.Part, later.Part));
+            if (isNeeded) kept.Insert(0, branch);
+        }
+
+        return kept;
     }
 
     /// <summary>Writes the calls behind their conditions. One without a condition is the last.</summary>
@@ -131,7 +158,7 @@ internal sealed partial class ModuleEmitter
         var isCounted = overload.Required == 0;
         for (var position = 0; position < overload.Parameters.Count; position++)
         {
-            var type = overload.Parameters[position];
+            var type = overload.TakesMissing && !later.Exists(other => other.TakesNilAt(position)) ? overload.DeclaredAt(position) : overload.Parameters[position];
             if (RuntimeValues.TakesAnything(type)) continue;
 
             var others = overloads.Where(other => other != overload).Select(other => other.TypeInCallsOf(overload, position)).OfType<Type>().ToList();

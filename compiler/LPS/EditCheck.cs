@@ -95,7 +95,7 @@ public static class EditCheck
                 case FunctionCallExpr { Callee: NameExpr callee } when callee.Name.Name == added:
                     break;
                 case FunctionCallExpr call:
-                    AddCall($"({ParametersOf(call.Callee, result)}) {call.Extension?.LuaName} {call.CallbackPosition}");
+                    AddCall($"({ParametersOf(call.Callee, result)}) {call.Extension?.LuaName} {call.OverloadName} {call.CallbackPosition}");
                     break;
                 case MethodCallExpr call:
                     AddCall($":{call.MethodName.Name} {call.OverloadName} {call.Extension?.LuaName} {call.CallbackPosition}");
@@ -109,9 +109,9 @@ public static class EditCheck
                 case AwaitExpr awaited:
                     AddCall($"await {awaited.CallbackPosition}");
                     break;
-                case BinaryExpr { Extension: not null } or BinaryExpr { IsRange: true } or BinaryExpr { JoinsText: true }:
+                case BinaryExpr { Extension: not null } or BinaryExpr { IsRange: true } or BinaryExpr { JoinsText: true } or BinaryExpr { OverloadName: not null }:
                     var binary = (BinaryExpr)node;
-                    _operators.Add($"{binary.Op} {binary.Extension?.LuaName} {binary.IsRange} {binary.JoinsText}");
+                    _operators.Add($"{binary.Op} {binary.Extension?.LuaName} {binary.IsRange} {binary.JoinsText} {binary.OverloadName}");
                     break;
                 case UnaryExpr { Extension: { } extension } unary:
                     _operators.Add($"{unary.Op} {extension.LuaName}");
@@ -120,7 +120,13 @@ public static class EditCheck
                     _operators.Add($".{access.FieldName.Name} {access.Extension?.LuaName} {access.OverloadName}");
                     break;
                 case IndexAccessExpr access when access.Extension != null || access.UsesIndexOperator:
-                    _operators.Add($"[] {access.Extension?.LuaName} {access.Setter?.LuaName}");
+                    _operators.Add($"[] {access.Extension?.LuaName} {access.Setter?.LuaName} {access.OverloadName} {access.SetterOverloadName}");
+                    break;
+                case IncDecExpr { OverloadName: { } stepped }:
+                    _operators.Add($"++ {stepped}");
+                    break;
+                case NameExpr { OverloadName: { } overload } method:
+                    _operators.Add($"{method.Name.Name} {overload}");
                     break;
                 case NameExpr { EnumMember: { } member } name:
                     _operators.Add($"{name.Enum?.Name}.{member.Name}");

@@ -56,6 +56,15 @@ public static class BuiltinAnnotations
     /// </summary>
     public const string Returned = "returns";
 
+    /// <summary>
+    /// The named argument of <c>@compiled</c> on a class for the names of its <see cref="ClassType.InheritedOverloadNames"/> that the
+    /// parameter types do not give, see <see cref="WriteNames"/>.
+    /// </summary>
+    public const string Inherited = "inherited";
+
+    /// <summary>The named argument of <c>@compiled</c> on a class for the names of its <see cref="ClassType.OverloadPickers"/>, see <see cref="WriteNames"/>.</summary>
+    public const string Pickers = "pickers";
+
     private const string Template = "template";
 
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
@@ -198,6 +207,14 @@ public static class BuiltinAnnotations
         var argument = annotations.Where(annotation => annotation.Name.Name == Compiled).SelectMany(annotation => annotation.Args).FirstOrDefault(argument => argument.Name == name);
         return argument?.Value is StringLiteralExpr text ? text.Value : null;
     }
+
+    /// <summary>The names of Lua functions by the methods they belong to, as an argument of <c>@compiled</c> holds them: <c>add=add__Item_2, put=put__in_Shelf</c>.</summary>
+    public static string WriteNames(IEnumerable<(string Method, string LuaName)> names) => string.Join(", ", names.Select(name => $"{name.Method}={name.LuaName}"));
+
+    /// <summary>What <see cref="WriteNames"/> wrote for the named argument <paramref name="name"/> of <c>@compiled</c>.</summary>
+    public static Dictionary<string, string> ReadNames(List<Annotation> annotations, string name) =>
+        (ExtractCompiled(annotations, name) ?? "").Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(entry => entry.Split('=')).Where(entry => entry.Length == 2)
+            .DistinctBy(entry => entry[0]).ToDictionary(entry => entry[0], entry => entry[1], StringComparer.Ordinal);
 
     /// <summary>Whether <c>@compiled</c> carries <paramref name="mark"/> behind the namespace.</summary>
     public static bool IsCompiledWith(List<Annotation> annotations, string mark) =>

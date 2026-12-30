@@ -143,8 +143,9 @@ public sealed partial class InferTypesPass
 
         if (cd.IsDeclare) return;
 
+        var meant = OverloadSignature.Replaced(function, isOverride: true, inherited.ConvertAll(overload => overload.Function), hasSelf);
         var replaced = inherited
-            .Where(overload => ReplacesOverload(pc, WithTypeParametersOf(pc, function, overload.Function), overload.Function, hasSelf, inherited.Count == 1))
+            .Where((overload, position) => ReplacesOverload(pc, WithTypeParametersOf(pc, function, overload.Function), overload.Function, hasSelf, inherited.Count == 1 || position == meant))
             .ToList();
         if (replaced.Count == 0)
         {
@@ -157,7 +158,7 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        var (owner, declared, _) = replaced[0];
+        var (owner, declared) = (replaced[0].Owner, replaced[0].Function);
         if (function.IsAsync != declared.IsAsync)
         {
             pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideAsync, name, cd.Name.Name, $"method of class '{owner.Name}'");
@@ -175,13 +176,14 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Whether <paramref name="method"/> takes the place of <paramref name="inherited"/> at
-    /// runtime and accepts every call it accepts. Optional parameters may only be added to the
-    /// <paramref name="only"/> overload of a name, as calls reach one of several by its exact types.
+    /// runtime and accepts every call it accepts. Optional parameters may only be added, and the type of
+    /// <c>...</c> only be changed, for the <paramref name="only"/> overload it can mean, as calls reach one
+    /// of several by its exact types.
     /// </summary>
     private bool ReplacesOverload(PassContext pc, FunctionType method, FunctionType inherited, bool hasSelf, bool only)
     {
         var sameParameters = OverloadSignature.Key(method, hasSelf) == OverloadSignature.Key(inherited, hasSelf);
-        if (!sameParameters && !(only && OverloadSignature.AddsOptionalParameters(method, inherited, hasSelf))) return false;
+        if (!sameParameters && !(only && (OverloadSignature.AddsOptionalParameters(method, inherited, hasSelf) || OverloadSignature.DiffersInVarargs(method, inherited, hasSelf)))) return false;
         if (inherited.DefaultParams.Any(index => index < method.ParamTypes.Count && NeedsArgument(pc, method, index))) return false;
 
         return inherited.ParamTypes.Zip(method.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => IsTypeAssignable(pc, pair.Second.ID, pair.First.ID))

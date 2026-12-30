@@ -1,0 +1,13 @@
+Printer(Shape)	ColorPrinter(Square)	ColorPrinter(string)	ColorPrinter(Square)	ColorPrinter(string)
+Printer + Shape	ColorPrinter + Square	a field
+Printer(Shape)	Printer + Shape	ColorPrinter(Square)
+LoudPrinter(Shape)	ColorPrinter(Square)	ColorPrinter(string)	ColorPrinter(Square)	ColorPrinter(string)
+Printer + Shape	ColorPrinter + Square	a field
+LoudPrinter(Shape)	Printer + Shape	ColorPrinter(Square)
+LoudPrinter(number)	LoudPrinter(number)	ColorPrinter(Square)	another field
+Printer.make(Shape)	ColorPrinter.make(Square)	ColorPrinter.make(Square)	Printer.make(Shape)
+Exact(Shape)	Exact(Square)	Exact(Square)	Exact(Square)	Exact(Square)
+same ColorPrinter(Wide)	Printer(Shape)	same ColorPrinter(Wide)	Printer(Shape)
+Own(boolean)	Own>ColorPrinter(Square)	LoudPrinter(Shape)	LoudPrinter(number)	Own>ColorPrinter(Square)	Own(boolean)
+LoudPrinter(Shape)	Own>ColorPrinter(Square)	ColorPrinter(string)
+First(Square)	Printer(Shape)	First(Square)	Printer(Shape)

@@ -23,6 +23,7 @@ public static class OverloadNames
     {
         classType.MethodOverloadNames.Clear();
         classType.StaticMethodOverloadNames.Clear();
+        classType.InheritedOverloadNames.Clear();
         classType.ConstructorNames.Clear();
         if (!classType.IsCompiledFromSource) return;
 
@@ -31,8 +32,12 @@ public static class OverloadNames
         {
             foreach (var (name, functions) in Declared(classType, isStatic))
             {
-                if (OverloadSignature.VisibleOverloads(classType, name, isStatic).Count > 1)
-                    NamesOf(classType, isStatic)[name] = Choose(classType, name, functions, isStatic, (isStatic ? written.StaticMethods : written.Methods).GetValueOrDefault(name) ?? [], used);
+                var visible = OverloadSignature.VisibleOverloads(classType, name, isStatic);
+                if (visible.Count < 2) continue;
+
+                NamesOf(classType, isStatic)[name] = Choose(classType, name, functions, isStatic, (isStatic ? written.StaticMethods : written.Methods).GetValueOrDefault(name) ?? [], used);
+                if (visible.Find(overload => overload.LuaName == null && overload.Owner != classType) is { Owner: not null } inherited)
+                    classType.InheritedOverloadNames[(name, isStatic)] = written.Inherited.GetValueOrDefault(name) ?? Unused(OverloadSignature.VariantName(name, inherited.Function, !isStatic), used.Contains, used);
             }
         }
 
@@ -58,6 +63,29 @@ public static class OverloadNames
         NamesOf(classType.Definition, isStatic).GetValueOrDefault(name)?.ElementAtOrDefault(index);
 
     /// <summary>
+    /// The name under which an object of <paramref name="classType"/> has the overload of <paramref name="name"/> that
+    /// <paramref name="owner"/>, the class itself or one it extends, declares at <paramref name="index"/>: that of the
+    /// function there or, where that is the plain name, the one the first class adding overloads gives it.
+    /// </summary>
+    public static string? Of(ClassType classType, ClassType owner, string name, int index, bool isStatic) => Of(owner, name, index, isStatic)
+        ?? Type.ClassChainOf(classType).Select(current => current.Definition).TakeWhile(current => current != owner.Definition)
+            .Select(current => current.InheritedOverloadNames.GetValueOrDefault((name, isStatic))).LastOrDefault(inherited => inherited != null);
+
+    /// <summary>
+    /// The name of the function that picks the overload of <paramref name="name"/> for an object of
+    /// <paramref name="classType"/> and arguments without a type, or <c>null</c> when it has the plain name.
+    /// </summary>
+    public static string? PickerOf(ClassType classType, string name, bool isStatic)
+    {
+        foreach (var current in Type.ClassChainOf(classType))
+        {
+            if (current.Definition.OverloadPickers.TryGetValue((name, isStatic), out var picker)) return picker;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Whether <paramref name="classType"/> emits the overloads of <paramref name="name"/> it
     /// declares as functions of their own, with a dispatcher under the plain name.
     /// </summary>
@@ -68,7 +96,15 @@ public static class OverloadNames
     /// in, which classes extending it inherit. Nobody calls a constructor through another class.
     /// </summary>
     public static IEnumerable<string> GeneratedIn(ClassType classType) =>
-        classType.Definition.MethodOverloadNames.Values.Concat(classType.Definition.StaticMethodOverloadNames.Values).SelectMany(names => names);
+        classType.Definition.MethodOverloadNames.Values.Concat(classType.Definition.StaticMethodOverloadNames.Values).SelectMany(names => names)
+            .Concat(classType.Definition.InheritedOverloadNames.Values).Concat(classType.Definition.OverloadPickers.Values.OfType<string>());
+
+    /// <summary>A name starting with <paramref name="name"/> that neither <paramref name="classType"/>, a class it extends nor a class in <paramref name="taken"/> has for something else.</summary>
+    public static string Free(ClassType classType, string name, IEnumerable<string> taken)
+    {
+        var used = Type.ClassChainOf(classType).SelectMany(NamesIn).Concat(taken).ToHashSet(StringComparer.Ordinal);
+        return Unused(name, used.Contains, used);
+    }
 
     /// <summary>The names of the members <paramref name="classType"/> declares itself.</summary>
     public static IEnumerable<string> MembersOf(ClassType classType) =>
@@ -91,12 +127,12 @@ public static class OverloadNames
     private static List<string> Choose(ClassType classType, string name, List<FunctionType> functions, bool isStatic, List<string?> written, HashSet<string> used)
     {
         var inherited = classType.BaseClass == null ? [] : OverloadSignature.VisibleOverloads(classType.BaseClass, name, isStatic);
+        var inheritedFunctions = inherited.ConvertAll(overload => overload.Function);
         var names = new List<string>();
         foreach (var (index, function) in functions.Index())
         {
-            var key = OverloadSignature.Key(function, !isStatic);
-            var replaced = inherited.Where(overload => OverloadSignature.Key(overload.Function, !isStatic) == key).Select(overload => overload.LuaName).OfType<string>();
-            names.Add(written.ElementAtOrDefault(index) ?? replaced.FirstOrDefault(candidate => !names.Contains(candidate))
+            var replaced = OverloadSignature.Replaced(function, classType.OverridingMethods.Contains((name, isStatic, index)), inheritedFunctions, !isStatic);
+            names.Add(written.ElementAtOrDefault(index) ?? (replaced is { } position && inherited[position].LuaName is { } own && !names.Contains(own) ? own : null)
                 ?? Unused(OverloadSignature.VariantName(name, function, !isStatic), used.Contains, used));
         }
 
@@ -121,5 +157,12 @@ public sealed record WrittenOverloadNames(Dictionary<string, List<string?>> Meth
     /// <summary>What a class of this build has.</summary>
     public static WrittenOverloadNames None { get; } = new([], [], []);
 
-    internal IEnumerable<string> All => Methods.Values.Concat(StaticMethods.Values).SelectMany(names => names).Concat(Constructors).OfType<string>();
+    /// <summary>The names of <see cref="ClassType.InheritedOverloadNames"/> it writes, by the name of the method.</summary>
+    public Dictionary<string, string> Inherited { get; init; } = [];
+
+    /// <summary>The names of <see cref="ClassType.OverloadPickers"/> it writes, by the name of the method.</summary>
+    public Dictionary<string, string> Pickers { get; init; } = [];
+
+    internal IEnumerable<string> All => Methods.Values.Concat(StaticMethods.Values).SelectMany(names => names).Concat(Constructors).OfType<string>()
+        .Concat(Inherited.Values).Concat(Pickers.Values);
 }

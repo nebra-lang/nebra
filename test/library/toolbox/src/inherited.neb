@@ -1,0 +1,39 @@
+--- Overloads that classes add to methods they inherit, with members that have the names of their functions already.
+export class Shape end
+export class Square extends Shape end
+
+export class Printer
+    function show(value: Shape): string return "Printer(Shape)" end
+    static function make(value: Shape): string return "Printer.make(Shape)" end
+    operator +(value: Shape): string return "Printer + Shape" end
+end
+
+export class ColorPrinter extends Printer
+    show__Shape: string = "a field"
+    function show(value: Square): string return "ColorPrinter(Square)" end
+    function show(value: string): string return "ColorPrinter(string)" end
+    static function make(value: Square): string return "ColorPrinter.make(Square)" end
+    operator +(value: Square): string return "ColorPrinter + Square" end
+end
+
+export class LoudPrinter extends ColorPrinter
+    show__in_LoudPrinter: string = "another field"
+    override function show(value: Shape): string return "Loud" .. super:show(value) end
+    function show(value: number): string return "LoudPrinter(number)" end
+end
+
+export interface Shows
+    method show(value: Square): string
+end
+
+export class Exact
+    function show(value: Shape): string return "Exact(Shape)" end
+    function show(value: Square): string return "Exact(Square)" end
+end
+
+export class Promising extends Exact implements Shows end
+
+export function shown(printer: Printer, value: Shape): string return printer:show(value) end
+export function added(printer: Printer, value: Shape): string return printer + value end
+export function promised(printer: Shows, value: Square): string return printer:show(value) end
+export function untyped(printer: ColorPrinter, value: any): string return printer:show(value) end

@@ -200,8 +200,8 @@ internal sealed partial class ModuleEmitter
             var callee = _gen.Isolate(() => Repeatable(Lower(optional.Callee)), out var prerequisites);
             var isOpen = _gen.OpenScope(prerequisites, _isLast);
             _gen.BeginBlock($"if {callee} ~= nil then");
-            var function = optional.Extension != null ? ResolveExtension(optional.Extension) : callee.ToString();
-            var receiver = optional.Extension != null ? ", " + callee : "";
+            var function = optional.Extension != null ? ResolveExtension(optional.Extension) : optional.OverloadName != null ? $"{callee}.{optional.OverloadName}" : callee.ToString();
+            var receiver = optional.Extension != null || optional.OverloadName != null ? ", " + callee : "";
             _gen.Statement(() => WriteDeferral(list, function + receiver, [], ArgumentsOfCall(optional.Arguments, optional.CallbackPosition), codes => codes));
             _gen.EndBlock();
             _gen.CloseScope(isOpen);
@@ -215,6 +215,9 @@ internal sealed partial class ModuleEmitter
                 case FunctionCallExpr call when call.Extension != null:
                     WriteDeferral(list, ResolveExtension(call.Extension), [new Operand(call.Callee)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
+                case FunctionCallExpr { OverloadName: { } overload } call:
+                    WriteDeferral(list, null, [new Operand(call.Callee, Precedence.Prefix)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => MethodOf(codes, "", overload));
+                    break;
                 case FunctionCallExpr call:
                     WriteDeferral(list, null, [new Operand(call.Callee)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => codes);
                     break;
@@ -227,11 +230,7 @@ internal sealed partial class ModuleEmitter
                 case MethodCallExpr call:
                 {
                     var suffix = call.IsSuper ? ".Super" : "";
-                    WriteDeferral(list, null, [new Operand(call.Object, Precedence.Prefix)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes =>
-                    {
-                        var receiver = Repeatable(LuaCode.Join(Precedence.Prefix, codes[0], suffix));
-                        return [LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. codes[1..]];
-                    });
+                    WriteDeferral(list, null, [new Operand(call.Object, Precedence.Prefix)], ArgumentsOfCall(call.Arguments, call.CallbackPosition), codes => MethodOf(codes, suffix, CalledMethod(call)));
                     break;
                 }
                 case { } expression:
@@ -239,6 +238,12 @@ internal sealed partial class ModuleEmitter
                     break;
             }
         }, _isLast);
+
+        LuaCode[] MethodOf(LuaCode[] codes, string suffix, string method)
+        {
+            var receiver = Repeatable(LuaCode.Join(Precedence.Prefix, codes[0], suffix));
+            return [LuaCode.Join(Precedence.Prefix, receiver, ".", method), receiver, .. codes[1..]];
+        }
     }
 
     private void WriteDeferral(string list, string? function, Operand[] receiver, Operand[] arguments, Func<LuaCode[], LuaCode[]> arrange)
@@ -495,9 +500,9 @@ internal sealed partial class ModuleEmitter
 
     private void EmitAssignment(AssignStmt assignment)
     {
-        if (assignment.Targets.Any(target => target is IndexAccessExpr { Extension: not null }))
+        if (assignment.Targets.Any(IsWrittenByCall))
         {
-            EmitAssignmentThroughExtensions(assignment);
+            EmitAssignmentThroughCalls(assignment);
             return;
         }
 
@@ -551,18 +556,21 @@ internal sealed partial class ModuleEmitter
         return true;
     }
 
+    /// <summary>Whether an assignment to <paramref name="target"/> calls an <c>operator []=</c>: that of an extension, or one of several a class has.</summary>
+    private static bool IsWrittenByCall(Expr target) => target is IndexAccessExpr access && (access.Extension != null || access.OverloadName != null);
+
     /// <summary>
-    /// Emits an assignment with a target written through an extension's <c>operator []=</c>, which is a call and
-    /// so a statement of its own. What finds the targets and the values are taken first, in the order they are
+    /// Emits an assignment with a target written by a call, see <see cref="IsWrittenByCall"/>, which is
+    /// a statement of its own. What finds the targets and the values are taken first, in the order they are
     /// written. The targets then receive their values one after the other.
     /// </summary>
-    private void EmitAssignmentThroughExtensions(AssignStmt assignment)
+    private void EmitAssignmentThroughCalls(AssignStmt assignment)
     {
         var (targets, values) = (assignment.Targets, assignment.Values);
         var assigned = targets.Select(Unwrap).OfType<NameExpr>().Select(target => target.Name.Sym).ToHashSet();
         _gen.Statement(() =>
         {
-            var places = targets.Select(target => target is IndexAccessExpr { Extension: not null } access
+            var places = targets.Select(target => IsWrittenByCall(target) && target is IndexAccessExpr access
                 ? new Place([new Operand(access.Object), new Operand(access.Index)], codes => codes[0])
                 : PlaceOf(target)).ToList();
             var operands = places.SelectMany(place => place.Operands).ToArray();
@@ -587,9 +595,12 @@ internal sealed partial class ModuleEmitter
         }, _isLast);
     }
 
-    private LuaCode StoreIn(Expr target, Place place, LuaCode[] found, LuaCode value) => target is IndexAccessExpr { Extension: { } extension }
-        ? Call(ResolveExtension(extension), [.. found, value])
-        : LuaCode.Join(Precedence.Or, place.Write(found), " = ", value);
+    private LuaCode StoreIn(Expr target, Place place, LuaCode[] found, LuaCode value) => target switch
+    {
+        IndexAccessExpr { Extension: { } extension } => Call(ResolveExtension(extension), [.. found, value]),
+        IndexAccessExpr { OverloadName: { } overload } => CallOverload(overload, [.. found, value]),
+        _ => LuaCode.Join(Precedence.Or, place.Write(found), " = ", value),
+    };
 
     /// <summary>
     /// Stores the values of an assignment with several targets in variables, but for those that stay the same while

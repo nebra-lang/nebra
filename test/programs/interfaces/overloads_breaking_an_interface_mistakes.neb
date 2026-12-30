@@ -1,0 +1,27 @@
+class Shape end
+class Square extends Shape end
+interface Shows
+    method show(value: Shape): string
+end
+interface Counts
+    method show(value: Square): number
+end
+interface Pairs
+    method show(value: Shape, other: Shape): string
+end
+class Base
+    function show(value: Square): number return 4 end
+end
+class Sub extends Base implements Shows
+    function show(value: Shape): string return "shape" end    --!! E4015
+end
+class Both implements Shows, Counts
+    function show(value: Shape): string return "shape" end    --!! E4015
+    function show(value: Square): number return 4 end
+end
+class Fitting extends Base implements Counts
+    function show(value: Shape): string return "shape" end
+end
+class Beside extends Base implements Pairs
+    function show(value: Shape, other: Shape): string return "pair" end
+end

@@ -52,6 +52,8 @@ internal sealed partial class ModuleEmitter
                 return LowerAccess(access, destination);
             case IndexAccessExpr { Extension: { } extension } access:
                 return Call(ResolveExtension(extension), LowerInOrder(Nested(access.Object), new Operand(access.Index)));
+            case IndexAccessExpr { OverloadName: { } overload } access:
+                return CallOverload(overload, LowerInOrder(Nested(access.Object, Precedence.Prefix), new Operand(access.Index)));
             case IndexAccessExpr access:
             {
                 var place = PlaceOf(access);
@@ -101,6 +103,7 @@ internal sealed partial class ModuleEmitter
             return variant;
         }
 
+        if (name.OverloadName != null && StaticMemberTable(name.Name.Sym) is { } table) return $"{table}.{name.OverloadName}";
         if (UnpackMissingHere(name) is { } unpack) return unpack;
         if (_gen.IndexBase != 1 && IsIpairs(name)) return _gen.GetIpairsHelper();
         return ResolveName(name.Name);
@@ -188,7 +191,7 @@ internal sealed partial class ModuleEmitter
 
         LuaCode Member(LuaCode owner) => access.Extension != null
             ? Call(ResolveExtension(access.Extension), owner)
-            : LuaCode.Join(Precedence.Prefix, owner, ".", access.FieldName.Name);
+            : LuaCode.Join(Precedence.Prefix, owner, ".", access.OverloadName ?? access.FieldName.Name);
     }
 
     private Operand KeyOperand(Expr key, bool usesIndexOperator = false) =>
@@ -294,6 +297,8 @@ internal sealed partial class ModuleEmitter
         if (call.IsOptional) return LowerOptionalCall(call, call, destination, isOpen);
         if (call.Extension != null)
             return Call(ResolveExtension(call.Extension), LowerInOrder([Nested(call.Callee), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
+        if (call.OverloadName != null)
+            return CallOverload(call.OverloadName, LowerInOrder([Nested(call.Callee, Precedence.Prefix), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
 
         if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
             && !_gen.Features.HasPairsMetamethod && IsExternal(name) && !_replaced.Contains(ReplacedFunctions.Pairs) && DeclaresOperator(iterated, "__pairs"))
@@ -379,7 +384,8 @@ internal sealed partial class ModuleEmitter
         if (expression is AwaitExpr wait) return LowerAwait(wait, callee);
 
         var arguments = LowerInOrder(ArgumentsOfCall(call.Arguments, call.CallbackPosition));
-        return call.Extension != null ? Call(ResolveExtension(call.Extension), [callee, .. arguments]) : Call(callee, arguments);
+        if (call.Extension != null) return Call(ResolveExtension(call.Extension), [callee, .. arguments]);
+        return call.OverloadName != null ? CallOverload(call.OverloadName, [callee, .. arguments]) : Call(callee, arguments);
     }
 
     private LuaCode LowerMethodCall(MethodCallExpr call)
@@ -459,8 +465,9 @@ internal sealed partial class ModuleEmitter
     /// <summary>The variable, field or element a step changes: what reads its value and what the statement storing another one is.</summary>
     private sealed record SteppedPlace(LuaCode Value, Func<LuaCode, LuaCode> Store);
 
-    private static LuaCode Stepped(LuaCode value, IncDecExpr step) =>
-        LuaCode.Join(Precedence.Additive, value.AtLeast(Precedence.Additive), step.IsIncrement ? " + 1" : " - 1");
+    private static LuaCode Stepped(LuaCode value, IncDecExpr step) => step.OverloadName != null
+        ? CallOverload(step.OverloadName, [value, "1"])
+        : LuaCode.Join(Precedence.Additive, value.AtLeast(Precedence.Additive), step.IsIncrement ? " + 1" : " - 1");
 
     private void WriteStep(SteppedPlace place, LuaCode value) => _gen.WriteStatement(place.Store(value));
 
@@ -481,10 +488,18 @@ internal sealed partial class ModuleEmitter
             else if (!IsRepeatable(operand)) codes[i] = Repeatable(codes[i]);
         }
 
-        var value = element?.Extension is { } reader ? Call(ResolveExtension(reader), codes) : place.Write(codes);
-        return new SteppedPlace(value, stored => element?.Setter is { } writer
-            ? Call(ResolveExtension(writer), [.. codes, stored])
-            : LuaCode.Join(Precedence.Or, place.Write(codes), " = ", stored));
+        var value = element switch
+        {
+            { Extension: { } reader } => Call(ResolveExtension(reader), codes),
+            { OverloadName: { } reader } => CallOverload(reader, codes),
+            _ => place.Write(codes),
+        };
+        return new SteppedPlace(value, stored => element switch
+        {
+            { Setter: { } writer } => Call(ResolveExtension(writer), [.. codes, stored]),
+            { SetterOverloadName: { } writer } => CallOverload(writer, [.. codes, stored]),
+            _ => LuaCode.Join(Precedence.Or, place.Write(codes), " = ", stored),
+        });
     }
 
     /// <summary>

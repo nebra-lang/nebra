@@ -17,6 +17,7 @@ public sealed partial class InferTypesPass
     private bool TryIndexOperator(PassContext pc, IndexAccessExpr idx, Type objectType, TypID key, out TypID result)
     {
         key = LiteralOr(pc, idx.Index, key);
+        idx.OverloadName = null;
         var written = new CallArguments(idx.Index.Span, [idx.Index], [key]);
         if (ReportsOperatorOfClass(pc, idx.Object, objectType.ID, IndexOperator))
         {
@@ -25,9 +26,10 @@ public sealed partial class InferTypesPass
         }
 
         if (TryUnionIndexOperator(pc, idx, objectType, IndexOperator, written, out result)) return true;
-        if (TryClassOperator(pc, objectType, IndexOperator, written, out result))
+        if (TryClassOperator(pc, objectType, IndexOperator, written, NamesMember(pc, key) ? null : idx.Object, out result, out var directly))
         {
             idx.UsesIndexOperator = true;
+            idx.OverloadName = directly;
             return true;
         }
 
@@ -45,6 +47,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID container, TypID key, Expr? written, ref TypID value)
     {
+        target.OverloadName = null;
         var objectType = StripNil(pc, container);
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
@@ -56,15 +59,16 @@ public sealed partial class InferTypesPass
 
         if (ReportsOperatorOfClass(pc, target.Object, type.ID, NewIndexOperator)) return true;
         if (TryUnionIndexOperator(pc, target, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _)) return true;
-        if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
+        if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), NamesMember(pc, key) ? null : target.Object, out _, out var directly))
         {
             target.UsesIndexOperator = true;
+            target.OverloadName = directly;
             return true;
         }
 
         if (MembersOf(pc, objectType).FirstOrDefault(member => HasOperator(pc, member, IndexOperator) && !HasOperator(pc, member, NewIndexOperator)) is { } readOnly)
         {
-            TryClassOperator(pc, readOnly, IndexOperator, new CallArguments(target.Index.Span, [target.Index], [key]), out _);
+            TryClassOperator(pc, readOnly, IndexOperator, new CallArguments(target.Index.Span, [target.Index], [key]), null, out _, out _);
             pc.Diag.Report(target.Span, DiagnosticCode.ErrIndexWithoutAssignment, TypeName(pc, readOnly.ID));
             return true;
         }
@@ -76,6 +80,9 @@ public sealed partial class InferTypesPass
         target.UsesIndexOperator = true;
         return true;
     }
+
+    /// <summary>Whether <paramref name="key"/> may be the name of a member, which an object gives before its index operators are asked.</summary>
+    private bool NamesMember(PassContext pc, TypID key) => MembersOf(pc, WithoutLiterals(pc, key)).Any(member => member.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveAny or TypeKind.TypeParameter);
 
     /// <summary>
     /// Reports an assignment to an entry that an extension can read but not write, for which it has
@@ -97,7 +104,14 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, CallArguments arguments, out TypID result)
     {
+        call.OverloadName = null;
         if (TryUnionCallOperator(pc, call, calleeType, arguments, out result)) return true;
+        if (TryClassOperator(pc, calleeType, CallOperator, arguments, call.Callee, out result, out var directly))
+        {
+            call.OverloadName = directly;
+            return true;
+        }
+
         if (TryCallHeld(pc, calleeType, arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;
 
@@ -107,16 +121,18 @@ public sealed partial class InferTypesPass
 
     /// <summary>Types calling an object or a table of <paramref name="type"/> whose own type says how to call it.</summary>
     private bool TryCallHeld(PassContext pc, Type type, CallArguments arguments, out TypID result) =>
-        TryClassOperator(pc, type, CallOperator, arguments, out result) || TryClassOperator(pc, type, "__call", arguments, out result) || TryMetaCall(pc, type, arguments, out result);
+        TryClassOperator(pc, type, CallOperator, arguments, null, out result, out _) || TryClassOperator(pc, type, "__call", arguments, null, out result, out _) || TryMetaCall(pc, type, arguments, out result);
 
     /// <summary>
     /// Types applying the class operator <paramref name="name"/> of <paramref name="type"/> to
     /// <paramref name="arguments"/>, reporting the use when none of its overloads takes them.
-    /// Returns <c>false</c> when the class declares no such operator.
+    /// Returns <c>false</c> when the class declares no such operator. The object is the value of <paramref name="receiver"/>
+    /// where it may be called <paramref name="directly"/>, as for <see cref="ApplyOperator"/>.
     /// </summary>
-    private bool TryClassOperator(PassContext pc, Type type, string name, CallArguments arguments, out TypID result)
+    private bool TryClassOperator(PassContext pc, Type type, string name, CallArguments arguments, Expr? receiver, out TypID result, out string? directly)
     {
         result = pc.Types.PrimAny.ID;
+        directly = null;
         if (type is not ClassType classType) return false;
 
         var (overloads, _) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
@@ -124,7 +140,7 @@ public sealed partial class InferTypesPass
 
         var passed = arguments.WithReceiver(classType.ID);
         if (PickOperator(pc, classType, name, passed) is { } picked)
-            result = CompleteCall(pc, picked, passed);
+            result = CompleteCall(pc, ReachedAs(pc, classType, name, picked, passed, receiver, out directly).Function, passed);
         else if (overloads.Count == 1)
             result = CompleteCall(pc, overloads[0], NamedByBaseType(pc, overloads[0], passed));
         else

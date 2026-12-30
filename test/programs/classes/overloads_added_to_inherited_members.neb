@@ -1,0 +1,55 @@
+class Shape
+end
+class Square extends Shape
+end
+class Base
+    operator +(a: Shape): string return "base +" end
+    operator <(a: Shape): boolean return false end
+    operator ==(a: Base): boolean return true end
+    operator [](a: Shape): string return "base []" end
+    operator []=(a: Shape, v: number) print("base []=", v) end
+    operator ()(a: Shape): string return "base ()" end
+    operator ..(a: any): string return "base .." end
+    function show(a: Shape): string return "base show" end
+    static function make(a: Shape): string return "base make" end
+end
+class Sub extends Base
+    operator +(a: Square): number return 1 end
+    operator <(a: Square): boolean return true end
+    operator ==(a: Sub): boolean return false end
+    operator [](a: Square): number return 2 end
+    operator []=(a: Square, v: number) print("sub []=", v) end
+    operator ()(a: Square): number return 3 end
+    operator ..(a: string): number return 4 end
+    function show(a: Square): number return 5 end
+    static function make(a: Square): number return 6 end
+end
+local s = new Sub()
+local other = new Sub()
+local square = new Square()
+local shape: Shape = square
+print(s + square, s + shape)    --> 1	base +
+print(s < square, s < shape, square > s, shape > s)    --> true	false	true	false
+print(s == other, s == s, s ~= other)    --> false	true	true
+print(s[square], s[shape])    --> 2	base []
+s[square] = 1    --> sub []=	1
+s[shape] = 2    --> base []=	2
+print(s(square), s(shape))    --> 3	base ()
+print(s .. "a", s .. 1)    --> 4	base ..
+print(Sub.make(square), Sub.make(shape))    --> 6	base make
+print(Sub.show(s, square), Sub.show(s, shape))    --> 5	base show
+local table = Sub
+print(table.make(square), table.make(shape))    --> 6	base make
+local untyped: any = square
+print(s + untyped, s:show(untyped), Sub.make(untyped), s[untyped], s(untyped), s == untyped)    --> 1	5	6	base []	3	true
+local b: Base = s
+print(b + square, b:show(square), b[square], b(square), b == other, b .. "a", b < square)    --> base +	base show	base []	base ()	true	base ..	false
+local a: any = s
+print(a + square, a:show(square), a[square], a(square), a == other, a .. "a")    --> base +	base show	base []	base ()	true	base ..
+local show = s.show
+print(show(s, square))    --> 5
+local kind = match s
+    case other then "other"
+    case _ then "none"
+end
+print(kind)    --> none

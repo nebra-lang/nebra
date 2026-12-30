@@ -68,12 +68,18 @@ internal static class DispatchOrder
     }
 }
 
-/// <summary>An overload as a dispatcher sees it: the parameters arguments are tested against and how many of them there have to be.</summary>
-internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, TypeTable types)
+/// <summary>
+/// An overload as a dispatcher sees it: the parameters arguments are tested against and how many of them there have to be.
+/// One that <paramref name="takesMissing"/> values takes <c>nil</c> for every parameter.
+/// </summary>
+internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, TypeTable types, bool takesMissing = false)
 {
-    public IReadOnlyList<Type> Parameters { get; } = function.ParamTypes.Skip(hasSelf ? 1 : 0).ToList();
+    public IReadOnlyList<Type> Parameters { get; } = function.ParamTypes.Skip(hasSelf ? 1 : 0)
+        .Select(type => takesMissing && !RuntimeValues.MayBe(type, "nil") && types.GetByID(types.UnionOf([type, types.PrimNil]), out var optional) ? optional : type).ToList();
 
     public int Required { get; } = function.MinParamCount - (hasSelf ? 1 : 0);
+
+    public bool TakesMissing => takesMissing;
 
     public bool IsVararg => function.IsVararg;
 
@@ -101,6 +107,19 @@ internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, Ty
     /// <summary>Whether <c>nil</c> can be given for the parameter at <paramref name="position"/>, which asks for its default.</summary>
     public bool MayLeaveOut(int position) => function.DefaultParams.Contains(position + (hasSelf ? 1 : 0));
 
+    /// <summary>The type the source gives the parameter at <paramref name="position"/>.</summary>
+    public Type DeclaredAt(int position) => function.ParamTypes[position + (hasSelf ? 1 : 0)];
+
+    /// <summary>Whether a <c>nil</c> at <paramref name="position"/> does not keep a call from this overload.</summary>
+    public bool TakesNilAt(int position) =>
+        TypeAt(position) is not { } type || RuntimeValues.MayBe(type, "nil") || position < Parameters.Count && MayLeaveOut(position);
+
+    /// <summary>Whether some call may be for this overload in the branch <paramref name="own"/> and for <paramref name="other"/> in <paramref name="others"/>.</summary>
+    public bool MayShareCallsWith(DispatchedOverload other, DispatchPart own, DispatchPart others) =>
+        PartsOf(own).Any(part => other.PartsOf(others).Any(otherPart => MayTakeCallsOf(other, part, otherPart)));
+
+    private DispatchPart[] PartsOf(DispatchPart part) => part != DispatchPart.All ? [part] : IsVararg ? [DispatchPart.Fitting] : [DispatchPart.Fitting, DispatchPart.Exceeding];
+
     /// <summary>
     /// Whether some call may be for this overload in one of its parts and for <paramref name="other"/>
     /// in one of its own, going by the number of arguments and by the types of those that are certainly there.
@@ -119,6 +138,27 @@ internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, Ty
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether a value missing for a parameter that does not allow it makes a call in <paramref name="own"/> that <paramref name="other"/>
+    /// takes in <paramref name="others"/> with a parameter allowing it.
+    /// </summary>
+    public bool TakesMissingValuesOf(DispatchedOverload other, DispatchPart own, DispatchPart others) =>
+        takesMissing && MayTakeCallsOf(other, own, others) && Enumerable.Range(0, Parameters.Count).Any(position => !MayLeaveOut(position)
+            && !RuntimeValues.MayBe(DeclaredAt(position), "nil") && other.TakesNilAt(position));
+
+    /// <summary>Whether every call <paramref name="other"/> takes fits this overload as well, so <paramref name="other"/> gets none when it is tried later.</summary>
+    public bool TakesEveryCallOf(DispatchedOverload other)
+    {
+        if (IsAsync != other.IsAsync || IsAsync && (IsVararg != other.IsVararg || Parameters.Count != other.Parameters.Count)) return false;
+        if (Required > other.Required || !IsVararg && (other.IsVararg || Parameters.Count < other.Parameters.Count)) return false;
+
+        var fits = other.Parameters.Index().All(parameter => TypeAt(parameter.Index) is { } own
+            && RuntimeValues.IsWithin(parameter.Item, own)
+            && (!other.MayLeaveOut(parameter.Index) || RuntimeValues.MayBe(own, "nil") || parameter.Index < Parameters.Count && MayLeaveOut(parameter.Index)));
+        return fits && Parameters.Skip(other.Parameters.Count).Append(VarargType).OfType<Type>()
+            .All(type => RuntimeValues.TakesAnything(type) || other.VarargType is { } further && RuntimeValues.IsWithin(further, type));
     }
 
     /// <summary>

@@ -469,6 +469,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             arguments.Add(LuaString.Quote(module));
             if (type is ClassType { HasInitializer: true }) arguments.Add(LuaString.Quote(BuiltinAnnotations.Initializer));
             if (type is { SharesName: true }) arguments.Add(LuaString.Quote(BuiltinAnnotations.Qualified));
+            if (type is ClassType classType) arguments.AddRange(InheritedOverloadMarks(classType));
         }
 
         if (_origins.TryGetValue(declaration, out var origin)) arguments.Add($"{BuiltinAnnotations.Origin} = {LuaString.Quote(origin)}");
@@ -507,6 +508,22 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         if (written != null && written.ParamTypes.All(KeepsItsName) && OverloadSignature.VariantName(name, written, hasSelf) == luaName) return null;
 
         return $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(luaName)})";
+    }
+
+    /// <summary>
+    /// The names <paramref name="type"/> has for overloads it inherits where the types do not give them, and those of the
+    /// functions picking among its overloads.
+    /// </summary>
+    private IEnumerable<string> InheritedOverloadMarks(ClassType type)
+    {
+        var inherited = type.InheritedOverloadNames.Where(known => !IsGiven(known.Key.Name, known.Key.IsStatic, known.Value)).Select(known => (known.Key.Name, known.Value)).ToList();
+        if (inherited.Count > 0) yield return $"{BuiltinAnnotations.Inherited} = {LuaString.Quote(BuiltinAnnotations.WriteNames(inherited))}";
+
+        var pickers = type.OverloadPickers.Where(known => known.Value != null).Select(known => (known.Key.Name, known.Value!)).ToList();
+        if (pickers.Count > 0) yield return $"{BuiltinAnnotations.Pickers} = {LuaString.Quote(BuiltinAnnotations.WriteNames(pickers))}";
+
+        bool IsGiven(string name, bool isStatic, string luaName) => OverloadSignature.VisibleOverloads(type, name, isStatic)
+            .Exists(overload => overload.LuaName == luaName && overload.Function.ParamTypes.All(KeepsItsName) && OverloadSignature.VariantName(name, overload.Function, !isStatic) == luaName);
     }
 
     private bool KeepsItsName(Type type) => type switch

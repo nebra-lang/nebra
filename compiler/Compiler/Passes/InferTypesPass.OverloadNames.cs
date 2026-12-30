@@ -1,4 +1,5 @@
 using Nebra.Compiler.Annotations;
+using Nebra.Compiler.Codegen;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -13,11 +14,11 @@ public sealed partial class InferTypesPass
     /// before those extending it, around the members the classes extending one declare. A library
     /// was compiled without the classes of the project.
     /// </summary>
-    private static void NameOverloads(IReadOnlyList<(ClassDecl Declaration, ClassType Type)> classes)
+    private void NameOverloads(IReadOnlyList<(PassContext Context, ClassDecl Declaration, ClassType Type)> classes)
     {
         var installed = classes.Where(entry => IsInstalled(entry.Declaration)).Select(entry => entry.Type).ToHashSet();
         var below = new Dictionary<ClassType, List<string>>();
-        foreach (var (declaration, type) in classes)
+        foreach (var (_, _, type) in classes)
         {
             var names = OverloadNames.MembersOf(type).Where(name => name.Contains("__", StringComparison.Ordinal)).ToList();
             if (names.Count == 0) continue;
@@ -30,7 +31,12 @@ public sealed partial class InferTypesPass
             }
         }
 
-        foreach (var (declaration, type) in classes) OverloadNames.Assign(type, below.GetValueOrDefault(type) ?? [], WrittenNamesOf(declaration));
+        foreach (var (context, declaration, type) in classes)
+        {
+            var (taken, written) = (below.GetValueOrDefault(type) ?? [], WrittenNamesOf(declaration));
+            OverloadNames.Assign(type, taken, written);
+            RouteOverloads(context, type, taken, declaration.IsDeclare ? written.Pickers : null);
+        }
 
         static bool IsInstalled(ClassDecl declaration) => declaration.IsDeclare || declaration.Span.File is { } file && SourcePaths.IsInstalled(file);
     }
@@ -41,7 +47,11 @@ public sealed partial class InferTypesPass
         if (!declaration.IsDeclare) return WrittenOverloadNames.None;
 
         return new WrittenOverloadNames(NamesOf(isStatic: false), NamesOf(isStatic: true),
-            declaration.Constructors.Select(constructor => BuiltinAnnotations.ExtractCompiled(constructor.Annotations)).ToList());
+            declaration.Constructors.Select(constructor => BuiltinAnnotations.ExtractCompiled(constructor.Annotations)).ToList())
+        {
+            Inherited = BuiltinAnnotations.ReadNames(declaration.Annotations, BuiltinAnnotations.Inherited),
+            Pickers = BuiltinAnnotations.ReadNames(declaration.Annotations, BuiltinAnnotations.Pickers),
+        };
 
         Dictionary<string, List<string?>> NamesOf(bool isStatic) => declaration.Methods.Where(method => method.IsStatic == isStatic)
             .GroupBy(method => method.Name.Name, StringComparer.Ordinal)
@@ -53,13 +63,22 @@ public sealed partial class InferTypesPass
     /// by its position among those <see cref="CollectMethodOverloads"/> finds for
     /// <paramref name="receiver"/>, or <c>null</c> when it has the plain name.
     /// </summary>
-    private static string? OverloadNameOf(ClassType receiver, string name, int position, bool isStatic)
+    private static string? OverloadNameOf(ClassType receiver, string name, int position, bool isStatic) => OverloadAt(receiver, name, position, isStatic)?.LuaName;
+
+    /// <summary>
+    /// The overload <see cref="OverloadNameOf"/> names, or the one taking its place on <paramref name="receiver"/>;
+    /// <c>null</c> when the class has only one or its overloads are not compiled by Nebra.
+    /// </summary>
+    private static VisibleOverload? OverloadAt(ClassType receiver, string name, int position, bool isStatic)
     {
+        if (!Type.ClassChainOf(receiver).Any(current => OverloadNames.IsSplit(current, name, isStatic))) return null;
+
         foreach (var current in Type.ClassChainOf(receiver))
         {
-            var count = OverloadNames.Declared(current, isStatic).GetValueOrDefault(name)?.Count ?? 0;
-            if (position < count) return OverloadNames.Of(current, name, position, isStatic);
-            position -= count;
+            var functions = OverloadNames.Declared(current, isStatic).GetValueOrDefault(name) ?? [];
+            if (position < functions.Count)
+                return MethodRoutes.InPlaceOf(new VisibleOverload(current, functions[position], position, null), OverloadSignature.VisibleOverloads(receiver, name, isStatic), name, isStatic);
+            position -= functions.Count;
         }
 
         return null;
@@ -129,7 +148,11 @@ public sealed partial class InferTypesPass
     }
 
     private static bool TakesSameTypes(FunctionType first, FunctionType second) =>
-        first.IsVararg == second.IsVararg && first.ParamTypes.Select(type => type.ID).SequenceEqual(second.ParamTypes.Select(type => type.ID));
+        first.IsVararg == second.IsVararg && KindsOf(first).SequenceEqual(KindsOf(second));
+
+    /// <summary>The types of the parameters of <paramref name="function"/> and of its <c>...</c>, which is <c>any</c> when none is written.</summary>
+    private static IEnumerable<TypID> KindsOf(FunctionType function) =>
+        function.ParamTypes.Append(function.VarargType is { Kind: not TypeKind.PrimitiveAny } further ? further : null).Select(type => type?.ID ?? TypID.Invalid);
 
     private void ReportAlike(PassContext pc, TextSpan span, string name, FunctionType earlier, FunctionType overload, bool hasSelf)
     {

@@ -195,15 +195,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Gives the symbol a static member of <paramref name="cd"/> is reached by inside the class its
     /// type; <paramref name="overload"/> picks among the overloads of one name, in declaration order.
+    /// For a method, <paramref name="owner"/> is the type of the class.
     /// </summary>
-    private static void SetStaticMemberType(PassContext pc, ClassDecl cd, string name, int overload, Type type)
+    private void SetStaticMemberType(PassContext pc, ClassDecl cd, string name, int overload, Type type, ClassType? owner = null)
     {
         if (!pc.Pkg!.Scopes.EnclosingScope(cd.ID, out var classScope)) return;
 
         var symbols = pc.Pkg.Scopes.LookupAll(classScope, name)
             .Where(id => pc.Pkg.Syms.GetByID(id, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.Static) && symbol.Owner == classScope)
             .ToList();
-        if (overload < symbols.Count) pc.Pkg.Syms.SetType(symbols[overload], type.ID);
+        if (overload >= symbols.Count) return;
+
+        pc.Pkg.Syms.SetType(symbols[overload], type.ID);
+        if (owner != null) _classesOfStaticMethods[symbols[overload]] = owner;
     }
 
     /// <summary>
@@ -765,7 +769,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             _declaredClasses.Add((context, declaration, type!));
         }
 
-        NameOverloads(ordered.Select(entry => (entry.Declaration, entry.Type!)).ToList());
+        NameOverloads(ordered.ConvertAll(entry => (entry.Context, entry.Declaration, entry.Type!)));
     }
 
     private static int InheritanceDepth(ClassType classType)
@@ -919,7 +923,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     classType.StaticMethodOverloadSides, method.Name.Name, ft, methodSide);
                 var overload = staticOverloads.GetValueOrDefault(method.Name.Name);
                 staticOverloads[method.Name.Name] = overload + 1;
-                SetStaticMemberType(pc, cd, method.Name.Name, overload, ft);
+                SetStaticMemberType(pc, cd, method.Name.Name, overload, ft, classType);
             }
             else
                 AppendOverload(classType.Methods, classType.MethodOverloads,
@@ -1960,6 +1964,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case NameExpr typeName when ReportsTypeAsValue(pc, typeName):
                 result = tt.PrimAny.ID;
                 break;
+            case NameExpr nameExpr when ClassOfOverloads(nameExpr.Name) is { } owner:
+                result = ReadStaticMethod(pc, nameExpr, owner);
+                break;
             case NameExpr nameExpr:
                 result = nameExpr.Name.Overloads is { Count: > 1 } overloads ? ValueOfOverloads(pc, OverloadsOf(pc, overloads).Select(entry => entry.Function)) ?? LookupSymbolType(pc, nameExpr.Name.Sym)
                     : LookupSymbolType(pc, nameExpr.Name.Sym);
@@ -2272,10 +2279,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var stepped = SteppedByOperator(pc, incDec, t);
         if (incDec.Target is IndexAccessExpr element)
         {
-            var reader = element.Extension;
+            var (reader, readerName) = (element.Extension, element.OverloadName);
             var assigned = stepped ?? tt.PrimNumber.ID;
             TryNewIndexOperator(pc, element, FirstValue(pc, element.Object.Type), FirstValue(pc, element.Index.Type), null, ref assigned);
             if (element.Extension != reader) (element.Extension, element.Setter) = (reader, element.Extension);
+            (element.OverloadName, element.SetterOverloadName) = (readerName, element.OverloadName);
         }
         if (stepped == null && IsTypeAssignable(pc, tt.PrimNumber.ID, t)) EnsureAssignable(pc, incDec.Target.Span, DeclaredTypeOf(pc, incDec.Target), tt.PrimNumber.ID);
         else if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
@@ -2531,6 +2539,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case ClassType or ClassTableType:
             {
                 var classType = Type.ClassOf(baseType)!;
+                dot.OverloadName = ReferenceEquals(dot, _assignmentTarget) || dot.Object.HeldType != TypID.Invalid ? null : PickerReadAs(classType, dot.FieldName.Name, baseType is ClassTableType);
                 resultType = UseClassMember(pc, classType, dot.FieldName.Name, dot.FieldName.Span, baseType is ClassTableType, ReferenceEquals(dot, _assignmentTarget))?.ID
                     ?? ResolveUndeclaredMember(pc, baseType, classType, dot);
                 break;
@@ -2747,6 +2756,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && pc.Pkg!.Types.GetByID(receiver, out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
+            dotForOverload.OverloadName = null;
             var isClassRef = receiverTyp is ClassTableType;
             var (declared, ovSides) = CollectMethodOverloads(pc, receiverTyp, fname, staticOnly: isClassRef);
             if (declared.Count > 1)
@@ -2759,18 +2769,22 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 }
 
                 if (Type.ClassOf(receiverTyp) is { } receiverClass) UseClassMember(pc, receiverClass, fname, dotForOverload.FieldName.Span, isClassRef, isAssigned: false);
-                if (picked.IsCertain && receiverTyp is ClassTableType { Class: var staticOwner } && IsClassName(pc, dotForOverload.Object))
-                    dotForOverload.OverloadName = OverloadNameOf(staticOwner, fname, picked.Index, isStatic: true);
+                if (Type.ClassOf(receiverTyp) is not { } callee) picked = ThroughValue(pc, receiverTyp, picked, ovFns, arguments);
+                else if (dotForOverload.Object.HeldType == TypID.Invalid) dotForOverload.OverloadName = FunctionNameOf(callee, fname, picked, isClassRef);
+                else picked = ThroughPlainName(pc, callee, fname, picked, arguments, isClassRef);
                 return CompleteCall(pc, picked, arguments, isAwaited, out called);
             }
         }
+
+        if (call.Callee is NameExpr method && ClassOfOverloads(method.Name) is { } owner) return CallStaticMethod(pc, method, owner, arguments, isAwaited, out called);
 
         if (call.Callee is NameExpr ne && ne.Name.Overloads is { Count: > 1 } overloads)
         {
             if (ResolveOverload(pc, ne.Name.Span, overloads, arguments, isAwaited) is not var (symbol, overload)) return pc.Types.PrimAny.ID;
 
-            if (!IsImported(pc, ne.Name.Sym)) ne.Name.Sym = symbol;
             ne.CallsResolvedOverload = overload.IsCertain;
+            if (!IsImported(pc, ne.Name.Sym)) ne.Name.Sym = symbol;
+            else overload = ThroughDispatcher(pc, overload, OverloadsOf(pc, overloads).ConvertAll(entry => entry.Function), arguments);
             return CompleteCall(pc, overload, arguments, isAwaited, out called);
         }
 
@@ -2850,6 +2864,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID InferCalledMethod(PassContext pc, MethodCallExpr mc, bool isAwaited, out CheckedCall? called)
     {
         called = null;
+        mc.OverloadName = null;
         var objTyp = SynthesizeOne(pc, mc.Object);
         if (mc.MethodName.IsMissing)
         {
@@ -2908,8 +2923,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var passed = passesSelf ? arguments.WithReceiver(instance) : arguments;
             if (PickMethod(pc, objType, mc.MethodName, mcFns, mcSides, passed, isAwaited) is { } picked)
             {
-                if (picked.IsCertain && mc.Object.HeldType == TypID.Invalid && Type.ClassOf(objType) is { } overloadReceiver)
-                    mc.OverloadName = OverloadNameOf(overloadReceiver, mc.MethodName.Name, picked.Index, isStatic: false);
+                if (Type.ClassOf(objType) is not { } overloadReceiver) picked = ThroughValue(pc, objType, picked, mcFns, passed);
+                else if (mc.Object.HeldType == TypID.Invalid) mc.OverloadName = FunctionNameOf(overloadReceiver, mc.MethodName.Name, picked, isStatic: false);
+                else picked = ThroughPlainName(pc, overloadReceiver, mc.MethodName.Name, picked, passed, isStatic: false);
                 return CompleteCall(pc, picked, passed, isAwaited, out called);
             }
 

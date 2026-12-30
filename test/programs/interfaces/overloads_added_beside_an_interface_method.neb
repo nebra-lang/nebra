@@ -1,0 +1,72 @@
+class Shape end
+class Square extends Shape end
+local square = new Square()
+local shape: Shape = square
+local untyped: any = square
+local shapes: { [string]: Shape } = {}
+
+abstract class Painter
+    abstract function paint(shape: Shape): string
+    static function make(): string return "none" end
+    function twice(shape: Shape): string return self:paint(shape) .. " " .. self:paint(square) end
+end
+class Brush extends Painter
+    override function paint(shape: Shape): string return "brush" end
+    function paint(square: Square): number return 1 end
+    static override function make(): string return "make" end
+    static function make(count: number): number return count end
+end
+local painter: Painter = new Brush()
+print(painter:paint(square), painter:paint(shapes["none"]), painter:twice(square), new Brush():paint(square), new Brush():paint(shape))    --> brush	brush	brush brush	1	brush
+print(Brush.make(), Brush.make(2))    --> make	2
+
+interface Drawn
+    method draw(shape: Shape): string
+end
+interface Named
+    method draw(name: string): string
+    method label(shape: Shape): string return "default label" end
+end
+class Canvas implements Drawn, Named
+    function draw(shape: Shape): string return "canvas" end
+    function draw(square: Square): number return 2 end
+    function draw(name: string): string return "name" end
+end
+class Labelled extends Canvas
+    function label(square: Square): number return 3 end
+end
+local drawn: Drawn = new Canvas()
+local named: Named = new Canvas()
+print(drawn:draw(square), named:draw("x"), named:label(square), new Canvas():draw(square))    --> canvas	name	default label	2
+local labelled: Named = new Labelled()
+print(labelled:label(square), new Labelled():label(square), new Labelled():label(shape), new Labelled():label(untyped))    --> default label	3	default label	3
+
+class Inherits
+    function draw(shape: Shape): string return "inherits" end
+end
+class Later extends Inherits implements Drawn
+    function draw(square: Square): number return 4 end
+end
+class Last extends Later
+    override function draw(square: Square): number return 5 end
+    override function draw(shape: Shape): string return "last>" .. super:draw(shape) end
+end
+local later: Drawn = new Later()
+local last: Drawn = new Last()
+print(later:draw(square), last:draw(square), new Last():draw(square), new Last():draw(shape), new Last():draw(untyped))    --> inherits	last>inherits	5	last>inherits	5
+
+interface Holder<T>
+    method hold(value: T): string
+end
+class Numbers implements Holder<number>
+    function hold(value: number): string return "number" end
+    function hold(value: string): number return 6 end
+end
+local holder: Holder<number> = new Numbers()
+local numbers: { [string]: number } = {}
+print(holder:hold(1), holder:hold(numbers["none"]), new Numbers():hold("a"))    --> number	number	6
+
+function use(target: Drawn | Canvas, value: Shape): any return target:draw(value) end
+print(use(new Canvas(), square), use(new Later(), square))    --> canvas	inherits
+function either(target: Canvas | Later, value: Square): any return target:draw(value) end
+print(either(new Canvas(), square), either(new Later(), square))    --> canvas	inherits

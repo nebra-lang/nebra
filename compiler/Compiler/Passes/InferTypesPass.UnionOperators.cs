@@ -29,7 +29,7 @@ public sealed partial class InferTypesPass
             {
                 var classType = (ClassType)member;
                 var help = $"that is what 'operator {OperatorSymbol(metamethod)}' of '{classType.Name}' takes";
-                if (ApplyOperator(pc, classType, metamethod, arguments.WithReceiver(member.ID), help) is not { } given) return true;
+                if (ApplyOperator(pc, classType, metamethod, arguments.WithReceiver(member.ID), null, out _, help) is not { } given) return true;
                 results.Add(GetType(pc, given));
             }
             else if (builtin(member) is { } given)
@@ -92,7 +92,8 @@ public sealed partial class InferTypesPass
         var given = MembersOf(pc, right).Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
         if (owners.Count == 0 || given.Count == 0) return false;
 
-        var picks = (from owner in owners from value in given select (Owner: owner, Value: value, Taken: Pick(owner, value))).ToList();
+        var picks = (from owner in owners from value in given let picked = Pick(owner, value) select (Owner: owner, Value: value, Picked: picked, Taken: picked?.Function)).ToList();
+        comparison.OverloadName = operands.Count == 1 && comparison.Left.HeldType == TypID.Invalid ? EqualityNameOf(picks[0].Owner, picks.ConvertAll(pick => (pick.Value, pick.Picked))) : null;
         comparison.CallsOperatorDirectly = picks.Exists(pick =>
             pick.Taken is { ParamTypes: [_, var parameter, ..] } && MayBeNoTable(pc, parameter.ID) && MayBeNoTable(pc, pick.Value.ID));
 
@@ -118,8 +119,16 @@ public sealed partial class InferTypesPass
 
         return true;
 
-        FunctionType? Pick(ClassType owner, Type value) =>
-            PickOperator(pc, owner, metamethod, new CallArguments(comparison.Span, [comparison.Right], [owner.ID, value.ID], receivers: 1));
+        PickedOverload? Pick(ClassType owner, Type value) => PickOperator(pc, owner, metamethod, Operands(owner, value));
+
+        CallArguments Operands(ClassType owner, Type value) => new(comparison.Span, [comparison.Right], [owner.ID, value.ID], receivers: 1);
+
+        string? EqualityNameOf(ClassType owner, List<(Type Value, PickedOverload? Picked)> compared)
+        {
+            var names = compared.Select(pick => pick.Picked is { } picked ? FunctionNameOf(owner, metamethod, picked, isStatic: false) : null).Distinct().ToList();
+            var isDirect = compared.Exists(pick => pick.Picked is { } picked && OperatorNameOf(pc, owner, metamethod, picked, Operands(owner, pick.Value)) != null);
+            return isDirect && names is [var name] ? name : null;
+        }
     }
 
     /// <summary>Whether the <c>operator ==</c> of <paramref name="type"/> takes a value of <paramref name="value"/>, so that the two may be equal.</summary>
@@ -157,7 +166,7 @@ public sealed partial class InferTypesPass
         }
 
         access.UsesIndexOperator = true;
-        result = ApplyToEveryMember(pc, union, member => TryClassOperator(pc, member, name, arguments, out var given) ? given : null)!.Value;
+        result = ApplyToEveryMember(pc, union, member => TryClassOperator(pc, member, name, arguments, null, out var given, out _) ? given : null)!.Value;
         return true;
     }
 
@@ -175,7 +184,7 @@ public sealed partial class InferTypesPass
 
         TypID? Call(Type member)
         {
-            if (TryClassOperator(pc, member, CallOperator, arguments, out var given) || TryClassOperator(pc, member, "__call", arguments, out given)) return given;
+            if (TryClassOperator(pc, member, CallOperator, arguments, null, out var given, out _) || TryClassOperator(pc, member, "__call", arguments, null, out given, out _)) return given;
             if (member is FunctionType { Overloads.Count: 0 } function) return CompleteCall(pc, function, arguments);
             if (member.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) return pc.Types.PrimAny.ID;
 
@@ -208,9 +217,12 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID? SteppedByOperator(PassContext pc, IncDecExpr step, TypID target)
     {
+        var result = TypID.Invalid;
         var one = new NumberLiteralExpr(NodeID.Invalid, step.Target.Span, "1", NumberKind.Int);
         var calculation = new BinaryExpr(NodeID.Invalid, step.Span, step.IsIncrement ? BinaryOp.Add : BinaryOp.Sub, step.Target, one);
-        return OperandsOf(pc, target).Exists(member => member is ClassType)
-               && TryClassBinaryOperator(pc, calculation, target, pc.Types.PrimNumber.ID, out var result) ? result : null;
+        var isStepped = OperandsOf(pc, target).Exists(member => member is ClassType)
+                        && TryClassBinaryOperator(pc, calculation, target, pc.Types.PrimNumber.ID, out result);
+        step.OverloadName = calculation.OverloadName;
+        return isStepped ? result : null;
     }
 }

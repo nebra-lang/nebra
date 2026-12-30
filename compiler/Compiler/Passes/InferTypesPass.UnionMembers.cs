@@ -59,12 +59,18 @@ public sealed partial class InferTypesPass
             var passed = passesReceiver ? arguments.WithReceiver(Type.ClassOf(receiver)?.ID ?? receiver.ID) : arguments;
             var (overloads, sides) = CollectMethodOverloads(pc, receiver, name.Name, staticOnly: false);
             if (overloads.Count < 2) return CompleteCall(pc, method, passed, isAwaited, out call);
-            if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked) return CompleteCall(pc, picked, passed, isAwaited, out call);
+            if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked)
+                return CompleteCall(pc, ThroughMember(pc, receiver, name.Name, picked, overloads, passed), passed, isAwaited, out call);
 
             ReportNoMatchingOverload(pc, name.Name, overloads, passed, passesReceiver);
             return pc.Types.PrimAny.ID;
         }
     }
+
+    /// <summary>What a call of <paramref name="picked"/> gives on a value that is a <paramref name="receiver"/> only at times, so the function under the plain name is called.</summary>
+    private PickedOverload ThroughMember(PassContext pc, Type receiver, string name, PickedOverload picked, IReadOnlyList<FunctionType> overloads, CallArguments arguments) => Type.ClassOf(receiver) is { } classType
+        ? ThroughPlainName(pc, classType, name, picked, arguments, receiver is ClassTableType)
+        : ThroughValue(pc, receiver, picked, overloads, arguments);
 
     /// <summary>The call that is any of <paramref name="calls"/>, <c>null</c> when one of them runs an unknown function.</summary>
     private static CheckedCall? OneOf(List<CheckedCall?> calls) =>

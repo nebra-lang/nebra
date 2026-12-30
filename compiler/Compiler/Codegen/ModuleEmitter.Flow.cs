@@ -233,7 +233,7 @@ internal sealed partial class ModuleEmitter
         if (pattern.Kind == MatchPatternKind.TypeBinding)
             return pattern.TypeRef == null ? new LuaCode("true", Precedence.Literal) : TestType(pattern.TypeRef, subject);
 
-        if (pattern.Comparison is { } comparison && OperatorFunctionOf(comparison) is { } function) return Call(function, subject, Lower(pattern.ValueExpr!));
+        if (pattern.Comparison is { } comparison && OperatorCallOf(comparison) is { } call) return call(subject, Lower(pattern.ValueExpr!));
         return LuaCode.Join(Precedence.Comparison, subject, " == ", Lower(pattern.ValueExpr!).AtLeast(Precedence.Comparison + 1));
     }
 

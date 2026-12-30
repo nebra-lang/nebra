@@ -123,11 +123,14 @@ internal sealed partial class ModuleEmitter
         EmitOverloadDispatcher("function " + group.Dispatcher, FunctionName(statement)!.Name, branches);
     }
 
+    /// <summary>Calls the method <paramref name="overload"/> an operator picks on the first of <paramref name="codes"/>, with the others as arguments.</summary>
+    private static LuaCode CallOverload(string overload, LuaCode[] codes) =>
+        Call(LuaCode.Join(Precedence.Prefix, codes[0].AtLeast(Precedence.Prefix), ":", overload), codes[1..]);
+
     /// <summary>
     /// Writes the instance or static method <paramref name="name"/> of a class whose overloads are
     /// split: each overload the class declares or takes over from an interface under its variant
-    /// name, then a dispatcher under the plain name covering every overload visible on the class,
-    /// inherited ones included.
+    /// name, then the functions picking among all it has.
     /// </summary>
     private void EmitSplitMethods(EmittedClass current, ClassType classType, string name, bool isStatic)
     {
@@ -140,20 +143,64 @@ internal sealed partial class ModuleEmitter
         foreach (var inherited in DefaultsOf(current, isStatic).Where(inherited => inherited.Name == name))
             EmitDefaultMethod(current, inherited, OverloadNames.Of(classType, name, functions.LastIndexOf(inherited.Signature), isStatic)!);
 
-        var branches = OverloadSignature.VisibleOverloads(classType, name, isStatic)
-            .Select(overload => new OverloadBranch(overload.Function, !isStatic, FunctionOf(overload, current, name), isStatic ? "" : "self, "))
-            .ToList();
-        EmitOverloadDispatcher($"function {current.Name}{separator}{name}", name, branches);
+        EmitPickers(current, classType, name, isStatic);
     }
 
     /// <summary>
-    /// The Lua function the dispatcher of a class calls for an overload declared by it or by a class
-    /// it extends. It names the class, not the object, so a <c>super</c> call going through the
-    /// dispatcher does not come back to the method it was made in: a subclass overriding the
-    /// overload has a dispatcher of its own. One that has the plain name is reached through
-    /// the base class.
+    /// Writes what the overloads of <paramref name="name"/> visible on a class, inherited ones included, are reached
+    /// by apart from their own names, see <see cref="MethodRoutes"/>: the function under the plain name, and those picking the
+    /// best overload where that is another one.
     /// </summary>
-    private static string FunctionOf(VisibleOverload overload, EmittedClass current, string name) =>
-        overload.LuaName != null ? $"{current.Name}.{overload.LuaName}" : $"{current.BaseName}.{name}";
+    private void EmitPickers(EmittedClass current, ClassType classType, string name, bool isStatic)
+    {
+        if (classType.InheritedOverloadNames.TryGetValue((name, isStatic), out var alias)) EmitInheritedOverload(current, classType, name, alias, isStatic);
 
+        var plain = MethodRoutes.OfPlainName(classType, name, isStatic, ctx.Types);
+        if (MethodRoutes.IsNew(classType, name, isStatic, plain, ctx.Types)) EmitPicker(current, name, name, plain, isStatic);
+
+        var pickers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var known in IR.Type.ClassChainOf(classType))
+        {
+            if (known.Definition.OverloadPickers.GetValueOrDefault((name, isStatic)) is not { } picker || !pickers.Add(picker)) continue;
+
+            var best = MethodRoutes.Best(classType, known, name, isStatic, ctx.Types);
+            if (known == classType || !best.TrueForAll(route => route.Overload.Owner != classType)) EmitPicker(current, name, picker, best, isStatic);
+        }
+    }
+
+    /// <summary>
+    /// Gives a class the inherited overload with the plain name under the name <paramref name="alias"/> as well, as the
+    /// plain one stands for more there. What the host declares may come into being later, so it is looked up in each call.
+    /// </summary>
+    private void EmitInheritedOverload(EmittedClass current, ClassType classType, string name, string alias, bool isStatic)
+    {
+        var owner = OverloadSignature.VisibleOverloads(classType, name, isStatic).Find(overload => overload.LuaName == alias).Owner;
+        if (owner.IsCompiledFromSource)
+        {
+            _gen.WriteStatement($"{current.Name}.{alias} = {current.BaseName}.{name}");
+            return;
+        }
+
+        _gen.Write($"function {current.Name}{(isStatic ? "." : ":")}{alias}");
+        WriteFunction("...", () => _gen.WriteStatement($"return {current.BaseName}.{name}({(isStatic ? "" : "self, ")}...)"));
+        _gen.EndStatement();
+    }
+
+    /// <summary>
+    /// Writes the function <paramref name="luaName"/> of a class, which calls the first of <paramref name="routes"/> that takes its arguments.
+    /// The routes name the class, not the object, so a <c>super</c> call going through the
+    /// function does not come back to the method it was made in: a subclass overriding one of the
+    /// overloads has functions of its own.
+    /// </summary>
+    private void EmitPicker(EmittedClass current, string name, string luaName, List<MethodRoute> routes, bool isStatic)
+    {
+        var branches = routes.ConvertAll(route => new OverloadBranch(route.Signature, route.HasSelf, $"{current.Name}.{route.Overload.LuaName}", isStatic ? "" : "self, ", route.IsFallback, route.TakesMissing));
+        if (branches.Exists(branch => branch.IsFallback) && branches.TrueForAll(branch => branch.Callee == branches[0].Callee))
+        {
+            _gen.WriteStatement($"{current.Name}.{luaName} = {branches[0].Callee}");
+            return;
+        }
+
+        EmitOrderedDispatcher($"function {current.Name}{(isStatic ? "." : ":")}{luaName}", name, branches);
+    }
 }

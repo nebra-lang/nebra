@@ -42,6 +42,7 @@ public sealed partial class IRLuaCodec
         "Sym",
         "Overloads",
         "OverloadName",
+        "SetterOverloadName",
         "CallsResolvedOverload",
         "Extension",
         "IsRange",

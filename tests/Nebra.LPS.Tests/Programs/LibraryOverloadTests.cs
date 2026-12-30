@@ -9,22 +9,26 @@ namespace Nebra.LPS.Tests.Programs;
 public sealed class LibraryOverloadTests
 {
     [Theory]
-    [InlineData("5.1", false)]
-    [InlineData("5.1", true)]
-    [InlineData("5.4", false)]
-    [InlineData("5.4", true)]
-    public void EveryOverloadIsReachedWithTheSourcesAndWithTheDeclarations(string target, bool mangled)
+    [InlineData("overloads", "5.1", false)]
+    [InlineData("overloads", "5.1", true)]
+    [InlineData("overloads", "5.4", false)]
+    [InlineData("overloads", "5.4", true)]
+    [InlineData("inherited", "5.1", false)]
+    [InlineData("inherited", "5.1", true)]
+    [InlineData("inherited", "5.4", false)]
+    [InlineData("inherited", "5.4", true)]
+    public void EveryOverloadIsReachedWithTheSourcesAndWithTheDeclarations(string name, string target, bool mangled)
     {
         using var project = new LibraryProject(target, mangled);
         Assert.Empty(project.Reported(project.Library));
 
-        var program = LibraryProject.Fixture("overloads.neb");
+        var program = LibraryProject.Fixture($"{name}.neb");
         Assert.Empty(project.Reported(project.Use(program, true)));
         Assert.Empty(project.Reported(project.Use(program, false)));
 
         if (project.Run(true) is not { } output) return;
 
-        Assert.Equal(LibraryProject.Fixture("overloads.txt"), output);
+        Assert.Equal(LibraryProject.Fixture($"{name}.txt"), output);
         Assert.Equal(output, project.Run(false));
     }
 
@@ -58,12 +62,14 @@ public sealed class LibraryOverloadTests
         Assert.Equal("own\ttrue\tfalse\nlibrary\tfalse\ttrue\nlibrary\tfalse\ttrue\n", output.Replace("\r\n", "\n"));
     }
 
-    [Fact]
-    public void OnlyNamesTheTypesDoNotGiveAreWrittenDown()
+    [Theory]
+    [InlineData("overloads")]
+    [InlineData("inherited")]
+    public void OnlyNamesTheTypesDoNotGiveAreWrittenDown(string name)
     {
         using var project = new LibraryProject("5.4", false);
-        var declarations = project.Declarations[project.Declarations.IndexOf("declare module \"toolbox/overloads\"", StringComparison.Ordinal)..];
-        Assert.Equal(LibraryProject.Fixture("overloads.d.txt"), declarations[..(declarations.IndexOf("\nend\n", StringComparison.Ordinal) + 5)]);
+        var declarations = project.Declarations[project.Declarations.IndexOf($"declare module \"toolbox/{name}\"", StringComparison.Ordinal)..];
+        Assert.Equal(LibraryProject.Fixture($"{name}.d.txt"), declarations[..(declarations.IndexOf("\nend\n", StringComparison.Ordinal) + 5)]);
     }
 
     [Fact]

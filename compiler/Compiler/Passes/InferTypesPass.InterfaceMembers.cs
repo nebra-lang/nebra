@@ -195,10 +195,10 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        var implementation = overloads.Find(overload => AcceptsCallsOf(pc, overload.Function, method));
-        if (implementation.Function != null)
+        if (ImplementationOf(pc, classType, method, overloads) is { } implementation)
         {
             CheckImplementedResult(pc, cd, classType, method, implementation.Function);
+            CheckOverloadsTriedBefore(pc, cd, classType, method, implementation);
             return;
         }
 

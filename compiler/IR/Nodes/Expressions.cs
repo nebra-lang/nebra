@@ -91,6 +91,12 @@ public sealed class BinaryExpr(NodeID id, TextSpan span, BinaryOp op, Expr left,
     public bool CallsOperatorDirectly { get; set; }
 
     /// <summary>
+    /// Set by type inference when the operator picks one of several overloads of its class that the one Lua calls by
+    /// itself may not run: the name of the Lua function holding that overload.
+    /// </summary>
+    public string? OverloadName { get; set; }
+
+    /// <summary>
     /// Set by type inference when the operator is an extension of the left operand's type: the
     /// extension it lowers to, called with both operands.
     /// </summary>
@@ -118,6 +124,12 @@ public sealed class NameExpr(NodeID id, TextSpan span, NameRef name) : Expr(id, 
     /// compile time, so codegen calls that overload directly instead of its dispatcher.
     /// </summary>
     public bool CallsResolvedOverload { get; set; }
+
+    /// <summary>
+    /// The Lua function that the name of a static method means inside its class where the one under the plain name might run
+    /// another overload, set by type inference.
+    /// </summary>
+    public string? OverloadName { get; set; }
 
     /// <summary>The signature of the function a call of this name runs, the overload picked where there are several, set by type inference.</summary>
     public FunctionType? Called { get; set; }
@@ -190,6 +202,12 @@ public sealed class IndexAccessExpr(NodeID id, TextSpan span, Expr @object, Expr
     /// configured index base.
     /// </summary>
     public bool UsesIndexOperator { get; set; }
+
+    /// <summary>The function of a class the index operator is called as, for <c>operator []=</c> when the access is the target of an assignment, as for <see cref="BinaryExpr.OverloadName"/>.</summary>
+    public string? OverloadName { get; set; }
+
+    /// <summary>The function writing the access where <c>++</c> or <c>~~</c> does, while <see cref="OverloadName"/> is the one reading it.</summary>
+    public string? SetterOverloadName { get; set; }
 }
 
 public sealed class FunctionCallExpr(NodeID id, TextSpan span, Expr callee, List<Expr> arguments, bool isOptional = false) : Expr(id, span)
@@ -203,6 +221,9 @@ public sealed class FunctionCallExpr(NodeID id, TextSpan span, Expr callee, List
     /// the extension, called with the callee and the arguments.
     /// </summary>
     public ExtensionMethodNode? Extension { get; set; }
+
+    /// <summary>The function of its class that <c>operator ()</c> of the callee is called as, as for <see cref="BinaryExpr.OverloadName"/>.</summary>
+    public string? OverloadName { get; set; }
 
     /// <summary>
     /// Set by type inference where the call runs an async function without <c>await</c>: how many
@@ -254,6 +275,9 @@ public sealed class IncDecExpr(NodeID id, TextSpan span, Expr target, bool isPre
     public Expr Target { get; } = target;
     public bool IsPre { get; } = isPre;
     public bool IsIncrement { get; } = isIncrement;
+
+    /// <summary>The function of its class that the operator changing the value is called as, as for <see cref="BinaryExpr.OverloadName"/>.</summary>
+    public string? OverloadName { get; set; }
 }
 
 public sealed class TypeCheckExpr(NodeID id, TextSpan span, Expr inner, TypeRef targetType) : Expr(id, span)

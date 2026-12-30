@@ -1008,6 +1008,16 @@ public sealed class LuaGenerator(Config config)
             "if operator then return not not operator(a, b) end return a == b end");
     }
 
+    /// <summary>
+    /// A helper calling the method <c>name</c> of <c>a</c>, one of several overloads of its <c>operator ==</c>. As in
+    /// Lua, a value equals itself, and <c>nil</c> equals no object.
+    /// </summary>
+    public string GetEqualityOverloadHelper()
+    {
+        return RequireHelper("equals_by", name =>
+            $"local function {name}(a, b, name) if a == nil or b == nil or rawequal(a, b) then return rawequal(a, b) end return not not a[name](a, b) end");
+    }
+
     /// <summary>The counterpart of <see cref="GetBinaryOperatorHelper"/> for an operator with one operand.</summary>
     public string GetUnaryOperatorHelper(string metamethod)
     {

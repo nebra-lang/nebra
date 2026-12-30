@@ -962,6 +962,21 @@ public sealed class ClassType(
     /// <summary>The same for <see cref="StaticMethodOverloads"/>.</summary>
     public Dictionary<string, List<string>> StaticMethodOverloadNames { get; } = new();
 
+    /// <summary>
+    /// The names under which this class reaches a method it inherits and adds overloads to, where the class
+    /// declaring that one has it under its plain name.
+    /// </summary>
+    public Dictionary<(string Name, bool IsStatic), string> InheritedOverloadNames { get; } = [];
+
+    /// <summary>
+    /// The functions finding the best overload of a method for arguments without a type, or <c>null</c> where the one
+    /// under its plain name does. Only for the methods whose calls this class sorts out, see <see cref="OverloadNames"/>.
+    /// </summary>
+    public Dictionary<(string Name, bool IsStatic), string?> OverloadPickers { get; } = [];
+
+    /// <summary>The overloads that run for calls through the interfaces this class implements, which use the plain name of the method.</summary>
+    public List<PromisedOverload> PromisedOverloads { get; } = [];
+
     /// <summary>The names of the Lua functions holding <see cref="ConstructorOverloads"/>, such as <c>new__string</c>, where there are several.</summary>
     public List<string> ConstructorNames { get; } = [];
 

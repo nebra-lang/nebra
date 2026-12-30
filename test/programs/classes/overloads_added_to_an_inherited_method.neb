@@ -1,0 +1,15 @@
+class Shape end
+class Square extends Shape end
+class Printer function show(shape: Shape): string return "shape" end end
+class Fancy extends Printer function show(square: Square): number return 4 end end
+local fancy = new Fancy()
+local shape: Shape = new Square()
+local text: string = fancy:show(shape)
+print(text)    --> shape
+local printer: Printer = fancy
+print(printer:show(new Square()))    --> shape
+class Base function name(text: string): string return `base {text}` end end
+class Child extends Base function name(a: number, b: number): string return "child" end end
+local names: { [string]: string } = {}
+print(new Base():name(names["x"]))    --> base nil
+print(pcall(function() return new Child():name(names["x"]) end))    --> true	base nil

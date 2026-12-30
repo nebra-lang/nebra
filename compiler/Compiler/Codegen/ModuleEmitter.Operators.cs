@@ -8,7 +8,7 @@ internal sealed partial class ModuleEmitter
     {
         var (left, right) = (binary.Left, binary.Right);
         if (binary.IsRange) return Call(_gen.GetRangeHelper(), LowerInOrder(new Operand(left), new Operand(right)));
-        if (OperatorFunctionOf(binary) is { } function) return LowerOperatorCall(binary, function);
+        if (OperatorCallOf(binary) is { } call) return LowerOperatorCall(binary, call);
 
         switch (binary.Op)
         {
@@ -259,6 +259,20 @@ internal sealed partial class ModuleEmitter
 
     #region Class Operators
 
+    /// <summary>
+    /// The call an operator is written as, given its operands with the one it belongs to first, or <c>null</c> where that of Lua does.
+    /// </summary>
+    private Func<LuaCode, LuaCode, LuaCode>? OperatorCallOf(BinaryExpr binary)
+    {
+        if (binary.OverloadName is { } overload)
+        {
+            if (binary.Op is not (BinaryOp.Eq or BinaryOp.Neq)) return (receiver, operand) => CallOverload(overload, [receiver, operand]);
+            return (receiver, operand) => Call(_gen.GetEqualityOverloadHelper(), receiver, operand, LuaString.Quote(overload));
+        }
+
+        return OperatorFunctionOf(binary) is { } function ? (receiver, operand) => Call(function, receiver, operand) : null;
+    }
+
     /// <summary>The function an operator is written as a call of, or <c>null</c> where that of Lua does.</summary>
     private string? OperatorFunctionOf(BinaryExpr binary)
     {
@@ -322,20 +336,20 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// Writes an operator as a call of <paramref name="function"/> with its operands, which change
+    /// Writes an operator as <paramref name="call"/> with its operands, which change
     /// places for <c>&gt;</c> and <c>&gt;=</c>.
     /// </summary>
-    private LuaCode LowerOperatorCall(BinaryExpr binary, string function)
+    private LuaCode LowerOperatorCall(BinaryExpr binary, Func<LuaCode, LuaCode, LuaCode> call)
     {
         var codes = LowerInOrder(Nested(binary.Left), new Operand(binary.Right));
         if (binary.Op is not (BinaryOp.Gt or BinaryOp.Gte))
         {
-            var call = Call(function, codes);
-            return binary.Op == BinaryOp.Neq ? Negated(call) : call;
+            var result = call(codes[0], codes[1]);
+            return binary.Op == BinaryOp.Neq ? Negated(result) : result;
         }
 
         if (EffectsOf([binary.Left]).ConflictsWith(EffectsOf([binary.Right]))) codes = [Spill(codes[0]), Spill(codes[1])];
-        return Call(function, codes[1], codes[0]);
+        return call(codes[1], codes[0]);
     }
 
     /// <summary>
@@ -359,7 +373,7 @@ internal sealed partial class ModuleEmitter
     {
         if (!MayLeaveOutParameters(wait)) return LowerAwait(wait, function, codes => Call(_gen.GetAwaitHelper(), codes));
 
-        var receivers = Unwrap(wait.Expression) is MethodCallExpr or FunctionCallExpr { Extension: not null } ? 1 : 0;
+        var receivers = Unwrap(wait.Expression) is MethodCallExpr or FunctionCallExpr { Extension: not null } or FunctionCallExpr { OverloadName: not null } ? 1 : 0;
         return LowerAwait(wait, function, codes => Call(_gen.GetAwaitVarargsHelper(), [(wait.CallbackPosition + receivers + 1).ToString(), .. codes]));
     }
 
@@ -383,6 +397,12 @@ internal sealed partial class ModuleEmitter
     {
         switch (Unwrap(wait.Expression))
         {
+            case FunctionCallExpr { Extension: null, OverloadName: { } overload } call:
+            {
+                var codes = LowerAwaited(wait, call.Arguments, function is { } known ? new Operand(call.Callee, Write: () => known) : new Operand(call.Callee, Precedence.Prefix));
+                var receiver = Repeatable(codes[0]);
+                return write([LuaCode.Join(Precedence.Prefix, receiver, ".", overload), receiver, .. codes[1..]]);
+            }
             case FunctionCallExpr { Extension: null } call:
             {
                 var callee = function is { } known ? new Place([], _ => known) : CalleeOf(call.Callee);

@@ -18,6 +18,7 @@ public sealed partial class InferTypesPass
     private bool TryClassBinaryOperator(PassContext pc, BinaryExpr binary, TypID left, TypID right, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
+        binary.OverloadName = null;
         if (BinaryOpToMetamethod(binary.Op) is not { } metamethod) return false;
 
         if (binary.Op is BinaryOp.Eq or BinaryOp.Neq)
@@ -35,7 +36,8 @@ public sealed partial class InferTypesPass
         {
             EnsureNotNil(pc, receiver.Span, receiverType);
             var arguments = new CallArguments(binary.Span, [argument], [StripNil(pc, receiverType), LiteralOr(pc, argument, argumentType)], receivers: 1);
-            result = ApplyOperator(pc, declared.Class, metamethod, arguments) ?? result;
+            result = ApplyOperator(pc, declared.Class, metamethod, arguments, receiver, out var directly) ?? result;
+            binary.OverloadName = directly;
             if (IsOrder(binary.Op)) result = pc.Types.PrimBool.ID;
             return true;
         }
@@ -104,7 +106,7 @@ public sealed partial class InferTypesPass
         var arguments = new CallArguments(unary.Span, [], [StripNil(pc, operand)], receivers: 1);
         if (PickOperator(pc, declared.Class, metamethod, arguments) is not { } picked) return false;
 
-        result = SpecializedReturn(pc, picked, arguments);
+        result = SpecializedReturn(pc, picked.Function, arguments);
         return true;
     }
 
@@ -123,14 +125,26 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// The type the operator <paramref name="metamethod"/> of <paramref name="classType"/> gives for
     /// <paramref name="arguments"/>, the instance first, or <c>null</c> once the other operand is
-    /// reported as one it does not take, with <paramref name="help"/>.
+    /// reported as one it does not take, with <paramref name="help"/>. It is called <paramref name="directly"/> as the function
+    /// of that name where the one Lua calls might run another overload; of a union, given by no <paramref name="receiver"/>, it never is.
     /// </summary>
-    private TypID? ApplyOperator(PassContext pc, ClassType classType, string metamethod, CallArguments arguments, string? help = null)
+    private TypID? ApplyOperator(PassContext pc, ClassType classType, string metamethod, CallArguments arguments, Expr? receiver, out string? directly, string? help = null)
     {
-        if (PickOperator(pc, classType, metamethod, arguments) is { } picked) return SpecializedReturn(pc, picked, arguments);
+        directly = null;
+        if (PickOperator(pc, classType, metamethod, arguments) is { } picked) return SpecializedReturn(pc, ReachedAs(pc, classType, metamethod, picked, arguments, receiver, out directly).Function, arguments);
 
         ReportRefusedOperand(pc, classType, metamethod, arguments.Written[0], arguments.Types[1], help);
         return null;
+    }
+
+    /// <summary>
+    /// What the operator <paramref name="metamethod"/> of <paramref name="classType"/> gives where <paramref name="picked"/> fits the operands,
+    /// and the function it has to be called as <paramref name="directly"/>, as for <see cref="ApplyOperator"/>.
+    /// </summary>
+    private PickedOverload ReachedAs(PassContext pc, ClassType classType, string metamethod, PickedOverload picked, CallArguments arguments, Expr? receiver, out string? directly)
+    {
+        directly = receiver is { HeldType: var held } && held == TypID.Invalid ? OperatorNameOf(pc, classType, metamethod, picked, arguments) : null;
+        return directly == null ? ThroughPlainName(pc, classType, metamethod, picked, arguments, isStatic: false) : picked;
     }
 
     private void ReportRefusedOperand(PassContext pc, ClassType classType, string metamethod, Expr operand, TypID type, string? help)
@@ -146,15 +160,15 @@ public sealed partial class InferTypesPass
     /// The overload of the operator <paramref name="metamethod"/> that takes the operands. One of a
     /// side this file does not run on is only picked when no other fits, and reported.
     /// </summary>
-    private FunctionType? PickOperator(PassContext pc, ClassType classType, string metamethod, CallArguments arguments)
+    private PickedOverload? PickOperator(PassContext pc, ClassType classType, string metamethod, CallArguments arguments)
     {
         var (overloads, sides) = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false);
-        if (PickOverload(pc, overloads, sides, arguments) is { } picked) return picked.Function;
+        if (PickOverload(pc, overloads, sides, arguments) is { } picked) return picked;
 
         if (sides.TrueForAll(side => IsReachable(pc, side)) || PickOverload(pc, overloads, [], arguments) is not { } hidden) return null;
 
         pc.Diag.Report(arguments.Span, DiagnosticCode.ErrSymbolWrongSide, $"{classType.Name}.operator {OperatorSymbol(metamethod)}", sides[hidden.Index].Format(), ResolveFileSideMask(pc).Format());
-        return hidden.Function;
+        return hidden;
     }
 
     /// <summary>

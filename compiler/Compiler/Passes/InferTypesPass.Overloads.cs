@@ -43,11 +43,13 @@ public sealed partial class InferTypesPass
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
-        if (!DependsOnNil() && (taking.Count == 1 || !DependsOnValues(pc, overloads[picked], taking.ConvertAll(index => overloads[index]), arguments)))
+        if (!DependsOnNil() && (taking.TrueForAll(IsReplacedByPicked) || !DependsOnValues(pc, overloads[picked], taking.ConvertAll(index => overloads[index]), arguments)))
             return new PickedOverload(declared[picked], declared[picked], picked, IsCertain: true);
 
         var possible = reachable.FindAll(index => index == picked || MayRun(pc, overloads[index], arguments));
         return new PickedOverload(StandingForAll(pc, declared[picked], possible.ConvertAll(index => declared[index])), declared[picked], picked, IsCertain: false);
+
+        bool IsReplacedByPicked(int index) => index == picked || OverloadSignature.Key(declared[index], arguments.Receivers > 0) == OverloadSignature.Key(declared[picked], arguments.Receivers > 0);
 
         bool TakesAll(FunctionType function)
         {

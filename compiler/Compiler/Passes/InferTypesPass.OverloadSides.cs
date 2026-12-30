@@ -39,12 +39,27 @@ public sealed partial class InferTypesPass
     /// </summary>
     private PickedOverload? PickHeld(PassContext pc, Expr callee, FunctionType overloaded, CallArguments arguments, bool isAwaited)
     {
+        if (callee is DotAccessExpr read && MethodsReadFrom(pc, read) is { } methods && methods.Overloads.Count == overloaded.Overloads.Count)
+        {
+            var chosen = PickOverload(pc, overloaded.Overloads, [], arguments, isAwaited);
+            if (chosen is { } known) read.OverloadName = known.IsCertain ? methods.Overloads[known.Index].LuaName : OverloadNames.PickerOf(methods.Owner, read.FieldName.Name, isStatic: false);
+            return chosen;
+        }
+
         if (callee is not DotAccessExpr member || ClassReference.OverloadsOfExport(pc.Pkg!, member) is not { Count: > 1 } symbols)
-            return PickOverload(pc, overloaded.Overloads, [], arguments, isAwaited);
+            return PickOverload(pc, overloaded.Overloads, [], arguments, isAwaited) is { } picked ? ThroughDispatcher(pc, picked, overloaded.Overloads, arguments) : null;
 
         var sides = overloaded.Overloads
             .Select(overload => symbols.Where(symbol => symbol.Type == overload.ID).Aggregate(Side.None, (side, symbol) => side | symbol.Side))
             .ToList();
-        return PickOnSide(pc, () => member.FieldName.Name, member.FieldName.Span, overloaded.Overloads, sides, arguments, isAwaited);
+        return PickOnSide(pc, () => member.FieldName.Name, member.FieldName.Span, overloaded.Overloads, sides, arguments, isAwaited) is { } exported
+            ? ThroughDispatcher(pc, exported, overloaded.Overloads, arguments)
+            : null;
     }
+
+    /// <summary>The overloads of the instance method that <paramref name="read"/> takes from the table of its class, as <c>Printer.show</c> does.</summary>
+    private (ClassType Owner, List<VisibleOverload> Overloads)? MethodsReadFrom(PassContext pc, DotAccessExpr read) =>
+        read.Object.HeldType == TypID.Invalid && GetType(pc, FirstValue(pc, read.Object.Type)) is ClassTableType { Class: var owner } && IsInstanceMethodOf(owner, read.FieldName.Name)
+            ? (owner, OverloadSignature.VisibleOverloads(owner, read.FieldName.Name, isStatic: false))
+            : null;
 }

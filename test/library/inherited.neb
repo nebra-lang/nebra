@@ -1,0 +1,38 @@
+import { Shape, Square, Printer, ColorPrinter, LoudPrinter, Exact, Promising, Shows, shown, added, promised, untyped } from "toolbox/inherited"
+import { ColorPrinter as Other, Wide } from "toolbox/same/printer"
+
+local function open(value: any): any return value end
+local shape: Shape = new Square()
+local square = new Square()
+
+for _, printer in ipairs({ new ColorPrinter(), new LoudPrinter() } as ColorPrinter[]) do
+    print(printer:show(shape), printer:show(square), printer:show("x"), printer:show(open(square)), printer:show(open("x")))
+    print(printer + shape, printer + square, printer.show__Shape)
+    print(shown(printer, square), added(printer, square), untyped(printer, square))
+end
+
+local loud = new LoudPrinter()
+print(loud:show(1), loud:show(open(1)), loud:show(open(square)), loud.show__in_LoudPrinter)
+print(ColorPrinter.make(shape), ColorPrinter.make(square), ColorPrinter.make(open(square)), Printer.make(square))
+
+local exact: Exact = new Promising()
+local shows: Shows = new Promising()
+print(exact:show(shape), exact:show(square), exact:show(open(square)), shows:show(square), promised(new Promising(), square))
+
+local other = new Other()
+local wide = new Wide()
+print(other:show(wide), other:show(square), other:show(open(wide)), shown(other, wide))
+
+class Own extends LoudPrinter
+    function show(value: boolean): string return "Own(boolean)" end
+    override function show(value: Square): string return "Own>" .. super:show(value) end
+end
+local own = new Own()
+print(own:show(true), own:show(square), own:show(shape), own:show(1), own:show(open(square)), own:show(open(true)))
+print(shown(own, square), untyped(own, square), untyped(own, "x"))
+
+class First extends Printer
+    function show(value: Square): string return "First(Square)" end
+end
+local first = new First()
+print(first:show(square), first:show(shape), first:show(open(square)), shown(first, square))

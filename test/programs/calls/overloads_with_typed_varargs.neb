@@ -1,0 +1,27 @@
+function join(...: any): string return "anything" end
+function join(...: number): string return "numbers" end
+function join(first: string, ...: number): string return "string and numbers" end
+print(join(1, 2), join("a", 1), join("a", "b"), join(true), join())    --> numbers	string and numbers	anything	anything	numbers
+class List
+    count: number
+    constructor(...: number) self.count = select("#", ...) end
+    constructor(...: string) self.count = -select("#", ...) end
+    function add(...: number): string return "numbers" end
+end
+class Names extends List
+    constructor() super("a", "b") end
+    function add(...: string): string return "strings" end
+end
+print(new List(1, 2).count, new List("a").count, new Names().count)    --> 2	-1	-2
+local names = new Names()
+print(names:add(1), names:add("a"))    --> numbers	strings
+local list: List = names
+local missing: { [string]: number } = {}
+print(list:add(1), list:add(missing["a"]), pcall(function() return list:add(1, missing["a"]) end))    --> numbers	numbers	true	numbers
+local untyped: any = "x"
+print(names:add(untyped), names:add(1, untyped))    --> strings	numbers
+class Wide extends List
+    override function add(...: any): string return "wide" end
+end
+local wide = new Wide()
+print(wide:add("a"), wide:add(1), (wide as List):add(1))    --> wide	wide	wide

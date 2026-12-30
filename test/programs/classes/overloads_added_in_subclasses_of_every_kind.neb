@@ -1,0 +1,105 @@
+class Shape end
+class Square extends Shape end
+local square = new Square()
+local shape: Shape = square
+local untyped: any = square
+
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function put(value: T): string return "box" end
+end
+class NumberBox extends Box<number>
+    function put(value: string): string return "text" end
+    function put(value: number, times: number): string return "times" end
+end
+class PairBox<K, V> extends Box<K>
+    function put(value: K, other: V): string return "pair" end
+end
+class Deep<T> extends PairBox<T, string>
+    override function put(value: T): string return "deep>" .. super:put(value) end
+    function put(): string return "none" end
+end
+local numbers: { [string]: number } = {}
+local box: Box<number> = new NumberBox(1)
+print(box:put(1), box:put(numbers["none"]), new NumberBox(1):put("a"), new NumberBox(1):put(1, 2), new NumberBox(1):put(1))    --> box	box	text	times	box
+local deep = new Deep(1)
+local held: Box<number> = deep
+print(deep:put(1), deep:put(1, "a"), deep:put(), held:put(1), held:put(numbers["none"]))    --> deep>box	pair	none	deep>box	deep>box
+
+class Loader
+    async function load(shape: Shape): string return "loader" end
+    function each(shape: Shape, done: (text: string) -> nil) done("base each") end
+    function size(shape: Shape, factor: number = 2): number return factor end
+end
+class Fast extends Loader
+    async function load(square: Square): number return 1 end
+    function each(square: Square, done: (count: number) -> nil) done(7) end
+    function size(square: Square, factor: string = "x"): string return factor end
+end
+local fast = new Fast()
+local loader: Loader = fast
+async function run()
+    print(await fast:load(square), await fast:load(shape), await loader:load(square), await fast:load(untyped))    --> 1	loader	loader	1
+end
+run()
+fast:each(square, function(value) print(value + 1) end)    --> 8
+fast:each(shape, function(value) print(value) end)    --> base each
+loader:each(square, function(value) print(value) end)    --> base each
+print(fast:size(square), fast:size(shape), loader:size(square), loader:size(square, 3), fast:size(square, 5), fast:size(square, "y"))    --> x	2	2	3	5	y
+
+class Meter
+    level: number = 0
+    static function read(shape: Shape): string return "meter" end
+    function show(shape: Shape): string return "meter show" end
+end
+class Fine extends Meter
+    static function read(square: Square): string return "fine" end
+    function show(square: Square): string return "fine show" end
+    static function both(): string return read(square) .. " " .. read(shape) .. " " .. Meter.read(square) end
+    function inner(): string return self:show(square) .. " " .. self:show(shape) .. " " .. super:show(square) end
+    get reading(): string return self:show(shape) end
+    set reading(value: any) print(self:show(value)) end
+end
+print(Fine.both())    --> fine meter meter
+local fine = new Fine()
+print(fine:inner(), fine.reading)    --> fine show meter show meter show	meter show
+fine.reading = untyped    --> fine show
+local maybe: Fine? = fine
+print(maybe!:show(shape), maybe!:show(square))    --> meter show	fine show
+
+extend Meter
+    function twice(shape: Shape): string return self:show(shape) .. self:show(shape) end
+end
+print(fine:twice(square))    --> meter showmeter show
+
+class Count
+    total: number = 0
+    operator +(amount: number): Count
+        local count = new Count()
+        count.total = self.total + amount
+        return count
+    end
+end
+class Tally extends Count
+    operator +(text: string): Count
+        local count = new Count()
+        count.total = -1
+        return count
+    end
+end
+local tally: Count = new Tally()
+tally = tally + 2
+print(tally.total)    --> 2
+local other: Count = new Tally()
+other++
+print(other.total)    --> 1
+
+local callback = fine.show
+print(callback(fine, square))    --> fine show
+local bound: (Fine, Shape) -> string = fine.show
+print(bound(fine, shape))    --> fine show
+function closing()
+    defer print(fine:show(square), fine:show(shape))
+end
+closing()    --> fine show	meter show

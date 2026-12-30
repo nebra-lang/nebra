@@ -212,6 +212,10 @@ internal sealed partial class ModuleEmitter
             if (!EmitSplit(inherited.Name)) EmitDefaultMethod(current, inherited, inherited.Name);
         }
 
+        if (current.Type == null) return;
+        foreach (var (name, _) in MethodRoutes.RoutedIn(current.Type).Where(routed => routed.IsStatic == isStatic && !split.Contains(routed.Name)))
+            EmitPickers(current, current.Type, name, isStatic);
+
         bool EmitSplit(string name)
         {
             if (current.Type == null || !OverloadNames.IsSplit(current.Type, name, isStatic)) return false;
@@ -257,10 +261,14 @@ internal sealed partial class ModuleEmitter
             return;
         }
 
-        var own = current.Declaration.Methods.Select(method => method.Name.Name).ToHashSet(StringComparer.Ordinal);
+        var own = current.Declaration.Methods.Select(method => method.Name.Name).Where(name => !TakesOverPlainName(current.Type!, name)).ToHashSet(StringComparer.Ordinal);
         foreach (var metamethod in LuaGenerator.MetamethodNames.Where(name => !own.Contains(name) && parents.Any(parent => parent.Methods.ContainsKey(name))))
             _gen.WriteStatement($"{current.Name}.{metamethod} = {current.BaseName}.{metamethod}");
     }
+
+    /// <summary>Whether the overloads a class adds to the operator <paramref name="name"/> leave the function it inherits under the plain name as it is.</summary>
+    private bool TakesOverPlainName(ClassType classType, string name) => OverloadNames.IsSplit(classType, name, isStatic: false)
+        && !MethodRoutes.IsNew(classType, name, isStatic: false, MethodRoutes.OfPlainName(classType, name, isStatic: false, ctx.Types), ctx.Types);
 
     #region Constructors
 

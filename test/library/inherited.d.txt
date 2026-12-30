@@ -1,0 +1,46 @@
+declare module "toolbox/inherited"
+    --- Overloads that classes add to methods they inherit, with members that have the names of their functions already.
+    @compiled("inherited", "qualified")
+    class Shape
+    end
+    @compiled("inherited")
+    class Square extends Shape
+    end
+    @compiled("inherited")
+    class Printer
+        function show(value: Shape): string
+        static function make(value: Shape): string
+        operator +(value: Shape): string
+    end
+    @compiled("inherited", "qualified", inherited = "show=show__Shape_2", pickers = "show=show__in_ColorPrinter, __add=__add__in_ColorPrinter, make=make__in_ColorPrinter")
+    class ColorPrinter extends Printer
+        show__Shape: string
+        function show(value: Square): string
+        function show(value: string): string
+        static function make(value: Square): string
+        operator +(value: Square): string
+    end
+    @compiled("inherited", pickers = "show=show__in_LoudPrinter_2")
+    class LoudPrinter extends ColorPrinter
+        show__in_LoudPrinter: string
+        @compiled("show__Shape_2")
+        override function show(value: Shape): string
+        function show(value: number): string
+    end
+    @compiled("inherited")
+    interface Shows
+        method show(value: Square): string
+    end
+    @compiled("inherited")
+    class Exact
+        function show(value: Shape): string
+        function show(value: Square): string
+    end
+    @compiled("inherited")
+    class Promising extends Exact implements Shows
+    end
+    function shown(printer: Printer, value: Shape): string
+    function added(printer: Printer, value: Shape): string
+    function promised(printer: Shows, value: Square): string
+    function untyped(printer: ColorPrinter, value: any): string
+end

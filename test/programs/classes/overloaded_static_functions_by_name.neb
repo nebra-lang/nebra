@@ -1,0 +1,23 @@
+class Shape end
+class Square extends Shape end
+local square = new Square()
+local shape: Shape = square
+local untyped: any = square
+class Meter
+    static function read(shape: Shape): string return "meter" end
+end
+class Fine extends Meter
+    static function read(square: Square): string return "fine" end
+    static function both(): string return read(square) .. " " .. Fine.read(shape) .. " " .. read(untyped) .. " " .. Fine.read(untyped) end
+    static function held(): string
+        local function apply(call: (Square) -> string): string return call(square) end
+        return apply(read) .. " " .. apply(Fine.read)
+    end
+end
+print(Fine.both(), Fine.held())    --> fine meter fine fine	fine fine
+class Two
+    static function read(shape: Shape): string return "shape" end
+    static function read(square: Square): string return "square" end
+    static function both(): string return read(square) .. " " .. read(shape) .. " " .. read(untyped) end
+end
+print(Two.both())    --> square shape square

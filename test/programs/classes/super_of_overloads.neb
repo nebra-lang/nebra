@@ -19,6 +19,6 @@ print(c:f(1, 2))    --> nn1,2
 print(c:f(true))    --> CbBvv1
 print(c:f(nil, nil, nil))    --> Bvv3
 local x: any = c
-print(x:f(1), x:f("a"), x:f(1, 2), x:f(true), x:f(nil, 1, 2))    --> Bnn1	CssaBnn1nn1,2	nn1,2	CbBvv1	Bvv3
+print(x:f(1), x:f("a"), x:f(1, 2), x:f(true), x:f(nil, 1, 2))    --> Bnn1	CssaBnn1nn1,2	nn1,2	Bvv1	Bvv3
 local a: A = c
 print(a:f(1), a:f("a"), a:f(1, 2), a:f(true))    --> Bnn1	CssaBnn1nn1,2	nn1,2	Bvv1

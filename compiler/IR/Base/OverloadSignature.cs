@@ -42,9 +42,32 @@ public static class OverloadSignature
     /// </summary>
     public static string Key(FunctionType function, bool hasSelf, Func<TypID, string> nameOf)
     {
-        var parameters = function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(parameter => KeyOf(parameter, nameOf));
-        return string.Join(", ", function.IsVararg ? parameters.Append("...") : parameters);
+        var parameters = KeysOfParameters(function, hasSelf, nameOf);
+        return string.Join(", ", function.IsVararg ? parameters.Append(function.VarargType is { Kind: not TypeKind.PrimitiveAny } type ? "..." + KeyOf(type, nameOf) : "...") : parameters);
     }
+
+    private static IEnumerable<string> KeysOfParameters(FunctionType function, bool hasSelf, Func<TypID, string> nameOf) =>
+        function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(parameter => KeyOf(parameter, nameOf));
+
+    /// <summary>
+    /// The position of the one among <paramref name="inherited"/> that <paramref name="method"/> takes the place of, or
+    /// <c>null</c> when it is a further overload: the one of the same <see cref="Key(FunctionType, bool)"/>. A method that
+    /// <paramref name="isOverride"/> may also replace the only one with optional parameters added, and one with other varargs.
+    /// </summary>
+    public static int? Replaced(FunctionType method, bool isOverride, IReadOnlyList<FunctionType> inherited, bool hasSelf)
+    {
+        var key = Key(method, hasSelf);
+        var positions = Enumerable.Range(0, inherited.Count).ToList();
+        if (positions.FindIndex(position => Key(inherited[position], hasSelf) == key) is >= 0 and var same) return same;
+        if (!isOverride) return null;
+        if (inherited is [var only] && AddsOptionalParameters(method, only, hasSelf)) return 0;
+
+        return positions.FindAll(position => DiffersInVarargs(method, inherited[position], hasSelf)) is [var alike] ? alike : null;
+    }
+
+    /// <summary>Whether <paramref name="method"/> and <paramref name="other"/> both take any number of arguments behind the same parameters, which may be of other types.</summary>
+    public static bool DiffersInVarargs(FunctionType method, FunctionType other, bool hasSelf) =>
+        method.IsVararg && other.IsVararg && KeysOfParameters(method, hasSelf, NameById).SequenceEqual(KeysOfParameters(other, hasSelf, NameById));
 
     /// <summary>
     /// Whether <paramref name="method"/> takes the parameters of <paramref name="inherited"/>
@@ -86,25 +109,29 @@ public static class OverloadSignature
     /// <summary>
     /// The overloads of the instance or static method <paramref name="name"/> that
     /// <paramref name="classType"/> declares or inherits, each with the class declaring it. The
-    /// overloads a class declares hide those of the same parameter types it inherits, and those they
-    /// override with more parameters.
+    /// overloads a class declares come before those it inherits, but one that replaces another has its place, see <see cref="Replaced"/>.
     /// </summary>
     public static List<VisibleOverload> VisibleOverloads(ClassType classType, string name, bool isStatic)
     {
         var overloads = new List<VisibleOverload>();
-        var hidden = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var current in Type.ClassChainOf(classType))
+        foreach (var current in Type.ClassChainOf(classType).Reverse())
         {
             if (!OverloadNames.Declared(current, isStatic).TryGetValue(name, out var functions)) continue;
 
-            var visible = Enumerable.Range(0, functions.Count).Where(index => !hidden.Contains(Key(functions[index], !isStatic))).ToList();
-            overloads.AddRange(visible.Select(index => new VisibleOverload(current, functions[index], OverloadNames.Of(current, name, index, isStatic))));
-            if (ExtendsInherited(current, name, isStatic)) break;
+            var inherited = overloads.ConvertAll(overload => overload.Function);
+            var added = new List<VisibleOverload>();
+            foreach (var (index, function) in functions.Index())
+            {
+                var overload = new VisibleOverload(current, function, index, null);
+                var isOverride = current.OverridingMethods.Contains((name, isStatic, index));
+                if (inherited.Count > 0 && Replaced(function, isOverride, inherited, !isStatic) is { } position && overloads[position].Owner != current) overloads[position] = overload;
+                else added.Add(overload);
+            }
 
-            hidden.UnionWith(functions.Select(function => Key(function, !isStatic)));
+            overloads.InsertRange(0, added);
         }
 
-        return overloads;
+        return overloads.ConvertAll(overload => overload with { LuaName = OverloadNames.Of(classType, overload.Owner, name, overload.Index, isStatic) });
     }
 
     private static string NameById(TypID id) => "#" + id.Value;
@@ -155,7 +182,7 @@ public static class OverloadSignature
 }
 
 /// <summary>
-/// An overload of a method a class has, the class declaring it, and the name of its Lua function;
-/// <c>null</c> for one that has the plain name of the method.
+/// An overload of a method a class has, the class declaring it, its place among those of that class,
+/// and the name of its Lua function; <c>null</c> for one that has the plain name of the method.
 /// </summary>
-public readonly record struct VisibleOverload(ClassType Owner, FunctionType Function, string? LuaName);
+public readonly record struct VisibleOverload(ClassType Owner, FunctionType Function, int Index, string? LuaName);

@@ -1,0 +1,7 @@
+import { Printer, Shape } from "inherited"
+
+export class Wide extends Shape end
+
+export class ColorPrinter extends Printer
+    function show(value: Wide): string return "same ColorPrinter(Wide)" end
+end
