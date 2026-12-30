@@ -1,0 +1,17 @@
+import type { Shape, Kind, Named } from "./shapes"
+
+class Square extends Shape    --!! E100A
+end
+
+function Shape:extra() return 1 end    --!! E100A
+
+declare class Outline extends Shape
+    width: number
+end
+
+class Person implements Named
+    name: string = "Ann"
+end
+
+local kind: Kind = Round
+print(new Shape(), new Person():greet(), kind)    --!! E100A

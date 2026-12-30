@@ -41,6 +41,7 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
         {
             case FunctionDecl function when function.NamePath.Count > 1 || function.MethodName != null:
                 ResolveName(function.NamePath[0], function.ID);
+                RejectTypeImport(function.NamePath[0]);
                 break;
             case ImportStmt import:
                 foreach (var specifier in import.Specifiers) FindOverloads(specifier.Alias ?? specifier.Name, import.ID);
@@ -87,7 +88,12 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
 
     private void ResolveClass(ClassDecl declaration)
     {
-        if (declaration.BaseClass != null) ResolveName(declaration.BaseClass, declaration.ID);
+        if (declaration.BaseClass != null)
+        {
+            ResolveName(declaration.BaseClass, declaration.ID);
+            if (!declaration.IsDeclare) RejectTypeImport(declaration.BaseClass);
+        }
+
         foreach (var implemented in declaration.Interfaces) ResolveName(implemented, declaration.ID);
 
         ResolveMembers(declaration, "a static function", declaration.Methods.Where(method => method.IsStatic).Select(method => (method.Body, method.ReturnStmt)));

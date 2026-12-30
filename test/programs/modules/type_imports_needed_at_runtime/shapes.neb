@@ -1,0 +1,13 @@
+export class Shape
+    size: number = 2
+end
+
+export enum Kind
+    Round
+    Square
+end
+
+export interface Named
+    name: string
+    method greet(): string return "hi " .. self.name end
+end
