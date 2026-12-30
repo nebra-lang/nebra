@@ -1,0 +1,69 @@
+local x: "a" | "b" | number = "a"
+x = 5
+if x is string then print(x) end
+local y: "a" | "b" | number = x
+print(y)    --> 5
+
+local mode: "on" | "off" | nil = nil
+local function load(): nil mode = "on" end
+local function use(m: "on" | "off"): nil print(m) end
+if mode == nil then
+    load()
+    if mode is string then use(mode) end    --> on
+end
+mode = nil
+if mode == nil then
+    load()
+    if type(mode) == "string" then use(mode) end    --> on
+    if typeof mode == "string" then use(mode) end    --> on
+end
+mode = nil
+if mode == nil then
+    load()
+    match mode
+        case m: string then use(m)    --> on
+        case _ then print("none")
+    end
+    local shown: "on" | "off" = match mode case m: string then m case _ then "off" end
+    print(shown)    --> on
+end
+
+class Lamp
+    mode: "on" | "off" | nil = nil
+
+    function load(): nil
+        self.mode = "off"
+    end
+
+    function get(): "on" | "off"
+        if self.mode == nil then
+            self:load()
+            if self.mode is string then return self.mode end
+        end
+        return "on"
+    end
+end
+print(new Lamp():get())    --> off
+
+local function copy(value: "a" | "b" | number): "a" | "b" | number
+    value = 1
+    if value is string then value = value end
+    if value is string then return value end
+    return value
+end
+print(copy("a"))    --> 1
+
+class Shape end
+class Circle extends Shape
+    radius: number = 2
+end
+class Square extends Shape
+    size: number = 3
+end
+local shape: Circle | Square = new Circle()
+local function swap(): nil shape = new Square() end
+if shape is Circle then
+    print(shape.radius)    --> 2
+    swap()
+    if shape is Square then print(shape.size) end    --> 3
+end

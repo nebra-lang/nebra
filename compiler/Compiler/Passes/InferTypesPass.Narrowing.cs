@@ -252,11 +252,13 @@ public sealed partial class InferTypesPass
             var (passing, failing) = Split(pc, current, test);
             if ((passing == null || failing == null) && _narrowed.ContainsKey(path))
             {
-                var declared = Split(pc, Knowing(_narrowed.Remove(path), () => ResolveAccessPathType(pc, path)), test);
+                var declared = Split(pc, DeclaredTypeOf(pc, path), test);
                 (passing, failing) = (passing ?? declared.Passing, failing ?? declared.Failing);
             }
 
-            outcome = new Outcome(With(outcome.True, path, current, passing), With(outcome.False, path, current, failing));
+            passing ??= test.Fallback;
+            var (sure, not) = ChangesInCalls(pc, path) ? Split(pc, HeldTypeOf(pc, path), test) : (null, null);
+            outcome = new Outcome(Holding(pc, With(outcome.True, path, current, passing), path, sure), Holding(pc, With(outcome.False, path, current, failing), path, not));
             if (path is not FieldPath field || !pc.Pkg!.Types.GetByID(ResolveAccessPathType(pc, field.Base), out var owner) || owner is not UnionType) break;
 
             test = FieldTest(pc, field.Field, test);
@@ -276,7 +278,7 @@ public sealed partial class InferTypesPass
     private (TypID? Passing, TypID? Failing) Split(PassContext pc, TypID type, ValueTest test)
     {
         var members = MembersOf(pc, type).Select(member => Evaluate(pc, member)).ToList();
-        return (Join(members.SelectMany(test.Passing)) ?? test.Fallback, Join(members.SelectMany(test.Failing)));
+        return (Join(members.SelectMany(test.Passing)), Join(members.SelectMany(test.Failing)));
 
         TypID? Join(IEnumerable<Type> parts)
         {
@@ -670,6 +672,7 @@ public sealed partial class InferTypesPass
     {
         var test = PatternTest(pc, scrutinee, pattern);
         var (passing, failing) = test == null ? (remaining, remaining) : Split(pc, remaining, test);
+        if (passing == null) passing = Split(pc, DeclaredTypeOf(pc, scrutinee), test!).Passing ?? test!.Fallback;
         var outcome = test == null ? new Outcome(_narrowed, _narrowed) : Ask(pc, scrutinee, test);
         if (pattern.Binding is { } binding && binding.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(binding.Sym, passing ?? remaining);
 
