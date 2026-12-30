@@ -1,0 +1,94 @@
+class Button
+    name = "button"
+    onClick: (number) -> string = function(count) return type(count) end
+    static onCreate: (string) -> string = function(text) return type(text) end
+    bare: () -> number = function(...) return select("#", ...) end
+    onShow: (Button, number) -> string = function(button, count) return button.name .. count end
+    onHide: (any, number) -> string = function(button, count) return button.name .. -count end
+    onAny: (...any) -> number = function(...) return select("#", ...) end
+    get handler(): (number) -> string return function(count) return type(count) end end
+end
+
+class Special extends Button
+end
+
+local button, special = new Button(), new Special()
+print(button.onClick(1), special.onClick(1), Button.onCreate("a"), button.bare(), button.handler(1))    --> number	number	string	0	number
+print(button:onClick(1))    --!! W402C --> table
+print(special:onClick(1))    --!! W402C --> table
+print(Button:onCreate("a"))    --!! W402C --> table
+print(button:bare())    --!! W402C --> 1
+print(button:handler(1))    --!! W402C --> table
+print(button:onAny(1, 2))    --!! W402C --> 3
+print(button:onShow(3), special:onShow(4), button:onHide(5))    --> button3	button4	button-5
+
+class Box<T>
+    apply: (T) -> T = function(value) return value end
+    applyTo: (Box<T>, T) -> T = function(_, value) return value end
+    function run(value: T): T
+        return self:applyTo(self.apply(value))
+    end
+end
+
+local box: Box<number> = new Box()
+print(box:run(1), box:applyTo(2), box.apply(3))    --> 1	2	3
+print(type(box:apply(4)))    --!! W402C --> table
+
+interface Listener
+    onMessage: (string) -> string
+    onClose: (Listener, number) -> string
+end
+
+local listener: Listener = {
+    onMessage = function(text) return type(text) end,
+    onClose = function(_, code) return type(code) end,
+}
+print(listener.onMessage("a"), listener:onClose(1))    --> string	number
+print(listener:onMessage("a"))    --!! W402C --> table
+
+local handlers: { [string]: (number) -> string } = { start = function(count) return type(count) end }
+print(handlers.start(1))    --> number
+print(handlers:start(1))    --!! W402C --> table
+
+local tools = {
+    count = function(value: any): string return type(value) end,
+    add = function(value: any, by: number): string return type(value) .. by end,
+}
+print(tools.count("a"), tools:add(2))    --> string	table2
+print(tools:count("a"))    --!! W402C --> table
+
+class Loader
+    load: (string, (number) -> nil) -> nil = function(name, done) done(#name) end
+    loadBy: (Loader, string, (number) -> nil) -> nil = function(_, name, done) done(#name * 2) end
+end
+
+local async function loadAll(loader: Loader)
+    print(await loader.load("abc"), await loader:loadBy("abc"))
+end
+loadAll(new Loader())    --> 3	6
+
+class Printer
+    write: (Printer, number) -> string = function(_, count) return "printer " .. count end
+end
+class Screen
+    function write(count: number): string return "screen " .. count end
+end
+class File
+    write: (number) -> string = function(count) return type(count) end
+end
+
+local function writeTo(target: Printer | Screen): string return target:write(1) end
+print(writeTo(new Printer()), writeTo(new Screen()))    --> printer 1	screen 1
+
+local function writeAny(target: Printer | File): any
+    return target:write(1)    --!! W402C
+end
+print(writeAny(new File()))    --> table
+
+local function describe(value: number): string return "number" end
+local function describe(value: string): string return "string" end
+class Descriptions
+    of = describe
+end
+local descriptions = new Descriptions()
+print(descriptions.of(1), descriptions.of("a"))    --> number	string

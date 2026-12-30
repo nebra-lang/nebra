@@ -1,0 +1,53 @@
+enum Direction Up Down end
+enum Size Small Big end
+enum Count One = 1 Two = 2 end
+
+class Board
+    last = ""
+    operator [](key: Direction): string return "read " .. tostring(key) end
+    operator []=(key: Direction, value: Size) self.last = tostring(key) .. " to " .. tostring(value) end
+    operator []=(key: string, value: Direction) self.last = key .. " to " .. tostring(value) end
+    operator *(other: Direction): string return "* " .. tostring(other) end
+    operator +(other: Direction | Size): string return "+ " .. tostring(other) end
+    operator <(other: Direction): boolean return other == Up end
+    operator ==(other: Direction): boolean return other == Up end
+    operator |(other: { side: Direction }): string return "side " .. tostring(other.side) end
+end
+extend Board
+    operator -(other: Direction): string return "- " .. tostring(other) end
+end
+extend number
+    operator [](key: Direction): string return self .. " at " .. tostring(key) end
+end
+
+local board = new Board()
+print(board[Up], board * Down, board + Big, board + Up, board - Down)    --> read 0	* 1	+ 1	+ 0	- 1
+print(Up > board, board < Down, board == Up, board ~= Up)    --> true	false	true	false
+print(board | { side = Down }, (5)[Up])    --> side 1	5 at 0
+local isUp = false
+print(board[isUp and Up or Down], board * (Up))    --> read 1	* 0
+print(board * match isUp case true then Up case _ then Down end)    --> * 1
+
+board[Up] = Big
+print(board.last)    --> 0 to 1
+board["key"] = Down
+print(board.last)    --> key to 1
+board[Up], board[Down] = Small, isUp and Small or Big
+print(board.last)    --> 0 to 0
+
+match board
+    case Up then print("up")    --> up
+    case _ then print("not up")
+end
+
+class Single
+    operator *(count: Count): number return count end
+end
+class Double
+    operator *(count: Count): number return count * 2 end
+end
+local either: Single | Double = new Double()
+print(either * Two)    --> 4
+
+local direction = Direction.Down
+print(direction == (Down), direction == (isUp and Up or Down))    --> true	true

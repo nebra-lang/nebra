@@ -66,7 +66,7 @@ total = total + count
 - Extra fields fit structs and interfaces, but reading a field the type does not declare is an error. After 0.5.25 a table with an `__index` field and one given to `setmetatable` are open: any field of them is `any`.
 - `{ meta __call: (any, number) -> string }` types what a table has through its metatable. After 0.5.25 such a table can be called, and `meta __index`, `__newindex` and the operators (`__add`, `__len`, `__eq`, ...) check their operands. The first parameter is the table itself.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
-- `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
+- `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on. After 0.5.25 that covers loop variables (`local mut target = player` to change the object) and imported names, unless the module exports them as `local mut`.
 - `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
 
 ## 3. Nil handling and narrowing
@@ -99,6 +99,8 @@ After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `asser
 Up to 0.5.25 copy a field to a local and test the local, and after `guard` or `assert` use `x!` or an `if`.
 
 `a?.b` reads a field of a nullable value, `f?()` calls a nullable function, `a ?? b` replaces only nil, `x!` asserts non-nil without a runtime check.
+
+`flag and text` is `false | string` and `flag or text` is `true | string` after 0.5.25, so `if` or a further `or` leaves the `string`. Up to then both keep the whole `boolean`: write `if flag then` or `flag and text or ""`.
 
 ## 4. Functions
 
@@ -139,6 +141,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - A local is known from the statement after its declaration on. Functions written above it cannot use it.
 - After 0.5.25, `function name()` assigns `name` if that is a local or parameter, as in Lua. Up to 0.5.25 it is E1001.
 - A function in a table called with `:` needs a written `self` parameter: `function bump(self: any, by: number)`.
+- A field of a class or interface holding a function is no method: call it with `.`, or with `:` only when its first parameter takes the object. Versions after 0.5.25 warn otherwise (W402C); up to then `button:onClick()` can crash the compiler.
 
 ## 5. Control flow
 
@@ -252,7 +255,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
-- After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports.
+- After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports. On a map with string keys `map.name` always reads the key, so extend such a map with methods, not getters (`W4098`).
 
 ## 7. Interfaces, contracts, enums, match
 
@@ -310,7 +313,7 @@ print(new Person():shout(), describe(State.Idle))
 - In interfaces `method` members are called with `:`, `function` members with `.`. Do not write `self` in the signature.
 - A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
-- Enum members without values count from 0. A value is a constant or an operation on constants, such as `1 << 3`; after 0.5.25 anything else is E4050. Where the enum type is expected, `Idle` stands for `State.Idle`.
+- Enum members without values count from 0. A value is a constant or an operation on constants, such as `1 << 3`; after 0.5.25 anything else is E4050. Where the enum type is expected, `Idle` stands for `State.Idle`, after 0.5.25 also as the operand of an operator that takes the enum (`board[Up]`).
 - The name of a class or enum is not a value of its type: after 0.5.25 `take(Animal)` for `animal: Animal` and `paint(Color)` for `color: Color` are E2001. Type a parameter that takes the class itself `any` or `table`.
 - Interfaces, contracts and type parameters have no value at runtime; after 0.5.25 using their name as one is E4069. `reflect.Of(Shape)` and names of a `declare interface` are fine.
 - An enum cannot be changed: after 0.5.25 `Color.Red = 5`, `Color.New = 1` and `function Color.name()` are E406A.
@@ -442,7 +445,7 @@ A build writes the exports of the project to `<output>/<name>.d.neb` unless `gen
 
 | Operator | Note |
 |---|---|
-| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. After 0.5.25 the other side takes any value, `nil` and booleans included, through `tostring`. Between `any` values it stays Lua's addition |
+| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. After 0.5.25 the other side takes any value, `nil` and booleans included, through `tostring`. Between `any` values it stays Lua's addition, after 0.5.25 also for `number \| string` without a string beside it (`W2051`; it was joined before) |
 | `..` | concatenates, but builds a range between two numbers |
 | `x++ ++x x~~ ~~x` | increment and decrement; `~~` is not a double bitwise not |
 | `&& \|\| ! !=` | same as `and or not ~=` |
@@ -528,7 +531,7 @@ Type packages exist for nanos world (`@nebra-lang/nanos-world`), LÖVE (`@nebra-
 
 nanos world needs `import_statement = 'Package.Require(%s)'` and `import_extension = ".lua"`. After 0.5.25 `nebra run`, `nebra test` and `nebra compile` load modules with `require` in such a project; before, they failed at the first import, also of `nebra:test`.
 
-`[sides]` maps globs to `client`, `server` and `shared`. A shared file may only use shared symbols and modules. `import type` is allowed across sides. Mark declarations with `@side(server)`.
+`[sides]` maps globs to `client`, `server` and `shared`. A shared file may only use shared symbols and modules. `import type` is allowed across sides. Mark declarations with `@side(server)`. Overloads may have different sides; a call that only one of another side takes is E6002.
 
 Annotations such as `@name(args)` rewrite code at compile time. A custom one is a file `annotations/name.neb` exporting `annotation` (targets and params) and `apply(target, args)`. `apply` returns the target, a list that takes its place, or `{}` to remove it; returning nothing is an error. Arguments are literals and tables of literals, never names. Annotation files are always 1-based and run on Lua 5.4 inside of the compiler. After 0.5.25 they are type-checked and know neither the `globals` of the project nor its packages. Prefer a function when it does the job.
 
@@ -554,7 +557,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2007 | match misses cases | handle each variant |
 | E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
 | E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
-| E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
+| E200E | a function with a return type can reach its end, or after 0.5.25 a `return` or `guard` without a value | return a value on every way, or add the missing `case` |
 | E2012 | unknown field of a string or union, after 0.5.25 also of a list: `list.push`, `list.length` | `table.insert(list, value)`, `#list` |
 | E2011 | unknown method, up to 0.5.25 also `s:upper()` | check the name; `string.upper(s)` |
 | E2015 | nothing tells the type under `allow_any = false` | annotate |

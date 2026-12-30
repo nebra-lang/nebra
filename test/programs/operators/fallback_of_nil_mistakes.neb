@@ -1,0 +1,5 @@
+local number: number = nil ?? "text"    --!! E2001
+local function pick(name: string?): number
+    if name == nil then return name ?? "text" end    --!! E2001
+    return name ?? 5    --!! E2001
+end

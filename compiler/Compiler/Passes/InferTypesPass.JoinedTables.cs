@@ -54,6 +54,9 @@ public sealed partial class InferTypesPass
     private TypID? WiderType(PassContext pc, TypID one, TypID other)
     {
         if (JoinedTables(pc, GetType(pc, one), GetType(pc, other)) is { } joined) return joined.ID;
-        return IsTypeAssignable(pc, one, other) ? one : IsTypeAssignable(pc, other, one) ? other : null;
+        if (!IsTypeAssignable(pc, one, other)) return IsTypeAssignable(pc, other, one) ? other : null;
+
+        var holdsUnknown = GetType(pc, other) is TupleType values && values.Fields.Exists(field => field.Type.Kind == TypeKind.PrimitiveAny);
+        return holdsUnknown && IsTypeAssignable(pc, other, one) ? JoinResults(pc, [one, other]) : one;
     }
 }

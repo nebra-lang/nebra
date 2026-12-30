@@ -1,0 +1,53 @@
+extend { [number]: string }
+    get size(): number
+        local count = 0
+        for _ in pairs(self) do count = count + 1 end
+        return count
+    end
+    function described(): string return "size " .. self.size end
+end
+local names: { [number]: string } = { [5] = "x", [7] = "y" }
+print(names.size, names:described())    --> 2	size 2
+local maybe: { [number]: string }? = names
+print(maybe?.size)    --> 2
+
+extend { [boolean]: any }
+    get yes(): any return self[true] end
+end
+local flags: { [boolean]: any } = { [true] = "on" }
+print(flags.yes)    --> on
+
+extend { ["a" | "b"]: number }
+    get both(): number return (self.a ?? 0) + (self.b ?? 0) end
+    get a(): number return 0 end    --!! W4098
+end
+local counts: { ["a" | "b"]: number } = { a = 1, b = 2 }
+print(counts.both, counts.a)    --> 3	1
+
+extend { [string]: number }
+    get total(): number return self:sum() end    --!! W4098
+    function sum(): number
+        local sum = 0
+        for _, value in pairs(self) do sum = sum + value end
+        return sum
+    end
+end
+local prices: { [string]: number } = { bread = 2, milk = 1 }
+print(prices.total, prices:sum(), ({ bread = 2 }).total)    --> nil	3	2
+prices.total = 5
+print(prices.total, prices["total"])    --> 5	5
+
+extend { [string]: number }?
+    function count(): number return self == nil and 0 or 1 end
+end
+local none: { [string]: number }? = nil
+print(none:count(), prices:count())    --> 0	1
+
+extend table
+    get kind(): string return "table" end    --!! W4098
+end
+extend any
+    get kind(): string return "any" end
+end
+local tagged: { [string]: string } = { kind = "own" }
+print(tagged.kind, names.kind, ({ 1 }).kind, ({ x = 1 }).kind, (5).kind)    --> own	table	table	table	any

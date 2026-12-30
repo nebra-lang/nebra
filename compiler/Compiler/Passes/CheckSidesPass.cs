@@ -41,7 +41,9 @@ public sealed class CheckSidesPass()
         switch (node)
         {
             case ImportStmt import: CheckImport(ctx, import, fileMask); break;
+            case NameExpr name when IsReachable(OverloadsOf(ctx.Pkg!, name), fileMask): break;
             case NameExpr name: CheckNameRef(ctx, name.Name, fileMask); break;
+            case DotAccessExpr member when IsReachable(ClassReference.OverloadsOfExport(ctx.Pkg!, member), fileMask): break;
             case DotAccessExpr member when ClassReference.MemberOfModule(ctx.Pkg!, member) is { } exported: CheckSide(ctx, exported, member.FieldName, fileMask); break;
             case NewExpr creation: CheckNameRef(ctx, creation.ClassName, fileMask); break;
             case TypeCheckExpr check: VisitTypeRef(ctx, check.TargetType, fileMask); break;
@@ -69,6 +71,16 @@ public sealed class CheckSidesPass()
                 break;
         }
     }
+
+    /// <summary>
+    /// Whether the file reaches one of several functions of the same name. <see cref="InferTypesPass"/> knows which of
+    /// them a call takes and reports one of another side.
+    /// </summary>
+    private static bool IsReachable(List<Symbol> overloads, Side fileMask) =>
+        overloads.Count > 1 && overloads.Exists(overload => overload.Side.IsAccessibleFrom(fileMask));
+
+    private static List<Symbol> OverloadsOf(PackageContext package, NameExpr name) =>
+        (name.Name.Overloads ?? []).Select(overload => package.Syms.GetByID(overload, out var symbol) ? symbol : null).OfType<Symbol>().ToList();
 
     private static void CheckClass(PassContext ctx, ClassDecl declaration, Side fileMask)
     {

@@ -37,7 +37,23 @@ public sealed partial class InferTypesPass
     /// string: <c>+</c> unless <c>concat_operator</c> names another one.
     /// </summary>
     private bool IsTextOperator(PassContext pc, BinaryExpr bin, TypID left, TypID right) =>
-        bin.Op != BinaryOp.Concat && bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, left) || IsText(pc, right));
+        bin.Op != BinaryOp.Concat && bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, ValueTypeOf(pc, bin.Left, left)) || IsText(pc, ValueTypeOf(pc, bin.Right, right)));
+
+    /// <summary>
+    /// The <paramref name="type"/> of <paramref name="operand"/>, or that of its value where it names a member of an
+    /// enum: another member may have a value of another type.
+    /// </summary>
+    private TypID ValueTypeOf(PassContext pc, Expr operand, TypID type)
+    {
+        if (Unparen(operand) is DotAccessExpr member && GetType(pc, member.Object.Type) is not EnumTableType) return type;
+
+        return ConstantOf(pc, operand)?.Member?.Value switch
+        {
+            string => pc.Types.PrimString.ID,
+            long or double => pc.Types.PrimNumber.ID,
+            _ => type,
+        };
+    }
 
     /// <summary>
     /// Marks <paramref name="bin"/> as joining text if it does. Next to a string the other side may be
@@ -49,6 +65,7 @@ public sealed partial class InferTypesPass
         if (!IsTextOperator(pc, bin, left, right)) return false;
 
         bin.JoinsText = true;
+        (left, right) = (ValueTypeOf(pc, bin.Left, left), ValueTypeOf(pc, bin.Right, right));
         if (!IsCertain(left) && !IsCertain(right)) EnsureNotNil(pc, IsText(pc, left) ? bin.Left.Span : bin.Right.Span, IsText(pc, left) ? left : right);
         return true;
 
@@ -86,9 +103,32 @@ public sealed partial class InferTypesPass
         var any = pc.Types.PrimAny.ID;
         if (left == any && !IsTypeAssignable(pc, number, StripNil(pc, right)) || right == any && !IsTypeAssignable(pc, number, StripNil(pc, left))) return any;
 
-        EnsureAssignable(pc, bin.Left.Span, number, left);
-        EnsureAssignable(pc, bin.Right.Span, number, right);
+        EnsureNumber(pc, bin, bin.Left, left);
+        EnsureNumber(pc, bin, bin.Right, right);
         return MayDefineOperators(pc, left) || MayDefineOperators(pc, right) ? any : number;
+    }
+
+    /// <summary>
+    /// Checks an operand of <paramref name="bin"/>. One that may be a number or text has no single meaning beside the
+    /// symbol that joins text: it is added, as in Lua, and a warning says so.
+    /// </summary>
+    private void EnsureNumber(PassContext pc, BinaryExpr bin, Expr operand, TypID type)
+    {
+        type = ValueTypeOf(pc, operand, type);
+        if (bin.Op != Codegen.LuaGenerator.ConcatOperator(pc.Config) || !MayBeTextOrNumber(pc, type))
+        {
+            EnsureAssignable(pc, operand.Span, pc.Types.PrimNumber.ID, type);
+            return;
+        }
+
+        EnsureNotNil(pc, operand.Span, type);
+        pc.Diag.Report(operand.Span, DiagnosticCode.WrnCalculatesWithText, OperatorSymbol(BinaryOpToMetamethod(bin.Op)!), TypeName(pc, type));
+    }
+
+    private bool MayBeTextOrNumber(PassContext pc, TypID type)
+    {
+        var kinds = OperandsOf(pc, type).Select(operand => operand.Kind).ToHashSet();
+        return kinds.SetEquals([TypeKind.PrimitiveString, TypeKind.PrimitiveNumber]);
     }
 
     /// <summary>Checks the operands of <c>&lt;</c> and the like: two numbers or two strings, which Lua cannot compare with each other.</summary>
@@ -180,18 +220,19 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// What <paramref name="value"/> may be when it is neither <c>nil</c> nor <c>false</c>, as the
     /// left side of <c>or</c> is when it gives the result: <c>cond and a</c> is <c>a</c> then,
-    /// whatever <c>cond</c> is.
+    /// whatever <c>cond</c> is. <c>null</c> when it is never truthy.
     /// </summary>
-    private TypID TruthyPartOf(PassContext pc, Expr value)
+    private TypID? TruthyPartOf(PassContext pc, Expr value)
     {
         switch (Unparen(value))
         {
             case BinaryExpr { Op: BinaryOp.And } both:
                 return TruthyPartOf(pc, both.Right);
             case BinaryExpr { Op: BinaryOp.Or } either:
-                return JoinTypes(pc, [GetType(pc, TruthyPartOf(pc, either.Left)), GetType(pc, TruthyPartOf(pc, either.Right))]);
+                return TruthyPartOf(pc, either.Left) is not { } left ? TruthyPartOf(pc, either.Right)
+                    : TruthyPartOf(pc, either.Right) is { } right ? UnionOfValues(pc, [GetType(pc, left), GetType(pc, right)]) : left;
             default:
-                return Split(pc, FirstValue(pc, value.Type), Truthiness(pc)).Passing ?? pc.Types.PrimAny.ID;
+                return Split(pc, TruthOr(pc, value, FirstValue(pc, value.Type)), Truthiness(pc)).Passing is { } truthy ? WithoutFalse(pc, truthy) : null;
         }
     }
 }

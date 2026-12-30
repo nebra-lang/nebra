@@ -6,39 +6,87 @@ namespace Nebra.Compiler.Passes;
 
 public sealed partial class InferTypesPass
 {
+    /// <summary>A function a type of a union has under a name: a method of it, or one a field or getter holds.</summary>
+    private readonly record struct UnionMethod(Type Receiver, FunctionType Function, bool IsHeld);
+
     /// <summary>
-    /// The method <paramref name="name"/> of every type in <paramref name="union"/>, with the type it
-    /// belongs to; <c>null</c> when one of them has none. Methods of extensions are left out, since
-    /// which function runs is decided while compiling.
+    /// The method <paramref name="name"/> of every type in <paramref name="union"/>, or the function it
+    /// holds under that name; <c>null</c> when one of them has none. Methods of extensions are left out,
+    /// since which function runs is decided while compiling.
     /// </summary>
-    private List<(Type Receiver, FunctionType Method)>? MethodsOfEveryMember(PassContext pc, UnionType union, string name)
+    private List<UnionMethod>? MethodsOfEveryMember(PassContext pc, UnionType union, string name)
     {
-        var methods = new List<(Type, FunctionType)>();
+        var methods = new List<UnionMethod>();
         foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID, name))))
         {
             var method = ResolveMethodOnType(pc, member, name);
-            if (method == null && ResolveExtensionMethod(pc, member, name).Item1 == null) method = LibraryMethodOf(member, name);
+            var held = method == null || member is StructType;
+            if (method == null && ResolveExtensionMethod(pc, member, name).Item1 == null)
+            {
+                method = LibraryMethodOf(member, name);
+                held = method == null;
+                method ??= MemberOf(pc, member, name) as FunctionType;
+            }
+
             if (method == null) return null;
-            methods.Add((member, method));
+            methods.Add(new UnionMethod(member, method, held));
         }
 
         return methods;
     }
 
-    /// <summary>Checks a call to a method each type of a union has, and gives the type of what any of them returns.</summary>
-    private TypID CallMemberMethods(PassContext pc, List<(Type Receiver, FunctionType Method)> methods, CallArguments arguments)
+    /// <summary>Checks a call to a method <paramref name="name"/> each type of a union has, and gives the type of what any of them returns.</summary>
+    private TypID CallMemberMethods(PassContext pc, NameRef name, List<UnionMethod> methods, CallArguments arguments, bool isAwaited, out CheckedCall? called)
     {
-        var results = new List<Type>();
-        foreach (var (receiver, method) in methods)
+        called = null;
+        var results = new List<TypID>();
+        var calls = new List<CheckedCall?>();
+        var reported = pc.Diag.Diagnostics.Count;
+        foreach (var (receiver, method, isHeld) in methods)
         {
-            var passesReceiver = receiver is ClassType || StartsWithSelfParam(method) || Type.LibraryMethodsOf(receiver).Any();
-            var passed = passesReceiver ? arguments.WithReceiver(receiver.ID) : arguments;
-            var fits = Takes(pc, method, passed);
-            results.Add(GetType(pc, CompleteCall(pc, method, passed)));
-            if (!fits) break;
+            results.Add(isHeld ? CallHeldFunction(pc, name, method, receiver.ID, arguments, isAwaited, out var call) : CallMethod(receiver, method, out call));
+            if (pc.Diag.Diagnostics.Count > reported) return pc.Types.PrimAny.ID;
+            calls.Add(call);
         }
 
-        return JoinTypes(pc, results);
+        called = OneOf(calls);
+        return JoinResults(pc, results);
+
+        TypID CallMethod(Type receiver, FunctionType method, out CheckedCall? call)
+        {
+            call = null;
+            var passesReceiver = receiver is ClassType || StartsWithSelfParam(method) || Type.LibraryMethodsOf(receiver).Any();
+            var passed = passesReceiver ? arguments.WithReceiver(receiver.ID) : arguments;
+            var (overloads, sides) = CollectMethodOverloads(pc, receiver, name.Name, staticOnly: false);
+            if (overloads.Count < 2) return CompleteCall(pc, method, passed, isAwaited, out call);
+            if (PickMethod(pc, receiver, name, overloads, sides, passed, isAwaited) is { } picked) return CompleteCall(pc, picked.Function, passed, isAwaited, out call);
+
+            ReportNoMatchingOverload(pc, name.Name, overloads, passed, passesReceiver);
+            return pc.Types.PrimAny.ID;
+        }
+    }
+
+    /// <summary>The call that is any of <paramref name="calls"/>, <c>null</c> when one of them runs an unknown function.</summary>
+    private static CheckedCall? OneOf(List<CheckedCall?> calls) =>
+        calls.Count > 0 && calls.TrueForAll(call => call != null) ? calls[0]! with { Others = calls.Skip(1).Select(call => call!).ToList() } : null;
+
+    /// <summary>
+    /// The type of the values a call gives that returns any of <paramref name="results"/>: where one of them has
+    /// several, those at the same place joined, and <c>nil</c> in the place of those another one does not have.
+    /// </summary>
+    private static TypID JoinResults(PassContext pc, List<TypID> results)
+    {
+        var types = results.Select(result => pc.Pkg!.Types.GetByID(result, out var type) ? type : pc.Types.PrimAny).ToList();
+        if (types.Exists(type => type.Kind == TypeKind.PrimitiveAny) || !types.Exists(type => type is TupleType or VariadicType)) return JoinTypes(pc, types);
+
+        var count = types.Max(type => type is TupleType tuple ? tuple.Fields.Count(field => field.Type is not VariadicType) : type is VariadicType ? 0 : 1);
+        var values = Enumerable.Range(0, count).Select(place => JoinTypes(pc, results.Select(result => ValueAt(result, place)))).ToList();
+        var tails = types.Select(type => type as VariadicType ?? (type as TupleType)?.Fields.LastOrDefault()?.Type as VariadicType).OfType<VariadicType>().Select(tail => tail.ElementType).ToList();
+        if (tails.Count > 0) values.Add(pc.Types.VariadicOf(pc.Types.GetByID(JoinTypes(pc, tails), out var further) ? further : pc.Types.PrimAny).ID);
+
+        return pc.Types.TupleOf(values.Select(value => new TupleType.Field(pc.Types.GetByID(value, out var type) ? type : pc.Types.PrimAny)));
+
+        Type ValueAt(TypID result, int place) => pc.Types.GetByID(ReturnedAt(pc, result, place), out var type) ? type : pc.Types.PrimNil;
     }
 
     /// <summary>
@@ -46,24 +94,29 @@ public sealed partial class InferTypesPass
     /// with the first one that does not take <paramref name="arguments"/> reported. An operator of an extension
     /// is left out, since which function runs is decided while compiling.
     /// </summary>
-    private bool TryCallEveryMember(PassContext pc, Type type, CallArguments arguments, out TypID result)
+    private bool TryCallEveryMember(PassContext pc, Type type, CallArguments arguments, bool isAwaited, out TypID result, out CheckedCall? called)
     {
         result = pc.Types.PrimAny.ID;
+        called = null;
         if (type is not UnionType union) return false;
 
-        var results = new List<Type>();
+        var results = new List<TypID>();
+        var calls = new List<CheckedCall?>();
         var reported = pc.Diag.Diagnostics.Count;
         foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID))))
         {
-            if (member.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) results.Add(pc.Types.PrimAny);
-            else if (member is FunctionType { Overloads.Count: 0 } function) results.Add(GetType(pc, CompleteCall(pc, function, arguments)));
-            else if (TryCallHeld(pc, member, arguments, out var held)) results.Add(GetType(pc, held));
+            CheckedCall? call = null;
+            if (member.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) results.Add(pc.Types.PrimAny.ID);
+            else if (member is FunctionType { Overloads.Count: 0 } function) results.Add(CompleteCall(pc, function, arguments, isAwaited, out call));
+            else if (TryCallHeld(pc, member, arguments, out var held)) results.Add(held);
             else return false;
 
             if (pc.Diag.Diagnostics.Count > reported) return true;
+            calls.Add(call);
         }
 
-        result = JoinTypes(pc, results);
+        result = JoinResults(pc, results);
+        called = OneOf(calls);
         return true;
     }
 

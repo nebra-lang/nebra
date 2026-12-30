@@ -1,0 +1,14 @@
+class Text
+    function put(value: number): string return "number" end
+    function put(value: string): string return "string" end
+end
+class Count
+    function put(value: number): number return 1 end
+    function put(value: boolean): number return 2 end
+end
+
+local function use(target: Text | Count)
+    local result: string = target:put(1)    --!! E2001
+    target:put({})    --!! E4046
+    target:put("a")    --!! E4046
+end

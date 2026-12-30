@@ -1,0 +1,35 @@
+class Memory
+    async function load(key: string): string return key end
+    async function save(key: string) end
+    async function find(key: string, limit: number?): string return key end
+    async function all(...: string): string return "" end
+    function size(): number return 1 end
+end
+class Disk
+    async function load(key: string): string return key end
+    async function save(key: string) end
+    async function find(key: string): string return key end
+    async function all(key: string): string return "" end
+    async function size(): number return 2 end
+end
+
+local async function use(store: Memory | Disk)
+    local text: number = await store:load("a")    --!! E2001
+    await store:load(1)    --!! E2001
+    await store:load()    --!! E2004
+    print(await store:size())    --!! E200C
+    print(await store:find("a"))    --!! E2050
+    print(await store:all("a"))    --!! E2050
+    local loaded = store:load("a")    --!! E2043
+    store:load("a")
+    store:save("a")
+    await store:save("a")
+end
+local async function twice(count: number): number return count * 2 end
+local async function sum(count: number, other: number?): number return count end
+local async function pick(isBig: boolean)
+    local change = isBig and twice or sum
+    print(await change(1))    --!! E2050
+    print(change(1))    --!! E2043
+    if isBig then change(1) end
+end

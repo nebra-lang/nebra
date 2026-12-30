@@ -1,0 +1,29 @@
+local function next(value: number | string) return value + 1 end    --!! W2051
+print(next(5) == 6, next("5") == 6, (pcall(next, "a")))    --> true	true	false
+
+local function sum(one: number | string, other: number | string) return one + other end    --!! W2051 W2051
+print(sum(1, 2))    --> 3
+
+local width = os.getenv("NEBRA_NO_SUCH_VARIABLE") or 100
+local wider = width + 1    --!! W2051
+print(wider)    --> 101
+local small: 1 | "a" = 1
+local larger = small + 1    --!! W2051
+print(larger)    --> 2
+
+local function joined(value: number | string)
+    return "a" + value + 1, value + "b", value .. 1, `{value + "c"}`
+end
+print(joined(5))    --> a51	5b	51	5c
+
+local function known(value: number | string)
+    if value is string then return value + 1 end
+    return value + 1
+end
+print(known("a"), known(1))    --> a1	2
+
+enum Mixed
+    Number = 1
+    Text = "text"
+end
+print(Mixed.Number + 1, Mixed.Text + 1)    --> 2	text1

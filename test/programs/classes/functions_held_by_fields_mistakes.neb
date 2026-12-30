@@ -1,0 +1,44 @@
+class Button
+    onClick: (number) -> string = function(count) return "clicked " .. count end
+    onShow: (Button, number) -> string = function(button, count) return "shown " .. count end
+    get handler(): (number) -> string return function(count) return "handled " .. count end end
+    static onCreate: (Button, number) -> nil = function(button, count) end
+end
+
+local button = new Button()
+print(button:onClick())    --!! W402C E2004
+print(button:onClick("a"))    --!! W402C E2001
+print(button:onShow())    --!! E2004
+print(button:onShow("a"))    --!! E2001
+print(button:onShow(1, 2))    --!! E2004
+print(button.onShow(1))    --!! E2004
+
+class Special extends Button
+    function show()
+        super:onClick(1)    --!! E2011
+        super:handler(1)    --!! E2011
+        super:onCreate(1)
+        self.onClick(1)
+    end
+end
+
+declare class Window
+    onResize: (number) -> nil
+    static create: (string) -> Window
+end
+
+local function open(window: Window)
+    window.onResize(1)
+    window:onResize(1)    --!! W402C
+    window:onResize("a")    --!! W402C E2001
+    Window:create("a")    --!! W402C
+end
+
+local function describe(value: number): string return "number" end
+local function describe(value: string): string return "string" end
+class Descriptions
+    of = describe
+end
+local descriptions = new Descriptions()
+print(descriptions:of(1))    --!! W402C
+print(descriptions:of({}))    --!! W402C E4046

@@ -88,6 +88,10 @@ public sealed class CheckMemberSidesPass()
         return true;
     }
 
+    /// <summary>The member called <paramref name="name"/> of <paramref name="type"/> as a message names it: with the type that declares it.</summary>
+    internal static string LabelOf(PassContext ctx, Type type, string name) =>
+        MembersNamed(ctx, Definition(type), name).FirstOrDefault() is { } member ? $"{member.OwnerName}.{name}" : name;
+
     /// <summary>The members called <paramref name="name"/> of a class, an interface or what bounds a type parameter.</summary>
     private static IEnumerable<ClassMember> MembersNamed(PassContext ctx, Type? type, string name) => type switch
     {

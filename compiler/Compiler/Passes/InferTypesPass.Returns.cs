@@ -180,7 +180,7 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// The return checks of every function with a declared return type: each returned value has to
     /// fit it, and one has to be returned on every way, so <paramref name="reachesEnd"/> has to be
-    /// false. A <c>never</c> function may not return at all, neither with a value nor at its end.
+    /// false and no <c>return</c> or <c>guard</c> may go without one. A <c>never</c> function may not return at all, neither with a value nor at its end.
     /// </summary>
     private void CheckReturnFlow(PassContext pc, TypID declared, List<Stmt> body, ReturnStmt? tail, bool reachesEnd, TextSpan reportSpan)
     {
@@ -195,9 +195,16 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        foreach (var (values, span) in ReturnedValues(body, tail)) CheckReturned(pc, declared, values, span);
+        var requiresValue = ReturnTypeRequiresValue(pc, declared);
+        foreach (var (values, span) in ReturnedValues(body, tail))
+        {
+            if (values.Count > 0)
+                CheckReturned(pc, declared, values, span);
+            else if (requiresValue)
+                pc.Diag.ReportWithHelp(span, DiagnosticCode.ErrMissingReturn, $"write the value behind it, as in `return value` or `guard ... else value`, or make the return type nilable ('{TypeName(pc, declared)}?')", null, TypeName(pc, declared));
+        }
 
-        if (reachesEnd && ReturnTypeRequiresValue(pc, declared))
+        if (reachesEnd && requiresValue)
             pc.Diag.Report(reportSpan, DiagnosticCode.ErrMissingReturn, TypeName(pc, declared));
     }
 }

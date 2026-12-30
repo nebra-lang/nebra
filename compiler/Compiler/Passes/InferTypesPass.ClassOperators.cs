@@ -152,11 +152,9 @@ public sealed partial class InferTypesPass
         var (overloads, sides) = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false);
         if (PickOverload(pc, overloads, sides, arguments) is { } picked) return picked.Function;
 
-        var fileMask = ResolveFileSideMask(pc);
-        var index = sides.FindIndex(side => !side.IsAccessibleFrom(fileMask));
-        if (index < 0 || PickOverload(pc, overloads, [], arguments) is not { } hidden) return null;
+        if (sides.TrueForAll(side => IsReachable(pc, side)) || PickOverload(pc, overloads, [], arguments) is not { } hidden) return null;
 
-        pc.Diag.Report(arguments.Span, DiagnosticCode.ErrSymbolWrongSide, $"{classType.Name}.operator {OperatorSymbol(metamethod)}", sides[index].Format(), fileMask.Format());
+        pc.Diag.Report(arguments.Span, DiagnosticCode.ErrSymbolWrongSide, $"{classType.Name}.operator {OperatorSymbol(metamethod)}", sides[hidden.Index].Format(), ResolveFileSideMask(pc).Format());
         return hidden.Function;
     }
 

@@ -35,7 +35,8 @@ public sealed partial class InferTypesPass
         TypeAddedField(pc, place, null, assigned.ID);
         _narrowed = Without(_narrowed, place);
         if ((IsExternal(pc, declaration.NamePath[0]) || IsClassName(pc, member.Object)) && TypeOfPath(pc, NamesOf(declaration)) == null) return;
-        if (!TrySynthesizeTarget(pc, target, assigned.ID, out var field)) return;
+        var given = assigned.ID;
+        if (!TrySynthesizeTarget(pc, target, null, ref given, out var field)) return;
 
         if (ReportsReadOnly(pc, target)) return;
 

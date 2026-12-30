@@ -1,0 +1,48 @@
+--! [rules]
+--! strict_nil = true
+local ages: { [string]: number } = { ann = 1, ben = 2, cid = 3 }
+ages["ann"] = nil
+ages.ben = nil
+print(ages.ann, ages.ben, ages.cid)    --> nil	nil	3
+ages.cid, ages.dora = nil, 4
+print(ages.cid, ages.dora)    --> nil	4
+
+class Holder
+    entries: { [string]: number } = { kept = 1, removed = 2 }
+    count: number = 1
+    static all: { [string]: string } = { removed = "x" }
+    function clear() self.entries.removed = nil end
+    function wrong() self.count = nil end    --!! E2001
+end
+local holder = new Holder()
+holder:clear()
+Holder.all.removed = nil
+print(holder.entries.kept, holder.entries.removed, next(Holder.all))    --> 1	nil	nil
+
+local maybe: { [string]: number }? = ages
+if maybe then maybe.dora = nil end
+print(next(ages))    --> nil
+
+local nested: { [string]: { [string]: number } } = { outer = { inner = 1 } }
+nested.outer.inner = nil
+print(next(nested.outer))    --> nil
+nested.outer = nil
+print(next(nested))    --> nil
+
+local either: { [string]: number } | { [string]: string } = { x = 1 }
+either.x = nil
+local options: { ["a" | "b"]: number } = { a = 1 }
+options.a = nil
+print(next(either), next(options))    --> nil	nil
+
+local function forget<T extends { [string]: number }>(map: T): T
+    map.x = nil
+    return map
+end
+print(next(forget({ x = 1 })))    --> nil
+
+local point: { x: number } = { x = 1 }
+point.x = nil    --!! E2001
+local missing = tonumber("x")
+ages.x = missing    --!! E2001
+ages["x"] = missing    --!! E2001

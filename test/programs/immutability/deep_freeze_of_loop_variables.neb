@@ -1,0 +1,20 @@
+--! [rules]
+--! immutable_default = true
+--! deep_freeze = true
+class Player
+    health = 10
+    function hurt(): nil self.health = self.health - 1 end
+end
+local players = { new Player(), new Player() }
+for index, player in ipairs(players) do
+    player.health = 0 --!! E200A
+end
+for _, player in pairs(players) do
+    player!.health = 0 --!! E200A
+end
+for _, player in ipairs(players) do
+    local mut target = player
+    target.health = 5
+    player:hurt()
+end
+for player in ipairs(players) do print(player) end

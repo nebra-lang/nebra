@@ -53,8 +53,8 @@ public sealed partial class InferTypesPass
             member.IsExported = ed.IsExported || module != null;
             member.IsGlobal = ed.IsDeclare && module == null && pc.File is { IsDeclarationFile: true };
 
-            if (member.Kind != ExtensionMemberKind.Operator && target is not TableMapType && HasOwnMember(target, member.Name.Name))
-                pc.Diag.Report(member.Name.Span, DiagnosticCode.WarnShadowedExtension, member.Name.Name, TypeName(pc, target.ID));
+            if (member.Kind != ExtensionMemberKind.Operator && HasOwnMember(pc, target, member.Kind, member.Name.Name))
+                pc.Diag.Report(member.Name.Span, target is TableMapType ? DiagnosticCode.WarnGetterIsKey : DiagnosticCode.WarnShadowedExtension, member.Name.Name, TypeName(pc, target.ID));
             if (member.Kind == ExtensionMemberKind.Getter)
                 ReportAccessorParameters(pc, AccessorKind.Getter, member.Name, member.Parameters);
             if (member.Kind == ExtensionMemberKind.Operator && !IsAllowedOperator(pc, target, member)) continue;
@@ -152,7 +152,7 @@ public sealed partial class InferTypesPass
     {
         if (pc.Types.ExtendedTypes.Count == 0 || !IsNullable(pc, receiver)) return null;
         if (!pc.Types.GetByID(receiver, out var type) || type is not UnionType) return null;
-        if (pc.Types.GetByID(MemberTypeOf(pc, StripNil(pc, receiver)), out var present) && HasOwnMember(present, name)) return null;
+        if (pc.Types.GetByID(MemberTypeOf(pc, StripNil(pc, receiver)), out var present) && HasOwnMember(pc, present, kind, name)) return null;
 
         return FindExtension(pc, type, kind, name);
     }
@@ -340,7 +340,7 @@ public sealed partial class InferTypesPass
     private bool TryExtensionGetter(PassContext pc, DotAccessExpr dot, Type baseType, Type written, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
-        if (pc.Types.ExtendedTypes.Count == 0 || HasOwnMember(baseType, dot.FieldName.Name)) return false;
+        if (pc.Types.ExtendedTypes.Count == 0 || HasOwnMember(pc, baseType, ExtensionMemberKind.Getter, dot.FieldName.Name)) return false;
         if (FindExtension(pc, written, ExtensionMemberKind.Getter, dot.FieldName.Name) is not { } getter) return false;
 
         result = UseGetter(pc, dot, getter, baseType);
@@ -362,14 +362,19 @@ public sealed partial class InferTypesPass
         return CompleteCall(pc, extension.Signature!, arguments.WithReceiver(receiver), isAwaited, out called);
     }
 
-    private static bool HasOwnMember(Type type, string name)
+    /// <summary>
+    /// Whether <paramref name="type"/> has a member <paramref name="name"/>, which wins over an extension member of
+    /// <paramref name="kind"/>. What is read from a map by a name it takes as a key is that key, while a call with
+    /// <c>:</c> reaches the methods of extensions.
+    /// </summary>
+    private bool HasOwnMember(PassContext pc, Type type, ExtensionMemberKind kind, string name)
     {
         switch (type)
         {
             case StructType structType:
                 return structType.Fields.Any(field => field.Name.Name == name);
-            case TableMapType:
-                return true;
+            case TableMapType map:
+                return kind == ExtensionMemberKind.Getter && IsTypeAssignable(pc, map.KeyType.ID, pc.Types.LiteralOf(LiteralValue.Of(name)).ID);
             case EnumType enumType:
                 return enumType.Members.Any(member => member.Name == name);
             case ClassType classType:

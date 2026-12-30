@@ -65,13 +65,13 @@ public sealed partial class InferTypesPass
     private TypID SynthesizeFor(PassContext pc, Expr value, TypID expected)
     {
         _waiting.Remove(value);
-        if (expected == TypID.Invalid || !TakesTypeFromContext(value)) return SynthesizeExpr(pc, value);
+        if (expected == TypID.Invalid || !(TakesTypeFromContext(value) || MayChooseTested(value))) return AsTypeParameter(pc, value, expected, SynthesizeExpr(pc, value));
 
         if (value is NameExpr name) name.ExpectedType = expected;
         _expectedTypes[value] = expected;
         try
         {
-            return SynthesizeExpr(pc, value);
+            return AsTypeParameter(pc, value, expected, SynthesizeExpr(pc, value));
         }
         finally
         {

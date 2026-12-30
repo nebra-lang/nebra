@@ -41,6 +41,17 @@ public sealed class AsyncMessageTests
     }
 
     [Fact]
+    public void AnAwaitedCallHasOnePlaceForTheCallback()
+    {
+        var error = Error("class A\n    async function load(id: number): number return id end\nend\nclass B\n    async function load(id: number, limit: number?): number return id end\nend\n"
+            + "async function use(source: A | B)\n    print(await source:load(1))\nend\n");
+
+        Assert.Equal(DiagnosticCode.ErrAwaitDifferentFunctions, error.Code);
+        Assert.Equal("'await' cannot call 'source:load', which may be functions with a different number of parameters before the callback", error.Message);
+        Assert.Contains("for example with 'is'", error.Help);
+    }
+
+    [Fact]
     public void AnAsyncFunctionIsNamedAsSuchWhereAValueIsExpected()
     {
         var error = Error("async function double(x: number): number return x * 2 end\nlocal plain: (number) -> number = double\nprint(plain)\n");

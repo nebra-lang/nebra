@@ -1,0 +1,24 @@
+class Text
+    function put(value: number): string return "text number" end
+    function put(value: string): string return "text string" end
+    async function load(id: number): string return "text id" end
+    async function load(name: string): string return "text name" end
+end
+class Count
+    function put(value: number): number return 1 end
+    function put(value: string): number return 2 end
+    async function load(id: number): number return 3 end
+    async function load(name: string): number return 4 end
+end
+
+local function use(target: Text | Count)
+    print(target:put(1), target:put("a"))
+end
+
+local async function load(target: Text | Count)
+    print(await target:load(1), await target:load("a"))
+end
+use(new Text())    --> text number	text string
+use(new Count())    --> 1	2
+load(new Text())    --> text id	text name
+load(new Count())    --> 3	4

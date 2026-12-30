@@ -1,0 +1,13 @@
+extend number
+    function double(): number return self * 2 end
+end
+class Box
+    constructor(own: number = (3):triple()) end    --!! E2011
+end
+class Named
+    constructor(name: string = (3):double()) end    --!! E2001
+end
+class Unknown
+    constructor(name = missing) end    --!! E1002
+end
+new Box("x")    --!! E2001

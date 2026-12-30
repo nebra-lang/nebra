@@ -454,7 +454,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     };
 
     /// <summary>
-    /// Copies the resolved type of <paramref name="source"/> (looked up in
+    /// Copies the resolved type and what else the name of an import has from its export, such as whether
+    /// <c>deep_freeze</c> protects what it holds, of <paramref name="source"/> (looked up in
     /// <paramref name="srcPkg"/>'s symbol arena) onto <paramref name="target"/>
     /// (looked up in <paramref name="tgtPkg"/>'s arena). The two arenas can be
     /// the same (intra-package import) or different (cross-package import,
@@ -472,6 +473,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         tgtSym.Side = srcSym.Side;
         tgtSym.ImportedFrom = srcSym.ImportedFrom != SymID.Invalid ? srcSym.ImportedFrom : source;
         tgtSym.ImportedKind = srcSym.ImportedKind ?? srcSym.Kind;
+        tgtSym.Flags |= srcSym.Flags & SymbolFlags.DeepFreeze;
     }
 
     /// <summary>

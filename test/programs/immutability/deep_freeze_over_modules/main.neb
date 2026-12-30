@@ -1,0 +1,39 @@
+--! [rules]
+--! immutable_default = true
+--! deep_freeze = true
+import { settings, settings as renamed, state, limits, Counter, counter } from "lib"
+import * as lib from "lib"
+import { settings as passedOn, state as passedState } from "passed_on"
+import answers from "returned"
+
+settings.a = 2 --!! E200A
+settings.inner.b = 2 --!! E200A
+renamed.a++ --!! E200A
+limits.most = 6 --!! E200A
+counter.value = 2 --!! E200A
+passedOn.a = 2 --!! E200A
+answers.second = 2 --!! E200A
+function settings.added(): nil end --!! E200A E403D
+
+lib.settings.a = 2 --!! E200A
+lib.settings.inner.b = 2 --!! E200A
+lib.limits.most++ --!! E200A
+lib.counter.value = 2 --!! E200A
+function lib.settings.added(): nil end --!! E200A E403D
+function lib.settings:method(): nil end --!! E200A E403D
+
+state.count = 1
+state.count++
+lib.state.count++
+passedState.count++
+Counter.count = 2
+Counter.total.first = 1
+lib.Counter.count++
+print(lib.added(), Counter.count)
+local mut open = settings
+open.a = 2
+local function inside(): nil
+    import { settings as again } from "lib"
+    again.a = 2 --!! E200A
+    lib.settings.a = 2 --!! E200A
+end

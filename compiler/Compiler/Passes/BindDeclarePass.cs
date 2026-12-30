@@ -141,7 +141,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     {
         var loopScope = _package.Scopes.NewScope(scope);
         _package.Scopes.BindNode(loop.ID, loopScope);
-        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, BlockVariable | ImmutableByDefault);
+        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, Frozen(BlockVariable | ImmutableByDefault));
         BindStatements(body, loopScope);
     }
 
@@ -331,11 +331,14 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             if (variable.Attribute is "const" or "close") flags |= SymbolFlags.Const | SymbolFlags.Immutable;
             else if (local.IsMutable) flags |= SymbolFlags.Mutable;
             else flags |= ImmutableByDefault;
-            if (flags.HasFlag(SymbolFlags.Immutable) && _context.Config.Rules.DeepFreeze) flags |= SymbolFlags.DeepFreeze;
 
-            Declare(scope, variable.Name, SymbolKind.Variable, local.ID, flags, local.Annotations);
+            Declare(scope, variable.Name, SymbolKind.Variable, local.ID, Frozen(flags), local.Annotations);
         }
     }
+
+    /// <summary>The <paramref name="flags"/> of a variable, with what <c>deep_freeze</c> adds to an immutable one.</summary>
+    private SymbolFlags Frozen(SymbolFlags flags) =>
+        flags.HasFlag(SymbolFlags.Immutable) && _context.Config.Rules.DeepFreeze ? flags | SymbolFlags.DeepFreeze : flags;
 
     private void BindClass(ClassDecl declaration, ScopeID scope)
     {

@@ -1,0 +1,10 @@
+export local settings = { a = 1, inner = { b = 1 } }
+export local mut state = { count = 0 }
+export local limits <const> = { most = 5 }
+export class Counter
+    static total: { [string]: number } = {}
+    static count = 0
+    value = 1
+end
+export local counter = new Counter()
+export function added(): number return state.count end

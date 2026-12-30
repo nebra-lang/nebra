@@ -1,0 +1,37 @@
+class Dog name = "Rex" end
+
+local function change<T>(list: T[], value: T, other: string): T
+    list[1] = other    --!! E2001
+    value = other    --!! E2001
+    if value is string then
+        table.insert(list, "text")    --!! E2001
+        list[1] = "text"    --!! E2001
+        list[1] = value .. "a"    --!! E2001
+        list[1] = value:upper()    --!! E2001
+        list[1] = `{value}`    --!! E2001
+        list[1] = value == "a" and "b" or value    --!! E2001
+        list[1] = 5    --!! E2001
+        local names: { [string]: T } = { [value] = value, wrong = "b" }    --!! E2001
+        return value:lower()    --!! E2001
+    elseif value is number then
+        list[1] = value + 1    --!! E2001
+        value = 7    --!! E2001
+        return 5    --!! E2001
+    elseif value is boolean then
+        return true    --!! E2001
+    elseif value is Dog then
+        return new Dog()    --!! E2001
+    end
+    return other    --!! E2001
+end
+
+local function exchange<T, U>(one: T, other: U): T
+    if one is string then return other end    --!! E2001
+    if other is string then return other end    --!! E2001
+    return match other case text: string then text case _ then one end    --!! E2001
+end
+
+local function given<T>(value: any, other: T): T
+    if value is string then return value end    --!! E2001
+    return other
+end

@@ -8,7 +8,13 @@ namespace Nebra.Compiler.Passes;
 public sealed partial class InferTypesPass
 {
     /// <summary>A call that was checked: the function it turned out to run, the overload picked where there are several, and what it passes.</summary>
-    private sealed record CheckedCall(FunctionType Function, CallArguments Arguments);
+    private sealed record CheckedCall(FunctionType Function, CallArguments Arguments)
+    {
+        /// <summary>The calls it may be instead, one for each further type of a union the function or its object is of.</summary>
+        public IReadOnlyList<CheckedCall> Others { get; init; } = [];
+
+        public IEnumerable<CheckedCall> All => Others.Prepend(this);
+    }
 
     /// <summary>The call written as a statement of its own, whose values nobody uses.</summary>
     private Expr? _discardedCall;
@@ -73,10 +79,12 @@ public sealed partial class InferTypesPass
     {
         var isDiscarded = ReferenceEquals(call, _discardedCall);
         var result = InferCall(pc, call, isAwaited: false, out var called);
-        if (called is not { Function: { IsAsync: true } function, Arguments: var arguments }) return result;
+        var started = called?.All.Where(one => one.Function.IsAsync).ToList() ?? [];
+        if (started.Count == 0) return result;
 
-        SetCallbackPosition(call, function.IsVararg ? -1 : function.ParamTypes.Count - arguments.Receivers);
-        if (isDiscarded || function.ReturnType.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny) return pc.Types.PrimNil.ID;
+        SetCallbackPosition(call, started.Min(one => one.Function.IsVararg ? -1 : one.Function.ParamTypes.Count - one.Arguments.Receivers));
+        if (isDiscarded) return pc.Types.PrimNil.ID;
+        if (started.TrueForAll(one => one.Function.ReturnType.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny)) return started.Count == called!.All.Count() ? pc.Types.PrimNil.ID : result;
 
         pc.Diag.Report(call.Span, DiagnosticCode.ErrMissingAwait, DescribeCallee(call));
         return pc.Types.PrimAny.ID;
@@ -127,29 +135,45 @@ public sealed partial class InferTypesPass
         ReportMisplacedAwait(pc, awaitExpr);
         var reported = pc.Diag.Diagnostics.Count;
         var result = inner.Type = InferCall(pc, inner, isAwaited: true, out var called);
-        if (called is not { Function: var function, Arguments: var arguments })
+        if (called == null)
         {
             if (result != pc.Types.PrimAny.ID && pc.Diag.Diagnostics.Count == reported)
                 pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonAsync, DescribeCallee(inner));
             return pc.Types.PrimAny.ID;
         }
 
-        if (function.IsAsync)
-        {
-            awaitExpr.CallbackPosition = function.ParamTypes.Count - arguments.Receivers;
-            awaitExpr.CalleeHasVarargs = function.IsVararg;
-            return result;
-        }
-
-        if (CallbackOf(pc, function) is not { } callback)
+        if (called.All.Any(call => !call.Function.IsAsync && CallbackOf(pc, call.Function) == null))
         {
             pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonAsync, DescribeCallee(inner));
             return pc.Types.PrimAny.ID;
         }
 
-        awaitExpr.CallbackPosition = function.ParamTypes.Count - 1 - arguments.Receivers;
-        var received = SpecializedResult(pc, function, ValuesPassedTo(pc, callback), arguments);
+        var places = called.All.Select(CallbackPlace).Distinct().ToList();
+        if (places.Count > 1)
+        {
+            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitDifferentFunctions, DescribeCallee(inner));
+            return pc.Types.PrimAny.ID;
+        }
+
+        (awaitExpr.CallbackPosition, awaitExpr.CalleeHasVarargs) = places[0];
+        if (called.All.All(call => call.Function.IsAsync)) return result;
+
+        var received = JoinResults(pc, called.All.Select(call => AwaitedValues(pc, call)).ToList());
         return inner is FunctionCallExpr { IsOptional: true } ? NullableResults(pc, received) : received;
+    }
+
+    /// <summary>How many arguments <paramref name="call"/> passes before its callback, and whether varargs may add to them.</summary>
+    private static (int Position, bool HasVarargs) CallbackPlace(CheckedCall call)
+    {
+        var parameters = call.Function.ParamTypes.Count - call.Arguments.Receivers;
+        return call.Function.IsAsync ? (parameters, call.Function.IsVararg) : (parameters - 1, false);
+    }
+
+    /// <summary>What awaiting <paramref name="call"/> gives: the result of an async function, or what another one passes to its callback.</summary>
+    private TypID AwaitedValues(PassContext pc, CheckedCall call)
+    {
+        var values = call.Function.IsAsync ? call.Function.ReturnType : ValuesPassedTo(pc, CallbackOf(pc, call.Function)!);
+        return SpecializedResult(pc, call.Function, values, call.Arguments);
     }
 
     /// <summary>What a call that may not happen gives: every one of the values, or <c>nil</c> in its place.</summary>

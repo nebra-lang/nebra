@@ -29,6 +29,20 @@ internal static class ClassReference
         return member == null ? null : ModuleOf(package, member.Object)?.Members.GetValueOrDefault(member.FieldName.Name);
     }
 
+    /// <summary>
+    /// The overloads of the function <paramref name="member"/> reads from a module imported as a whole, a single symbol
+    /// for any other export.
+    /// </summary>
+    public static List<Symbol> OverloadsOfExport(PackageContext package, DotAccessExpr member)
+    {
+        if (ModuleOf(package, member.Object) is not { } module || !module.Members.TryGetValue(member.FieldName.Name, out var exported)) return [];
+
+        var declaring = module.Exports.Package;
+        return declaring.Scopes.LookupInScope(exported.Owner, exported.Name)
+            .Select(overload => declaring.Syms.GetByID(overload, out var symbol) ? symbol : null)
+            .OfType<Symbol>().ToList();
+    }
+
     /// <summary>The module <paramref name="expression"/> names, if an import bound the name to a whole one.</summary>
     public static ImportedModule? ModuleOf(PackageContext package, Expr expression)
     {

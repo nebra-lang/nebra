@@ -1,0 +1,53 @@
+class Box
+    value: number
+    constructor(value: number) self.value = value end
+end
+
+extend Box
+    function double(): number return self.value * 2 end
+end
+
+extend string
+    operator *(times: number): string return self:rep(times) end
+end
+
+local function doubleOf(box: Box?): number
+    if box == nil then
+        local created = box ?? new Box(4)
+        return created:double()
+    end
+    return box:double()
+end
+print(doubleOf(nil), doubleOf(new Box(1)))    --> 8	2
+
+local function describe(count: number?): string
+    if count then return "count " .. count end
+    return (count ?? "none") + 5
+end
+print(describe(1), describe(nil))    --> count 1	none5
+
+local text = nil ?? "ab"
+print(text * 2, (nil ?? "a") + 1, #(nil ?? "abc"))    --> abab	a1	3
+
+local number = 1
+local empty = match number
+    case 1 then nil
+    case _ then nil
+end
+print((empty ?? "a") * 3, nil ?? nil)    --> aaa	nil
+
+local function loadBox(): Box? return new Box(7) end
+local function read(box: Box?): number
+    if box == nil then
+        box = loadBox()
+        return box!.value
+    end
+    return box!:double()
+end
+print(read(nil), read(new Box(2)))    --> 7	4
+
+local cache: Box? = new Box(3)
+local function fill() cache = new Box(9) end
+cache = nil
+fill()
+print(cache!:double())    --> 18

@@ -1,0 +1,40 @@
+extend number
+    function double(): number return self * 2 end
+    get half(): number return self / 2 end
+end
+extend string
+    get shout(): string return self:upper() end
+end
+
+local base = 4
+
+class Box
+    own: number
+    text: string
+    untyped
+    ofField: number = (5).half
+    static ofClass = (3):double()
+    constructor(own: number = base:double(), text: string = ("x").shout, untyped = (6):double())
+        self.own = own
+        self.text = text
+        self.untyped = untyped
+    end
+    function add(other: number = base:double(), more: number = (8).half): number return other + more end
+end
+class Special extends Box
+    constructor(own: number = (7):double()) super(own, ("y").shout) end
+end
+local function shown(value: number = base:double(), text = ("z").shout) print(value, text) end
+
+local box = new Box()
+print(box.own, box.text, box.untyped, box.ofField, Box.ofClass, box:add())    --> 8	X	12	2.5	6	12.0
+print(new Special().own, new Special().text)    --> 14	Y
+shown()    --> 8	Z
+
+local function inside()
+    class Local
+        constructor(value: number = base:double()) print(value) end
+    end
+    new Local()
+end
+inside()    --> 8

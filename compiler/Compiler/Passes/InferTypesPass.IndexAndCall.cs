@@ -39,10 +39,11 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// Types the assignment of <paramref name="value"/> to <c>container[key]</c> through
-    /// <c>operator []=</c>, declared by the container's class or by an extension of its type.
+    /// Types the assignment of a value of type <paramref name="value"/> to <c>container[key]</c> through
+    /// <c>operator []=</c>, declared by the container's class or by an extension of its type. One that takes its
+    /// type from the context is <paramref name="written"/> for the operators that take the key.
     /// </summary>
-    private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID container, TypID key, TypID value)
+    private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID container, TypID key, Expr? written, ref TypID value)
     {
         var objectType = StripNil(pc, container);
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
@@ -50,6 +51,9 @@ public sealed partial class InferTypesPass
         if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
 
         key = LiteralOr(pc, target.Index, key);
+        if (written != null && _waiting.Contains(written) && OperandOf(pc, objectType, NewIndexOperator, 2, key) is var expected && expected != TypID.Invalid)
+            value = LiteralOr(pc, written, SynthesizeOne(pc, written, expected));
+
         if (HasOperator(pc, type, NewIndexOperator) && ReportsOperatorOfClass(pc, target.Object, type.ID)) return true;
         if (TryUnionIndexOperator(pc, target, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _)) return true;
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))

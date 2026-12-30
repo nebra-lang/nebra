@@ -1,0 +1,9 @@
+local unknown: any = 1
+local numbers: number[] = {}
+local function wrong(): (number, string) return "a", unknown() end    --!! E2001
+local function many(): (number, string) return 1, "a", unknown() end    --!! E2001
+local function unpacked(): (number, string) return 1, table.unpack(numbers) end    --!! E2001
+local function passed(...: number): (number, string) return ... end    --!! E2001
+local function open(): (number, ...string) return 1, table.unpack(numbers) end    --!! E2001
+local function short(): (number, string, boolean) return 1, "a" end    --!! E2001
+local callback: () -> (number, string) = function() return "a", unknown() end    --!! E2001

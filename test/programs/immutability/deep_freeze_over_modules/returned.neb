@@ -1,0 +1,2 @@
+local answers: { [string]: number } = { first = 1 }
+return answers

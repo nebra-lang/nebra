@@ -1,0 +1,31 @@
+--! [rules]
+--! strict_nil = true
+local function find(name: string): (number?, string?)
+    if name == "" then return nil, "no name" end
+    if name == "none" then return end
+    return #name
+end
+local index, message = find("Ada")
+print(index, message)    --> 3	nil
+print(find(""))    --> nil	no name
+print((find("none")))    --> nil
+
+local function three(): (number, string?, boolean?) return 1, "a" end
+local function rest(): (number, ...string) return 1 end
+local function unknown(): (number, any) return 1 end
+local function handed(): (number, string?) return three() end    --!! E2001
+local function handedOn(): (number, string?, boolean?) return three() end
+local function copied<T>(value: T): (T, number?) return value end
+print(three())    --> 1	a
+print(rest(), unknown())    --> 1	1
+print(handedOn())    --> 1	a
+print(copied("x"))    --> x
+
+local callback: () -> (number, string?) = function() return 1 end
+print(callback())    --> 1
+
+local function short(): (number, string) return 1 end    --!! E2001
+local function wrong(): (string, number?) return 1 end    --!! E2001
+local function long(): (number, string?) return 1, "a", 2 end    --!! E2001
+local function tail(): (string, ...number) return "a", 1, "b" end    --!! E2001
+local shorter: () -> (number, string) = function() return 1 end    --!! E2001

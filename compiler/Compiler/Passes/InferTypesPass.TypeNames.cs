@@ -74,10 +74,11 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Whether <paramref name="value"/> of type <paramref name="actual"/> fits <paramref name="expected"/>.
     /// The type of the name of a class is that of its instances, so where one is written, it is looked
-    /// at as well whether the class itself does.
+    /// at as well whether the class itself does. What a test told about a value of a type parameter
+    /// does not make another value fit that.
     /// </summary>
     private bool Fits(PassContext pc, TypID expected, TypID actual, Expr? value) =>
-        IsTypeAssignable(pc, expected, actual) && (value == null || !NamesClass(pc, value) || FitsWithClasses(pc, value, expected));
+        IsTypeAssignable(pc, expected, actual) && (value == null || (!NamesClass(pc, value) || FitsWithClasses(pc, value, expected)) && !OnlyFitsTestedValue(pc, expected, actual, value));
 
     /// <summary>Whether <paramref name="value"/>, or a part of it that it may be or hold, is the name of a class.</summary>
     private static bool NamesClass(PassContext pc, Expr value) => value switch

@@ -50,7 +50,7 @@ public sealed partial class InferTypesPass
         TypID? rest = null;
         for (var i = 0; i < written.Count; i++)
         {
-            if (TakesTypeFromContext(written[i]))
+            if (TakesTypeFromContext(written[i]) || MayChooseTested(written[i]))
             {
                 _waiting.Add(written[i]);
                 types.Add(LiteralOr(pc, written[i], pc.Types.PrimAny.ID));

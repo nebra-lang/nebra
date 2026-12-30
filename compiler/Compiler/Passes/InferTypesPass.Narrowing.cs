@@ -68,6 +68,8 @@ public sealed partial class InferTypesPass
                 return pc.Pkg!.Syms.GetByID(variable.Sym, out var symbol) ? TypeOfSymbol(pc, symbol) : pc.Types.PrimAny.ID;
             case FieldPath field:
                 return FieldOf(pc, ResolveAccessPathType(pc, field.Base), field.Field)?.ID ?? pc.Types.PrimAny.ID;
+            case MatchedPath matched:
+                return matched.Declared;
             case IndexPath entry:
                 return ElementOf(pc, ResolveAccessPathType(pc, entry.Base))?.ID ?? pc.Types.PrimAny.ID;
             default:
@@ -647,7 +649,9 @@ public sealed partial class InferTypesPass
         if (pattern.Binding is { } binding && binding.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(binding.Sym, passing ?? remaining);
 
         var next = guard == null ? outcome.False : _narrowed;
-        _narrowed = outcome.True;
+        _narrowed = GetAccessPath(scrutinee) == null && passing is { } matched && ContainsTypeParameter(GetType(pc, remaining))
+            ? outcome.True.SetItem(new MatchedPath(remaining), matched)
+            : outcome.True;
         if (guard != null)
         {
             SynthesizeExpr(pc, guard);
@@ -678,8 +682,9 @@ public sealed partial class InferTypesPass
 
         if (pattern.ValueExpr is not { } value) return null;
 
-        var valueType = SynthesizeOne(pc, value, FirstValue(pc, scrutinee.Type));
-        if (value is NameExpr { IsUnresolved: true, Enum: null } name) _patternNames[name] = TypeName(pc, declared) is { Length: <= LongestTypeInHelp } matched ? matched : "any";
+        var matched = FirstValue(pc, scrutinee.Type);
+        var valueType = NamesEnumMember(value) ? SynthesizeOperand(pc, value, matched, BinaryOp.Eq) : SynthesizeOne(pc, value, matched);
+        if (value is NameExpr { IsUnresolved: true, Enum: null } name) _patternNames[name] = TypeName(pc, declared) is { Length: <= LongestTypeInHelp } shown ? shown : "any";
         if (!TryComparePattern(pc, pattern, scrutinee, value) && Unparen(value) is not NilLiteralExpr) CheckPatternFits(pc, declared, valueType, value.Span);
         return EqualityTest(pc, Unparen(value));
     }

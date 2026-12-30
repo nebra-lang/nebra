@@ -1,0 +1,86 @@
+class Memory
+    async function load(key: string): string return "memory " .. key end
+    function size(done: (number) -> nil) done(1) end
+    async function both(key: string): (string, number) return key, 1 end
+    async function note(text: string) print("memory", text) end
+end
+class Disk
+    async function load(key: string): string return "disk " .. key end
+    async function size(): number return 2 end
+    async function both(key: string): number return #key end
+    async function note(text: string) print("disk", text) end
+end
+interface Remote
+    async method load(key: string): string
+end
+class Server implements Remote
+    async function load(key: string): string return "server " .. key end
+end
+
+local async function show(store: Memory | Disk, name: string)
+    local text: string = await store:load(name)
+    print(text, await store:size())
+    local first, second = await store:both("abc")
+    if second then print(first, second + 1) else print(first, "alone") end
+    await store:note("awaited")
+    store:note("started")
+end
+show(new Memory(), "a")
+--> memory a	1
+--> abc	2
+--> memory	awaited
+--> memory	started
+show(new Disk(), "b")
+--> disk b	2
+--> 3	alone
+--> disk	awaited
+--> disk	started
+
+local async function read(source: Memory | Remote | nil): string
+    if source == nil then return "nothing" end
+    return await source:load("x")
+end
+local async function readAll()
+    print(await read(new Server()), await read(new Memory()), await read(nil))
+end
+readAll()    --> server x	memory x	nothing
+
+local async function twice(count: number): number return count * 2 end
+local async function less(count: number): number return count - 4 end
+local function later(count: number, done: (string) -> nil) done("later " .. count) end
+local async function pick(isBig: boolean): any
+    local change = isBig and twice or less
+    local called = isBig and twice or later
+    local result: number = await change(8)
+    return result, await called(4)
+end
+local async function pickBoth()
+    local first, second = await pick(true)
+    print(first, second)
+    print(await pick(false))
+end
+pickBoth()
+--> 16	8
+--> 4	later 4
+
+class Pair
+    function values(): (number, string) return 1, "one" end
+    function mixed(): number return 1 end
+end
+class Swapped
+    function values(): (string, number) return "two", 2 end
+    function mixed(): (string, number) return "three", 3 end
+end
+local function read(pair: Pair | Swapped)
+    local first, second = pair:values()
+    local only: number | string = (pair:values())
+    if second is number then print(second + 1) end
+    local left, right = pair:mixed()
+    if right then print(left, right + 1) end
+    print(first, only, left)
+end
+read(new Pair())    --> 1	1	1
+read(new Swapped())
+--> 3
+--> three	4
+--> two	two	three

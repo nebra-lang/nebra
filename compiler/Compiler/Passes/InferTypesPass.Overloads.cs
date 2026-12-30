@@ -106,16 +106,17 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// Picks among the overloads of a function called by its name, given by their symbols, and
-    /// reports arguments none of them takes.
+    /// Picks among the overloads of a function called by its name at <paramref name="span"/>, given by
+    /// their symbols, and reports arguments none of them takes.
     /// </summary>
-    private (SymID Symbol, PickedOverload Overload)? ResolveOverload(PassContext pc, List<SymID> symbols, CallArguments arguments, bool isAwaited)
+    private (SymID Symbol, PickedOverload Overload)? ResolveOverload(PassContext pc, TextSpan span, List<SymID> symbols, CallArguments arguments, bool isAwaited)
     {
         var functions = OverloadsOf(pc, symbols);
-        if (PickOverload(pc, functions.Select(entry => entry.Function).ToList(), [], arguments, isAwaited) is { } picked)
+        var sides = functions.Select(entry => pc.Pkg!.Syms.GetByID(entry.Symbol, out var overload) ? overload.Side : Side.All).ToList();
+        var name = pc.Pkg!.Syms.GetByID(symbols[0], out var first) ? first.Name : "function";
+        if (PickOnSide(pc, () => name, span, functions.Select(entry => entry.Function).ToList(), sides, arguments, isAwaited) is { } picked)
             return (functions[picked.Index].Symbol, picked);
 
-        var name = pc.Pkg!.Syms.GetByID(symbols[0], out var first) ? first.Name : "function";
         ReportNoMatchingOverload(pc, name, functions.Select(entry => entry.Function), arguments, skipSelf: false);
         return null;
     }

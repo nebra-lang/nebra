@@ -1,0 +1,126 @@
+class Box<T>
+    value: T
+    items: T[] = {}
+    constructor(value: T) self.value = value end
+    function set(value: T)
+        if value is string then
+            local copy = value
+            self.value = copy
+            self:put(value)
+            table.insert(self.items, value)
+            self.items[#self.items] = value
+        elseif type(value) == "number" then
+            self.items = { value, value }
+        end
+    end
+    function put(value: T) self.value = value end
+    function get(): T
+        if self.value is number then return self.value end
+        return match self.value
+            case text: string when #text > 3 then text
+            case _ then self.value
+        end
+    end
+end
+local numbers = new Box(1)
+numbers:set(2)
+print(numbers:get(), #numbers.items)    --> 1	2
+local texts = new Box("a")
+texts:set("long text")
+print(texts:get(), #texts.items)    --> long text	2
+
+local function same<T>(value: T): T
+    if value is string then
+        print("text " .. value:upper())
+        return value
+    end
+    return value
+end
+print(same("a"), same(1))    --> text A
+--> a	1
+
+local function chosen<T>(value: T): T return value is string and value or value end
+local function matched<T>(value: T, other: T): T
+    return match value case text: string then text case _ then other end
+end
+local function matchedStatement<T>(value: T, other: T): T
+    match value
+        case number: number when number > 1 then return number
+        case text: string then return text
+        case _ then return other
+    end
+end
+print(chosen("b"), matched("c", "d"), matched(1, 2), matchedStatement(5, 6), matchedStatement(1, 6))    --> b	c	2	5	6
+
+local function id<T>(value: T): T return value end
+local function passed<T>(value: T, take: (T) -> nil): T
+    guard value is string else value
+    take(value)
+    return id(value)
+end
+print(passed("e", function(value) print("took " .. value) end))    --> took e
+--> e
+
+local function gathered<T>(value: T, others: T[], ...: T): (T[], { value: T }, Box<T>, number)
+    if value is string or value is number then
+        table.insert(others, value)
+        table.insert(others, match value case text: string then text case _ then value end)
+        others[#others] = value is string and value or value
+        for _, other in ipairs(others) do
+            if other is string then others[0] = other end
+        end
+        return { value, ... }, { value = value }, new Box(value), #others
+    end
+    return others, { value = value }, new Box(value), 0
+end
+local list, record, box, count = gathered("f", {}, "g")
+print(#list, list[1], record.value, box:get(), count)    --> 2	g	f	f	3
+
+local function optional<T>(value: T?, other: T): T
+    if value is string then return value end
+    return value ?? other
+end
+print(optional(nil, "h"), optional("i", "j"))    --> h	i
+
+local function swapped<T>(one: T, other: T): (T, T)
+    if one is string and other is string then one, other = other, one end
+    return one, other
+end
+print(swapped("k", "l"))    --> l	k
+
+class Animal
+    name: string
+    constructor(name: string) self.name = name end
+end
+class Dog extends Animal
+    function bark(): string return self.name .. " barks" end
+end
+local function heard<T extends Animal>(animal: T): T
+    if animal instanceof Dog then
+        print(animal:bark())
+        return animal
+    end
+    return animal
+end
+print(heard(new Dog("Rex")).name)    --> Rex barks
+--> Rex
+
+local function later<T>(value: T): T
+    if value is string then
+        local give = function(): T return value end
+        return give()
+    end
+    return value
+end
+print(later("m"))    --> m
+
+local async function waited<T>(value: T): T
+    if value is string then return value end
+    return value
+end
+local async function twice<T>(value: T): T
+    if value is string then return await waited(value) end
+    return await waited(value)
+end
+local async function show() print(await twice("n")) end
+show()    --> n

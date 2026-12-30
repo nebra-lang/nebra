@@ -1,0 +1,69 @@
+enum Level
+    Low
+    High
+end
+
+class Animal
+    name = "Rex"
+end
+
+local function isBig(count: number): boolean return count > 3 end
+local function find(name: string): string? return name == "a" and "found" or nil end
+local function show(text: string): string return text end
+local function add(count: number): number return count + 1 end
+
+local function label(count: number): string
+    local text = isBig(count) and "big"
+    if text then return text end
+    return "small"
+end
+print(label(5), label(1))    --> big	small
+
+local size = isBig(5) and 5
+if size then print(add(size)) end    --> 6
+print(show(isBig(1) and "big" or "small"), show(isBig(1) and find("a") or "none"))    --> small	none
+print(show((isBig(5) and "big") or error("too small")))    --> big
+print(add(#(isBig(5) and "big" and "bigger" or "")))    --> 7
+
+local level: number | false = isBig(1) and 5
+print(level)    --> false
+local flag: boolean = isBig(5) and isBig(1)
+local always: string = Level.Low and "enum"
+local other: string = 0 and "number"
+local name: string = new Animal() and "object"
+print(flag, always, other, name)    --> false	enum	number	object
+
+local function nameOf<T extends Animal>(animal: T): string return animal and animal.name end
+print(nameOf(new Animal()))    --> Rex
+
+local function describe(value: string | boolean): string
+    local text = value == true and "yes" or value
+    return text and show(tostring(text)) or "no"
+end
+print(describe(true), describe(false), describe("maybe"))    --> yes	no	maybe
+
+local mode: true | "auto" = isBig(5) or "auto"
+local found: string | number = find("b") and "x" or 5
+local fallback: number = (nil or find("b")) and 1 or 2
+print(mode, found, fallback)    --> true	5	2
+
+local active = isBig(5) and "first"
+if active then print(show(active)) end    --> first
+active = true
+print(active)    --> true
+active = isBig(1)
+print(active)    --> false
+for index = 1, 2 do
+    if type(active) == "string" then print(show(active), index) end    --> second	2
+    active = "second"
+end
+
+local enabled = isBig(5) or nil
+enabled = false
+print(enabled)    --> false
+
+local options = { title = isBig(5) and "title" }
+if options.title then print(show(options.title)) end    --> title
+local late = isBig(5) and "late"
+local function readLate(): string return late and show(late) or "never" end
+print(readLate())    --> late

@@ -425,6 +425,18 @@ public enum DiagnosticCode
     [Help("write 'await' before the call, inside of an async function; or call it as a statement to not wait for it")]
     ErrMissingAwait = 0x2043,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'await' cannot call '{0}', which may be functions with a different number of parameters before the callback")]
+    [Help("find out which one it is first, for example with 'is', or give the functions the same parameters")]
+    ErrAwaitDifferentFunctions = 0x2050,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' calculates with this '{1}' as Lua does, which fails for text that is no number")]
+    [Help("join text with '..', or find out first with 'is' which one the value is")]
+    WrnCalculatesWithText = 0x2051,
+
     #endregion
 
     #region Module
@@ -600,6 +612,12 @@ public enum DiagnosticCode
     [Format("the extension '{0}' of '{1}' is never used: '{1}' has a member '{0}' of its own, which always wins")]
     [Help("rename the extension")]
     WarnShadowedExtension = 0x4034,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the getter '{0}' is never read from a map: '.{0}' on a '{1}' reads the key '{0}'")]
+    [Help("declare it as a method, which ':{0}()' calls on maps as well")]
+    WarnGetterIsKey = 0x4098,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

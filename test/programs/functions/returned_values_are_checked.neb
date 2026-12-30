@@ -11,7 +11,7 @@ local function guarded(x: number): number
     return x
 end
 local function guarded_without_value(x: number): number
-    guard x > 1 --!! E2006
+    guard x > 1 --!! E200E
     return x
 end
 local function tried(x: number): number

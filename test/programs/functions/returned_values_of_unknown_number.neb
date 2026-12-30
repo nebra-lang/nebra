@@ -1,0 +1,42 @@
+local unknown: any = function(...) return ... end
+local numbers: number[] = { 1, 2, 3 }
+
+local function pair(): (number, string) return 1, unknown("a") end
+local function three(): (number, string, boolean) return 1, unknown("a", true) end
+local function optional(): (number, string?) return 1, unknown() end
+local function open(): (number, ...string) return 1, unknown("a", "b") end
+local function unpacked(): (number, number) return table.unpack(numbers) end
+local function shifted(): (number, number, number) return 0, table.unpack(numbers) end
+local function passed(...: number): (number, number) return ... end
+local function behind(...): (string, number) return "a", ... end
+print(pair())    --> 1	a
+print(three())    --> 1	a	true
+print((optional()))    --> 1
+print(open())    --> 1	a	b
+print(select("#", unpacked()), (shifted()), passed(4, 5))    --> 3	0	4	5
+print(behind(6))    --> a	6
+
+class Source
+    function read(): (number, string) return 1, unknown("method") end
+    static function make<T>(value: T): (number, T) return 2, unknown(value) end
+    async function load(): (number, string) return 3, unknown("async") end
+end
+class Special extends Source
+    override function read() return 4, unknown("override") end
+end
+local source = new Special()
+print(source:read())    --> 4	override
+print(Source.make("static"))    --> 2	static
+local async function load(): (number, string) return 5, unknown(await source:load()) end
+local async function show() print(await load()) end
+show()    --> 5	3	async
+
+local callback: () -> (number, string) = function() return 6, unknown("callback") end
+print(callback())    --> 6	callback
+
+local function either(isFirst: boolean)
+    if isFirst then return 1, 2 end
+    return 1, unknown("text")
+end
+local first, second = either(false)
+print(first + 1, second:upper())    --> 2	TEXT

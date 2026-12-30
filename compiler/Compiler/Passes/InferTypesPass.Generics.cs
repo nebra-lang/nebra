@@ -81,8 +81,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Assignability to a fixed type parameter: only a value of that type parameter fits it, or of
-    /// another one bounded by it, and <c>nil</c> while nil is not strict. Returns <c>null</c> for a
-    /// union source, which is checked member by member.
+    /// another one bounded by it, and <c>nil</c> while nil is not strict, or what a test told such a value
+    /// to be. Returns <c>null</c> for a union source, which is checked member by member.
     /// </summary>
     private bool? AssignableToFixedTypeParam(PassContext pc, TypID dst, TypID src)
     {
@@ -91,7 +91,7 @@ public sealed partial class InferTypesPass
         {
             UnionType => null,
             TypeParameterType source => BoundsOf(source).Any(bound => IsTypeAssignable(pc, dst, bound)),
-            _ => false,
+            _ => IsToldToBe(pc, dst, src),
         };
     }
 

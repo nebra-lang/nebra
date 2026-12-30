@@ -1,0 +1,41 @@
+local function empty(): number return end    --!! E200E
+local function several(): (number, string) return end    --!! E200E
+local function open(): (number, ...string) return end    --!! E200E
+local function given<T>(value: T): T
+    if value == nil then return end    --!! E200E
+    return value
+end
+local function guarded(value: number?): number
+    guard value    --!! E200E
+    return value
+end
+local function looped(limit: number): number
+    for index = 1, limit do
+        if index == 3 then return end    --!! E200E
+    end
+    return 1
+end
+local function tried(value: number): number
+    try
+        if value > 1 then return end    --!! E200E
+    catch
+        return 1
+    end
+    match value
+        case 1 then return    --!! E200E
+        case _ then return 2
+    end
+end
+class Base
+    get size(): number return end    --!! E200E
+    static function make(): Base return end    --!! E200E
+    function name(): string return "base" end
+    async function load(): number return end    --!! E200E
+end
+class Derived extends Base
+    override function name() return end    --!! E200E
+end
+extend string
+    function first(): string return end    --!! E200E
+end
+local anonymous = function(): number return end    --!! E200E

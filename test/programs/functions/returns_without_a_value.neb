@@ -1,0 +1,48 @@
+--! [rules]
+--! strict_nil = true
+local function optional(value: number): number?
+    if value > 1 then return end
+    return value
+end
+local function nothing(value: number): nil
+    if value > 1 then return end
+    print("small")
+end
+local function void(value: number): void guard value > 1 print("large") end
+local function unknown(value: number): any
+    if value > 1 then return end
+    return value
+end
+local function rest(value: number): ...number
+    if value > 1 then return end
+    return value, value
+end
+local function allOptional(value: number): (number?, string?)
+    if value > 1 then return end
+    if value == 1 then return value, "one" end
+end
+local function unwritten(value)
+    if value then return end
+    return 1
+end
+local function orNil(): string | nil return end
+print(optional(1), optional(2), unknown(1), (orNil()))    --> 1	nil	1	nil
+nothing(1)    --> small
+void(2)    --> large
+print(select("#", rest(1)), select("#", rest(2)))    --> 2	0
+print(allOptional(1))    --> 1	one
+print((allOptional(2)), (allOptional(0)), unwritten(false))    --> nil	nil	1
+
+local function outer(): number
+    local inner = function() return end
+    inner()
+    return 1
+end
+class Item
+    size = 0
+    constructor(size: number)
+        if size > 1 then return end
+        self.size = size
+    end
+end
+print(outer(), new Item(5).size)    --> 1	0
