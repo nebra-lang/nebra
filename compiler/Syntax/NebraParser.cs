@@ -31,6 +31,19 @@ public partial class NebraParser
         base.UnrollRecursionContexts(parentContext);
     }
 
+    /// <summary>
+    /// Whether an <c>else</c> that comes next gives the value of the <c>guard</c> being parsed. One
+    /// on a later line behind a guard that ends the branch of an <c>if</c> starts the other branch.
+    /// </summary>
+    private bool ElseIsOfGuard()
+    {
+        if (CurrentToken.Type != ELSE || CurrentToken.Line == TokenStream.LT(-1)?.Line) return true;
+
+        RuleContext? context = Context;
+        while (context is not (null or GuardStatContext or BlockContext)) context = context.Parent;
+        return context is not GuardStatContext { Parent.Parent.Parent: IfStatContext or ElseIfClauseContext };
+    }
+
     private void Descend()
     {
         if (++_depth > DeepStack.MaxOpenRules) throw new NestingException(TextSpan.Of(CurrentToken, null));
