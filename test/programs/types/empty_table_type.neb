@@ -1,0 +1,4 @@
+local nothing: {} = {}
+print(next(nothing), type(nothing))    --> nil	table
+local anything: {} = { x = 1 }
+print(type(anything))    --> table

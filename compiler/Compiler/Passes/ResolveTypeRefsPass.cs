@@ -1,4 +1,5 @@
 ﻿using Nebra.Compiler.Codegen;
+using Nebra.Configuration.Converter;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
@@ -327,6 +328,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var names = new HashSet<string>(StringComparer.Ordinal);
         var members = new List<EnumType.Member>();
         Expr next = new NumberLiteralExpr(NodeID.Invalid, declaration.Span, "0", NumberKind.Int);
+        var isNextKnown = true;
         foreach (var member in declaration.Members)
         {
             var name = member.Name.Name;
@@ -338,8 +340,9 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             {
                 var isConstant = folder.TryFold(written, out var constant) && constant.Value is long or double or string;
                 if (isConstant) value = constant.Value;
-                else if (member.Value != null) _ctx.Diag.Report(member.Value.Span, DiagnosticCode.ErrEnumValueNotConstant, name);
-                else _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrEnumValueMissing, name);
+                else if (member.Value != null) ReportEnumValue(name, member.Value);
+                else if (isNextKnown) _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrEnumValueMissing, name);
+                isNextKnown = isConstant;
             }
 
             members.Add(new EnumType.Member(name, value));
@@ -348,6 +351,28 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
         return members;
     }
+
+    /// <summary>
+    /// Reports the value of the enum member <paramref name="name"/>, which is not known while
+    /// compiling: an operator the target does not have, or something that is no constant at all.
+    /// </summary>
+    private void ReportEnumValue(string name, Expr value)
+    {
+        var target = _ctx.Config.Target;
+        var operation = LuaFeatureSet.For(target).BitwiseStyle == BitwiseStyle.None ? BitwiseOperationIn(value) : null;
+        if (operation == null) _ctx.Diag.Report(value.Span, DiagnosticCode.ErrEnumValueNotConstant, name);
+        else _ctx.Diag.Report(operation.Span, DiagnosticCode.ErrBitwiseUnsupported, LuaVersionConverter.NameOf(target));
+    }
+
+    private static Expr? BitwiseOperationIn(Expr expression) => expression switch
+    {
+        BinaryExpr { Op: BinaryOp.BitwiseAnd or BinaryOp.BitwiseOr or BinaryOp.BitwiseXor or BinaryOp.LShift or BinaryOp.RShift } => expression,
+        UnaryExpr { Op: UnaryOp.BitwiseNot } => expression,
+        BinaryExpr binary => BitwiseOperationIn(binary.Left) ?? BitwiseOperationIn(binary.Right),
+        UnaryExpr unary => BitwiseOperationIn(unary.Operand),
+        ParenExpr paren => BitwiseOperationIn(paren.Inner),
+        _ => null,
+    };
 
     /// <summary>
     /// Resolves the types named in a block or the body of a function, where the types it declares

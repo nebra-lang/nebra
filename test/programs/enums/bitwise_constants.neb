@@ -1,0 +1,12 @@
+enum Flag
+    First = 1 << 0    --!!5.1,5.2: E1009
+    Second = 1 << 1    --!!5.1,5.2: E1009
+    Masked = 7 & 5    --!!5.1,5.2: E1009
+    Toggled = 7 ~ 5    --!!5.1,5.2: E1009
+    Both = (1 | 2)    --!!5.1,5.2: E1009
+    Shifted = 256 >> 4    --!!5.1,5.2: E1009
+    Inverse = 1 + ~5    --!!5.1,5.2: E1009
+    Next
+end
+print(Flag.First, Flag.Second, Flag.Masked, Flag.Toggled, Flag.Both)    --> 1	2	5	2	3
+print(Flag.Shifted, Flag.Inverse, Flag.Next)    --> 16	-5	-4

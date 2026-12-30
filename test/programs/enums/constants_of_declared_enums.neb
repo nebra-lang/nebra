@@ -1,0 +1,13 @@
+declare enum Flag
+    None = 0
+    Power = 2 ^ 3
+    Product = (2 + 3) * 4
+    Negative = -5
+    Next
+    Rest = 17 % 5
+    Half = 7 // 2
+    Text = "a" .. "b"
+    After
+    Name = Rest    --!! E4050
+end
+print(Flag)

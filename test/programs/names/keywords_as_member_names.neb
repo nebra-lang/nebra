@@ -1,0 +1,19 @@
+local t: any = {
+    declare = 1, meta = 2, module = 3, mut = 4, when = 5, async = 6, await = 7, interface = 8, extend = 9, implements = 10,
+    constructor = 11, static = 12, super = 13, protected = 14, keyof = 15, defer = 16, continue = 17, as = 18, enum = 19,
+    export = 20, import = 21, is = 22, case = 23, match = 24, abstract = 25, class = 26, extends = 27, new = 28, override = 29,
+    typeof = 30, instanceof = 31, guard = 32, try = 33, catch = 34, finally = 35,
+}
+print(t.declare, t.meta, t.module, t.mut, t.when, t.async, t.await)    --> 1	2	3	4	5	6	7
+print(t.interface, t.extend, t.implements, t.constructor, t.static, t.super)    --> 8	9	10	11	12	13
+print(t.protected, t.keyof, t.defer, t.continue, t.as, t.enum, t.export)    --> 14	15	16	17	18	19	20
+print(t.import, t.is, t.case, t.match, t.abstract, t.class, t.extends, t.new)    --> 21	22	23	24	25	26	27	28
+print(t.override, t.typeof, t.instanceof, t.guard, t.try, t.catch, t.finally)    --> 29	30	31	32	33	34	35
+class Words
+    function defer(): string return "defer" end
+    function await(): string return "await" end
+    function static(): string return "static" end
+    static function create(): Words return new Words() end
+end
+local words = Words.create()
+print(words:defer(), words:await(), words:static())    --> defer	await	static

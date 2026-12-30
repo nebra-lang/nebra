@@ -1,0 +1,9 @@
+declare enum Flag
+    First = 1 << 0    --!!5.1,5.2: E1009
+    Second = 256 >> 4    --!!5.1,5.2: E1009
+    Both = 1 | 2    --!!5.1,5.2: E1009
+    Masked = 7 & 5    --!!5.1,5.2: E1009
+    Toggled = 7 ~ 5    --!!5.1,5.2: E1009
+    Inverse = ~5    --!!5.1,5.2: E1009
+end
+print("declared")    --> declared

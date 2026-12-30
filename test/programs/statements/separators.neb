@@ -1,0 +1,7 @@
+;;; local a = 1; local b = 2;
+local t = { 1; 2; x = 3; }
+print(a, b, #t, t.x);    --> 1	2	2	3
+local function f(): number return 5; end
+local function g(): nil return; end
+print(f(), g());    --> 5
+do ; end

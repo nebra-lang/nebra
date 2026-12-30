@@ -1,0 +1,22 @@
+class N
+    value: number
+    constructor(value: number) self.value = value end
+    operator +(other: N): N return new N(self.value + other.value) end
+    operator -(other: N): N return new N(self.value - other.value) end
+    operator *(other: N): N return new N(self.value * other.value) end
+    operator /(other: N): N return new N(self.value / other.value) end
+    operator %(other: N): N return new N(self.value % other.value) end
+    operator ^(other: N): N return new N(self.value ^ other.value) end
+    operator //(other: N): N return new N(math.floor(self.value / other.value)) end
+    operator ..(other: N): string return self.value .. "|" .. other.value end
+    operator -(): N return new N(-self.value) end
+    operator #(): number return 42 end
+    operator ==(other: N): boolean return self.value == other.value end
+    operator <(other: N): boolean return self.value < other.value end
+    operator <=(other: N): boolean return self.value <= other.value end
+end
+local a, b = new N(7), new N(2)
+print((a + b).value, (a - b).value, (a * b).value)    --> 9	5	14
+print((a / b).value, (a % b).value, math.floor((a ^ b).value), (a // b).value)    --> 3.5	1	49	3
+print(a .. b, (-a).value, #a)    --> 7|2	-7	42
+print(a == b, a == new N(7), a ~= b, a < b, a <= b, a > b, a >= b)    --> false	true	true	false	false	true	true

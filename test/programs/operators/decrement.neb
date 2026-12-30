@@ -1,0 +1,15 @@
+local mut n = 5
+print(n~~, n)    --> 5	4
+print(~~n, n)    --> 3	3
+n~~
+~~n
+print(n)    --> 1
+local t = { count = 2, 7 }
+t.count~~
+t[0]~~
+print(t.count, t[0])    --> 1	6
+class Counter
+    count: number = 3
+    function down(): number return ~~self.count end
+end
+print(new Counter():down())    --> 2

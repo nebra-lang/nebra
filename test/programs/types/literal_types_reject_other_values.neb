@@ -1,0 +1,6 @@
+local function sign(value: -1 | 0 | 1): nil end
+sign(2)    --!! E2001
+sign(-2)    --!! E2001
+local always: true = false    --!! E2001
+local wrong: {} = 5    --!! E2001
+print(always, wrong)

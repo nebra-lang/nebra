@@ -1,0 +1,10 @@
+local start = 4
+enum Level
+    Low = start    --!! E4050
+    Middle
+    High
+    Text = "top"
+    After    --!! E4051
+    Last
+end
+print(Level.Low)

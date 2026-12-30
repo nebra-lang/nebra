@@ -1,0 +1,10 @@
+local function sign(value: -1 | 0 | 1): string
+    return value == -1 and "minus" or value == 0 and "zero" or "plus"
+end
+print(sign(-1), sign(0), sign(1))    --> minus	zero	plus
+local function parse(text: string): number | false
+    return tonumber(text) ?? false
+end
+print(parse("12"), parse("x"))    --> 12	false
+local never: false = false
+print(never)    --> false

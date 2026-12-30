@@ -1,0 +1,10 @@
+local api = {
+    async function load(name: string): string
+        return "loaded " .. name
+    end,
+    prefix = ">",
+}
+async function main(): nil
+    print(api.prefix, await api.load("x"))    --> >	loaded x
+end
+main()
