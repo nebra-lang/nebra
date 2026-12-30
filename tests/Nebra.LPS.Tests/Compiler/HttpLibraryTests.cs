@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using Nebra.LPS.Tests.Harness;
 using Nebra.Runtime;
+using Nebra.Runtime.Library;
 
 namespace Nebra.LPS.Tests.Compiler;
 
@@ -217,6 +218,69 @@ public sealed class HttpLibraryTests : IDisposable
 
         Assert.Equal("new", File.ReadAllText(path));
         Directory.Delete(directory, recursive: true);
+    }
+
+    [Fact]
+    public async Task ADownloadGivesUpOnAServerThatStopsSending()
+    {
+        using var directory = new TemporaryDirectory("nebra-download-test");
+        var path = Path.Combine(directory.Path, "file.txt");
+        File.WriteAllText(path, "before");
+        var download = Task.Run(() => HTTP.Download(_url, path, TimeSpan.FromSeconds(0.3)));
+        var context = await _listener.GetContextAsync();
+        context.Response.ContentLength64 = 100;
+        context.Response.OutputStream.Write(new byte[50]);
+        context.Response.OutputStream.Flush();
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => download.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal($"the download of {_url} timed out: the server has sent nothing for 0.3 seconds", error.Message);
+        Assert.Equal("before", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task ADownloadMayTakeLongerThanItsLongestPause()
+    {
+        using var directory = new TemporaryDirectory("nebra-download-test");
+        var path = Path.Combine(directory.Path, "file.txt");
+        var download = Task.Run(() => HTTP.Download(_url, path, TimeSpan.FromSeconds(2)));
+        var context = await _listener.GetContextAsync();
+        context.Response.ContentLength64 = 8;
+        for (var part = 0; part < 8; part++)
+        {
+            context.Response.OutputStream.WriteByte((byte)'a');
+            context.Response.OutputStream.Flush();
+            await Task.Delay(400);
+        }
+
+        Assert.Equal(8, await download.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal("aaaaaaaa", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void ARequestIsLimitedAsAWhole()
+    {
+        Check("""
+            local succeeded, message = pcall(http.get, url, { timeout = 0.5 })
+            assert(not succeeded and message:find("timed out after 0.5 seconds", 1, true), message)
+            """, context =>
+        {
+            context.Response.ContentLength64 = 20;
+            for (var part = 0; part < 20; part++)
+            {
+                try
+                {
+                    context.Response.OutputStream.WriteByte((byte)'a');
+                    context.Response.OutputStream.Flush();
+                }
+                catch (HttpListenerException)
+                {
+                    return;
+                }
+
+                Thread.Sleep(100);
+            }
+        });
     }
 
     [Fact]

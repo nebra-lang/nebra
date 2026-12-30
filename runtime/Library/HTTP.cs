@@ -64,21 +64,37 @@ public sealed class HTTP
     /// only replaced when the download is complete. Returns the number of bytes written.
     /// </summary>
     [NebraExport("download")]
-    public static long Download(string url, string path)
+    public static long Download(string url, string path) => Download(url, path, ResponseBody.LongestPause);
+
+    /// <summary>Downloads a file and gives up when the server sends nothing for <paramref name="longestPause"/>.</summary>
+    public static long Download(string url, string path, TimeSpan longestPause)
     {
         FilePath.RequireFile(path);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        using var response = Send(request, HttpCompletionOption.ResponseHeadersRead, DefaultTimeout);
+        using var response = Send(request, HttpCompletionOption.ResponseHeadersRead, longestPause.TotalSeconds);
         response.EnsureSuccessStatusCode();
-        using var input = response.Content.ReadAsStream();
         using var complete = CreateTemporaryFile();
-        input.CopyTo(complete);
+        ReceiveBody(response, complete, longestPause);
         complete.Position = 0;
 
         FilePath.PrepareFile(path);
         using var output = File.Create(path);
         complete.CopyTo(output);
         return output.Length;
+    }
+
+    private static void ReceiveBody(HttpResponseMessage response, Stream target, TimeSpan longestPause)
+    {
+        using var input = response.Content.ReadAsStream();
+        var buffer = new byte[81920];
+        try
+        {
+            while (ResponseBody.ReadPartAsync(input, buffer, longestPause).GetAwaiter().GetResult() is > 0 and var count) target.Write(buffer, 0, count);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new TimeoutException($"the download of {response.RequestMessage?.RequestUri} timed out: {exception.Message}");
+        }
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Nebra.PackageManager;
+using Nebra.Runtime;
 
 namespace Nebra;
 
@@ -459,7 +460,7 @@ internal static class Upgrader
         var lastRender = DateTime.UtcNow - TimeSpan.FromSeconds(1);
 
         int n;
-        while ((n = await contentStream.ReadAsync(buffer)) > 0)
+        while ((n = await ResponseBody.ReadPartAsync(contentStream, buffer, ResponseBody.LongestPause)) > 0)
         {
             await fs.WriteAsync(buffer.AsMemory(0, n));
             readBytes += n;

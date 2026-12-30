@@ -525,7 +525,7 @@ In versions after 0.5.25:
 - After 0.5.25 `fs.basename`, `fs.dirname` and `fs.extname` ignore slashes at the end of a path: `fs.basename("a/b/")` is `"b"`, before `""`. `fs.move` needs an existing parent directory; `fs.copy` and `fs.writeFile` create it.
 - `json`, `fs`, `http`, `console` and `project` pass UTF-8 text through, `fs` and `http` binary strings too. Up to 0.5.25 every byte beyond ASCII becomes `?`.
 - `os.execute` and `close` of `io.popen` return the exit code on Linux and macOS as Lua does, and `io.popen` works there. Up to 0.5.25 `io.popen` is refused and `os.execute` returns the code times 256.
-- `http` keeps no cookies between requests, a list in `query` repeats the parameter, and a table or function where a text belongs is an error.
+- `http` keeps no cookies between requests, a list in `query` repeats the parameter, and a table or function where a text belongs is an error. `timeout` limits the whole request, 60 seconds when omitted; after 0.5.25 `http.download` fails when nothing arrives for 60 seconds, before never.
 
 Up to 0.5.25 run every command in the directory of `nebra.toml`; later versions find it from any directory below.
 
