@@ -111,6 +111,103 @@ public sealed class ReplSessionTests : IDisposable
         Assert.Equal("7", Values("function Part() return 7 end", "Part()"));
     }
 
+    [Theory]
+    [InlineData("function mark(): string return self .. \"1\" end", "function mark(): string return self .. \"2\" end", "(\"a\"):mark()", "a1", "a2")]
+    [InlineData("get size(): number return 1 end", "get size(): number return 2 end", "(\"a\").size", "1", "2")]
+    [InlineData("operator +(other: string): string return \"1\" end", "operator +(other: string): string return \"2\" end", "\"a\" + \"b\"", "1", "2")]
+    [InlineData("operator -(): string return \"1\" end", "operator -(): string return \"2\" end", "-\"a\"", "1", "2")]
+    public void ALaterExtensionMemberReplacesAnEarlierOne(string first, string second, string use, string before, string after)
+    {
+        Assert.Equal(before, Values($"extend string {first} end", use));
+        Assert.Equal(after, Values($"extend string {second} end", use));
+        Assert.Equal(before, Values($"extend string {first} end", use));
+    }
+
+    [Fact]
+    public void AnExtensionMemberReplacesOneOfAnotherKind()
+    {
+        Values("extend string function size(): number return 1 end end", "extend string get size(): number return 2 end end");
+
+        Assert.Equal("2", Values("(\"a\").size"));
+        Assert.Contains("E2011", Error("(\"a\"):size()"));
+    }
+
+    [Fact]
+    public void AnExtensionKeepsTheMembersItWasWrittenWith()
+    {
+        Values("extend string\nfunction wrap(): string return \"<\" .. self .. \">\" end\nfunction twice(): string return self:wrap():wrap() end\nend",
+            "extend string function wrap(): string return \"[\" .. self .. \"]\" end end");
+
+        Assert.Equal("[a]\t<<a>>", Values("(\"a\"):wrap(), (\"a\"):twice()"));
+    }
+
+    [Fact]
+    public void AnExtensionOfAClassIsReplaced()
+    {
+        Values("class Pet name: string = \"p\" end", "extend Pet function call(): string return \"1\" .. self.name end end",
+            "extend Pet function call(): string return \"2\" .. self.name end end");
+
+        Assert.Equal("2p", Values("new Pet():call()"));
+        Assert.Contains("E2011", string.Join("\n", Session().Evaluate("class Pet name: string = \"q\" end new Pet():call()").Errors));
+    }
+
+    [Fact]
+    public void AnImportedExtensionComesBeforeOneOfAnEarlierInput()
+    {
+        Write("src/first.neb", "export extend string function mark(): string return \"first\" end end\n");
+        Write("src/second.neb", "export extend string function mark(): string return \"second\" end end\n");
+        Values("extend string function mark(): string return \"typed\" end end");
+
+        Assert.Equal("first", Values("import \"first\"\nreturn (\"a\"):mark()"));
+        Assert.Contains("E4065", Error("import \"first\"\nimport \"second\"\nreturn (\"a\"):mark()"));
+        Assert.Equal("typed", Values("(\"a\"):mark()"));
+    }
+
+    [Fact]
+    public void EveryKindOfDeclarationCanBeReplaced()
+    {
+        Values("enum Mode First = 1 end", "enum Mode Second = 2 end");
+        Assert.Equal("2", Values("Mode.Second"));
+        Assert.Contains("E4045", Error("Mode.First"));
+
+        Values("interface Shape area: number end", "interface Shape side: string end");
+        Values("class Square implements Shape side: string = \"s\" end");
+        Assert.Equal("s", Values("new Square().side"));
+
+        Values("function pick(value: number): string return \"number\" end\nfunction pick(value: string): string return \"string\" end");
+        Assert.Equal("number\tstring", Values("pick(1), pick(\"a\")"));
+        Assert.Equal("one", Values("function pick(value: number): string return \"one\" end", "pick(1)"));
+
+        Values("class Base function name(): string return \"old\" end end", "class Child extends Base end", "class Base function name(): string return \"new\" end end");
+        Assert.Equal("old\tnew", Values("new Child():name(), new Base():name()"));
+        Assert.Equal("new", Values("class Child extends Base end", "new Child():name()"));
+
+        Values("declare module \"natives\" function go(): number end", "declare module \"natives\" function go(): string end");
+        Assert.Contains("E2001", Error("import { go } from \"natives\"\nlocal result: number = go()"));
+    }
+
+    [Fact]
+    public void AFileCanBeLoadedAgainAfterItsDeclarationsWereUsed()
+    {
+        Write("shapes.neb", "class Shape\nsides: number = 1\nend\nextend string function mark(): string return \"1\" end end\n");
+        var path = Path.Combine(_root, "shapes.neb");
+        Assert.Empty(Session().Load(path).Errors);
+        Values("class Child extends Shape end", "extend string function mark(): string return \"typed\" end end");
+        Assert.Equal("typed\t1", Values("(\"a\"):mark(), new Child().sides"));
+
+        Write("shapes.neb", "class Shape\nsides: number = \"text\"\nend\n");
+        Assert.NotEmpty(Session().Load(path).Errors);
+        Assert.Equal("typed\t1", Values("(\"a\"):mark(), new Shape().sides"));
+
+        Write("shapes.neb", "class Shape\nsides: string = \"many\"\nend\nextend string function mark(): string return \"2\" end end\n");
+        Assert.Empty(Session().Load(path).Errors);
+        Assert.Equal("2\tmany\t1", Values("(\"a\"):mark(), new Shape().sides, new Child().sides"));
+
+        Write("shapes.neb", "class Other end\n");
+        Assert.Empty(Session().Load(path).Errors);
+        Assert.Equal("typed\t1", Values("(\"a\"):mark(), new Child().sides"));
+    }
+
     [Fact]
     public void AFunctionReachesAClassDeclaredAfterIt()
     {

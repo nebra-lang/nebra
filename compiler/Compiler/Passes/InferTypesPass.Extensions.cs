@@ -137,6 +137,7 @@ public sealed partial class InferTypesPass
             if (imported != null && imported.Target != member.Target) break;
             var isReachable = IsReachable(pc, member.Side);
             if (isReachable && IsOwnExtension(pc, member)) return member;
+            if (IsDeclaredAgain(pc, member)) continue;
             if (isReachable && IsUsableHere(pc, member)) imported ??= member;
             else hidden ??= member;
         }
@@ -278,7 +279,7 @@ public sealed partial class InferTypesPass
             pc.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, $"{TypeName(pc, target.ID)}.{ExtensionLabel(member)}", member.Side.Format(), ResolveFileSideMask(pc).Format());
         }
         else if (!IsOwnExtension(pc, member) && !member.IsGlobal
-            && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other, span)) is { } other)
+            && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other, span) && !IsDeclaredAgain(pc, other)) is { } other)
         {
             pc.Diag.Report(span, DiagnosticCode.ErrAmbiguousExtension, ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member), ModuleLabel(pc, other));
         }
@@ -314,9 +315,28 @@ public sealed partial class InferTypesPass
     {
         return pc.File!.Hir.Body.OfType<ImportStmt>()
             .Concat(pc.File.Hir.NestedImports.Where(nested => use == null || nested.Reaches(use)).Select(nested => nested.Import))
-            .Where(import => !import.IsTypeOnly && !import.IsTypeImport)
-            .Any(import => ExtensionComesFrom(member, import,
-                pc.Cache.GetValueOrDefault(ImportGraph.ResolutionKey(pc.File, import)) as ResolvedModule));
+            .Any(import => BringsIn(pc, import, member));
+    }
+
+    private static bool BringsIn(PassContext pc, ImportStmt import, ExtensionMethodNode member) =>
+        !import.IsTypeOnly && !import.IsTypeImport
+        && ExtensionComesFrom(member, import, pc.Cache.GetValueOrDefault(ImportGraph.ResolutionKey(pc.File!, import)) as ResolvedModule);
+
+    /// <summary>
+    /// Whether <paramref name="member"/> comes from an earlier input of the REPL and the same one is declared again
+    /// after it, by a later input, by what the current one imports itself, or by the current one.
+    /// </summary>
+    private static bool IsDeclaredAgain(PassContext pc, ExtensionMethodNode member)
+    {
+        if (!pc.Config.ReplMode || pc.File == null || IsOwnExtension(pc, member)) return false;
+
+        var imports = pc.File.Hir.Body.OfType<ImportStmt>().ToList();
+        var position = imports.FindIndex(import => BringsIn(pc, import, member));
+        if (position < 0 || !imports[position].IsEarlierInput) return false;
+
+        var later = imports.Skip(position + 1).ToList();
+        return member.Target!.Extensions.Exists(other => other != member && IsSameExtension(other, member)
+            && (IsOwnExtension(pc, other) || other.IsExported && later.Exists(import => BringsIn(pc, import, other))));
     }
 
     /// <summary>

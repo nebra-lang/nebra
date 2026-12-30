@@ -43,14 +43,15 @@ internal sealed partial class ReplSession : IDisposable
     private readonly string _directory;
     private readonly string _declarationsPath;
     private readonly Action<string> _reportModuleError;
-    private readonly Dictionary<string, DeclaringInput> _inputs = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _declaredIn = new(StringComparer.Ordinal);
+    private OrderedDictionary<string, DeclaringInput> _inputs = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _declaredIn = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _declarations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _requiredAs = new(StringComparer.Ordinal);
     private readonly List<string> _searchDirectories = [];
     private SourceLocations _locations = new();
     private NebraRuntime _runtime;
     private int _count;
+    private int _replacedFiles;
 
     /// <param name="config">The configuration of the project the REPL is started in.</param>
     /// <param name="directory">The directory relative imports of typed inputs are resolved against.</param>
@@ -94,7 +95,8 @@ internal sealed partial class ReplSession : IDisposable
 
     /// <summary>
     /// Runs the file at <paramref name="path"/> in the session. What it imports is resolved
-    /// against its own directory, and the classes it declares are known afterwards.
+    /// against its own directory, and the classes it declares are known afterwards. When it was loaded
+    /// before, it takes the place of what it declared then, unless it fails.
     /// </summary>
     public ReplResult Load(string path)
     {
@@ -103,7 +105,10 @@ internal sealed partial class ReplSession : IDisposable
         if (!_searchDirectories.Contains(directory)) _searchDirectories.Add(directory);
 
         ForgetModule(fullPath);
+        var (inputs, declaredIn) = (_inputs, _declaredIn);
+        SetAside(fullPath);
         var result = RunStatements(SourceEncoding.Read(fullPath), fullPath, path);
+        if (result.Errors.Count > 0) (_inputs, _declaredIn) = (inputs, declaredIn);
         return result with { Values = [] };
     }
 
@@ -205,7 +210,8 @@ internal sealed partial class ReplSession : IDisposable
 
     /// <summary>
     /// The earlier inputs <paramref name="text"/> needs: those declaring a name that stands in it
-    /// and that it does not declare itself, and all with extensions, which are used without being named.
+    /// and that it does not declare itself, and all with extensions, which are used without being named. They are in
+    /// the order they ran in, since the later one of two extension members that are the same counts.
     /// </summary>
     private List<NameImport> ImportsFor(string text, string path, HashSet<string> declared)
     {
@@ -229,6 +235,7 @@ internal sealed partial class ReplSession : IDisposable
             new ImportStmt(compiler.NodeAlloc.Next(), span, ImportKind.Named, new NameRef(Path.ChangeExtension(import.Path, null), span))
             {
                 Specifiers = import.Names.Select(name => new ImportSpecifier(compiler.NodeAlloc.Next(), new NameRef(name, span), null, span)).ToList(),
+                IsEarlierInput = true,
             }));
     }
 
@@ -339,13 +346,35 @@ internal sealed partial class ReplSession : IDisposable
 
         if (!file.Hir.Body.Any(IsExportable)) return;
 
-        _inputs[input.Path] = input;
+        _inputs.Remove(input.Path);
+        _inputs.Add(input.Path, input);
         _runtime.Evaluate($$"""
             local exports = package.loaded[{{LuaText(input.Path)}}]
             if type(exports) == "table" then
                 for name, value in pairs(exports) do rawset(_G, name, value) end
             end
             """, "=globals");
+    }
+
+    /// <summary>
+    /// Keeps what the file at <paramref name="path"/> declared when it was loaded before under a path of its own, for
+    /// the inputs that use it. Later inputs do not see it any more.
+    /// </summary>
+    private void SetAside(string path)
+    {
+        if (!_inputs.ContainsKey(path)) return;
+
+        var aside = Path.Combine(Path.GetDirectoryName(path)!, $"nebra-repl-{Path.GetFileNameWithoutExtension(path)}-{++_replacedFiles}.neb");
+        _declaredIn = new Dictionary<string, string>(_declaredIn.Where(entry => entry.Value != path), StringComparer.Ordinal);
+        _inputs = new OrderedDictionary<string, DeclaringInput>(_inputs.Values.Select(Moved).Select(input => KeyValuePair.Create(input.Path, input)), StringComparer.Ordinal);
+
+        DeclaringInput Moved(DeclaringInput input)
+        {
+            var imports = input.Imports.Select(import => import.Path == path ? import with { Path = aside } : import).ToList();
+            return input.Path == path
+                ? input with { Path = aside, Imports = imports, HasExtensions = false }
+                : input with { Imports = imports };
+        }
     }
 
     /// <summary>
