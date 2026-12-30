@@ -71,10 +71,36 @@ public sealed class DocExportsTests
         Assert.Equal(expected, Signatures(Build(("lib.neb", source)), "lib"));
     }
 
-    [Fact]
-    public void AModuleThatGivesNothingHasNoPage()
+    [Theory]
+    [InlineData("return function(a: number): number return a end\n", "function lib(a: number): number")]
+    [InlineData("return async function(...): string return \"a\" end\n", "async function lib(...: any): string")]
+    [InlineData("return 5\n", "lib: number")]
+    [InlineData("return { 1, 2 }\n", "lib: number[]")]
+    [InlineData("class Car end\nreturn new Car()\n", "lib: Car")]
+    [InlineData("local function make(): string return \"a\" end\nreturn make()\n", "lib: string")]
+    [InlineData("local function make(): number return 1 end\nreturn (make), 2\n", "function make(): number")]
+    [InlineData("local M = { limit = 5 }\nfunction M.go(): number return 1 end\nreturn setmetatable(M, { __call = function() return 1 end })\n", "M.limit: number", "function M.go(): number")]
+    public void AValueWithoutANameGoesByTheNameOfItsModule(string source, params string[] expected)
     {
-        Assert.Empty(Build(("main.neb", "print(1)\n")).Modules);
+        Assert.Equal(expected, Signatures(Build(("lib.neb", source)), "lib"));
+        Assert.Equal(expected, Signatures(Build(("lib/init.neb", source)), "lib/init"));
+    }
+
+    [Fact]
+    public void TheCommentAboveAReturnBelongsToTheValue()
+    {
+        var site = Build(("half.neb", "--- Divides.\n\n--- Halves a number.\n--- @param a The number\nreturn function(a: number): number return a / 2 end\n"));
+
+        Assert.Equal("Halves a number.", Module(site, "half").Symbols.Single().Doc?.Summary);
+    }
+
+    [Theory]
+    [InlineData("print(1)\n")]
+    [InlineData("print(1)\nreturn\n")]
+    [InlineData("return nil\n")]
+    public void AModuleThatGivesNothingHasNoPage(string source)
+    {
+        Assert.Empty(Build(("main.neb", source)).Modules);
     }
 
     [Fact]

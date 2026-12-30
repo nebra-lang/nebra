@@ -85,7 +85,8 @@ public static class DocSiteBuilder
         var path = Path.GetRelativePath(sourceDirectory, file.Filename!).Replace('\\', '/');
         if (!file.IsDeclarationFile)
         {
-            yield return Module(path[..^".neb".Length], exports.OfSource(package, file));
+            var name = path[..^".neb".Length];
+            yield return Module(name, exports.OfSource(package, file, name));
             yield break;
         }
 

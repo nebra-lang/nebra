@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Compiler.Declarations;
 using Nebra.Compiler.Passes;
 using Nebra.Diagnostics;
@@ -36,8 +37,11 @@ internal sealed class DocExports
         }
     }
 
-    /// <summary>What a source file gives to the files importing it.</summary>
-    public IEnumerable<DocExport> OfSource(PackageContext package, PreparsedFile file)
+    /// <summary>
+    /// What a source file gives to the files importing it. A value it returns that has no name of its
+    /// own goes by the one of the <paramref name="module"/>.
+    /// </summary>
+    public IEnumerable<DocExport> OfSource(PackageContext package, PreparsedFile file, string module)
     {
         var exported = file.Hir.Body.SelectMany(statement => statement switch
         {
@@ -46,7 +50,7 @@ internal sealed class DocExports
             ImportStmt { IsReExport: true } import => PassedOn(package, import),
             _ => Enumerable.Empty<DocExport>(),
         });
-        return file.Hir.Return is { Values: [var value, ..] } ? exported.Concat(Returned(package, file, value)) : exported;
+        return file.Hir.Return is { Values: [var value, ..] } ? exported.Concat(Returned(package, file, value, AutomaticImports.NameOf(module))) : exported;
     }
 
     /// <summary>What a declaration file describes besides the modules it declares.</summary>
@@ -93,17 +97,29 @@ internal sealed class DocExports
         return declared.Declarations.Select(declaration => new ExportedDeclaration(declared.Package, declaration, original, alias));
     }
 
-    private IEnumerable<DocExport> Returned(PackageContext package, PreparsedFile file, Expr value)
+    private IEnumerable<DocExport> Returned(PackageContext package, PreparsedFile file, Expr returned, string module)
     {
-        if (value is TableConstructorExpr table) return Fields(package, file, table, "");
-        if (value is not NameExpr { Name: var name }) return [];
+        var value = WithoutMetatable(returned);
+        if (value is TableConstructorExpr table && Fields(package, file, table, "").ToList() is { Count: > 0 } fields) return fields;
+        if (value is not NameExpr { Name: var name })
+        {
+            return value is NilLiteralExpr ? [] : [new ExportedValue(package, module, value, value.Type, CommentOf(file, file.Hir.Return!.Span))];
+        }
 
-        var declarations = ReturnedValue.DeclarationsOf(file);
+        var declarations = ReturnedValue.DeclarationsOf(file, name);
         if (declarations is not [LocalDecl variable]) return declarations.Count > 0 ? declarations.Select(declaration => new ExportedDeclaration(package, declaration)) : Named(package, name, name.Name);
 
         var members = Members(package, file, name, variable).ToList();
         return members.Count > 0 ? members : [new ExportedDeclaration(package, variable)];
     }
+
+    /// <summary>The table a module returns with a metatable of its own, as in <c>return setmetatable(M, { ... })</c>, or <paramref name="value"/> itself.</summary>
+    private static Expr WithoutMetatable(Expr value) => value switch
+    {
+        ParenExpr paren => WithoutMetatable(paren.Inner),
+        FunctionCallExpr { Callee: NameExpr { Name.Name: "setmetatable" }, Arguments: [var table, ..] } when table is NameExpr or TableConstructorExpr => table,
+        _ => value,
+    };
 
     /// <summary>The members of a table in the order they are written: in its constructor and in the statements below it.</summary>
     private IEnumerable<DocExport> Members(PackageContext package, PreparsedFile file, NameRef table, LocalDecl variable)
