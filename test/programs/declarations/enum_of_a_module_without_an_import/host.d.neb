@@ -1,0 +1,12 @@
+declare module "host"
+    enum Color
+        Red: number
+        Green: number
+    end
+    function paint(color: Color): string
+end
+
+declare enum Level
+    Low: number
+    High: number
+end

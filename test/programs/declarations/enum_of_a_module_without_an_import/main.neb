@@ -1,0 +1,19 @@
+--! globals = ["src/host.d.neb"]
+rawset(package.loaded, "host", { Color = { Red = 7, Green = 8 }, paint = function(color: number): string return "painted " + color end })
+rawset(_G, "Level", { Low = 1, High = 2 })
+import { paint } from "host"
+import type { Color as Paint } from "host"
+
+local function named(color: Paint): string
+    return match color case Red then "red" case Green then "green" end
+end
+
+print(paint(Red), named(Green))    --> painted 7	green
+
+do
+    local Color = "hidden"
+    print(Color, paint(Green))    --> hidden	painted 8
+end
+
+local function level(value: Level): string return value == High and "high" or "low" end
+print(level(High), level(Low))    --> high	low

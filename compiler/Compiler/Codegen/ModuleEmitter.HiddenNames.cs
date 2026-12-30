@@ -27,10 +27,38 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>The name the file imports an enum of the host under, if it does.</summary>
     private NameRef? ImportOf(EnumType enumeration) =>
-        file.Hir.Body.OfType<ImportStmt>().SelectMany(VariableUsage.NamesBoundBy).FirstOrDefault(name => TryResolveType<EnumType>(name, out var type) && type == enumeration);
+        file.Hir.Body.OfType<ImportStmt>().Where(import => !import.IsTypeOnly && !import.IsTypeImport).SelectMany(VariableUsage.NamesBoundBy).FirstOrDefault(name => TryResolveType<EnumType>(name, out var type) && type == enumeration);
 
     /// <summary>The table of an enum of the host, whose values are only known at runtime.</summary>
-    private string HostEnumTable(EnumType enumeration) => ImportOf(enumeration) is { } name ? ResolveName(name) : enumeration.Name;
+    private string HostEnumTable(EnumType enumeration)
+    {
+        if (ImportOf(enumeration) is { } name) return ResolveName(name);
+        return ModuleOf(enumeration) is { } module ? $"{Loaded(module)}.{enumeration.Name}" : enumeration.Name;
+    }
+
+    /// <summary>
+    /// The path of the module an enum of the host belongs to, as an import of the file writes it, or as it is declared
+    /// where the file imports nothing from it. <c>null</c> for a global.
+    /// </summary>
+    private string? ModuleOf(EnumType enumeration)
+    {
+        foreach (var import in file.Hir.Body.OfType<ImportStmt>())
+        {
+            if (ResolvedImport(import) is { } resolved && Declares((IEnumerable<Node>?)resolved.DeclareModule?.Members ?? resolved.File?.Hir.Body))
+                return _names.PathOf(import, resolved, file.Filename!);
+        }
+
+        return ctx.Pkgs.SelectMany(package => package.Files).SelectMany(source => source.Hir.Body).OfType<DeclareModuleDecl>()
+            .FirstOrDefault(module => Declares(module.Members))?.ModuleName.Name;
+
+        bool Declares(IEnumerable<Node>? statements) => statements?.Any(statement => statement switch
+        {
+            DeclareModuleDecl module => Declares(module.Members),
+            ExportStmt export => Declares([export.Declaration]),
+            EnumDecl declaration => declaration.Name.Sym == enumeration.DeclaredAt?.Sym,
+            _ => false,
+        }) == true;
+    }
 
     /// <summary>
     /// Renames the parameters and variables inside of a class that are named like the class or its
