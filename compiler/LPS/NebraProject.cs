@@ -18,11 +18,8 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Window;
 using NebraDiagnostic = Nebra.Diagnostics.Diagnostic;
 using NebraDiagnosticCode = Nebra.Diagnostics.DiagnosticCode;
 using LspDiagnostic = OmniSharp.Extensions.LanguageServer.Protocol.Models.Diagnostic;
-<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
-using Nebra.Syntax;
-=======
 using LspRange = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
->>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
+using Nebra.Syntax;
 
 namespace Nebra.LPS;
 
@@ -35,7 +32,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 {
     private readonly Func<ServerSettings> _settings = settings ?? (() => new ServerSettings());
 
-    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly StringComparer PathComparer = SourcePaths.Comparer;
 
     private sealed record OpenDocument(string Uri, string Text);
 
@@ -309,14 +306,8 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     {
         var config = CreateBuildConfig();
         config.AnnotationFile = IsAnnotationFile(path);
-<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
-        var document = _openDocuments.TryGetValue(path, out var open)
-            ? new SourceDocument(path, open.Text, open.Uri)
-            : new SourceDocument(path, SourceEncoding.Read(path));
-=======
         var document = _openDocuments.TryGetValue(path, out var open) ? new SourceDocument(path, open.Text, open.Uri) : ReadDocument(path, config);
         List<SourceDocument> documents = document == null ? [] : [document];
->>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
 
         var snapshot = WorkspaceSnapshot.Build(version, config, documents, _lastParsed, isWorkspace: false);
         RememberParsed(snapshot, documents);
@@ -450,11 +441,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
         foreach (var path in EnumerateProjectSources(config))
         {
-<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
-            documents[path] = new SourceDocument(path, SourceEncoding.Read(path));
-=======
             if (ReadDocument(path, config) is { } document) documents[path] = document;
->>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
         }
 
         foreach (var (path, open) in _openDocuments)
@@ -507,13 +494,13 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private static bool IsBuildOutput(string path, Config config)
     {
         var output = Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Output)) + Path.DirectorySeparatorChar;
-        return path.StartsWith(output, StringComparison.OrdinalIgnoreCase);
+        return path.StartsWith(output, SourcePaths.Comparison);
     }
 
     private bool IsInNestedProject(string path)
     {
         return NestedRoots.Any(root => path.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
-            StringComparison.OrdinalIgnoreCase));
+            SourcePaths.Comparison));
     }
 
     /// <summary>
@@ -571,14 +558,14 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     private static bool IsBeneathDirectory(string path, string directory)
     {
         var prefix = directory.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        return path.StartsWith(prefix, SourcePaths.Comparison);
     }
 
     private bool IsOutsideProject(string path)
     {
         if (_rootPath == null) return true;
         var root = Path.GetFullPath(_rootPath) + Path.DirectorySeparatorChar;
-        return !path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        return !path.StartsWith(root, SourcePaths.Comparison);
     }
 
     /// <summary>
@@ -1137,7 +1124,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
         if (_rootPath != null)
         {
-            var seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenRoots = new HashSet<string>(SourcePaths.Comparer);
             var roots = new List<string> { _rootPath };
             var modulesDir = Path.Combine(_rootPath, "nebra_modules");
             if (Directory.Exists(modulesDir)) roots.Add(modulesDir);
@@ -1374,14 +1361,15 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         var isInProject = ConfigPath != null && File.Exists(ConfigPath);
         if (_rootPath == null) config.ProjectRoot = Path.GetDirectoryName(path)!;
 
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfFiles(config, [path], isInProject ? config.ProjectRoot : null) };
         compiler.AddSource(path, config.ReadSource(path));
         if (!compiler.Compile()) return (false, $"'{name}' was not compiled: {DescribeErrors(compiler.Diagnostics, config)}");
 
-        var output = Program.OutputPathOf(compiler, path, config, isInProject);
+        var compiled = compiler.AllPackages.SelectMany(package => package.Files).FirstOrDefault(file => file.Filename == path);
+        var output = compiled == null ? null : compiler.Layout.OutputPathOf(compiled, Path.Combine(config.ProjectRoot, config.Output));
         if (output == null) return (false, $"'{name}' holds declarations only. It has no output of its own.");
 
-        var problems = await Program.WriteBuiltFilesAsync(compiler, [path], config, isInProject).ConfigureAwait(false);
+        var problems = await Program.WriteBuiltFilesAsync(compiler, config, isInProject).ConfigureAwait(false);
         return problems.Count > 0
             ? (false, $"'{name}' was not compiled: {string.Join(", ", problems)}")
             : (true, $"Compiled '{name}' to '{Path.GetRelativePath(config.ProjectRoot, output)}'.");

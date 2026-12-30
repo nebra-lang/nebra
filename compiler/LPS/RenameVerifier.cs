@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -20,16 +21,16 @@ internal static class RenameVerifier
 
     private static WorkspaceSnapshot Rebuild(WorkspaceSnapshot before, IReadOnlyList<RenameEdit> edits, CancellationToken cancellationToken)
     {
-        var changed = edits.GroupBy(edit => edit.File.FilePath, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => Apply(group.First().File.SourceText, group), StringComparer.OrdinalIgnoreCase);
+        var changed = edits.GroupBy(edit => edit.File.FilePath, SourcePaths.Comparer)
+            .ToDictionary(group => group.Key, group => Apply(group.First().File.SourceText, group), SourcePaths.Comparer);
 
         var config = before.Config.Clone();
         config.AnnotationFile = before.Config.AnnotationFile;
         config.SourceOverrides = before.Config.SourceOverrides.Where(entry => !changed.ContainsKey(entry.Key)).Concat(changed)
-            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(entry => entry.Key, entry => entry.Value, SourcePaths.Comparer);
 
         var documents = before.Documents.Select(document => changed.TryGetValue(document.Path, out var text) ? document with { Text = text } : document).ToList();
-        var texts = documents.Where(document => !before.IsStale(document.Path)).ToDictionary(document => document.Path, document => document.Text, StringComparer.OrdinalIgnoreCase);
+        var texts = documents.Where(document => !before.IsStale(document.Path)).ToDictionary(document => document.Path, document => document.Text, SourcePaths.Comparer);
         foreach (var stale in documents.Where(document => before.IsStale(document.Path))) texts[stale.Path] = before.GetResult(stale.Path)!.File.Content;
         return WorkspaceSnapshot.Build(before.Version, config, documents, texts, before.IsWorkspace, cancellationToken);
     }

@@ -49,20 +49,35 @@ public sealed class PrepareRenameTests
         Assert.Equal("greet", (await PrepareAsync(session, "decl"))?.Name);
     }
 
+    /// <summary>The reason the server gives for not renaming what is at <paramref name="marker"/>.</summary>
+    private static async Task<string> ReasonAsync(LspSession session, string marker)
+    {
+        return (await Assert.ThrowsAnyAsync<Exception>(() => PrepareAsync(session, marker))).Message;
+    }
+
     [Theory]
-    [InlineData("{|cursor|}print(1)\n")]
     [InlineData("print({|cursor|}1)\n")]
     [InlineData("{|cursor|}local a = 1\nprint(a)\n")]
     [InlineData("print(\"te{|cursor|}xt\")\n")]
     [InlineData("local a: {|cursor|}number = 1\nprint(a)\n")]
-    [InlineData("print({|cursor|}missing)\n")]
-    [InlineData("class P\n    x: number = 1\n\n    function get(): number\n        return {|cursor|}self.x\n    end\nend\n\nprint(new P():get())\n")]
     public async Task NothingElseIsOffered(string source)
     {
         await using var session = await LspSession.StartAsync(("src/main.neb", source));
         await session.OpenAsync("src/main.neb");
 
         Assert.Null(await PrepareAsync(session, "cursor"));
+    }
+
+    [Theory]
+    [InlineData("{|cursor|}print(1)\n", "'print' belongs to the standard library")]
+    [InlineData("print({|cursor|}missing)\n", "missing")]
+    [InlineData("class P\n    x: number = 1\n\n    function get(): number\n        return {|cursor|}self.x\n    end\nend\n\nprint(new P():get())\n", "'self' is the receiver of the method")]
+    public async Task ANameThatHasToStayIsRefusedWithTheReason(string source, string reason)
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", source));
+        await session.OpenAsync("src/main.neb");
+
+        Assert.Contains(reason, await ReasonAsync(session, "cursor"));
     }
 
     [Fact]
@@ -75,8 +90,8 @@ public sealed class PrepareRenameTests
             ("src/main.neb", "import { {|package|}Model } from \"orm\"\nimport { {|host|}start } from \"host\"\n\nstart()\nprint(new Model())\n"));
         await session.OpenAsync("src/main.neb");
 
-        Assert.Null(await PrepareAsync(session, "package"));
-        Assert.Null(await PrepareAsync(session, "host"));
+        Assert.Contains("'Model'", await ReasonAsync(session, "package"));
+        Assert.Contains("'start'", await ReasonAsync(session, "host"));
     }
 
     [Fact]

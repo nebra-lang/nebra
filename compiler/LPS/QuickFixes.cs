@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol;
@@ -38,7 +39,7 @@ public static class QuickFixes
         var name = NodeFinder.FindNameRef(result.Hir, diagnostic.Range.Start.Line + 1, diagnostic.Range.Start.Character + 1);
         if (name == null || !result.Snapshot.TryGetSymbol(name.Sym, out var symbol)) yield break;
         if (!result.Snapshot.TryGetNode(symbol.DeclaringNode, out var node, out var file) || node is not LocalDecl { IsMutable: false } local) yield break;
-        if (!string.Equals(file, result.FilePath, StringComparison.OrdinalIgnoreCase)) yield break;
+        if (!string.Equals(file, result.FilePath, SourcePaths.Comparison)) yield break;
 
         var keyword = SourceText.FindWord(result.SourceText, local.Span, "local");
         if (keyword == null) yield break;

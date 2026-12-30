@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
@@ -214,5 +215,5 @@ public static class MissingMembers
         _ => null
     };
 
-    private static bool IsSameFile(string first, string second) => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+    private static bool IsSameFile(string first, string second) => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), SourcePaths.Comparison);
 }

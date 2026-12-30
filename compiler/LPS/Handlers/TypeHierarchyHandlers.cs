@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
@@ -41,7 +42,7 @@ internal static class TypeHierarchyItems
         var full = Path.GetFullPath(path);
         return types.FirstOrDefault(type => type is ClassType or InterfaceType
             && type.DeclaredAt?.Span.File is { } file
-            && string.Equals(Path.GetFullPath(file), full, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFullPath(file), full, SourcePaths.Comparison)
             && type.DeclaredAt.Span.StartLn - 1 == item.SelectionRange.Start.Line
             && type.DeclaredAt.Span.StartCol - 1 == item.SelectionRange.Start.Character);
     }

@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
@@ -26,7 +27,7 @@ public static class AutoImportCompletion
         var sourceRoot = ImportEdits.SourceRoot(result);
         foreach (var exporter in exporters.SourceResults())
         {
-            if (string.Equals(exporter.FilePath, result.FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(exporter.FilePath, result.FilePath, SourcePaths.Comparison)) continue;
 
             foreach (var (name, export) in NebraWorkspace.CollectExports(exporter))
             {

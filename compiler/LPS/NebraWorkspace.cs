@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Compiler.Annotations;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol;
@@ -18,7 +19,7 @@ namespace Nebra.LPS;
 /// </summary>
 public sealed class NebraWorkspace
 {
-    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly StringComparer PathComparer = SourcePaths.Comparer;
 
     private readonly object _gate = new();
     private readonly List<string> _folders = [];
@@ -273,6 +274,6 @@ public sealed class NebraWorkspace
     private static bool IsBeneath(string path, string root)
     {
         var prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return PathComparer.Equals(path, root) || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        return PathComparer.Equals(path, root) || path.StartsWith(prefix, SourcePaths.Comparison);
     }
 }

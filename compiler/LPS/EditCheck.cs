@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Nebra.Diagnostics;
@@ -35,7 +36,7 @@ public static class EditCheck
     {
         var path = Path.GetFullPath(result.FilePath);
         var config = result.Snapshot.Config.Clone();
-        config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, StringComparer.OrdinalIgnoreCase) { [path] = text };
+        config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, SourcePaths.Comparer) { [path] = text };
 
         var snapshot = WorkspaceSnapshot.Build(0, config, [new SourceDocument(path, text, result.Uri)], new Dictionary<string, string>(), isWorkspace: false);
         var edited = snapshot.Failure == null ? snapshot.GetResult(path) : null;

@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
@@ -68,7 +69,7 @@ public static class ImportEdits
         var sourceRoot = SourceRoot(result);
         var target = Path.GetFullPath(targetPath);
         var existing = WrittenIn(result).FirstOrDefault(import => IsMergeable(import, false)
-            && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, StringComparison.OrdinalIgnoreCase));
+            && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, SourcePaths.Comparison));
 
         return AddImport(result, existing, name, ModuleSpecifier(result.FilePath, target, sourceRoot), false);
     }
@@ -99,7 +100,7 @@ public static class ImportEdits
         {
             var target = Resolve(result.FilePath, module.Key, sourceRoot);
             var existing = imports.FirstOrDefault(import => import.Module.Name == module.Key
-                || target != null && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, StringComparison.OrdinalIgnoreCase));
+                || target != null && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, SourcePaths.Comparison));
 
             if (existing == null) AddStatement(edit, result, $"import type {{ {string.Join(", ", module.Select(type => type.Name))} }} from \"{module.Key}\"");
             else foreach (var type in module) AddName(edit, result, existing, type.Name);
@@ -206,6 +207,6 @@ public static class ImportEdits
     private static bool IsBeneath(string path, string directory)
     {
         var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        return path.StartsWith(root, SourcePaths.Comparison);
     }
 }

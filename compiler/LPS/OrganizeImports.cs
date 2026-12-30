@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 
 namespace Nebra.LPS;
@@ -62,7 +63,7 @@ public static class OrganizeImports
         if (symbol.Kind == SymbolKind.TypeParam) return true;
         return symbol.ImportedFrom == SymID.Invalid
             && result.Snapshot.TryGetNode(symbol.DeclaringNode, out var node, out var file) && node is not ImportStmt
-            && string.Equals(Path.GetFullPath(file), Path.GetFullPath(result.FilePath), StringComparison.OrdinalIgnoreCase);
+            && string.Equals(Path.GetFullPath(file), Path.GetFullPath(result.FilePath), SourcePaths.Comparison);
     }
 
     private static string LocalName(ImportSpecifier specifier) => (specifier.Alias ?? specifier.Name).Name;

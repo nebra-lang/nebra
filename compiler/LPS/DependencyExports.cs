@@ -40,7 +40,7 @@ public static class DependencyExports
     public static ImportableExport? Find(Config config, string name, string path)
     {
         return InstalledPackages.Discover(config.ProjectRoot)
-            .Where(package => Path.GetFullPath(path).StartsWith(Path.GetFullPath(package.RootPath) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            .Where(package => Path.GetFullPath(path).StartsWith(Path.GetFullPath(package.RootPath) + Path.DirectorySeparatorChar, SourcePaths.Comparison))
             .SelectMany(package => OfPackage(package, config))
             .FirstOrDefault(export => export.Name == name);
     }

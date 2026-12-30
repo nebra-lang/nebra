@@ -1,4 +1,5 @@
-﻿using Nebra.IR;
+﻿using Nebra.Compiler;
+using Nebra.IR;
 using MediatR;
 using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.LanguageServer.Protocol;
@@ -133,7 +134,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         var sourceRoot = ImportEdits.SourceRoot(result);
         foreach (var exporter in snapshot.SourceResults())
         {
-            if (string.Equals(exporter.FilePath, result.FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(exporter.FilePath, result.FilePath, SourcePaths.Comparison)) continue;
             if (!NebraWorkspace.CollectExports(exporter).ContainsKey(name)) continue;
 
             var edit = ImportEdits.AddImport(result, name, exporter.FilePath);
@@ -180,13 +181,9 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 /// </summary>
 public sealed class ExecuteCompileCommandHandler(NebraWorkspace workspace) : ExecuteCommandHandlerBase
 {
-<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
     public const string CommandName = "nebra.compileFile";
 
-    public override Task<Unit> Handle(ExecuteCommandParams request, CancellationToken ct)
-=======
     public override async Task<Unit> Handle(ExecuteCommandParams request, CancellationToken ct)
->>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
     {
         if (request.Arguments == null || request.Arguments.Count == 0)
             return Unit.Value;

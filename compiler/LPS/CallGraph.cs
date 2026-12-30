@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -62,7 +63,7 @@ public sealed class CallGraph
     public Callable? FindAt(string path, int line, int character)
     {
         return Callables.FirstOrDefault(callable =>
-            string.Equals(callable.File.FilePath, path, StringComparison.OrdinalIgnoreCase)
+            string.Equals(callable.File.FilePath, path, SourcePaths.Comparison)
             && callable.Name.Span.StartLn - 1 == line
             && callable.Name.Span.StartCol - 1 == character);
     }

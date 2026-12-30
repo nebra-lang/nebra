@@ -20,7 +20,7 @@ public sealed record SourceDocument(string Path, string Text, string? Uri = null
 /// </summary>
 public sealed class WorkspaceSnapshot
 {
-    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly StringComparer PathComparer = Nebra.Compiler.SourcePaths.Comparer;
 
     private readonly Dictionary<string, SourceDocument> _documents;
     private readonly Dictionary<string, (PackageContext Package, PreparsedFile File)> _files;
@@ -225,7 +225,7 @@ public sealed class WorkspaceSnapshot
         if (_documents.ContainsKey(full)) return true;
 
         var root = Path.GetFullPath(Config.ProjectRoot).TrimEnd(Path.DirectorySeparatorChar);
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, Nebra.Compiler.SourcePaths.Comparison)) return false;
 
         for (var directory = Path.GetDirectoryName(full); directory != null && !PathComparer.Equals(directory, root); directory = Path.GetDirectoryName(directory))
         {

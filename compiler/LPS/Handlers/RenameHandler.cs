@@ -13,7 +13,7 @@ namespace Nebra.LPS.Handlers;
 public sealed class RenameHandler(NebraWorkspace workspace) : RenameHandlerBase
 {
     /// <summary><c>RequestFailed</c>: the request is fine, but the server cannot carry it out.</summary>
-    private const int RequestFailed = -32803;
+    internal const int RequestFailed = -32803;
 
     public override async Task<WorkspaceEdit?> Handle(RenameParams request, CancellationToken ct)
     {

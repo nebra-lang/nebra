@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
@@ -59,7 +60,7 @@ public sealed class HoverHandler(NebraWorkspace workspace) : HoverHandlerBase
         if (entry == null) return null;
 
         var expansion = result.Snapshot.Expansions.FirstOrDefault(candidate =>
-            string.Equals(candidate.Annotation.Span.File, result.FilePath, StringComparison.OrdinalIgnoreCase)
+            string.Equals(candidate.Annotation.Span.File, result.FilePath, SourcePaths.Comparison)
             && candidate.Annotation.Name.Span.StartLn == line + 1
             && candidate.Annotation.Name.Span.StartCol == start + 1);
 

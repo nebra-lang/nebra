@@ -43,15 +43,7 @@ internal sealed class ConfigLoader
     public static Config LoadProject(string path, out IReadOnlyList<string> warnings)
     {
         var loader = new ConfigLoader(path, isPackage: false);
-<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
-        warnings = loader._warnings;
-        var config = loader.Load(path);
-        if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
-            throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
-
-        return config;
-=======
-        var config = loader.Load(path);
+        var config = loader.LoadProject(path);
         warnings = loader._warnings.Select(loader.Describe).ToList();
         return config;
     }
@@ -62,7 +54,7 @@ internal sealed class ConfigLoader
         var loader = new ConfigLoader(path, isPackage: false);
         try
         {
-            return new LoadedConfig(loader.Load(path), loader._warnings, loader._merged);
+            return new LoadedConfig(loader.LoadProject(path), loader._warnings, loader._merged);
         }
         catch (ConfigException exception)
         {
@@ -70,10 +62,18 @@ internal sealed class ConfigLoader
         }
     }
 
+    private Config LoadProject(string path)
+    {
+        var config = Load(path);
+        if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
+            throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
+
+        return config;
+    }
+
     private string Describe(ConfigProblem problem)
     {
         return $"{Path.GetRelativePath(_root, problem.File)}({problem.Line},{problem.Column}): {problem.Message}";
->>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
@@ -414,7 +415,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         {
             var name = Path.GetFileNameWithoutExtension(file);
             if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(result.FilePath),
-                    StringComparison.OrdinalIgnoreCase))
+                    SourcePaths.Comparison))
                 continue;
             items.Add(new CompletionItem
             {
