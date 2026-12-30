@@ -40,7 +40,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
             if (Directory.Exists(fullPath))
             {
-                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories))
+                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     LoadDeclFile(context, file);
             }
             else if (File.Exists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))

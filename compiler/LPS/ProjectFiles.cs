@@ -6,7 +6,8 @@ namespace Nebra.LPS;
 /// <c>dosdevices/z:</c> link of a Wine prefix does. Directories that never hold sources are
 /// skipped: hidden ones, <c>nebra_modules</c>, <c>node_modules</c>, <c>bin</c> and <c>obj</c>.
 /// The directory a walk starts at may itself be a link, so an installed package is walked
-/// through the link <c>nebra_modules</c> holds for it.
+/// through the link <c>nebra_modules</c> holds for it. Files and directories come in the order
+/// of their names, so a build does not depend on how the file system lists them.
 /// </summary>
 public static class ProjectFiles
 {
@@ -25,7 +26,7 @@ public static class ProjectFiles
             var directory = pending.Pop();
             yield return directory;
 
-            foreach (var child in Children(directory))
+            foreach (var child in Children(directory).OrderDescending(StringComparer.Ordinal))
             {
                 pending.Push(child);
             }
@@ -51,7 +52,7 @@ public static class ProjectFiles
             return [];
         }
 
-        return packages.SelectMany(package => Files(package, pattern));
+        return packages.Order(StringComparer.Ordinal).SelectMany(package => Files(package, pattern));
     }
 
     private static IEnumerable<string> Children(string directory)
@@ -88,7 +89,7 @@ public static class ProjectFiles
     {
         try
         {
-            return Directory.GetFiles(directory, pattern);
+            return Directory.GetFiles(directory, pattern).Order(StringComparer.Ordinal);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
