@@ -1,0 +1,11 @@
+class A
+    x: number = 1
+end
+local calls = 0
+local function make(): any
+    calls = calls + 1
+    return new A()
+end
+print(make() instanceof A, calls)    --> true	1
+print(make() is A, calls)    --> true	2
+print(make() is number | string, calls)    --> false	3

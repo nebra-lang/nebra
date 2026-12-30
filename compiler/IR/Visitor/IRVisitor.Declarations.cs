@@ -114,7 +114,7 @@ internal partial class IRVisitor
     public override Node VisitLocalDecl(NebraParser.LocalDeclContext context)
     {
         var vars = VisitAttribNameListContent(context.attribNameList());
-        var values = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var values = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         var isMutable = context.MUT() != null;
         var decl = new LocalDecl(NewNodeID, SpanFromCtx(context), vars, values, isMutable);
         decl.Annotations = VisitAnnotationListContent(context.annotationList());
@@ -184,7 +184,7 @@ internal partial class IRVisitor
 
     public override Node VisitDeclareVariable(NebraParser.DeclareVariableContext context)
     {
-        var typeRef = (TypeRef)Visit(context.typeAnnotation().typeExpr());
+        var typeRef = TypeOf(context.typeAnnotation()?.typeExpr());
         return new DeclareVariableDecl(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()), typeRef);
     }
 
@@ -232,7 +232,7 @@ internal partial class IRVisitor
 
     public override Node VisitModuleDeclareVariable(NebraParser.ModuleDeclareVariableContext context)
     {
-        var typeRef = (TypeRef)Visit(context.typeAnnotation().typeExpr());
+        var typeRef = TypeOf(context.typeAnnotation()?.typeExpr());
         var decl = new DeclareVariableDecl(NewNodeID, SpanFromCtx(context), NameRefFromMember(context.memberName()), typeRef);
         decl.Annotations = VisitAnnotationListContent(context.annotationList());
         return decl;
@@ -249,7 +249,7 @@ internal partial class IRVisitor
     /// </summary>
     private EnumMember DeclaredEnumMember(NebraParser.DeclareEnumMemberContext member)
     {
-        var value = member.expr() != null ? (Expr)Visit(member.expr()) : null;
+        var value = member.constant() != null ? ExpressionOf(member.constant()) : null;
         return new EnumMember(NameRefFromMember(member.memberName()), value, VisitTypeAnnotationOpt(member.typeAnnotation()), SpanFromCtx(member))
         {
             Annotations = VisitAnnotationListContent(member.annotationList())
@@ -263,7 +263,7 @@ internal partial class IRVisitor
         foreach (var memberCtx in context.enumMember())
         {
             var memberName = NameRefFromTerm(memberCtx.NAME());
-            Expr? value = memberCtx.expr() != null ? (Expr)Visit(memberCtx.expr()) : null;
+            Expr? value = memberCtx.expr() != null ? ExpressionOf(memberCtx.expr()) : null;
             var member = new EnumMember(memberName, value, null, SpanFromCtx(memberCtx));
             member.Annotations = VisitAnnotationListContent(memberCtx.annotationList());
             members.Add(member);
@@ -620,7 +620,7 @@ internal partial class IRVisitor
                 case NebraParser.DeclareInterfaceFieldMemberContext field:
                 {
                     var fieldName = NameRefFromField(field.fieldName());
-                    var typeAnn = (TypeRef)Visit(field.typeAnnotation().typeExpr());
+                    var typeAnn = TypeOf(field.typeAnnotation()?.typeExpr());
                     var fnode = new InterfaceFieldNode(fieldName, typeAnn, SpanFromCtx(field));
                     fnode.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(fnode);
@@ -692,9 +692,9 @@ internal partial class IRVisitor
                     var isProtected = field.PROTECTED() != null;
                     var fieldName = NameRefFromTerm(field.NAME());
                     TypeRef? typeAnn = field.typeAnnotation() != null
-                        ? (TypeRef)Visit(field.typeAnnotation().typeExpr())
+                        ? TypeOf(field.typeAnnotation()?.typeExpr())
                         : null;
-                    Expr? defaultValue = field.expr() != null ? (Expr)Visit(field.expr()) : null;
+                    Expr? defaultValue = field.expr() != null ? ExpressionOf(field.expr()) : null;
                     var fieldNode = new ClassFieldNode(fieldName, typeAnn, defaultValue, isLocal, isStatic, isProtected, SpanFromCtx(field));
                     fieldNode.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(fieldNode);
@@ -790,7 +790,7 @@ internal partial class IRVisitor
     {
         // typeExpr is null when the extend head failed to parse (e.g. `extend function`);
         // keep a null target and let later passes report the error without crashing.
-        var target = context.typeExpr() != null ? (TypeRef)Visit(context.typeExpr()) : null!;
+        var target = context.typeExpr() != null ? TypeOf(context.typeExpr()) : null!;
         var members = new List<ExtensionMethodNode>();
         foreach (var member in context.extendMethod())
         {
@@ -815,7 +815,7 @@ internal partial class IRVisitor
 
     public override Node VisitModuleDeclareExtend(NebraParser.ModuleDeclareExtendContext context)
     {
-        var target = context.typeExpr() != null ? (TypeRef)Visit(context.typeExpr()) : null!;
+        var target = context.typeExpr() != null ? TypeOf(context.typeExpr()) : null!;
         var members = new List<ExtensionMethodNode>();
         foreach (var member in context.declareExtendMethod())
         {
@@ -928,7 +928,7 @@ internal partial class IRVisitor
                 case NebraParser.InterfaceFieldMemberContext field:
                 {
                     var fieldName = NameRefFromField(field.fieldName());
-                    var typeAnn = (TypeRef)Visit(field.typeAnnotation().typeExpr());
+                    var typeAnn = TypeOf(field.typeAnnotation()?.typeExpr());
                     var ifaceField = new InterfaceFieldNode(fieldName, typeAnn, SpanFromCtx(field));
                     ifaceField.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(ifaceField);

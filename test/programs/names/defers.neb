@@ -1,0 +1,7 @@
+local function f(__defers: string): string
+    defer print("end")
+    return __defers
+end
+print(f("x"))
+--> end
+--> x

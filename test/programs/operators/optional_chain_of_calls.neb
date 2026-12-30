@@ -1,0 +1,4 @@
+local function pair(): (number, number) return 1, 2 end
+local f: (() -> (number, number))? = pair
+local a, b = f?()
+print(a, b) --> 1	2

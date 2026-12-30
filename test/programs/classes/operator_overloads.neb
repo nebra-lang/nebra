@@ -1,0 +1,6 @@
+class V
+    operator +(o: string): string return "s" .. o end
+    operator +(o: number): string return "n" end
+end
+local v = new V()
+print(v + "x")    --> sx

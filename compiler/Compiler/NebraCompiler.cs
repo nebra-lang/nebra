@@ -107,7 +107,9 @@ public class NebraCompiler
     /// <param name="source">The source code content of the source file.</param>
     public void AddSource(string filename, string source)
     {
-        if (SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, Config) is not { } file) return;
+        var file = SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, Config);
+        HasSyntaxErrors |= file is not { HasSyntaxErrors: false };
+        if (file == null) return;
 
         if (Packages.TryGetValue(file.Filename ?? string.Empty, out var pkg))
         {
@@ -122,41 +124,36 @@ public class NebraCompiler
         }
     }
 
-    /// <summary>
-    /// Compiles the added source files into the final output.
-    /// </summary>
-    /// <returns>true if the compilation was successful, false otherwise.</returns>
+    /// <summary>Values the passes of one run share with each other and with the caller, by key.</summary>
     public Dictionary<string, object> Cache { get; } = new();
+
+    /// <summary>Whether a source file has a syntax error, so that its program is known only in part.</summary>
+    public bool HasSyntaxErrors { get; private set; }
 
     /// <summary>
     /// Runs the analysis passes only - binding, name and type resolution and every check - without
     /// generating code. For callers that want the diagnostics and the typed program, not the output.
     /// </summary>
-    public bool Check()
+    public bool Check() => Run(PassManager.CheckPipeline);
+
+    /// <summary>
+    /// Compiles the added source files into the final output. A syntax error ends the compilation
+    /// before the passes: what they would find in a program known only in part are consequences of it.
+    /// </summary>
+    /// <returns>true if the compilation was successful, false otherwise.</returns>
+    public bool Compile() => !HasSyntaxErrors && Run(PassManager.CompilerPipeline);
+
+    private bool Run(string[] pipeline)
     {
-        var pm = new PassManager
+        var manager = new PassManager
         {
             PassCompleted = PassCompleted,
             PassStarting = PassStarting,
             CancellationToken = CancellationToken
         };
-        pm.BuildOrder(PassManager.CheckPipeline);
+        manager.BuildOrder(pipeline);
 
-        return pm.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc, Names,
-            Cache, Config);
-    }
-
-    public bool Compile()
-    {
-        var pm = new PassManager
-        {
-            PassCompleted = PassCompleted,
-            PassStarting = PassStarting,
-            CancellationToken = CancellationToken
-        };
-        pm.BuildOrder(PassManager.CompilerPipeline);
-
-        return pm.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc, Names,
-            Cache, Config);
+        return DeepStack.Run(() => manager.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc,
+            Names, Cache, Config));
     }
 }

@@ -1,0 +1,6 @@
+enum E
+    A = 2 * 3
+    B = (4)
+    C
+end
+print(E.A, E.B, E.C)    --> 6	4	5

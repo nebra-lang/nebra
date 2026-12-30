@@ -1,0 +1,5 @@
+enum Quote
+    Double = "\""
+    Slash = "\\"
+end
+print(Quote.Double, Quote.Slash)    --> "	\

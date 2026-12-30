@@ -1,0 +1,9 @@
+async function yes(): boolean return true end
+async function main(): nil
+    if false then
+        print("no")
+    elseif await yes() then
+        print("yes")
+    end
+end
+main() --> yes

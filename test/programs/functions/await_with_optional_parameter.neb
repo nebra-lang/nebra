@@ -1,0 +1,8 @@
+async function g(a: number, b: number?): number
+    if b == nil then return a end
+    return a + b
+end
+async function main(): nil
+    print(await g(1), await g(1, 2)) --> 1	3
+end
+main()

@@ -171,6 +171,19 @@ public sealed class DeclarationFileTests
     }
 
     [Theory]
+    [InlineData("1 << 2 | 1", "5")]
+    [InlineData("-(2 + 3) * 2 ^ 2", "-20.0")]
+    [InlineData("\"a\" .. \"b\"", "\"ab\"")]
+    public void ADeclaredEnumValueMayBeCalculatedAndIsFollowedByAnyName(string value, string expected)
+    {
+        var build = Build($"declare module \"m\"\n    enum Mode\n        first = {value}\n        is = 2\n        as = 3\n        instanceof = 4\n    end\n    function set(mode: Mode)\nend\n",
+            "import { Mode, set } from \"m\"\nset(first)\nprint(Mode.is, Mode.as, Mode.instanceof)\n");
+
+        Assert.Empty(build.Errors);
+        Assert.Contains($"set({expected})", build.Lua("src/main.neb"));
+    }
+
+    [Theory]
     [InlineData("declare extend string\n    function shout(): string\nend\n", 1, "an extension is declared as part of a module")]
     [InlineData("declare function lib.f(x: number): string\n", 1, "a declared function has a single name")]
     [InlineData("declare module \"m\"\n    function a.b(): string\nend\n", 2, "a declared function has a single name")]

@@ -1,0 +1,9 @@
+local mut i = 0
+repeat
+    i = i + 1
+    if i == 2 then continue end
+    local done = i >= 3
+    print(i)
+until done
+--> 1
+--> 3

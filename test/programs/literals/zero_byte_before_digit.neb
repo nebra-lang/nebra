@@ -1,0 +1,2 @@
+local s = "a\0" .. "12"
+print(#s, string.byte(s, 1, -1))    --> 4	97	0	49	50

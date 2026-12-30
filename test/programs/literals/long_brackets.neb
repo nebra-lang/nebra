@@ -1,0 +1,3 @@
+print([[a [b] c]])    --> a [b] c
+print([[a \n b]])    --> a \n b
+print([=[a]]b]=])    --> a]]b

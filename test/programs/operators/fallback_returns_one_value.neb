@@ -1,0 +1,3 @@
+local function two(): (number, number) return 1, 2 end
+local function f(): any return nil ?? two() end
+print(f())    --> 1

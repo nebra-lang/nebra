@@ -1,0 +1,6 @@
+class A
+    get n(): number return 1 end
+end
+local x: any = new A()
+print(x[1], x[2.5])    --> nil	nil
+print(x[true])    --> nil

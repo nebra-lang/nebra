@@ -1,0 +1,7 @@
+class A
+    get n(): number return 1 end
+end
+local x: any = new A()
+local key = {}
+x[key] = 5
+print(x[key])    --> 5

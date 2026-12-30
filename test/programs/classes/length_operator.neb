@@ -1,0 +1,5 @@
+class A
+    operator #(): number return 42 end
+end
+local a = new A()
+print(#a)    --> 42

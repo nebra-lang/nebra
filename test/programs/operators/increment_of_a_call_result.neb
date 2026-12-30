@@ -1,0 +1,8 @@
+local calls = 0
+local o = { count = 1 }
+local function obj(): { count: number }
+    calls = calls + 1
+    return o
+end
+obj().count++
+print(calls, o.count)    --> 1	2

@@ -1,0 +1,14 @@
+interface Named
+    name: string
+end
+class P implements Named
+    name: string = "p"
+end
+local x: any = new P()
+match x
+    case n: Named then print("named", n.name)
+    case _ then print("no")
+end
+print(x is Named)
+--> named	p
+--> true

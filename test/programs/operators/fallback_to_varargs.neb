@@ -1,0 +1,5 @@
+local function f(...: any): any
+    local a: any = nil
+    return a ?? select("#", ...)
+end
+print(f(1, 2))    --> 2

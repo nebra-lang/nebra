@@ -1,0 +1,6 @@
+class A
+end
+class B extends A
+end
+local x: A = new B()
+print(typeof x) --> B

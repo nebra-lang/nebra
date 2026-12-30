@@ -1,6 +1,7 @@
 ﻿using System.Reflection;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler.Passes;
 

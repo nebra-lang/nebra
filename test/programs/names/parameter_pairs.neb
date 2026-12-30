@@ -1,0 +1,7 @@
+enum C
+    R
+end
+local function f(pairs: any): boolean
+    return pairs is C
+end
+print(f(0))    --> true

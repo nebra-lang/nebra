@@ -1,0 +1,6 @@
+class A
+    operator //(o: A): number return 7 end
+    operator //(o: number): number return o end
+end
+local a = new A()
+print(a // a, a // 3)    --> 7	3
