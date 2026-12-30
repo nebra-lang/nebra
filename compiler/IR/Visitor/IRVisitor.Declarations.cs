@@ -105,6 +105,7 @@ internal partial class IRVisitor
     {
         if (kind.FUNCTION() != null) return false;
         if (kind.NAME().GetText() == "method") return true;
+        if (HasSyntaxError((Antlr4.Runtime.ParserRuleContext)kind.Parent)) return false;
 
         diag.Report(SpanFromTerm(kind.NAME()), Diagnostics.DiagnosticCode.ErrInvalidInterfaceMemberKind, kind.NAME().GetText());
         return false;
@@ -351,6 +352,8 @@ internal partial class IRVisitor
         {
             switch (member)
             {
+                case NebraParser.DeclareClassFieldMemberContext field when IsModifierOfOtherLanguage(field, context.declareClassMember()):
+                    break;
                 case NebraParser.DeclareClassFieldMemberContext field:
                 {
                     var isLocal = field.LOCAL() != null;
@@ -513,6 +516,8 @@ internal partial class IRVisitor
         {
             switch (member)
             {
+                case NebraParser.DeclareClassFieldMemberContext field when IsModifierOfOtherLanguage(field, context.declareClassMember()):
+                    break;
                 case NebraParser.DeclareClassFieldMemberContext field:
                 {
                     var isLocal = field.LOCAL() != null;

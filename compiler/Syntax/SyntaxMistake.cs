@@ -107,7 +107,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
+            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -220,6 +220,27 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
                 ? "declare an abstract method, or a getter with a body that subclasses override"
                 : "a property always belongs to the instances of its class and is public; write a method instead";
             return Unexpected($"a getter or setter takes no `{modifier.Text}`", help) with { Token = modifier };
+        }
+
+        return null;
+    }
+
+    /// <summary>A member of an interface with a word in front of it that belongs to classes or to other languages, such as <c>private x: number</c>.</summary>
+    private static SyntaxMistake? InterfaceModifier(Parser parser, IToken token)
+    {
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.InterfaceDeclContext or NebraParser.DeclareInterfaceContext or NebraParser.ModuleDeclareInterfaceContext or NebraParser.BlockContext)) context = context.Parent;
+        if (context is null or NebraParser.BlockContext) return null;
+
+        var modifier = token;
+        for (var distance = 0; distance < 3 && modifier != null && modifier.Line == token.Line; distance++, modifier = PreviousToken(parser, modifier))
+        {
+            if (modifier.Text is "private" or "public" or "protected" or "local")
+                return Unexpected($"unexpected `{modifier.Text}`", "leave it out, every member of an interface is public") with { Token = modifier };
+            if (modifier.Text is "readonly")
+                return Unexpected("unexpected `readonly`", "every field of an interface can be written; declare a `method` that returns the value instead") with { Token = modifier };
+            if (modifier.Text is "static" or "abstract" or "override" or "final" or "virtual")
+                return Unexpected($"unexpected `{modifier.Text}`", "a member of an interface takes no modifier but `async`") with { Token = modifier };
         }
 
         return null;

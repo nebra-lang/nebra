@@ -1,3 +1,5 @@
+using Antlr4.Runtime;
+using Antlr4.Runtime.Tree;
 using Nebra.Diagnostics;
 
 namespace Nebra.IR;
@@ -19,15 +21,20 @@ internal partial class IRVisitor
     /// <c>private balance: number</c>: a class field needs neither a type nor a line of its own, so
     /// it would declare a field called <c>private</c>.
     /// </summary>
-    private bool IsModifierOfOtherLanguage(NebraParser.ClassFieldMemberContext field, NebraParser.ClassDeclContext declaration)
-    {
-        if (field.typeAnnotation() != null || field.expr() != null || !ModifiersOfOtherLanguages.TryGetValue(field.NAME().GetText(), out var help)) return false;
+    private bool IsModifierOfOtherLanguage(NebraParser.ClassFieldMemberContext field, NebraParser.ClassDeclContext declaration) =>
+        field.typeAnnotation() == null && field.expr() == null && IsModifierOfOtherLanguage(field.NAME(), field, declaration.classMember());
 
-        var members = declaration.classMember();
+    private bool IsModifierOfOtherLanguage(NebraParser.DeclareClassFieldMemberContext field, NebraParser.DeclareClassMemberContext[] members) =>
+        field.declareFieldName().NAME() is { } name && IsModifierOfOtherLanguage(name, field, members);
+
+    private bool IsModifierOfOtherLanguage(ITerminalNode name, ParserRuleContext field, ParserRuleContext[] members)
+    {
+        if (!ModifiersOfOtherLanguages.TryGetValue(name.GetText(), out var help)) return false;
+
         var next = members.ElementAtOrDefault(Array.IndexOf(members, field) + 1);
         if (next == null || next.Start.Line != field.Stop.Line) return false;
 
-        diag.ReportWithHelp(SpanFromTerm(field.NAME()), DiagnosticCode.ErrUnexpectedToken, help, null, $"unexpected `{field.NAME().GetText()}`");
+        diag.ReportWithHelp(SpanFromTerm(name), DiagnosticCode.ErrUnexpectedToken, help, null, $"unexpected `{name.GetText()}`");
         return true;
     }
 }
