@@ -49,6 +49,12 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var pkg in context.Pkgs)
         {
             _pkg = pkg;
+            foreach (var file in pkg.Files) ResolveBounds(pkg.Types, file.Hir.Body);
+        }
+
+        foreach (var pkg in context.Pkgs)
+        {
+            _pkg = pkg;
             foreach (var f in pkg.Files)
             {
                 // A file pulled in from another module is bound into a scope of its own under the
@@ -247,6 +253,61 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         PopulateTypeParamBounds(tt, typeParams);
     }
 
+    /// <summary>
+    /// Resolves the bounds of the type parameters of every class and interface among
+    /// <paramref name="statements"/>, before a type naming one of them is resolved.
+    /// </summary>
+    private void ResolveBounds(TypeTable tt, IEnumerable<Stmt> statements)
+    {
+        var enclosing = _currentScope;
+        foreach (var statement in statements)
+        {
+            var declaration = statement is ExportStmt export ? export.Declaration : statement;
+            if (declaration is DeclareModuleDecl module) ResolveBounds(tt, module.Members);
+
+            var typeParams = (declaration as ClassDecl)?.TypeParams ?? (declaration as InterfaceDecl)?.TypeParams ?? [];
+            if (typeParams.Count == 0) continue;
+
+            _currentScope = ScopeOfDecl(declaration.ID);
+            ResolveTypeParamBounds(tt, typeParams);
+        }
+
+        _currentScope = enclosing;
+    }
+
+    /// <summary>
+    /// Tells the interfaces a type parameter implements from the type parameters behind it, which
+    /// read alike in <c>&lt;T implements Named, U&gt;</c>: from the first name on that is no known
+    /// type, what is listed are further type parameters.
+    /// </summary>
+    private void SeparateTypeParams(PackageContext pkg, List<TypeParamDef> defs, ScopeID scope)
+    {
+        for (var index = 0; index < defs.Count; index++)
+        {
+            var bounds = defs[index].ImplementsBounds;
+            var known = bounds.TakeWhile((bound, position) => position == 0 || bound is not NamedTypeRef named || LookupTypeName(scope, named.Name.Name, out _)).Count();
+            if (known == bounds.Count || !bounds.Skip(known).All(bound => bound is NamedTypeRef)) continue;
+
+            var further = bounds.Skip(known).Cast<NamedTypeRef>().ToList();
+            bounds.RemoveRange(known, further.Count);
+            foreach (var name in further.Select(bound => bound.Name))
+            {
+                if (defs.Exists(def => def.Name.Name == name.Name)) _ctx.Diag.Report(name.Span, DiagnosticCode.ErrDuplicateTypeParam, name.Name);
+            }
+
+            defs.InsertRange(index + 1, further.Select(bound => DeclareTypeParam(pkg, bound, scope)));
+            index += further.Count;
+        }
+    }
+
+    private static TypeParamDef DeclareTypeParam(PackageContext pkg, NamedTypeRef written, ScopeID scope)
+    {
+        var name = written.Name;
+        name.Sym = pkg.Syms.NewSymbol(SymbolKind.TypeParam, name.Name, scope, TypID.Invalid, written.ID, SymbolFlags.None);
+        pkg.Scopes.DeclareSymbol(scope, name.Name, name.Sym, pkg.Syms, name.Span);
+        return new TypeParamDef(written.ID, written.Span, name, null, []);
+    }
+
     private void MaterializeFunctionTypeParams(PackageContext pkg, List<TypeParamDef> defs, string ownerKey, ScopeID declScope)
     {
         var sink = new List<TypeParameterType>();
@@ -255,6 +316,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
     private void MaterializeTypeParams(PackageContext pkg, List<TypeParamDef> defs, string ownerKey, List<TypeParameterType> sink, ScopeID declScope)
     {
+        SeparateTypeParams(pkg, defs, declScope);
         for (var i = 0; i < defs.Count; i++)
         {
             var def = defs[i];
@@ -362,6 +424,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         _depth++;
 
         DeclareTypes(_pkg, stmts);
+        ResolveBounds(tt, stmts);
         foreach (var stmt in stmts) ResolveStmtTypes(tt, stmt);
         if (tail is Stmt statement) ResolveStmtTypes(tt, statement);
         else if (tail is Expr expression) ResolveExprTypes(tt, expression);
@@ -578,12 +641,6 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             {
                 var prev = _currentScope;
                 _currentScope = ScopeOfDecl(classDecl.ID);
-                foreach (var tp in classDecl.TypeParams)
-                {
-                    if (tp.ExtendsBound != null) ResolveTypeRef(tt, tp.ExtendsBound);
-                    foreach (var ib in tp.ImplementsBounds) ResolveTypeRef(tt, ib);
-                }
-                PopulateTypeParamBounds(tt, classDecl.TypeParams);
                 ResolveTypeArgs(tt, classDecl.BaseClassTypeArgs);
                 foreach (var interfaceArgs in classDecl.InterfaceTypeArgs) ResolveTypeArgs(tt, interfaceArgs);
                 foreach (var field in classDecl.Fields)
@@ -614,12 +671,6 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             {
                 var prev = _currentScope;
                 _currentScope = ScopeOfDecl(interfaceDecl.ID);
-                foreach (var tp in interfaceDecl.TypeParams)
-                {
-                    if (tp.ExtendsBound != null) ResolveTypeRef(tt, tp.ExtendsBound);
-                    foreach (var ib in tp.ImplementsBounds) ResolveTypeRef(tt, ib);
-                }
-                PopulateTypeParamBounds(tt, interfaceDecl.TypeParams);
                 foreach (var baseArgs in interfaceDecl.BaseInterfaceTypeArgs) ResolveTypeArgs(tt, baseArgs);
                 foreach (var field in interfaceDecl.Fields)
                 {
@@ -899,15 +950,16 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// The instantiation <paramref name="arguments"/> make of the generic class or interface
-    /// <paramref name="definition"/>, such as <c>Box&lt;number&gt;</c>. Wildcard arguments and a
-    /// wrong number of them leave the definition itself, which accepts every instantiation.
+    /// <paramref name="definition"/>, such as <c>Box&lt;number&gt;</c>. A wrong number of them leaves
+    /// the definition itself, which accepts every instantiation.
     /// </summary>
     public static Type Instantiation(TypeTable tt, Type definition, List<TypeArgRef> arguments)
     {
-        var concrete = arguments.OfType<ConcreteTypeArgRef>()
-            .Select(argument => tt.GetByID(argument.Type.ResolvedType, out var type) ? type : null)
-            .ToList();
-        if (concrete.Count != arguments.Count || concrete.Any(type => type == null)) return definition;
+        var typeParams = (definition as ClassType)?.TypeParams ?? (definition as InterfaceType)?.TypeParams ?? [];
+        if (arguments.Count != typeParams.Count) return definition;
+
+        var concrete = arguments.Zip(typeParams, (argument, typeParam) => TypeArgument(tt, argument, typeParam)).ToList();
+        if (concrete.Any(type => type == null)) return definition;
 
         return definition switch
         {
@@ -915,6 +967,18 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             InterfaceType interfaceType => tt.Instantiate(interfaceType, concrete!),
             _ => definition,
         };
+    }
+
+    /// <summary>
+    /// The type a type argument stands for. An instantiation fits another one whose arguments its own
+    /// fit, so <c>? extends Animal</c> is <c>Animal</c>, and <c>?</c> the bound of the type parameter.
+    /// </summary>
+    private static Type? TypeArgument(TypeTable tt, TypeArgRef argument, TypeParameterType typeParam)
+    {
+        var written = argument is ConcreteTypeArgRef concrete ? concrete.Type : (argument as WildcardTypeArgRef)?.Bound;
+        if (written == null) return tt.GetByID(typeParam.ExtendsBound ?? typeParam.ImplementsBounds.FirstOrDefault(TypID.Invalid), out var bound) ? bound : tt.PrimAny;
+        if (!tt.GetByID(written.ResolvedType, out var type)) return null;
+        return argument is WildcardTypeArgRef { Kind: WildcardKind.Super } ? tt.DeclareType(new SupertypeOf(type)) : type;
     }
 
     private Type ResolveTypeRef(TypeTable tt, TypeRef tr)

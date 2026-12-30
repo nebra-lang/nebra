@@ -627,8 +627,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("an interpolated string cannot be a literal type")]
-    [Help("write the literal without interpolation, such as \"user:login\"")]
+    [Format("an interpolated string cannot be a literal type or the name of a field")]
+    [Help("write it without interpolation, such as \"user:login\"")]
     ErrInterpolatedLiteralType = 0x403C,
 
     [Level(DiagnosticLevel.Error)]
@@ -749,6 +749,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Type argument '{0}' does not satisfy the constraint '{1}' of type parameter '{2}'")]
+    [Help("use '{1}' or a type that extends or implements it")]
     ErrTypeParamBoundViolation = 0x4022,
 
     [Level(DiagnosticLevel.Error)]
@@ -758,12 +759,13 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Wildcard type arguments are only allowed inside generic type references")]
+    [Format("'?' is not allowed as a type argument of '{0}' here, since a class or interface extends or implements one definite type")]
+    [Help("name the type, or 'any' if it is to take every type")]
     ErrWildcardNotAllowedHere = 0x4024,
 
     [Level(DiagnosticLevel.Warning)]
     [Category(DiagnosticCategory.Type)]
-    [Format("'{0}' has type arguments that are type parameters, which are not known at runtime; only its class is checked")]
+    [Format("'{0}' has type arguments that are not known at runtime, such as type parameters; only its class is checked")]
     WarnGenericInstanceOfErased = 0x4025,
 
     [Level(DiagnosticLevel.Error)]

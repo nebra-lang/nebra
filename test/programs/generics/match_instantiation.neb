@@ -1,0 +1,9 @@
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+end
+local x: any = new Box("s")
+match x
+    case b: Box<number> then print("num", b.value + 1)
+    case b: Box<string> then print("str", b.value .. "!")    --> str	s!
+end

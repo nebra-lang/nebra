@@ -3063,16 +3063,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// The type whose members a value of <paramref name="type"/> has: for a bounded type parameter
-    /// its bound, the class it extends or else the first interface it implements, since every type
-    /// it stands for has those members.
+    /// The type a value of <paramref name="type"/> has the member <paramref name="name"/> from: for a
+    /// bounded type parameter the bound declaring it, or the first of its bounds, since every type it
+    /// stands for has the members of all of them.
     /// </summary>
-    private TypID MemberTypeOf(PassContext pc, TypID type)
+    private TypID MemberTypeOf(PassContext pc, TypID type, string? name = null)
     {
         type = ApparentType(pc, type);
         if (pc.Pkg!.Types.GetByID(type, out var shown) && LiteralBase(shown) is { } literalBase) return literalBase.ID;
         if (!pc.Pkg!.Types.GetByID(type, out var resolved) || resolved is not TypeParameterType typeParameter) return type;
-        return typeParameter.ExtendsBound ?? (typeParameter.ImplementsBounds.Count > 0 ? typeParameter.ImplementsBounds[0] : type);
+
+        var bounds = BoundsOf(typeParameter);
+        if (bounds.Count > 1 && name != null && bounds.Exists(HasMember)) return bounds.Find(HasMember);
+        return bounds.Count == 0 ? type : bounds[0];
+
+        bool HasMember(TypID bound) => MemberOf(pc, GetType(pc, bound), name!) != null;
     }
 
     private TypID InferDotAccess(PassContext pc, DotAccessExpr dot)
@@ -3100,7 +3105,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 baseTyp = StripNil(pc, baseTyp);
             }
         }
-        baseTyp = MemberTypeOf(pc, baseTyp);
+        baseTyp = MemberTypeOf(pc, baseTyp, dot.FieldName.Name);
 
         if (!pc.Pkg!.Types.GetByID(baseTyp, out var baseType))
         {
@@ -3322,6 +3327,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         var indexTyp = SynthesizeFor(pc, idx.Index, baseType is TableMapType { KeyType: var keyType } ? keyType.ID : TypID.Invalid);
+
+        if (baseType is TypeParameterType)
+        {
+            if (NamesFieldOf(pc, baseType, indexTyp)) return pc.Pkg.Types.DeclareType(new IndexedAccessType(baseType, GetType(pc, indexTyp))).ID;
+            baseTyp = MemberTypeOf(pc, baseTyp);
+            baseType = GetType(pc, baseTyp);
+        }
 
         if (TryIndexOperator(pc, idx, baseType, indexTyp, out var operatorResult))
         {
@@ -3547,7 +3559,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             objTyp = StripNil(pc, objTyp);
         }
-        objTyp = MemberTypeOf(pc, objTyp);
+        objTyp = MemberTypeOf(pc, objTyp, mc.MethodName.Name);
         if (mc.IsSuper)
         {
             if (_currentClass?.BaseClass is not { } baseClass)
@@ -3993,25 +4005,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             : GetType(pc, pc.Types.UnionOf([bound, argument]));
     }
 
-    private static bool ContainsTypeParameter(Type type)
-    {
-        return type switch
-        {
-            TypeParameterType => true,
-            UnionType union => union.Types.Any(ContainsTypeParameter),
-            TableArrayType list => ContainsTypeParameter(list.ElementType),
-            TableMapType map => ContainsTypeParameter(map.KeyType) || ContainsTypeParameter(map.ValueType),
-            TupleType tuple => tuple.Fields.Any(field => ContainsTypeParameter(field.Type)),
-            VariadicType variadic => ContainsTypeParameter(variadic.ElementType),
-            FunctionType function => function.ParamTypes.Any(ContainsTypeParameter) || ContainsTypeParameter(function.ReturnType),
-            ClassType classType => classType.TypeArguments.Any(ContainsTypeParameter),
-            InterfaceType interfaceType => interfaceType.TypeArguments.Any(ContainsTypeParameter),
-            KeyOfType keyOf => ContainsTypeParameter(keyOf.Target),
-            UtilityType utility => ContainsTypeParameter(utility.Target) || utility.Keys != null && ContainsTypeParameter(utility.Keys),
-            IndexedAccessType indexed => ContainsTypeParameter(indexed.Target) || ContainsTypeParameter(indexed.Index),
-            _ => false,
-        };
-    }
+    private static bool ContainsTypeParameter(Type type) => type.ContainsTypeParameter;
 
     private List<(TypID typ, ReturnStmt statement)> CollectReturnTypes(PassContext pc, List<Stmt> stmts)
     {
@@ -4321,6 +4315,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (dst == tt.PrimAny.ID || src == tt.PrimAny.ID) return true;
 
+        if (tt.GetByID(src, out var given) && given is SupertypeOf) return true;
+        if (tt.GetByID(dst, out var wanted) && wanted is SupertypeOf wildcard) return IsTypeAssignable(pc, wildcard.Bound.ID, src);
+
         var evaluatedDst = Evaluate(pc, dst);
         var evaluatedSrc = Evaluate(pc, src);
         if (evaluatedDst != dst || evaluatedSrc != src) return IsTypeAssignable(pc, evaluatedDst, evaluatedSrc);
@@ -4617,7 +4614,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// argument, the way the elements of a list do.
     /// </summary>
     private bool TypeArgumentsFit(PassContext pc, List<Type> expected, List<Type> actual) =>
-        expected.Count != actual.Count || expected.Zip(actual).All(pair => IsTypeAssignable(pc, pair.First.ID, pair.Second.ID));
+        expected.Count != actual.Count || expected.Zip(actual).All(pair => TypeArgumentFits(pc, pair.First, pair.Second));
+
+    /// <summary>
+    /// Whether the type argument <paramref name="actual"/> fits <paramref name="expected"/>. The
+    /// wildcard <c>? super Dog</c> takes every type a <c>Dog</c> fits.
+    /// </summary>
+    private bool TypeArgumentFits(PassContext pc, Type expected, Type actual)
+    {
+        if (expected is SupertypeOf wildcard) return IsTypeAssignable(pc, actual is SupertypeOf other ? other.Bound.ID : actual.ID, wildcard.Bound.ID);
+        return actual is SupertypeOf ? expected.Kind == TypeKind.PrimitiveAny || expected is TypeParameterType : IsTypeAssignable(pc, expected.ID, actual.ID);
+    }
 
     private static bool ClassImplementsInterface(ClassType cls, InterfaceType target)
     {
@@ -5115,35 +5122,39 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// Renders a type as source-like text for diagnostics (e.g. <c>string</c>, <c>number[]</c>,
     /// <c>(number) -&gt; string</c>, <c>Foo</c>) instead of the internal type key.
     /// </summary>
-    internal static string FormatTypeName(Type t)
+    internal static string FormatTypeName(Type t) => FormatNested(t, 0);
+
+    private static string FormatNested(Type t, int depth)
     {
+        if (depth > Type.MaxShownDepth) return "...";
+
         switch (t)
         {
-            case TableArrayType arr: return Type.Grouped(arr.ElementType, FormatTypeName(arr.ElementType)) + "[]";
+            case TableArrayType arr: return Type.Grouped(arr.ElementType, Part(arr.ElementType)) + "[]";
             case TableMapType { IsTable: true }: return "table";
-            case TableMapType m: return $"{{ [{FormatTypeName(m.KeyType)}]: {FormatTypeName(m.ValueType)} }}";
-            case UnionType u: return string.Join(" | ", u.Types.Select(member => Type.Grouped(member, FormatTypeName(member))));
-            case TupleType tup: return "(" + string.Join(", ", tup.Fields.Select(f => FormatTypeName(f.Type))) + ")";
-            case VariadicType v: return "..." + Type.Grouped(v.ElementType, FormatTypeName(v.ElementType));
+            case TableMapType m: return $"{{ [{Part(m.KeyType)}]: {Part(m.ValueType)} }}";
+            case UnionType u: return string.Join(" | ", u.Types.Select(member => Type.Grouped(member, Part(member))));
+            case TupleType tup: return "(" + string.Join(", ", tup.Fields.Select(f => Part(f.Type))) + ")";
+            case VariadicType v: return "..." + Type.Grouped(v.ElementType, Part(v.ElementType));
             case FunctionType { Overloads.Count: > 0 } overloaded:
-                return string.Join(" & ", overloaded.Overloads.Select(overload => Type.Grouped(overload, FormatTypeName(overload))));
+                return string.Join(" & ", overloaded.Overloads.Select(overload => Type.Grouped(overload, Part(overload))));
             case FunctionType ft:
             {
-                var rest = ft.VarargType != null ? Type.Grouped(ft.VarargType, FormatTypeName(ft.VarargType)) : "any";
-                var ps = string.Join(", ", ft.IsVararg ? ft.ParamTypes.Select(FormatTypeName).Append("..." + rest) : ft.ParamTypes.Select(FormatTypeName));
+                var rest = ft.VarargType != null ? Type.Grouped(ft.VarargType, Part(ft.VarargType)) : "any";
+                var ps = string.Join(", ", ft.IsVararg ? ft.ParamTypes.Select(Part).Append("..." + rest) : ft.ParamTypes.Select(Part));
                 var ret = ft.Predicate != null
-                    ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
-                    : FormatTypeName(ft.ReturnType);
+                    ? $"{ft.Predicate.ParamName} is {Part(ft.Predicate.TargetType)}"
+                    : Part(ft.ReturnType);
                 return $"({ps}) -> {ret}";
             }
-            case ClassType c: return Type.WithTypeArguments(c.Name, c.ShownArguments, FormatTypeName);
-            case InterfaceType i: return Type.WithTypeArguments(i.Name, i.ShownArguments, FormatTypeName);
+            case ClassType c: return Type.WithTypeArguments(c.Name, c.ShownArguments, Part);
+            case InterfaceType i: return Type.WithTypeArguments(i.Name, i.ShownArguments, Part);
             case EnumType e: return e.Name;
             case TypeParameterType tp: return tp.Name;
-            case LiteralType or KeyOfType or IndexedAccessType or UtilityType: return Type.FormatComputed(t, FormatTypeName)!;
+            case LiteralType or SupertypeOf or KeyOfType or IndexedAccessType or UtilityType: return Type.FormatComputed(t, Part)!;
             case StructType { Fields.Count: 0 }: return "{}";
-            case StructType s: return "{ " + string.Join(", ", s.Fields.Select(f => $"{Type.FieldLabel(f.Name.Name)}: {FormatTypeName(f.Type)}")) + " }";
-            case ParameterizedType pt: return $"{FormatTypeName(pt.Definition)}<{string.Join(", ", pt.Args.Select(a => a.ToString()))}>";
+            case StructType s: return "{ " + string.Join(", ", s.Fields.Select(f => $"{Type.FieldLabel(f.Name.Name)}: {Part(f.Type)}")) + " }";
+            case ParameterizedType pt: return $"{Part(pt.Definition)}<{string.Join(", ", pt.Args.Select(a => a.ToString()))}>";
             default:
                 return t.Kind switch
                 {
@@ -5159,5 +5170,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     _ => "any"
                 };
         }
+
+        string Part(Type part) => FormatNested(part, depth + 1);
     }
 }

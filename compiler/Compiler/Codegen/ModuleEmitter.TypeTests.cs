@@ -35,7 +35,7 @@ internal sealed partial class ModuleEmitter
                 return TestClass(classType, ClassReference(classType, written), value);
             case InterfaceType { IsContract: true } contract:
                 return Call(ContractValidator(contract), value);
-            case InterfaceType { GenericDefinition: not null } instance when RuntimeArguments(instance.TypeArguments) is { } arguments:
+            case InterfaceType { GenericDefinition: not null } instance when TestedArguments(instance.TypeArguments) is { } arguments:
                 return Call(_gen.GetGenericInterfaceCheckHelper(), value, LuaString.Quote(instance.Name), arguments);
             case InterfaceType interfaceType:
                 return Call(_gen.GetImplementsHelper(), value, LuaString.Quote(interfaceType.Name));
@@ -85,7 +85,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode TestClass(ClassType classType, string? reference, LuaCode value)
     {
         if (reference == null) return Call(_gen.GetClassCheckHelper(), value, LuaString.Quote(classType.Name));
-        if (classType.GenericDefinition != null && RuntimeArguments(classType.TypeArguments) is { } arguments)
+        if (classType.GenericDefinition != null && TestedArguments(classType.TypeArguments) is { } arguments)
             return Call(_gen.GetGenericClassCheckHelper(), value, reference, LuaString.Quote(classType.Name), arguments);
 
         return Call(_gen.GetInstanceOfHelper(), value, reference);
@@ -256,16 +256,16 @@ internal sealed partial class ModuleEmitter
     /// parameters are not known at runtime and leave their entry out. <c>null</c> when there is
     /// nothing to record.
     /// </summary>
-    private string? TypeArgumentRecord(TypID created)
+    private string? TypeArgumentRecord(TypID created, HashSet<string> tested)
     {
         if (!ctx.Types.GetByID(created, out var type) || type is not ClassType classType) return null;
 
         var classes = Type.ClassChainOf(classType)
             .Where(current => current.GenericDefinition != null)
-            .Select(current => (current.Name, Arguments: RuntimeArguments(current.TypeArguments)));
+            .Select(current => (current.Name, Arguments: RecordedArguments(current.TypeArguments, tested)));
         var interfaces = Type.ImplementedInterfaces(classType)
             .Where(current => current.GenericDefinition != null)
-            .Select(current => (current.Name, Arguments: RuntimeArguments(current.TypeArguments)));
+            .Select(current => (current.Name, Arguments: RecordedArguments(current.TypeArguments, tested)));
         var entries = classes.Concat(interfaces)
             .Where(entry => entry.Arguments != null)
             .Select(entry => $"[\"{entry.Name}\"] = {entry.Arguments}")
@@ -275,57 +275,44 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// <paramref name="arguments"/> as a Lua list of their runtime names, or <c>null</c> when one
-    /// of them is a type parameter.
+    /// <paramref name="arguments"/> as a Lua list. Each is the name of its type, or a list of the
+    /// types it is a union of, where a type fitting others that <paramref name="tested"/> names is
+    /// a list of all these names: <c>{ { "Dog", "Animal" }, "nil" }</c> for a <c>Dog?</c>.
+    /// <c>null</c> when one of them is a type parameter.
     /// </summary>
-    private static string? RuntimeArguments(List<Type> arguments)
+    private static string? RecordedArguments(List<Type> arguments, HashSet<string> tested)
     {
-        var names = arguments.Select(RuntimeTypeName).ToList();
-        return names.Any(name => name == null) ? null : "{ " + string.Join(", ", names.Select(name => LuaString.Quote(name!))) + " }";
+        var recorded = arguments.Select(argument => RecordedArgument(argument, tested)).ToList();
+        return recorded.Any(argument => argument == null) ? null : LuaList(recorded!);
+    }
+
+    private static string? RecordedArgument(Type argument, HashSet<string> tested)
+    {
+        var members = argument is UnionType union ? union.Types : [argument];
+        var recorded = members.Select(member =>
+        {
+            if (RuntimeTypeNames.Of(member) is not { } own) return null;
+
+            var names = RuntimeTypeNames.Fitting(member).Where(tested.Contains).Prepend(own).Distinct().Select(LuaString.Quote).ToList();
+            return names is [var only] ? only : LuaList(names);
+        }).ToList();
+        if (recorded.Any(member => member == null)) return null;
+        return recorded is [{ } single] && !single.StartsWith('{') ? single : LuaList(recorded!);
     }
 
     /// <summary>
-    /// The name a type is recorded and checked under at runtime: the same for the same type, and
-    /// <c>null</c> for one that contains a type parameter.
+    /// The arguments an object is checked for as a Lua list with the names of the types each of them
+    /// takes, <c>{ { number = true } }</c>, or <c>true</c> where it takes any. <c>null</c> when none
+    /// of them can be told apart at runtime.
     /// </summary>
-    private static string? RuntimeTypeName(Type type)
+    private static string? TestedArguments(List<Type> arguments)
     {
-        switch (type)
-        {
-            case TypeParameterType:
-                return null;
-            case ClassType { GenericDefinition: not null } instance:
-                return RuntimeArgumentsText(instance.Name, instance.TypeArguments);
-            case InterfaceType { GenericDefinition: not null } instance:
-                return RuntimeArgumentsText(instance.Name, instance.TypeArguments);
-            case ClassType classType:
-                return classType.Name;
-            case InterfaceType interfaceType:
-                return interfaceType.Name;
-            case EnumType enumType:
-                return enumType.Name;
-            case LiteralType literal:
-                return literal.Value.Text;
-            case TableArrayType array:
-                return RuntimeTypeName(array.ElementType) is { } element ? element + "[]" : null;
-            case TableMapType map:
-                return RuntimeTypeName(map.KeyType) is { } key && RuntimeTypeName(map.ValueType) is { } value ? "{" + key + ":" + value + "}" : null;
-            case UnionType union:
-            {
-                var members = union.Types.Select(RuntimeTypeName).ToList();
-                return members.Any(member => member == null) ? null : string.Join("|", members.OrderBy(member => member, StringComparer.Ordinal));
-            }
-            case StructType or TupleType:
-                return "table";
-            default:
-                return type.Kind == TypeKind.PrimitiveNil ? "nil" : LuaTypeName(type) ?? "any";
-        }
-    }
+        if (!RuntimeTypeNames.AreKnown(arguments)) return null;
 
-    private static string? RuntimeArgumentsText(string name, List<Type> arguments)
-    {
-        var names = arguments.Select(RuntimeTypeName).ToList();
-        return names.Any(argument => argument == null) ? null : $"{name}<{string.Join(",", names)}>";
+        var tested = arguments.Select(RuntimeTypeNames.Accepted)
+            .Select(names => names.Contains("any") ? "true" : LuaList(names.Select(name => $"[{LuaString.Quote(name)}] = true")))
+            .ToList();
+        return tested.All(argument => argument == "true") ? null : LuaList(tested);
     }
 
     #endregion

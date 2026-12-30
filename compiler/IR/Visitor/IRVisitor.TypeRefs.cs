@@ -28,13 +28,16 @@ internal partial class IRVisitor
     public override Node VisitPostfixType(NebraParser.PostfixTypeContext context)
     {
         var result = TypeOf(context.typeAtom());
+        var start = SpanFromCtx(context);
         foreach (var suffix in context.typeSuffix())
         {
+            var end = SpanFromCtx(suffix);
+            var span = new TextSpan(filename, start.StartLn, start.StartCol, end.EndLn, end.EndCol);
             result = suffix switch
             {
-                NebraParser.ArraySuffixContext => new ArrayTypeRef(NewNodeID, SpanFromCtx(suffix), result),
-                NebraParser.NullableSuffixContext => new NullableTypeRef(NewNodeID, SpanFromCtx(suffix), result),
-                NebraParser.IndexedAccessSuffixContext indexed => new IndexedAccessTypeRef(NewNodeID, SpanFromCtx(suffix), result, TypeOf(indexed.typeExpr())),
+                NebraParser.ArraySuffixContext => new ArrayTypeRef(NewNodeID, span, result),
+                NebraParser.NullableSuffixContext => new NullableTypeRef(NewNodeID, span, result),
+                NebraParser.IndexedAccessSuffixContext indexed => new IndexedAccessTypeRef(NewNodeID, span, result, TypeOf(indexed.typeExpr())),
                 _ => throw new InvalidOperationException($"Unknown type suffix: {suffix.GetType().Name}")
             };
         }

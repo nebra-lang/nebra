@@ -131,11 +131,6 @@ public class Type(TypeKind kind)
         arguments.Count == 0 ? name : $"{name}<{string.Join(", ", arguments.Select(format))}>";
 
     /// <summary>
-    /// <paramref name="text"/>, the rendering of <paramref name="type"/>, in parentheses when it is
-    /// a union or a function and stands inside another union, an array or a variadic, so the
-    /// rendering reads back as the same type.
-    /// </summary>
-    /// <summary>
     /// The name of a field as it is written in a type: as it is when it is a name, quoted when it
     /// is a key such as <c>"user:login"</c>.
     /// </summary>
@@ -143,14 +138,15 @@ public class Type(TypeKind kind)
         System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]*$") ? name : LiteralValue.Of(name).Text;
 
     /// <summary>
-    /// The rendering of the types only Nebra's checker knows, literal, <c>keyof</c> and indexed
-    /// access types, with <paramref name="format"/> for the types inside them; <c>null</c> for any other type.
+    /// The rendering of the types only Nebra's checker knows, literal, <c>keyof</c>, indexed access
+    /// and wildcard types, with <paramref name="format"/> for the types inside them; <c>null</c> for any other type.
     /// </summary>
     public static string? FormatComputed(Type type, Func<Type, string> format)
     {
         return type switch
         {
             LiteralType literal => literal.Value.Text,
+            SupertypeOf wildcard => "? super " + format(wildcard.Bound),
             KeyOfType keyOf => "keyof " + GroupedComputed(keyOf.Target, format(keyOf.Target)),
             IndexedAccessType indexed => GroupedComputed(indexed.Target, format(indexed.Target)) + "[" + format(indexed.Index) + "]",
             UtilityType utility => utility.Keys == null
@@ -163,6 +159,11 @@ public class Type(TypeKind kind)
     private static string GroupedComputed(Type type, string text) =>
         type is UnionType or FunctionType or KeyOfType ? $"({text})" : text;
 
+    /// <summary>
+    /// <paramref name="text"/>, the rendering of <paramref name="type"/>, in parentheses when it is
+    /// a union or a function and stands inside another union, an array or a variadic, so the
+    /// rendering reads back as the same type.
+    /// </summary>
     public static string Grouped(Type type, string text) =>
         type is UnionType or FunctionType ? $"({text})" : text;
 
@@ -399,7 +400,43 @@ public class Type(TypeKind kind)
     /// <summary>
     /// The type key. This is a string representation of the type, and is used to identify the type in the type table.
     /// </summary>
-    public TypeKey Key => field ??= GenerateNewKey();
+    public TypeKey Key => field ??= Shortened(GenerateNewKey());
+
+    /// <summary>
+    /// The length from which on a key is replaced by its hash. The key of a type holds those of its
+    /// parts, so one made of the same parts over and over would double in length with every level.
+    /// </summary>
+    private const int MaxKeyLength = 2048;
+
+    private TypeKey Shortened(TypeKey key) => key.Value.Length <= MaxKeyLength
+        ? key
+        : $"{Kind}#{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key.Value)))}";
+
+    /// <summary>How deep types inside of types are written out in messages and in the editor; <c>...</c> stands for deeper ones.</summary>
+    public const int MaxShownDepth = 8;
+
+    /// <summary>Whether a type parameter is part of this type. It is known once per type, as types share their parts.</summary>
+    public bool ContainsTypeParameter => _containsTypeParameter ??= this switch
+    {
+        TypeParameterType => true,
+        UnionType union => union.Types.Any(member => member.ContainsTypeParameter),
+        TableArrayType list => list.ElementType.ContainsTypeParameter,
+        TableMapType map => map.KeyType.ContainsTypeParameter || map.ValueType.ContainsTypeParameter,
+        TupleType tuple => tuple.Fields.Any(entry => entry.Type.ContainsTypeParameter),
+        VariadicType variadic => variadic.ElementType.ContainsTypeParameter,
+        StructType structure => structure.Fields.Any(entry => entry.Type.ContainsTypeParameter),
+        SupertypeOf wildcard => wildcard.Bound.ContainsTypeParameter,
+        FunctionType function => function.ParamTypes.Any(parameter => parameter.ContainsTypeParameter)
+            || function.VarargType is { ContainsTypeParameter: true } || function.ReturnType.ContainsTypeParameter,
+        ClassType classType => classType.TypeArguments.Any(argument => argument.ContainsTypeParameter),
+        InterfaceType interfaceType => interfaceType.TypeArguments.Any(argument => argument.ContainsTypeParameter),
+        KeyOfType keyOf => keyOf.Target.ContainsTypeParameter,
+        UtilityType utility => utility.Target.ContainsTypeParameter || utility.Keys is { ContainsTypeParameter: true },
+        IndexedAccessType indexed => indexed.Target.ContainsTypeParameter || indexed.Index.ContainsTypeParameter,
+        _ => false,
+    };
+
+    private bool? _containsTypeParameter;
 
     /// <summary>
     /// The key without the files the types in it come from, the same on every machine, for the
@@ -1163,6 +1200,17 @@ public sealed class LiteralType(LiteralValue value, Type baseType) : Type(TypeKi
 }
 
 /// <summary>
+/// <c>? super T</c> as a type argument: a type every value of <see cref="Bound"/> fits. What is read
+/// through it may be anything, so it counts as <c>any</c> there, and what is written has to fit the bound.
+/// </summary>
+public sealed class SupertypeOf(Type bound) : Type(TypeKind.PrimitiveAny)
+{
+    public Type Bound { get; } = bound;
+
+    protected override TypeKey GenerateNewKey() => $"super<{Bound.Key}>";
+}
+
+/// <summary>
 /// <c>keyof T</c>: the names of the fields of <see cref="Target"/>, each as a string literal type.
 /// Kept as it is written until <see cref="Target"/> is known, as for a type parameter, and until
 /// the members of a class or interface are declared.
@@ -1565,6 +1613,11 @@ public sealed partial class TypeTable
             {
                 var element = Substitute(variadic.ElementType, subst);
                 return ReferenceEquals(element, variadic.ElementType) ? t : DeclareType(new VariadicType(element));
+            }
+            case SupertypeOf wildcard:
+            {
+                var bound = Substitute(wildcard.Bound, subst);
+                return ReferenceEquals(bound, wildcard.Bound) ? t : DeclareType(new SupertypeOf(bound));
             }
             case KeyOfType keyOf:
             {

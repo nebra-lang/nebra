@@ -746,51 +746,57 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     /// <see cref="TypeKey"/> (<c>interface&lt;Vec2&gt;</c>). Falls back to
     /// <see cref="PrettifyTypeKey"/> for primitive and unrecognised types.
     /// </summary>
-    public static string FormatType(TypeTable types, IR.Type typ)
+    public static string FormatType(TypeTable types, IR.Type typ) => FormatType(typ, 0);
+
+    private static string FormatType(IR.Type typ, int depth)
     {
+        if (depth > IR.Type.MaxShownDepth) return "...";
+
         switch (typ)
         {
             case EnumType et: return et.Name;
-            case ClassType ct: return IR.Type.WithTypeArguments(ct.Name, ct.ShownArguments, t => FormatType(types, t));
-            case InterfaceType it: return IR.Type.WithTypeArguments(it.Name, it.ShownArguments, t => FormatType(types, t));
+            case ClassType ct: return IR.Type.WithTypeArguments(ct.Name, ct.ShownArguments, Part);
+            case InterfaceType it: return IR.Type.WithTypeArguments(it.Name, it.ShownArguments, Part);
             case FunctionType { Overloads.Count: > 0 } overloaded:
-                return string.Join(" & ", overloaded.Overloads.Select(overload => IR.Type.Grouped(overload, FormatType(types, overload))));
-            case FunctionType ft: return FormatFunctionType(types, ft);
-            case UnionType ut: return string.Join(" | ", ut.Types.Select(t => IR.Type.Grouped(t, FormatType(types, t))));
-            case TableArrayType ta: return IR.Type.Grouped(ta.ElementType, FormatType(types, ta.ElementType)) + "[]";
+                return string.Join(" & ", overloaded.Overloads.Select(overload => IR.Type.Grouped(overload, Part(overload))));
+            case FunctionType ft: return FormatFunctionType(ft, Part);
+            case UnionType ut: return string.Join(" | ", ut.Types.Select(t => IR.Type.Grouped(t, Part(t))));
+            case TableArrayType ta: return IR.Type.Grouped(ta.ElementType, Part(ta.ElementType)) + "[]";
             case TableMapType { IsTable: true }: return "table";
-            case TableMapType tm: return $"{{ [{FormatType(types, tm.KeyType)}]: {FormatType(types, tm.ValueType)} }}";
+            case TableMapType tm: return $"{{ [{Part(tm.KeyType)}]: {Part(tm.ValueType)} }}";
             case TupleType tt: return "(" + string.Join(", ", tt.Fields.Select(f =>
-                f.Name == null ? FormatType(types, f.Type) : $"{f.Name.Name}: {FormatType(types, f.Type)}")) + ")";
+                f.Name == null ? Part(f.Type) : $"{f.Name.Name}: {Part(f.Type)}")) + ")";
             case StructType st: return "{ " + string.Join(", ", st.Fields.Select(f =>
-                $"{IR.Type.FieldLabel(f.Name.Name)}: {FormatType(types, f.Type)}")) + " }";
+                $"{IR.Type.FieldLabel(f.Name.Name)}: {Part(f.Type)}")) + " }";
             case TypeParameterType typeParameter: return typeParameter.Name;
-            case LiteralType or KeyOfType or IndexedAccessType or UtilityType: return IR.Type.FormatComputed(typ, t => FormatType(types, t))!;
-            case VariadicType variadic: return "..." + IR.Type.Grouped(variadic.ElementType, FormatType(types, variadic.ElementType));
+            case LiteralType or SupertypeOf or KeyOfType or IndexedAccessType or UtilityType: return IR.Type.FormatComputed(typ, Part)!;
+            case VariadicType variadic: return "..." + IR.Type.Grouped(variadic.ElementType, Part(variadic.ElementType));
             default: return PrettifyTypeKey(typ.Key);
         }
+
+        string Part(IR.Type part) => FormatType(part, depth + 1);
     }
 
-    private static string FormatFunctionType(TypeTable types, FunctionType ft)
+    private static string FormatFunctionType(FunctionType ft, Func<IR.Type, string> format)
     {
         var parts = new List<string>();
         for (var i = 0; i < ft.ParamTypes.Count; i++)
         {
             var pName = i < ft.ParamNames.Count ? ft.ParamNames[i] : $"arg{i}";
-            var pType = FormatType(types, ft.ParamTypes[i]);
+            var pType = format(ft.ParamTypes[i]);
             var part = $"{pName}: {pType}";
             if (ft.DefaultParams.Contains(i)) part += " = ...";
             parts.Add(part);
         }
         if (ft.IsVararg)
         {
-            var vaType = ft.VarargType != null ? FormatType(types, ft.VarargType) : "any";
+            var vaType = ft.VarargType != null ? format(ft.VarargType) : "any";
             parts.Add($"...: {vaType}");
         }
         var prefix = ft.IsAsync ? "async " : "";
         var ret = ft.Predicate != null
-            ? $"{ft.Predicate.ParamName} is {FormatType(types, ft.Predicate.TargetType)}"
-            : FormatType(types, ft.ReturnType);
+            ? $"{ft.Predicate.ParamName} is {format(ft.Predicate.TargetType)}"
+            : format(ft.ReturnType);
         return $"{prefix}({string.Join(", ", parts)}) -> {ret}";
     }
 

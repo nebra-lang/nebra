@@ -656,6 +656,7 @@ public sealed partial class InferTypesPass
         if (pattern.Kind == MatchPatternKind.TypeBinding && pattern.TypeRef is { } type)
         {
             CheckMatchPatternType(pc, scrutinee, type.ResolvedType, pattern.Span);
+            NoteGenericTypeCheck(pc, type, type.Span);
             return type.ResolvedType == TypID.Invalid ? null : TypeTest(pc, type.ResolvedType);
         }
 

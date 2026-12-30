@@ -327,7 +327,10 @@ internal partial class IRVisitor
     private NameRef NameRefFromField(NebraParser.FieldNameContext field)
     {
         if (field.memberName() is { } member) return NameRefFromMember(member);
-        return new NameRef(((StringLiteralExpr)Visit(field.str())).Value, SpanFromCtx(field));
+        if (Visit(field.str()) is StringLiteralExpr literal) return new NameRef(literal.Value, SpanFromCtx(field));
+
+        diag.Report(SpanFromCtx(field), DiagnosticCode.ErrInterpolatedLiteralType);
+        return new NameRef(field.GetText(), SpanFromCtx(field));
     }
 
     private NameRef NameRefFromText(string name, TextSpan? span = null)

@@ -1,0 +1,31 @@
+class Animal
+    name: string = "animal"
+end
+class Dog extends Animal
+    constructor() self.name = "dog" end
+end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function get(): T return self.value end
+    function set(value: T): nil self.value = value end
+    function same(other: Box<?>): boolean return self.value == other.value end
+end
+local dogs: Box<Dog> = new Box(new Dog())
+local reader: Box<? extends Animal> = dogs
+print(reader.value.name, reader:get().name)    --> dog	dog
+local animals: Box<Animal> = new Box(new Animal())
+local mut writer: Box<? super Dog> = animals
+writer:set(new Dog())
+print(animals.value.name)    --> dog
+local anything: Box<any> = new Box(1)
+writer = anything
+writer:set(new Dog())
+local unknown: Box<?> = new Box(3)
+print(unknown.value, dogs:same(new Box("x")), dogs:same(dogs))    --> 3	false	true
+class Cage<T extends Animal>
+    pet: T
+    constructor(pet: T) self.pet = pet end
+end
+local function nameOf(cage: Cage<?>): string return cage.pet.name end
+print(nameOf(new Cage(new Dog())))    --> dog

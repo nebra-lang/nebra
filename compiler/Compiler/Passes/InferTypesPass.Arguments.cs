@@ -180,6 +180,8 @@ public sealed partial class InferTypesPass
         if (IsTypeAssignable(pc, parameter, argument)) return;
 
         var written = arguments.WrittenAt(position);
+        if (ReportsBoundViolation(pc, type, argument, written?.Span ?? arguments.Span)) return;
+
         var name = position < function.ParamNames.Count ? function.ParamNames[position] : "...";
         CheckValue(pc, written, written?.Span ?? arguments.Span, ExpectedForMessage(pc, parameter), argument, $"the parameter '{name}' takes it");
     }

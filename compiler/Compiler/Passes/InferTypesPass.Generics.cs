@@ -1,5 +1,6 @@
 using Nebra.Diagnostics;
 using Nebra.IR;
+using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Passes;
 
@@ -57,10 +58,63 @@ public sealed partial class InferTypesPass
         return typeParam.ImplementsBounds.Any(bound => IsTypeAssignable(pc, dst, bound));
     }
 
+    /// <summary>The types every type <paramref name="typeParam"/> stands for fits: what it extends, then what it implements.</summary>
+    private static List<TypID> BoundsOf(TypeParameterType typeParam) =>
+        typeParam.ExtendsBound is { } extended ? [extended, .. typeParam.ImplementsBounds] : typeParam.ImplementsBounds;
+
+    /// <summary>
+    /// The first bound of <paramref name="typeParam"/> the type <paramref name="argument"/> does not
+    /// fit, or <c>null</c> if it may stand for it. A bound naming other type parameters is not
+    /// known without what these stand for.
+    /// </summary>
+    internal TypID? ViolatedBound(PassContext pc, TypeParameterType typeParam, TypID argument)
+    {
+        foreach (var bound in BoundsOf(typeParam))
+        {
+            if (!ContainsTypeParameter(GetType(pc, bound)) && !IsTypeAssignable(pc, bound, argument)) return bound;
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a value of type <paramref name="source"/> fits <paramref name="destination"/>, for the passes after this one.</summary>
+    internal bool Fits(PassContext pc, TypID destination, TypID source) => IsTypeAssignable(pc, destination, source);
+
+    /// <summary>
+    /// Reports an argument that cannot be passed since a type parameter would stand for a type that
+    /// violates its bound. A bound listing the names or literals it takes is reported as the type
+    /// expected instead.
+    /// </summary>
+    private bool ReportsBoundViolation(PassContext pc, Type parameter, TypID argument, TextSpan span)
+    {
+        if (!ContainsTypeParameter(parameter)) return false;
+
+        var bindings = new Dictionary<TypID, Type>();
+        Bind(pc, parameter, GetType(pc, argument), bindings);
+        foreach (var typeParam in TypeParametersIn(parameter))
+        {
+            if (!bindings.TryGetValue(typeParam.ID, out var bound)) continue;
+            if (ViolatedBound(pc, typeParam, bound.ID) is not { } violated || WantsLiteral(pc, violated)) continue;
+
+            pc.Diag.Report(span, DiagnosticCode.ErrTypeParamBoundViolation, TypeName(pc, WithoutLiterals(pc, bound.ID)), TypeName(pc, violated), typeParam.Name);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="key"/> names a field of <paramref name="target"/>, as <c>keyof T</c> does and a type parameter bounded by it.</summary>
+    private bool NamesFieldOf(PassContext pc, Type target, TypID key)
+    {
+        var type = GetType(pc, key);
+        if (type is TypeParameterType { ExtendsBound: { } bound }) type = GetType(pc, bound);
+        return type is KeyOfType keyOf && keyOf.Target.ID == target.ID;
+    }
+
     /// <summary>
     /// The cache key under which the build records that it checks a value against an
     /// instantiation such as <c>Box&lt;number&gt;</c> at runtime, so <c>new</c> records the type
-    /// arguments of what it creates.
+    /// arguments of what it creates. Its value is the set of the types they are checked for.
     /// </summary>
     public const string GenericTypeChecksKey = "generic_type_checks";
 
@@ -80,13 +134,14 @@ public sealed partial class InferTypesPass
         };
         if (arguments == null) return;
 
-        if (arguments.Any(ContainsTypeParameter))
+        if (arguments.Any(ContainsTypeParameter) || !Codegen.RuntimeTypeNames.AreKnown(arguments))
         {
             pc.Diag.Report(span, DiagnosticCode.WarnGenericInstanceOfErased, TypeName(pc, type.ID));
             return;
         }
 
-        pc.Cache[GenericTypeChecksKey] = true;
+        if (pc.Cache.GetValueOrDefault(GenericTypeChecksKey) is not HashSet<string> tested) pc.Cache[GenericTypeChecksKey] = tested = [];
+        tested.UnionWith(arguments.SelectMany(Codegen.RuntimeTypeNames.Accepted));
     }
 
     private sealed class FixedTypeParamScope(HashSet<TypID> fixedTypeParams, List<TypID> added) : IDisposable

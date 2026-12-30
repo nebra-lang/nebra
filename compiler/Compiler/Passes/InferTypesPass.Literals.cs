@@ -239,6 +239,7 @@ public sealed partial class InferTypesPass
             TupleType tuple => tuple.Fields.Select(field => field.Type),
             StructType structure => structure.Fields.Select(field => field.Type),
             VariadicType variadic => [variadic.ElementType],
+            SupertypeOf wildcard => [wildcard.Bound],
             ClassType classType => classType.TypeArguments,
             InterfaceType interfaceType => interfaceType.TypeArguments,
             KeyOfType keyOf => [keyOf.Target],
@@ -296,21 +297,27 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// <paramref name="fnType"/> with the parameters whose type depends on a type parameter
     /// through <c>keyof</c> or an indexed access, such as <c>callback: Events[K]</c>, filled in
-    /// from the arguments, so each argument is checked against the field its key names.
+    /// from the arguments, so each argument is checked against the field its key names. A type
+    /// parameter bounded by <c>keyof T</c> takes the names of the fields of what <c>T</c> stands for.
     /// </summary>
     private FunctionType WithDependentParameters(PassContext pc, FunctionType fnType, CallArguments arguments)
     {
-        if (!fnType.ParamTypes.Any(IsDependent)) return fnType;
+        if (!fnType.ParamTypes.Append(fnType.VarargType).OfType<Type>().Any(type => IsDependent(type) || DependentBound(pc, type) != null)) return fnType;
 
         var bindings = BindingsOf(pc, fnType, arguments, position => position < fnType.ParamTypes.Count && !IsDependent(fnType.ParamTypes[position]));
         if (bindings.Count == 0) return fnType;
 
-        var parameters = fnType.ParamTypes
-            .Select(parameter => IsDependent(parameter) ? Evaluate(pc, pc.Pkg!.Types.Substitute(parameter, bindings)) : parameter)
-            .ToList();
-        return (FunctionType)pc.Pkg!.Types.DeclareType(new FunctionType(parameters, fnType.ParamNames, fnType.ReturnType,
-            fnType.IsVararg, fnType.VarargType, fnType.DefaultParams, fnType.IsAsync));
+        return (FunctionType)pc.Pkg!.Types.DeclareType(new FunctionType(fnType.ParamTypes.Select(FilledIn), fnType.ParamNames, fnType.ReturnType,
+            fnType.IsVararg, fnType.VarargType == null ? null : FilledIn(fnType.VarargType), fnType.DefaultParams, fnType.IsAsync));
+
+        Type FilledIn(Type parameter) => (DependentBound(pc, parameter) ?? (IsDependent(parameter) ? parameter : null)) is { } dependent
+            ? Evaluate(pc, pc.Pkg!.Types.Substitute(dependent, bindings))
+            : parameter;
     }
+
+    /// <summary>The bound of a type parameter where it depends on another one, as in <c>K extends keyof T</c>.</summary>
+    private Type? DependentBound(PassContext pc, Type type) =>
+        type is TypeParameterType { ExtendsBound: { } bound } && GetType(pc, bound) is var bounded && IsDependent(bounded) ? bounded : null;
 
     private static bool IsDependent(Type type)
     {

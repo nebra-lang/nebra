@@ -14,7 +14,7 @@ public sealed partial class InferTypesPass
     private List<(Type Receiver, FunctionType Method)>? MethodsOfEveryMember(PassContext pc, UnionType union, string name)
     {
         var methods = new List<(Type, FunctionType)>();
-        foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID))))
+        foreach (var member in union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID, name))))
         {
             var method = ResolveMethodOnType(pc, member, name);
             if (method == null && ResolveExtensionMethod(pc, member, name).Item1 == null) method = LibraryMethodOf(member, name);
@@ -47,7 +47,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private TypID? MemberOfUnion(PassContext pc, UnionType union, string name)
     {
-        var members = union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID))).ToList();
+        var members = union.Types.Select(member => GetType(pc, MemberTypeOf(pc, member.ID, name))).ToList();
         if (members.Any(member => member.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter or TypeKind.PrimitiveUserdata or TypeKind.TableArray)) return pc.Types.PrimAny.ID;
 
         var found = members.Select(member => MemberOf(pc, member, name)).ToList();

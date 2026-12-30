@@ -1,0 +1,18 @@
+local function get<T, K extends keyof T>(object: T, key: K): T[K]
+    return object[key]
+end
+local function set<T, K extends keyof T>(object: T, key: K, value: T[K]): nil
+    object[key] = value
+end
+local item = { count = 1, name = "x" }
+local n: number = get(item, "count")
+set(item, "name", "y")
+print(n, get(item, "name"):upper())    --> 1	Y
+class User
+    id: number = 4
+    function greet(): string return "hi" end
+end
+local id: number = get(new User(), "id")
+print(id)    --> 4
+local function keys<T>(object: T, ...names: keyof T): number return #names end
+print(keys(item, "count", "name"))    --> 2
