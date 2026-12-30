@@ -934,7 +934,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// Looks up the symbol a type name stands for. A static class member is a value, not a type,
     /// so the lookup passes over it to whatever the name means outside the class. So does a
     /// variable or function, such as the parameter <c>Vector</c> in <c>(Vector: Vector)</c>,
-    /// unless no type of that name is in scope, as for a name an import binds.
+    /// unless no type of that name is in scope. A type an import binds comes before one declared for every file.
     /// </summary>
     private bool LookupTypeName(ScopeID scope, string name, out SymID sym)
     {
@@ -944,7 +944,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             foreach (var candidate in _pkg.Scopes.LookupInScope(scope, name))
             {
                 if (!_pkg.Syms.GetByID(candidate, out var symbol) || symbol.Flags.HasFlag(SymbolFlags.Static)) continue;
-                if (symbol.Kind is SymbolKind.Variable or SymbolKind.Function)
+                if (ClassReference.KindOf(symbol) is SymbolKind.Variable or SymbolKind.Function)
                 {
                     firstValue ??= candidate;
                     continue;

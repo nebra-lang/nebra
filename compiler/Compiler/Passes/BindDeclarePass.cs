@@ -237,14 +237,14 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     }
 
     /// <summary>
-    /// Binds the name an import brings into <paramref name="scope"/>. A type a declaration file
-    /// already gave that name is used as it is, so <c>import { Vec2 }</c> names it instead of
-    /// clashing with it.
+    /// Binds the name an import brings into <paramref name="scope"/>. A type the same package declares
+    /// under that name from outside is used as it is, so <c>import { Vec2 }</c> names it instead of
+    /// clashing with it. One that is declared for every file is hidden by the import, in this file only.
     /// </summary>
     private void BindImportName(ScopeID scope, NameRef name, ImportStmt import)
     {
         if (_package.Scopes.LookupOnlyCurrent(scope, name.Name, out var existing)
-            && _package.Syms.GetByID(existing, out var symbol)
+            && _package.Syms.ByID.TryGetValue(existing, out var symbol)
             && symbol.Flags.HasFlag(SymbolFlags.External)
             && symbol.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum)
         {
