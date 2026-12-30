@@ -200,7 +200,7 @@ internal sealed partial class ModuleEmitter
             case ClassType classType when precise:
                 return $"{_gen.GetClassCheckHelper()}({value}, {ClassNames(classType)})";
             case InterfaceType { IsContract: true } contract:
-                return $"{ContractValidator(contract)}({value})";
+                return ValidatorCall(contract, value);
             case InterfaceType interfaceType when precise:
                 return $"{_gen.GetImplementsHelper()}({value}, {InterfaceName(interfaceType)})";
             case EnumType { IsDeclared: false } enumeration when testsLiterals:

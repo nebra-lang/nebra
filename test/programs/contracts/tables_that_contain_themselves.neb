@@ -1,0 +1,26 @@
+--! strict_nil = false
+
+contract Node next: Node? end
+contract Person name: string friend: Pet? end
+contract Pet kind: string owner: Person? end
+contract Either value: number | Either | Leaf end
+contract Leaf value: string end
+
+local cycle: any = {}
+cycle.next = cycle
+print(cycle is Node, { next = { next = {} } } is Node, { next = { next = 1 } } is Node)    --> true	true	false
+
+local ann: any = { name = "Ann" }
+local rex: any = { kind = "dog", owner = ann }
+ann.friend = rex
+print(ann is Person, rex is Pet, ann is Pet)    --> true	true	false
+rex.kind = 1
+print(ann is Person, rex is Pet)    --> false	false
+rex.kind = "dog"
+print(ann is Person, rex is Pet)    --> true	true
+
+local leaf: any = { value = "text" }
+local either: any = { value = { value = leaf } }
+print(either is Either, leaf is Either, leaf is Leaf)    --> true	false	true
+either.value.value = either
+print(either is Either)    --> true
