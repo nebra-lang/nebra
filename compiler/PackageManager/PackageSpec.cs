@@ -16,7 +16,7 @@ public enum SpecKind
 /// Dependency source descriptor. Produced by <see cref="Parse"/> (string form) or
 /// <see cref="FromValue"/> (TOML scalar/table form).
 /// </summary>
-public sealed class PackageSpec
+public sealed record PackageSpec
 {
     public SpecKind Kind { get; init; }
     public string Raw { get; init; } = "";
@@ -27,6 +27,8 @@ public sealed class PackageSpec
 
     // Git
     public string? Host { get; init; }
+
+    /// <summary>What leads to the repository on its host: the owner, with nested groups separated by slashes, or nothing.</summary>
     public string? Owner { get; init; }
     public string? Repo { get; init; }
     public string? CloneUrl { get; init; }
@@ -51,13 +53,17 @@ public sealed class PackageSpec
         };
     }
 
+    /// <summary>The shortest specifier of the repository, without ref and subdirectory.</summary>
+    internal string RepositoryAddress => IsKnownHostShortcut(Host!) ? $"{Host}:{Owner}/{Repo}" : CloneUrl!;
+
     public override string ToString() => Raw;
 
     /// <summary>
     /// Parses a string specifier. Supported forms:
-    ///   github:owner/repo[@ref]    gitlab:owner/repo[@ref]    bitbucket:owner/repo[@ref]
-    ///   sr.ht:~user/repo[@ref]     git+https://host/repo.git[#ref]   git+ssh://...
-    ///   https://github.com/owner/repo(.git)?[#ref]
+    ///   github:owner/repo[@ref]    gh:owner/repo[@ref]        gitlab:owner/repo[@ref]
+    ///   bitbucket:owner/repo[@ref] codeberg:owner/repo[@ref]  sr.ht:~user/repo[@ref]
+    ///   https://host/path/repo(.git)?[#ref]   git+https://...   git+ssh://...
+    ///   git@host:path/repo.git[#ref]
     ///   file:../path
     ///   name[@range]               (bare specifier; resolved via alias index later)
     /// </summary>
@@ -73,10 +79,15 @@ public sealed class PackageSpec
         if (s.StartsWith("git+", StringComparison.OrdinalIgnoreCase) ||
             s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             s.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            s.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase))
+            s.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase) ||
+            s.StartsWith("git://", StringComparison.OrdinalIgnoreCase) ||
+            ScpAddress.IsMatch(s))
         {
             return ParseUrl(input, s);
         }
+
+        if (LooksLikePath(s))
+            throw new PackageManagerException($"'{input}' is a path; write 'file:{s}' to depend on a local directory");
 
         var colon = s.IndexOf(':');
         if (colon > 0)
@@ -87,6 +98,14 @@ public sealed class PackageSpec
         }
 
         return ParseAlias(input, s);
+    }
+
+    /// <summary>Whether <paramref name="specifier"/> is written the way a path is, and no other specifier can be.</summary>
+    public static bool LooksLikePath(string specifier)
+    {
+        var path = specifier.Replace('\\', '/');
+        return path is "." or ".." || path.StartsWith("./", StringComparison.Ordinal) || path.StartsWith("../", StringComparison.Ordinal)
+               || path.StartsWith("~/", StringComparison.Ordinal) || System.IO.Path.IsPathRooted(path);
     }
 
     /// <summary>
@@ -108,7 +127,7 @@ public sealed class PackageSpec
             return FromDict(converted);
         }
 
-        throw new PackageManagerException($"unsupported dependency value type '{value?.GetType().Name ?? "null"}'");
+        throw new PackageManagerException("expected a specifier such as \"github:owner/repo@v1\" or a table such as { git = \"...\", tag = \"v1\" }");
     }
 
     private static PackageSpec FromDict(IDictionary<string, object?> dict)
@@ -116,7 +135,7 @@ public sealed class PackageSpec
         string? Get(params string[] keys)
         {
             foreach (var k in keys)
-                if (dict.TryGetValue(k, out var v) && v is not null) return v.ToString();
+                if (dict.TryGetValue(k, out var v) && v?.ToString() is { Length: > 0 } text) return text;
             return null;
         }
 
@@ -127,19 +146,16 @@ public sealed class PackageSpec
         var git = Get("git", "url", "repository");
         if (git != null)
         {
-            var @ref = Get("tag", "branch", "commit", "rev", "ref");
-            var subdir = Get("subdir", "directory", "path_in_repo");
-            var parsed = ParseUrl(git + (@ref != null ? "#" + @ref : ""), (git + (@ref != null ? "#" + @ref : "")));
-            return new PackageSpec
+            var reference = Get("tag", "branch", "commit", "rev", "ref", "version", "range");
+            var located = Parse(git);
+            if (located.Kind != SpecKind.Git)
+                throw new PackageManagerException($"'{git}' is not the address of a git repository");
+
+            return located with
             {
-                Kind = SpecKind.Git,
-                Raw = parsed.Raw,
-                Host = parsed.Host,
-                Owner = parsed.Owner,
-                Repo = parsed.Repo,
-                CloneUrl = parsed.CloneUrl,
-                Ref = @ref ?? parsed.Ref,
-                Subdir = subdir,
+                Raw = reference != null ? $"{git}#{reference}" : git,
+                Ref = CheckedRef(git, reference ?? located.Ref),
+                Subdir = CheckedSubdir(git, Get("subdir", "directory", "path_in_repo") ?? located.Subdir),
             };
         }
 
@@ -160,10 +176,12 @@ public sealed class PackageSpec
     }
 
     private static bool IsKnownHostShortcut(string scheme) =>
-        scheme is "github" or "gitlab" or "bitbucket" or "sr.ht" or "codeberg";
+        scheme is "github" or "gh" or "gitlab" or "bitbucket" or "sr.ht" or "codeberg";
 
     private static PackageSpec ParseHostShortcut(string raw, string scheme, string rest)
     {
+        if (scheme == "gh") scheme = "github";
+
         string? @ref = null;
         var at = rest.LastIndexOf('@');
         if (at >= 0)
@@ -202,56 +220,57 @@ public sealed class PackageSpec
             Owner = owner,
             Repo = repo,
             CloneUrl = cloneUrl,
-            Ref = @ref,
-            Subdir = subdir,
+            Ref = CheckedRef(raw, @ref),
+            Subdir = CheckedSubdir(raw, subdir),
         };
     }
 
+    /// <summary>A ref ends up on the command line of git, where a leading dash would make it an option.</summary>
+    private static string? CheckedRef(string raw, string? reference)
+    {
+        if (reference?.StartsWith('-') == true)
+            throw new PackageManagerException($"invalid spec '{raw}': '{reference}' is not a tag, branch or commit");
+        return reference;
+    }
+
+    private static string? CheckedSubdir(string raw, string? subdir)
+    {
+        if (NebraHome.NormalizeSubdir(subdir)?.Split('/').Any(segment => segment is "" or "." or "..") == true)
+            throw new PackageManagerException($"invalid spec '{raw}': '{subdir}' is not a directory of the repository");
+        return subdir;
+    }
+
     private static readonly Regex UrlRegex = new(
-        @"^(?:git\+)?(?<proto>https?|ssh|git)://(?:(?<userinfo>[^@/]+)@)?(?<host>[^:/]+)(?::(?<port>\d+))?/(?<path>[^#]+?)(?:\.git)?(?:#(?<ref>.+))?$",
+        @"^(?:git\+)?(?<proto>https?|ssh|git)://(?:(?<userinfo>[^@/]+)@)?(?<host>[^:/]+(?::\d+)?)/(?<path>[^#]+?)(?:\.git)?/?(?:#(?<ref>.+))?$",
         RegexOptions.Compiled);
+
+    /// <summary>The short form of an SSH address, <c>git@host:owner/repo.git</c>.</summary>
+    private static readonly Regex ScpAddress = new(@"^[\w.-]+@(?<host>[\w.-]+):(?<path>[^#]+?)(?:\.git)?/?(?:#(?<ref>.+))?$", RegexOptions.Compiled);
 
     private static PackageSpec ParseUrl(string raw, string s)
     {
-        string? @ref = null;
-        var hashIdx = s.IndexOf('#');
-        if (hashIdx >= 0)
-        {
-            @ref = s[(hashIdx + 1)..];
-        }
-
-        var m = UrlRegex.Match(s);
-        if (!m.Success)
+        var match = UrlRegex.Match(s);
+        if (!match.Success) match = ScpAddress.Match(s);
+        if (!match.Success)
             throw new PackageManagerException($"invalid git url '{raw}'");
 
-        var host = m.Groups["host"].Value;
-        var pathPart = m.Groups["path"].Value;
-        var segs = pathPart.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segs.Length < 2)
-            throw new PackageManagerException($"invalid git url '{raw}': expected '/owner/repo'");
-        var owner = segs[0];
-        var repo = segs[1];
+        var segments = match.Groups["path"].Value.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+            throw new PackageManagerException($"invalid git url '{raw}': expected the path of a repository");
 
-        // Build a clean clone URL without the #ref fragment and the optional git+ prefix.
-        var cleaned = s.StartsWith("git+", StringComparison.OrdinalIgnoreCase) ? s[4..] : s;
-        if (hashIdx >= 0)
-        {
-            // re-slice relative to the un-prefixed string
-            var idx = cleaned.IndexOf('#');
-            if (idx >= 0) cleaned = cleaned[..idx];
-        }
-        if (!cleaned.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
-            cleaned += ".git";
+        var address = s.Split('#')[0].TrimEnd('/');
+        if (address.StartsWith("git+", StringComparison.OrdinalIgnoreCase)) address = address[4..];
+        if (!address.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) address += ".git";
 
         return new PackageSpec
         {
             Kind = SpecKind.Git,
             Raw = raw,
-            Host = host,
-            Owner = owner,
-            Repo = repo,
-            CloneUrl = cleaned,
-            Ref = @ref,
+            Host = match.Groups["host"].Value.ToLowerInvariant(),
+            Owner = string.Join('/', segments[..^1]),
+            Repo = segments[^1],
+            CloneUrl = address,
+            Ref = CheckedRef(raw, match.Groups["ref"].Success ? match.Groups["ref"].Value : null),
         };
     }
 
@@ -269,6 +288,9 @@ public sealed class PackageSpec
         {
             name = s;
         }
+
+        if (!PackageName.IsValid(name))
+            throw new PackageManagerException($"'{raw}' is not a package: expected '@scope/name', 'github:owner/repo', a git URL or 'file:<path>'");
 
         return new PackageSpec
         {

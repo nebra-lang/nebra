@@ -14,9 +14,9 @@ public sealed class CreateOptions
 }
 
 /// <summary>
-/// Implements <c>nebra create &lt;spec&gt; [dir]</c>: resolves a template source —
+/// Implements <c>nebra create &lt;spec&gt; [dir]</c>: resolves a template source -
 /// either a direct URL pointing at a <c>setup.neb</c>/<c>setup.lua</c> file or a
-/// package spec handled by the normal package manager pipeline — materialises it
+/// package spec handled by the normal package manager pipeline - materialises it
 /// into a fresh directory, then runs its setup script via <see cref="NebraRuntime"/>.
 /// </summary>
 public sealed class ProjectCreator
@@ -162,21 +162,9 @@ public sealed class ProjectCreator
 
         if (spec.Kind == SpecKind.Alias)
         {
-            if (opts.Offline)
-            {
-                await Console.Error.WriteLineAsync("error: alias resolution requires network access (disable --offline).");
-                return 1;
-            }
             try
             {
-                var url = await Registry.ResolveAsync(spec.AliasName!, opts.NoRegistryCache);
-                if (url == null)
-                {
-                    await Console.Error.WriteLineAsync($"error: alias '{spec.AliasName}' not found in registry index ({Registry.EffectiveUrl()}).");
-                    return 1;
-                }
-                var combined = Registry.WithRange(url, spec.AliasRange);
-                spec = PackageSpec.Parse(combined);
+                spec = await Registry.FindAsync(spec, opts.NoRegistryCache, opts.Offline);
             }
             catch (PackageManagerException ex)
             {
@@ -231,7 +219,7 @@ public sealed class ProjectCreator
 
             Console.WriteLine($"Fetching {specString}...");
             var barePath = await _fetcher.EnsureBareCloneAsync(spec, opts.Offline);
-            var commit = await ResolveGitRefAsync(barePath, spec);
+            var (commit, _) = await _fetcher.ResolveSpecAsync(barePath, spec);
             await _fetcher.EnsureSnapshotAsync(barePath, commit, stagingDir, spec.Subdir, forceFresh: true);
 
             return await PopulateTargetDirAsync(stagingDir, targetDir, opts);
@@ -256,7 +244,7 @@ public sealed class ProjectCreator
     ///   <item><description>If staging has a <c>setup.neb</c>/<c>setup.lua</c>, run it with CWD=<paramref name="targetDir"/>
     ///     (which stays empty until the script writes files into it). The template's
     ///     own source files never land in the project.</description></item>
-    ///   <item><description>If staging has no setup script, copy staging → target verbatim
+    ///   <item><description>If staging has no setup script, copy staging to target verbatim
     ///     (classic template-without-setup mode).</description></item>
     /// </list>
     /// </summary>
@@ -362,28 +350,6 @@ public sealed class ProjectCreator
         }
 
         throw new InvalidOperationException("setup.neb compiled to no output");
-    }
-
-    private async Task<string> ResolveGitRefAsync(string barePath, PackageSpec spec)
-    {
-        if (string.IsNullOrEmpty(spec.Ref))
-            return await _fetcher.ResolveDefaultBranchAsync(barePath);
-
-        if (SemVerRange.TryParse(spec.Ref, out var range) && range is not null
-            && range.Kind != SemVerRangeKind.Exact)
-        {
-            var tags = await _fetcher.ListTagsAsync(barePath);
-            var candidates = new List<(SemVer Ver, string Tag)>();
-            foreach (var tag in tags)
-                if (SemVer.TryParse(tag, out var v) && v is not null) candidates.Add((v, tag));
-            var best = range.PickBest(candidates.Select(c => c.Ver));
-            if (best is null)
-                throw new PackageManagerException($"no tag matches range '{spec.Ref}' for {spec.CloneUrl}");
-            var bestTag = candidates.First(c => c.Ver == best).Tag;
-            return await _fetcher.ResolveRefAsync(barePath, bestTag);
-        }
-
-        return await _fetcher.ResolveRefAsync(barePath, spec.Ref);
     }
 
     private static bool EnsureEmptyDirectory(string path, out string error)

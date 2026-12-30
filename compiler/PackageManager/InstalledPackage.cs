@@ -142,8 +142,7 @@ public static class InstalledPackages
         var result = new List<InstalledPackage>();
         foreach (var (installedName, directory) in PackageDirectories(Path.Combine(projectDir, ModulesDirName)))
         {
-            var manifestPath = Path.Combine(directory, "nebra.toml");
-            var manifest = File.Exists(manifestPath) ? Config.LoadFromFile(manifestPath) : null;
+            var manifest = PackageManifest.Load(directory);
             var name = string.IsNullOrWhiteSpace(manifest?.Name) ? installedName : manifest.Name;
             result.Add(new InstalledPackage(name, directory, manifest) { InstalledName = installedName });
         }

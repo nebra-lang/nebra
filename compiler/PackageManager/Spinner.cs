@@ -4,7 +4,7 @@ namespace Nebra.PackageManager;
 /// Lightweight terminal spinner for long-running PM operations (git fetch,
 /// alias resolve, linking, …). Renders on <c>stderr</c> via carriage return
 /// so it doesn't pollute redirected stdout. Becomes a no-op when the output
-/// is not a TTY — CI logs and pipes stay clean.
+/// is not a TTY - CI logs and pipes stay clean.
 /// </summary>
 public sealed class Spinner : IDisposable
 {

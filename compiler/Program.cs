@@ -833,23 +833,7 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Source));
         Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Output));
 
-        var gitignorePath = Path.Combine(Environment.CurrentDirectory, ".gitignore");
-        var entries = new[] { $"{defaults.Output}/", "nebra_modules/" };
-        if (!File.Exists(gitignorePath))
-        {
-            File.WriteAllText(gitignorePath, string.Join('\n', entries) + "\n");
-        }
-        else
-        {
-            var content = File.ReadAllText(gitignorePath);
-            var toAppend = entries.Where(e => !content.Contains(e)).ToArray();
-            if (toAppend.Length > 0)
-            {
-                if (!content.EndsWith('\n')) content += "\n";
-                content += string.Join('\n', toAppend) + "\n";
-                File.WriteAllText(gitignorePath, content);
-            }
-        }
+        GitIgnore.Add(Environment.CurrentDirectory, defaults.Output, InstalledPackages.ModulesDirName);
 
         Console.WriteLine("Initialized Nebra project:");
         Console.WriteLine($"  nebra.toml");
@@ -2090,12 +2074,9 @@ internal static class Program
     }
 
     /// <summary>
-    /// Re-resolves dependencies against origin and rewrites the lockfile. With
-    /// no args it drops the entire lockfile so every dep gets re-resolved; with
-    /// a name it removes just that one entry before re-installing. Either way
-    /// the bare clone is refreshed (<see cref="PackageManager.GitFetcher.EnsureBareCloneAsync"/>
-    /// already runs <c>git fetch</c>) so floating refs (branch / wildcard tag)
-    /// pick up the latest commits.
+    /// Installs again without the pinned commits, of every dependency or of the named ones, so
+    /// branches and version ranges move to what their repository has now. The lockfile is only
+    /// replaced when that succeeds.
     /// </summary>
     private static async Task<int> RunPmUpdate(string[] args)
     {
@@ -2107,61 +2088,11 @@ internal static class Program
             return 1;
         }
 
-        var lockPath = Path.Combine(Environment.CurrentDirectory, "nebra.lock");
-        var existing = Lockfile.Load(lockPath);
-
-        if (args.Length == 0)
-        {
-            if (existing != null && existing.Packages.Count > 0)
-            {
-                Console.WriteLine($"Dropping {existing.Packages.Count} lockfile entries — every dep will be re-resolved against origin.");
-                new Lockfile { Version = 1 }.Save(lockPath);
-            }
-            else
-            {
-                Console.WriteLine("No lockfile entries to drop — proceeding with fresh resolve.");
-            }
-        }
-        else
-        {
-            if (existing == null || existing.Packages.Count == 0)
-            {
-                Console.WriteLine("No lockfile to update — running install instead.");
-            }
-            else
-            {
-                var dropped = 0;
-                foreach (var name in args)
-                {
-                    var idx = existing.Packages.FindIndex(p => string.Equals(p.Name, name, StringComparison.Ordinal));
-                    if (idx >= 0)
-                    {
-                        existing.Packages.RemoveAt(idx);
-                        Console.WriteLine($"  unlocked '{name}'");
-                        dropped++;
-                    }
-                    else
-                    {
-                        Console.WriteLine($"  '{name}' not in lockfile — will resolve fresh");
-                    }
-                }
-                existing.Save(lockPath);
-                if (dropped == 0)
-                {
-                    Console.WriteLine("Nothing dropped; install will be a no-op unless a new dep is declared in nebra.toml.");
-                }
-            }
-        }
-
         var installer = new Installer();
         return await installer.InstallAsync(config, Environment.CurrentDirectory, new InstallOptions
         {
-            Frozen = false,
-            Offline = false,
-            IncludeDev = true,
-            NoRegistryCache = false,
             AllowAllScripts = config.Install.AllowScripts,
-            AllowedScriptPackages = new HashSet<string>(StringComparer.Ordinal),
+            UpdatedPackages = args.Length == 0 ? null : args,
         });
     }
 
@@ -2302,7 +2233,7 @@ internal static class Program
         }
 
         var installer = new Installer();
-        return await installer.AddAsync(spec, config, Environment.CurrentDirectory, configPath, group, new InstallOptions
+        return await installer.AddAsync(spec, config, Environment.CurrentDirectory, group, new InstallOptions
         {
             NoRegistryCache = noCache,
             AllowAllScripts = allowAll || config.Install.AllowScripts,
@@ -2328,7 +2259,10 @@ internal static class Program
         }
 
         var installer = new Installer();
-        return await installer.RemoveAsync(name, config, Environment.CurrentDirectory, configPath, new InstallOptions());
+        return await installer.RemoveAsync(name, config, Environment.CurrentDirectory, new InstallOptions
+        {
+            AllowAllScripts = config.Install.AllowScripts,
+        });
     }
 
     private static int RunUnknown(string command)
@@ -2340,31 +2274,6 @@ internal static class Program
 
     private static bool RunScripts(List<string> scripts, string phase)
     {
-        foreach (var script in scripts)
-        {
-            Console.WriteLine($"[{phase}] {script}");
-            var psi = new ProcessStartInfo
-            {
-                FileName = OperatingSystem.IsWindows() ? "cmd" : "sh",
-                Arguments = OperatingSystem.IsWindows() ? $"/c {script}" : $"-c \"{script}\"",
-                WorkingDirectory = Environment.CurrentDirectory,
-                UseShellExecute = false
-            };
-
-            using var proc = Process.Start(psi);
-            if (proc == null)
-            {
-                Console.Error.WriteLine($"[{phase}] Failed to start: {script}");
-                return false;
-            }
-
-            proc.WaitForExit();
-            if (proc.ExitCode != 0)
-            {
-                Console.Error.WriteLine($"[{phase}] Script exited with code {proc.ExitCode}: {script}");
-                return false;
-            }
-        }
-        return true;
+        return ShellScript.RunAll(scripts, phase, Environment.CurrentDirectory);
     }
 }
