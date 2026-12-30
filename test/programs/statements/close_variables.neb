@@ -53,7 +53,7 @@ local function inner(): string
             if true then continue2() end
             break
         end
-        print("never")
+        print("never") --!! W1005
     end
     return "done"
 end

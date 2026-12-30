@@ -1,0 +1,39 @@
+--! [rules]
+--! strict_nil = true
+local function matched(x: number): number
+    match x
+    case 1 then return "one" --!! E2001
+    case _ then return x
+    end
+end
+local function guarded(x: number): number
+    guard x > 1 else "small" --!! E2001
+    return x
+end
+local function guarded_without_value(x: number): number
+    guard x > 1 --!! E2006
+    return x
+end
+local function tried(x: number): number
+    try
+        return "a" --!! E2001
+    catch
+        return x
+    end
+end
+local anonymous = function(x: number): number
+    return "a" --!! E2001
+end
+class Box
+    get size(): number
+        return "a" --!! E2001
+    end
+    static function make(): Box
+        do return 1 end --!! E2001
+    end
+end
+extend string
+    function first(): string
+        return 1 --!! E2001
+    end
+end

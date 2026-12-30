@@ -1,0 +1,38 @@
+--! [rules]
+--! exhaustive_match = "explicit"
+enum Color
+    Red
+    Green
+end
+class Dog end
+local function every_member(c: Color): string
+    match c
+    case Color.Red then return "r"
+    case Color.Green then return "g"
+    case _ then return "?"
+    end
+end
+local function number_values(x: number): string
+    return match x case 1 then "one" case 2 then "two" case _ then "many" end
+end
+local function optional_text(x: string?): string
+    match x
+    case nil then return "none"
+    case "a" then return "first"
+    case _ then return "other"
+    end
+end
+local function either(c: Color): string
+    if c == Color.Red then return "r" else return "not red" end
+end
+local function chain(c: Color): string
+    if c == Color.Red then
+        return "r"
+    elseif c == Color.Green then
+        return "g"
+    else
+        return "?"
+    end
+end
+print(every_member(Color.Green), number_values(2), number_values(3), optional_text(nil), optional_text("b")) --> g	two	many	none	other
+print(either(Color.Green), chain(Color.Green)) --> not red	g

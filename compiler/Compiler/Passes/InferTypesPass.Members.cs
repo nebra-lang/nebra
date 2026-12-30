@@ -1,3 +1,4 @@
+using Nebra.Compiler.Codegen;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -143,55 +144,30 @@ public sealed partial class InferTypesPass
     {
         if (!pc.Config.Rules.StrictNil || cd.IsDeclare) return;
 
-        var assigned = cd.Constructors.Count == 0
-            ? []
-            : cd.Constructors.Select(classConstructor => AssignedFields(classConstructor.Body)).Aggregate((all, next) => all.Intersect(next).ToHashSet());
-        foreach (var field in cd.Fields.Where(field => !field.IsStatic && field.DefaultValue == null))
-        {
-            if (assigned.Contains(field.Name.Name)) continue;
-            if (!classType.InstanceFields.TryGetValue(field.Name.Name, out var declared) || !RequiresValue(pc, declared.Type)) continue;
+        var fields = cd.Fields
+            .Where(field => field is { IsStatic: false, DefaultValue: null })
+            .Where(field => classType.InstanceFields.TryGetValue(field.Name.Name, out var declared) && RequiresValue(pc, declared.Type))
+            .ToList();
+        if (fields.Count == 0) return;
 
-            pc.Diag.Report(field.Name.Span, DiagnosticCode.ErrUninitializedField, field.Name.Name, cd.Name.Name, TypeName(pc, declared.Type.ID));
-        }
+        var assigned = cd.Constructors.Select(constructor => AssignedFields(pc, constructor, fields)).ToList();
+        foreach (var field in fields.Where(field => assigned.Count == 0 || !assigned.TrueForAll(names => names.Contains(field))))
+            pc.Diag.Report(field.Name.Span, DiagnosticCode.ErrUninitializedField, field.Name.Name, cd.Name.Name, TypeName(pc, classType.InstanceFields[field.Name.Name].Type.ID));
     }
 
     /// <summary>Whether a field of <paramref name="type"/> must hold a value, which nil is not.</summary>
     private bool RequiresValue(PassContext pc, IR.Type type) =>
         type.Kind is not (TypeKind.PrimitiveAny or TypeKind.PrimitiveNil or TypeKind.TypeParameter) && !IsNullable(pc, type.ID);
 
-    /// <summary>
-    /// The fields <c>self.field = ...</c> assigns on every path through <paramref name="statements"/>:
-    /// directly, in a <c>do</c> block, or in every branch of an <c>if</c> that has an <c>else</c>.
-    /// </summary>
-    private static HashSet<string> AssignedFields(List<Stmt> statements)
+    /// <summary>Those of <paramref name="fields"/> that <paramref name="constructor"/> gives a value on every way through it.</summary>
+    private HashSet<ClassFieldNode> AssignedFields(PassContext pc, ClassConstructorNode constructor, List<ClassFieldNode> fields)
     {
-        var assigned = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var statement in statements)
-        {
-            switch (statement)
-            {
-                case AssignStmt assignment:
-                    foreach (var target in assignment.Targets)
-                    {
-                        if (target is DotAccessExpr { Object: NameExpr { Name.Name: "self" } } field)
-                            assigned.Add(field.FieldName.Name);
-                    }
-                    break;
-                case DoBlockStmt block:
-                    assigned.UnionWith(AssignedFields(block.Body));
-                    break;
-                case IfStmt { ElseBody: { } elseBody } branch:
-                {
-                    var everyBranch = AssignedFields(branch.Body);
-                    foreach (var elseIf in branch.ElseIfs) everyBranch.IntersectWith(AssignedFields(elseIf.Body));
-                    everyBranch.IntersectWith(AssignedFields(elseBody));
-                    assigned.UnionWith(everyBranch);
-                    break;
-                }
-            }
-        }
+        var self = constructor.Body.SelectMany(VariableUsage.OwnNodes).OfType<NameExpr>().FirstOrDefault(name => name.Name.Name == "self");
+        if (self == null) return [];
 
-        return assigned;
+        var places = fields.ToDictionary(field => field, AccessPath (field) => new FieldPath(new SymPath(self.Name.Sym), field.Name.Name));
+        var assigned = FlowOf(pc, places.Values.ToHashSet()).Follow(constructor.Body, constructor.ReturnStmt).SetOnEveryWay;
+        return fields.Where(field => assigned.Contains(places[field])).ToHashSet();
     }
 
     private static void ReportReservedMemberName(PassContext pc, NameRef name)

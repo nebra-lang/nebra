@@ -1,0 +1,29 @@
+local function fail(message: string): never
+    error(message)
+end
+local function returning(): never
+    return 5 --!! E402B
+end
+local function completing(x: number): never --!! E402A
+    if x > 1 then error("big") end
+end
+local looping = function(): never
+    while true do end
+end
+local anonymous = function(): never --!! E402A
+    print("a")
+end
+class Box
+    get broken(): never --!! E402A
+        print("a")
+    end
+    function quit(): never
+        repeat fail("quit") until false
+    end
+end
+local function passed_on(message: string): never
+    match message
+    case "a" then fail("a")
+    case _ then fail("b")
+    end
+end

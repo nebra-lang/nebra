@@ -1,0 +1,15 @@
+class Point
+    x: number = 0
+    constructor(x: number)
+        if x < 0 then return 5 end --!! E2041
+        guard x > 1 else 7 --!! E2041
+        self.x = x
+        return self
+    end
+end
+local function deferring(): number
+    defer do
+        return 3 --!! E2041
+    end
+    return 1
+end

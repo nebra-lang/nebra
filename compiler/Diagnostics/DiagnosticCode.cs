@@ -96,7 +96,8 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Control flow depth invalid for {0}; it must be a non-negative (0 excluded) integer")]
+    [Format("{0}")]
+    [Help("'break' and 'continue' work in the body of a while, repeat or for loop, in the function the loop is in")]
     ErrInvalidControlFlowDepth = 0x1004,
     
     [Level(DiagnosticLevel.Warning)]
@@ -347,6 +348,18 @@ public enum DiagnosticCode
     [Format("'{0}' can be read by index but not assigned to")]
     [Help("declare 'operator []=(key, value)' to support assignments by index")]
     ErrIndexWithoutAssignment = 0x2024,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' may be read here before it has a value, but its type '{1}' does not allow nil")]
+    [Help("give it a value where it is declared, assign it on every way that leads here, or make its type nullable with '?'")]
+    ErrUsedBeforeValue = 0x2040,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("{0} cannot return a value")]
+    [Help("leave it with a plain 'return'")]
+    ErrCannotReturnValue = 0x2041,
 
     #endregion
 

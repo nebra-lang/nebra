@@ -1,0 +1,23 @@
+async function load(): number
+    return 1
+end
+async function outer(): nil
+    local callback = function(): nil
+        local x = await load() --!! E200D
+        print(x)
+    end
+    class Holder
+        value: number = 0
+        get loaded(): number
+            return await load() --!! E200D
+        end
+        constructor()
+            self.value = await load() --!! E200D
+        end
+        async function reload(): number
+            return await load()
+        end
+    end
+    callback()
+    print(await load())
+end

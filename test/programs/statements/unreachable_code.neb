@@ -1,0 +1,49 @@
+local function after_return(x: number): number
+    do return x end
+    print("dead") --!! W1005
+    print("dead as well")
+end
+local function after_branches(x: number): number
+    if x > 1 then return 1 else return 2 end
+    return 3 --!! W1005
+end
+local function after_loop(): nil
+    while true do end
+    print("dead") --!! W1005
+end
+local function after_goto(x: number): number
+    if x > 1 then goto big end --!!5.1: E1012
+    goto small --!!5.1: E1012
+    ::big::
+    do return 1 end
+    ::small::
+    return 2
+end
+local function after_label(): number
+    goto done --!!5.1: E1012
+    print("dead") --!! W1005
+    ::done::
+    return 1
+end
+local function defensive(x: boolean): string
+    match x
+    case true then return "yes"
+    case false then return "no"
+    end
+    error("neither true nor false")
+end
+local function in_nested_function(): nil
+    local callback = function(): number
+        do return 1 end
+        print("dead") --!! W1005
+    end
+    print(callback())
+end
+for i = 1, 3 do
+    if i == 2 then
+        break
+        print("dead") --!! W1005
+    end
+    print(i) --> 1
+end
+print(after_return(1), after_branches(1)) --> 1	2

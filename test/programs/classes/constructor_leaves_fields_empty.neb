@@ -1,0 +1,51 @@
+--! [rules]
+--! strict_nil = true
+class Early
+    x: number --!! E403B
+    constructor(n: number)
+        if n == 1 then return end
+        self.x = n
+    end
+end
+class Guarded
+    x: number --!! E403B
+    y: number
+    constructor(n: number)
+        self.y = n
+        guard n > 1
+        self.x = n
+    end
+end
+class Partial
+    x: number --!! E403B
+    constructor(n: number)
+        match n
+        case 1 then self.x = 1
+        case 2 then self.x = 2
+        end
+    end
+end
+class Tried
+    x: number --!! E403B
+    constructor(n: number)
+        try self.x = n end
+    end
+end
+class Looped
+    x: number --!! E403B
+    constructor(n: number)
+        for i = 1, n do self.x = i end
+    end
+end
+class Overloaded
+    x: number --!! E403B
+    constructor(n: number)
+        self.x = n
+    end
+    constructor(n: string)
+        print(n)
+    end
+end
+class Optional
+    x: number?
+end

@@ -1,0 +1,31 @@
+--! [rules]
+--! exhaustive_match = "explicit"
+enum Color
+    Red
+    Green
+end
+class Dog end
+local function hidden_member(c: Color): nil
+    match c --!! E2007
+    case Color.Red then print("r")
+    case _ then print("?")
+    end
+end
+local function hidden_type(x: Dog | string): nil
+    match x --!! E2007
+    case d: Dog then print("dog")
+    case _ then print("?")
+    end
+end
+local function hidden_nil(x: string?): string
+    return match x case "a" then "first" case _ then "other" end --!! E2007
+end
+local function chain(c: Color): nil
+    if c == Color.Red then --!! E2007
+        print("r")
+    elseif c == Color.Red then
+        print("again")
+    else
+        print("?")
+    end
+end

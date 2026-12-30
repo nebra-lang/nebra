@@ -1,0 +1,18 @@
+if os.time() > 0 then break end --!! E1004
+if os.time() > 0 then continue end --!! E1004
+for i = 1, 2 do
+    local callback = function(): nil
+        continue --!! E1004
+    end
+    local another = function(): nil
+        break --!! E1004
+    end
+    break 2 --!! E1004
+end
+local function deferring(): nil
+    for i = 1, 2 do
+        defer do
+            break --!! E1004
+        end
+    end
+end
