@@ -261,7 +261,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var defaultType = SynthesizeOne(pc, field.DefaultValue!, annotated);
         if (annotated == TypID.Invalid || defaultType == TypID.Invalid) return;
 
-        if (!IsTypeAssignable(pc, annotated, defaultType)) ReportMismatch(pc, field.DefaultValue!, annotated, defaultType, field.DefaultValue!.Span);
+        if (!Fits(pc, annotated, defaultType, field.DefaultValue)) ReportMismatch(pc, field.DefaultValue!, annotated, defaultType, field.DefaultValue!.Span);
     }
 
     /// <summary>
@@ -662,18 +662,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         switch (decl)
         {
             case FunctionDecl fd:
-                ReportClassMemberReplacement(pc, fd);
+            {
+                var target = TargetOf(fd);
+                var isReplacement = ReportsReplacement(pc, fd, target);
                 TypeMethodSelf(pc, fd);
                 using (EnterFunction(fd.IsAsync))
                 using (FixTypeParams(fd.TypeParams))
                 {
                     var function = ResolveFunctionLike(pc, fd.TypeParams, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
                         fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync, ExpectedSignatureOfField(pc, fd));
-                    TypeAddedField(pc, FieldOf(fd), null, (fd.MethodName != null ? WithSelfParam(pc, pc.Types.PrimAny, function) : function).ID);
+                    if (!isReplacement) AssignFunction(pc, fd, target, function);
                 }
 
                 if (fd.NamePath.Count == 1 && fd.MethodName == null) ReportIndistinguishableFunction(pc, fd.NamePath[0]);
                 break;
+            }
             case LocalFunctionDecl lfd:
                 using (EnterFunction(lfd.IsAsync))
                 using (FixTypeParams(lfd.TypeParams))
@@ -1153,6 +1156,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var ctorType = PickConstructor(pc, baseClass.Name, owner, overloads, arguments, out var overloadName);
         if (ctorType == null) return;
 
+        if (owner.LocalConstructors.Contains(ctorType) && !baseClass.Definition.HasLocalConstructor)
+            pc.Diag.ReportWithHelp(superCall.Span, DiagnosticCode.ErrLocalConstructor, $"call another constructor of '{owner.Name}' with 'super(...)'", null, owner.Name);
+
         if (owner.Definition == baseClass.Definition) superCall.OverloadName = overloadName;
         CheckConstructorArguments(pc, baseClass.Name, ctorType, arguments);
     }
@@ -1374,6 +1380,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var baseIface = id.BaseInterfaces[index];
             if (baseIface.Sym == SymID.Invalid) continue;
             var bt = LookupSymbolType(pc, baseIface.Sym);
+            CheckExtended(pc, id, baseIface);
             if (bt != TypID.Invalid && pc.Types.GetByID(bt, out var bit) && bit is InterfaceType baseIfaceType)
             {
                 var baseArgs = index < id.BaseInterfaceTypeArgs.Count ? id.BaseInterfaceTypeArgs[index] : [];
@@ -1662,7 +1669,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             TypID finalType;
             if (annotated != TypID.Invalid)
             {
-                if (i < valueTypes.Count && !IsTypeAssignable(pc, annotated, inferred))
+                if (i < valueTypes.Count && !Fits(pc, annotated, inferred, ld.Values.ElementAtOrDefault(i)))
                     ReportMismatch(pc, ld.Values[Math.Min(i, ld.Values.Count - 1)], annotated, inferred, variable.Span);
 
                 finalType = annotated;
@@ -1722,15 +1729,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var place = GetAccessPath(target);
             if (place != null) _narrowed = Without(_narrowed, place);
 
-            if (ReportsClassReplacement(pc, target)) continue;
+            if (ReportsReplacement(pc, target, target.Span)) continue;
             if (!TrySynthesizeTarget(pc, target, assigned, out var targetType)) continue;
-            CheckAssignableTarget(pc, target);
+            if (ReportsReadOnly(pc, target)) continue;
             if (i < stmt.Values.Count && _waiting.Contains(stmt.Values[i]))
                 assigned = FirstValue(pc, SynthesizeFor(pc, stmt.Values[i], targetType));
             TypeAddedField(pc, place, i < stmt.Values.Count ? stmt.Values[i] : null, assigned);
             if (place != null) NoteAssignment(pc, place, assigned);
             if (i >= valueTypes.Count || targetType == TypID.Invalid || targetType == pc.Types.PrimAny.ID) continue;
-            if (!IsTypeAssignable(pc, targetType, assigned) && !DeletesMapEntry(pc, target, assigned))
+            if (!Fits(pc, targetType, assigned, stmt.Values.ElementAtOrDefault(i)) && !DeletesMapEntry(pc, target, assigned))
                 ReportMismatch(pc, stmt.Values[Math.Min(i, stmt.Values.Count - 1)], targetType, assigned, target.Span);
         }
 
@@ -1928,9 +1935,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     if (varCount >= 1) inferred[0] = map.KeyType.ID;
                     if (varCount >= 2) inferred[1] = map.ValueType.ID;
                     break;
-                case EnumType enumType:
+                case EnumTableType table:
                     if (varCount >= 1) inferred[0] = tt.PrimString.ID;
-                    if (varCount >= 2) inferred[1] = enumType.ID;
+                    if (varCount >= 2) inferred[1] = table.Enum.ID;
                     break;
             }
         }
@@ -1955,7 +1962,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         table = StripNil(pc, argument.Type);
         var isList = pc.Types.GetByID(table, out var type) && Type.ElementTypeOf(type) != null;
-        return callee.Name.Name == "pairs" ? type is TableArrayType or TableMapType or EnumType : isList;
+        return callee.Name.Name == "pairs" ? type is TableArrayType or TableMapType or EnumTableType : isList;
     }
 
     /// <summary>
@@ -2021,6 +2028,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case NameExpr { IsUnresolved: true } unresolved:
                 result = EnumMemberFor(pc, unresolved, ExpectedTypeOf(unresolved)) ?? SynthesizeUnresolvedName(pc, unresolved);
+                break;
+            case NameExpr typeName when ReportsTypeAsValue(pc, typeName):
+                result = tt.PrimAny.ID;
                 break;
             case NameExpr nameExpr:
                 result = nameExpr.Name.Overloads is { Count: > 1 } overloads ? ValueOfOverloads(pc, OverloadsOf(pc, overloads).Select(entry => entry.Function)) ?? LookupSymbolType(pc, nameExpr.Name.Sym)
@@ -2162,13 +2172,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (TryMetaBinaryOperator(pc, bin, l, r, out var metaResult)) return metaResult;
 
-        if (bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, l) || IsText(pc, r)))
-        {
-            bin.JoinsText = bin.Op != BinaryOp.Concat;
-            EnsureConcatable(pc, bin.Left.Span, l);
-            EnsureConcatable(pc, bin.Right.Span, r);
-            return tt.PrimString.ID;
-        }
+        if (TryJoinText(pc, bin, l, r)) return tt.PrimString.ID;
 
         switch (bin.Op)
         {
@@ -2335,12 +2339,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return tt.PrimNumber.ID;
         }
 
+        if (ReportsReplacement(pc, incDec.Target, incDec.Target.Span)) return tt.PrimNumber.ID;
+
         var t = SynthesizeExpr(pc, incDec.Target);
-        CheckAssignableTarget(pc, incDec.Target);
+        if (ReportsReadOnly(pc, incDec.Target)) return tt.PrimNumber.ID;
+
+        var stepped = SteppedByOperator(pc, incDec, t);
         if (incDec.Target is IndexAccessExpr element)
-            TryNewIndexOperator(pc, element, FirstValue(pc, element.Object.Type), FirstValue(pc, element.Index.Type), tt.PrimNumber.ID);
-        EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
-        return tt.PrimNumber.ID;
+            TryNewIndexOperator(pc, element, FirstValue(pc, element.Object.Type), FirstValue(pc, element.Index.Type), stepped ?? tt.PrimNumber.ID);
+        if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
+        else EnsureAssignable(pc, incDec.Target.Span, t, stepped.Value);
+        return stepped == null ? tt.PrimNumber.ID : incDec.IsPre ? stepped.Value : t;
     }
 
     /// <summary>
@@ -2525,6 +2534,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var field = st.Fields.FirstOrDefault(f => f.Name.Name == dot.FieldName.Name);
                 if (field == null)
                 {
+                    if (st is EnumTableType table)
+                    {
+                        pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, table.Enum.Name, dot.FieldName.Name);
+                        return pc.Types.PrimAny.ID;
+                    }
+
                     if (ReportsMissingExport(pc, dot)) return pc.Types.PrimAny.ID;
                     var name = pc.Types.LiteralOf(LiteralValue.Of(dot.FieldName.Name)).ID;
                     if ((MetaEntryOf(pc, st, name, dot.FieldName.Span, ReferenceEquals(dot, _assignmentTarget)) ?? FieldBehindIndex(pc, st)) is { } inherited)
@@ -2538,7 +2553,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     return pc.Types.PrimAny.ID;
                 }
 
-                resultType = field.Type.ID;
+                resultType = ClassReference.MemberOfModule(pc.Pkg, dot) is { } exported ? NamedValueType(pc, exported, field.Type.ID) : field.Type.ID;
                 break;
             }
             case TableMapType mt:
@@ -2551,22 +2566,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (MemberOfUnion(pc, union, dot.FieldName.Name) is not { } memberType) return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
                 resultType = memberType;
                 break;
-            case { Kind: TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool or TypeKind.PrimitiveThread or TypeKind.PrimitiveFunction or TypeKind.Function or TypeKind.Literal }:
+            case { Kind: TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool or TypeKind.PrimitiveThread or TypeKind.PrimitiveFunction or TypeKind.Function or TypeKind.Literal or TypeKind.Enum }:
                 if (MemberOf(pc, baseType, dot.FieldName.Name) is not { } libraryMember) return ReportNoSuchField(pc, dot.FieldName.Span, dot.FieldName.Name, baseType);
+                if (ReportsChangedString(pc, dot, dot.Object, baseType)) return pc.Types.PrimAny.ID;
                 resultType = libraryMember.ID;
                 break;
-            case EnumType et:
-            {
-                var member = et.Members.FirstOrDefault(m => m.Name == dot.FieldName.Name);
-                if (member == null)
-                {
-                    pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, et.Name, dot.FieldName.Name);
-                    return pc.Types.PrimAny.ID;
-                }
-
-                resultType = baseTyp;
-                break;
-            }
             case InterfaceType ift:
             {
                 if (InterfaceMember(ift, dot.FieldName.Name) is not { } member)
@@ -2576,7 +2580,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     return pc.Types.PrimAny.ID;
                 }
 
-                resultType = member.Type.ID;
+                resultType = member is { Kind: MemberKind.Method, IsStatic: false } ? MethodValue(pc, ift, member) : member.Type.ID;
                 break;
             }
             case ClassType ct:
@@ -2644,7 +2648,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return operatorResult;
         }
 
-        if (FieldByKey(pc, idx, baseType, indexTyp) is { } fieldType)
+        if ((FieldByKey(pc, idx, baseType, indexTyp) ?? EntryOfString(pc, idx, baseType, indexTyp)) is { } fieldType)
         {
             return fieldType;
         }
@@ -2672,8 +2676,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return mt.ValueType.ID;
             case not null when baseType.Kind == TypeKind.PrimitiveAny:
                 return pc.Types.PrimAny.ID;
-            case not null when baseType.Kind == TypeKind.PrimitiveString:
-                return pc.Types.PrimString.ID;
             case UnionType union when union.Types.All(member => member is TableArrayType or TableMapType || Type.FieldNamesOf(member) != null):
                 return EntryOfUnion(pc, union);
             case StructType table when (Type.FieldNamesOf(table)!.Count == 0 || !TakesUnknownKey(pc, indexTyp))
@@ -2769,6 +2771,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return pc.Types.PrimAny.ID;
         }
 
+        if (CheckReflectionPass.IsQuery(pc.Pkg!, call, "Of") && call.Arguments is [NameExpr subject]) _reflected = subject;
         var arguments = SynthesizeArguments(pc, call.Span, call.Arguments);
 
         // Interface/class method-overload dispatch on dot-access callees.
@@ -2833,7 +2836,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (calleeType.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction) return pc.Types.PrimAny.ID;
         if (TryCallOperator(pc, call, calleeType, arguments, out var callResult) || TryCallEveryMember(pc, calleeType, arguments, out callResult)) return callResult;
 
-        pc.Diag.Report(call.Callee.Span, DiagnosticCode.ErrTypeMismatch, "function", TypeName(pc, calleeTyp));
+        var help = calleeType is ClassType created && IsClassName(pc, call.Callee) ? $"an instance is created with 'new {created.Name}(...)'" : null;
+        pc.Diag.ReportWithHelp(call.Callee.Span, DiagnosticCode.ErrTypeMismatch, help, null, "function", GivenName(pc, call.Callee, calleeTyp));
         return pc.Types.PrimAny.ID;
     }
 
@@ -2844,8 +2848,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         function = Opened(pc, function);
         called = new CheckedCall(function, arguments);
-        AdoptArguments(pc, function, arguments);
-        CheckArguments(pc, isAwaited ? WithoutCallback(pc, function) : function, arguments);
+        var signature = AsCalled(pc, function, arguments, isAwaited);
+        AdoptArguments(pc, signature, arguments);
+        CheckArguments(pc, signature, arguments);
         return SpecializedReturn(pc, function, arguments);
     }
 
@@ -3287,7 +3292,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void CheckReturned(PassContext pc, TypID declared, List<Expr> values, TextSpan span)
     {
         var type = ComputeReturnType(pc, values);
-        if (IsTypeAssignable(pc, declared, type)) return;
+        if (values is [var single] ? Fits(pc, declared, type, single) : IsTypeAssignable(pc, declared, type) && !values.Exists(value => NamesClass(pc, value))) return;
 
         if (values is [var call] && SurplusAdvice(pc, declared, type) is { } advice)
         {
@@ -3305,7 +3310,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var wanted = ReturnedAt(pc, declared, i);
             var given = FirstValue(pc, values[i].Type);
-            if (wanted == TypID.Invalid || IsTypeAssignable(pc, wanted, given)) continue;
+            if (wanted == TypID.Invalid || Fits(pc, wanted, given, values[i])) continue;
 
             CheckValue(pc, values[i], values[i].Span, wanted, given);
             return;
@@ -3350,7 +3355,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (value == null || FitsUnlessNil(pc, expected, actual))
             EnsureAssignable(pc, span, expected, actual);
-        else if (!IsTypeAssignable(pc, expected, actual))
+        else if (!Fits(pc, expected, actual, value))
             ReportMismatch(pc, value, expected, actual, null, note);
     }
 
@@ -3869,7 +3874,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         else
         {
             var notes = new[] { UnfitMember(pc, expected, actual), note }.OfType<string>().ToList();
-            pc.Diag.ReportWithHelp(place ?? value.Span, DiagnosticCode.ErrTypeMismatch, null, notes.Count == 0 ? null : notes, TypeName(pc, expected), TypeName(pc, actual));
+            pc.Diag.ReportWithHelp(place ?? value.Span, DiagnosticCode.ErrTypeMismatch, NamedTypeHelp(pc, value, expected, GetType(pc, actual)), notes.Count == 0 ? null : notes,
+                TypeName(pc, expected), GivenName(pc, value, actual));
         }
     }
 
@@ -3884,21 +3890,26 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private (Expr Part, TypID Expected, string? Note)? InnerMismatch(PassContext pc, Expr value, TypID expected)
     {
-        var parts = value switch
+        foreach (var (part, wanted, note) in PartsWithin(pc, value, expected))
+        {
+            if (part.Type != TypID.Invalid && !Fits(pc, wanted, FirstValue(pc, part.Type), part)) return (part, wanted, note);
+        }
+
+        return null;
+    }
+
+    /// <summary>The expressions <paramref name="value"/> may be or hold, each with the type wanted there and a note telling where that comes from.</summary>
+    private IEnumerable<(Expr Part, TypID Expected, string? Note)> PartsWithin(PassContext pc, Expr value, TypID expected)
+    {
+        return value switch
         {
             ParenExpr paren => [(paren.Inner, expected, null)],
             BinaryExpr { Op: BinaryOp.And } both => [(both.Right, expected, null)],
             BinaryExpr { Op: BinaryOp.Or or BinaryOp.NilCoalesce } either => [(either.Left, MakeNullable(pc, expected), null), (either.Right, expected, null)],
             MatchExpr match => match.Arms.Select(arm => (arm.Value, expected, (string?)null)),
             TableConstructorExpr table when ShapeFor(pc, table, expected) is { } shape => PartsOf(pc, table, shape),
-            _ => Enumerable.Empty<(Expr Part, TypID Expected, string? Note)>(),
+            _ => [],
         };
-        foreach (var (part, wanted, note) in parts)
-        {
-            if (part.Type != TypID.Invalid && !IsTypeAssignable(pc, wanted, FirstValue(pc, part.Type))) return (part, wanted, note);
-        }
-
-        return null;
     }
 
     private void EnsureConcatable(PassContext pc, TextSpan span, TypID t)
@@ -3954,8 +3965,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (sym == SymID.Invalid) return pc.Types.PrimAny.ID;
         if (_narrowed.TryGetValue(new SymPath(sym), out var narrowedType)) return narrowedType;
-        if (!pc.Pkg!.Syms.GetByID(sym, out var symbol)) return pc.Types.PrimAny.ID;
-        return symbol.Type != TypID.Invalid ? symbol.Type : pc.Types.PrimAny.ID;
+        return pc.Pkg!.Syms.GetByID(sym, out var symbol) ? TypeOfSymbol(pc, symbol) : pc.Types.PrimAny.ID;
     }
 
     private bool IsNullable(PassContext pc, TypID id)
@@ -4041,6 +4051,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case TableArrayType arr: return Type.Grouped(arr.ElementType, Part(arr.ElementType)) + "[]";
             case TableMapType { IsTable: true }: return "table";
             case TableMapType m: return $"{{ [{Part(m.KeyType)}]: {Part(m.ValueType)} }}";
+            case EnumTableType table: return $"enum {table.Enum.Name}";
             case UnionType u: return string.Join(" | ", u.Types.Select(member => Type.Grouped(member, Part(member))));
             case TupleType tup: return "(" + string.Join(", ", tup.Fields.Select(f => Part(f.Type))) + ")";
             case VariadicType v: return "..." + Type.Grouped(v.ElementType, Part(v.ElementType));

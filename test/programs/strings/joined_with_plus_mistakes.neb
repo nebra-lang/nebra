@@ -1,0 +1,15 @@
+class Vector
+    operator +(other: any): string return "vector" end
+end
+
+local isOn = true
+local items = { 1 }
+local vector = new Vector()
+local either: Vector | boolean = vector
+
+print("a" .. isOn)    --!! E2001
+print("a" .. items, vector .. "a")    --!! E2001 E2001
+print(isOn + 1)    --!! E2001
+print(isOn + items)    --!! E2001 E2001
+print(either + "a")    --!! E2001
+print("a" - 1)    --!! E2001

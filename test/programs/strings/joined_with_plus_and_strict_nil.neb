@@ -1,0 +1,8 @@
+--! [rules]
+--! strict_nil = true
+local missing: string? = nil
+local count: number? = nil
+
+print("a" + missing, missing + "a", "a" + count, `{missing}`)    --> anil	nila	anil	nil
+print("a" + nil)    --> anil
+

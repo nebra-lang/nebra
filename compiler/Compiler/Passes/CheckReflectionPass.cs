@@ -87,6 +87,10 @@ public sealed class CheckReflectionPass() : Pass(PassName, PassScope.PerBuild, n
         }
     }
 
+    /// <summary>Whether <paramref name="call"/> calls the function <paramref name="method"/> of the built-in <c>reflect</c> library.</summary>
+    internal static bool IsQuery(PackageContext package, FunctionCallExpr call, string method) =>
+        call.Callee is DotAccessExpr { Object: NameExpr owner } access && access.FieldName.Name == method && IsReflectLibrary(package, owner);
+
     /// <summary>Whether <paramref name="owner"/> is the built-in <c>reflect</c> library rather than a name of the program's own.</summary>
     private static bool IsReflectLibrary(PackageContext package, NameExpr owner)
     {

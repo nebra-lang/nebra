@@ -266,7 +266,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private FunctionType? ExpectedSignatureOfField(PassContext pc, FunctionDecl declaration)
     {
-        var path = declaration.MethodName != null ? declaration.NamePath.Append(declaration.MethodName).ToList() : declaration.NamePath;
+        var path = NamesOf(declaration);
         if (path.Count < 2 || TypeOfPath(pc, path) is not { } field) return null;
 
         var signature = ExpectedSignature(pc, Evaluate(pc, field.ID));

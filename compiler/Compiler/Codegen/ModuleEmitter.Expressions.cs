@@ -191,7 +191,8 @@ internal sealed partial class ModuleEmitter
             };
         }
 
-        switch (IsArithmetic(key) ? KeyKind.Number : KindOfKey(TypeOf(key)))
+        var kind = KindOfKey(TypeOf(key));
+        switch (kind == KeyKind.Any && IsArithmetic(key) ? KeyKind.Number : kind)
         {
             case KeyKind.Other:
                 return Lower(key);

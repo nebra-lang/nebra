@@ -21,7 +21,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private PickedOverload? PickOverload(PassContext pc, IReadOnlyList<FunctionType> declared, IReadOnlyList<Side> sides, CallArguments arguments, bool isAwaited = false)
     {
-        var overloads = isAwaited ? declared.Select(overload => WithoutCallback(pc, overload)).ToList() : declared;
+        var overloads = declared.Select(overload => AsCalled(pc, overload, arguments, isAwaited)).ToList();
         var mask = ResolveFileSideMask(pc);
         var fitting = Enumerable.Range(0, overloads.Count)
             .Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask))
@@ -33,7 +33,7 @@ public sealed partial class InferTypesPass
         if (takingNil.Count > 0) fitting = takingNil;
         if (fitting.Count == 0) return null;
 
-        var picked = OverloadOrder.Sort(fitting, index => overloads[index], _ => arguments.Receivers > 0)[0];
+        var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
         return new PickedOverload(declared[picked], picked, fitting.Count == 1 || !HoldsUntypedValue(pc, arguments) && !DependsOnNil());
 
         bool DependsOnNil() => !TakesNil(pc, overloads[picked], arguments, MayBeNil) && fitting.Any(index => TakesNil(pc, overloads[index], arguments, MayBeNil));
@@ -88,7 +88,7 @@ public sealed partial class InferTypesPass
             var expected = TakingDefault(pc, function, position, parameter.ID);
             var fits = arguments.WrittenAt(position) is { } written && _waiting.Contains(written)
                 ? CouldFit(pc, written, expected)
-                : IsTypeAssignable(pc, expected, arguments.Types[position]);
+                : Fits(pc, expected, arguments.Types[position], arguments.WrittenAt(position));
             if (!fits) return false;
         }
 
@@ -143,8 +143,7 @@ public sealed partial class InferTypesPass
     private string ArgumentTypes(PassContext pc, CallArguments arguments)
     {
         var types = Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers)
-            .Select(position => TypeAlone(pc, arguments, position))
-            .Select(type => TypeName(pc, WithoutLiterals(pc, type)));
+            .Select(position => GivenName(pc, arguments.WrittenAt(position), WithoutLiterals(pc, TypeAlone(pc, arguments, position))));
         return string.Join(", ", arguments.Rest != null ? types.Append("...") : types);
     }
 }

@@ -185,7 +185,7 @@ public sealed class EvaluationOrder(AnalysisResult result)
         return type is LiteralType literal ? literal.BaseType.Kind : type.Kind;
     }
 
-    private bool IsEnum(Expr expression) => result.Types.GetByID(expression.Type, out var type) && type is EnumType && expression is NameExpr;
+    private bool IsEnum(Expr expression) => result.Types.GetByID(expression.Type, out var type) && type is EnumTableType && expression is NameExpr;
 
     /// <summary>Whether an access reads a member of a standard module, such as <c>math.pi</c>, which no program replaces.</summary>
     private bool IsStandardValue(DotAccessExpr access)

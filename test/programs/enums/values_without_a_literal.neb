@@ -1,0 +1,22 @@
+enum Limit
+    Zero = -0
+    Real = -0.0
+    Lowest = -9223372036854775807 - 1
+end
+
+local function described(limit: Limit): string
+    return match limit
+        case Limit.Lowest then "lowest"
+        case Limit.Zero then "zero"
+        case _ then "other"
+    end
+end
+
+print(Limit.Zero == 0, Limit.Real == 0, Limit.Lowest < -9000000000000000000)    --> true	true	true
+print(described(Lowest), described(Zero))    --> lowest	zero
+print((-0) as any is Limit, 5 as any is Limit)    --> true	false
+print(Limit.Lowest - Limit.Lowest == 0, -Limit.Zero == 0)    --> true	true
+
+local found = 0
+for _ in pairs(Limit) do found++ end
+print(found)    --> 3

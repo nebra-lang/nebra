@@ -132,7 +132,7 @@ internal sealed partial class ModuleEmitter
         {
             if (Unwrap(subject) is not NameExpr name || _usage.IsConstant(name.Name)) return code;
 
-            var tests = arms.SelectMany(arm => new[] { arm.Pattern.ValueExpr, arm.Guard }).OfType<Expr>();
+            var tests = arms.SelectMany(arm => new[] { arm.Pattern.Comparison ?? arm.Pattern.ValueExpr, arm.Guard }).OfType<Expr>();
             if (!EffectsOf(tests).ConflictsWith(EffectsOf([subject]))) return code;
         }
 
@@ -206,6 +206,7 @@ internal sealed partial class ModuleEmitter
         if (pattern.Kind == MatchPatternKind.TypeBinding)
             return pattern.TypeRef == null ? new LuaCode("true", Precedence.Literal) : TestType(pattern.TypeRef, subject);
 
+        if (pattern.Comparison is { } comparison && OperatorFunctionOf(comparison) is { } function) return Call(function, subject, Lower(pattern.ValueExpr!));
         return LuaCode.Join(Precedence.Comparison, subject, " == ", Lower(pattern.ValueExpr!).AtLeast(Precedence.Comparison + 1));
     }
 

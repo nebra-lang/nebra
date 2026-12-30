@@ -19,30 +19,32 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (BinaryOpToMetamethod(binary.Op) is not { } metamethod) return false;
 
+        if (binary.Op is BinaryOp.Eq or BinaryOp.Neq)
+        {
+            result = pc.Types.PrimBool.ID;
+            return TryClassEquality(pc, binary, left, right);
+        }
+
         var isSwapped = binary.Op is BinaryOp.Gt or BinaryOp.Gte;
         var (receiver, argument) = isSwapped ? (binary.Right, binary.Left) : (binary.Left, binary.Right);
         var (receiverType, argumentType) = isSwapped ? (right, left) : (left, right);
-        var isEquality = binary.Op is BinaryOp.Eq or BinaryOp.Neq;
-        if (isEquality && argumentType == pc.Types.PrimNil.ID) return false;
 
         if (OperatorsOf(pc, receiverType, metamethod) is { Overloads.Count: > 0 } declared)
         {
-            var arguments = new CallArguments(binary.Span, [argument], [receiverType, argumentType], receivers: 1);
-            if (PickOperator(pc, declared.Class, metamethod, arguments) is not { } picked)
-            {
-                var accepted = declared.Overloads.Where(overload => overload.ParamTypes.Count > 1)
-                    .Select(overload => TypeName(pc, overload.ParamTypes[1].ID)).Distinct();
-                pc.Diag.Report(argument.Span, DiagnosticCode.ErrTypeMismatch, string.Join(" or ", accepted), TypeName(pc, argumentType));
-                return true;
-            }
+            if (ReportsOperatorOfClass(pc, receiver, receiverType)) return true;
 
-            binary.CallsOperatorDirectly = isEquality && MayBeNoTable(pc, argumentType) && picked.ParamTypes.Count > 1 && MayBeNoTable(pc, picked.ParamTypes[1].ID);
-            result = isEquality || IsOrder(binary.Op) ? pc.Types.PrimBool.ID : SpecializedReturn(pc, picked, arguments);
+            EnsureNotNil(pc, receiver.Span, receiverType);
+            var arguments = new CallArguments(binary.Span, [argument], [StripNil(pc, receiverType), argumentType], receivers: 1);
+            result = ApplyOperator(pc, declared.Class, metamethod, arguments) ?? result;
+            if (IsOrder(binary.Op)) result = pc.Types.PrimBool.ID;
             return true;
         }
 
-        if (isEquality || JoinsText()) return false;
-        if (OperatorsOf(pc, StripNil(pc, argumentType), metamethod) is not { Overloads: [.., var other] } owner || receiverType == pc.Types.PrimNever.ID)
+        var operand = new CallArguments(binary.Span, [argument], [argumentType]);
+        if (TryUnionOperator(pc, receiver, receiverType, metamethod, operand, member => BuiltinResult(pc, binary.Op, member, argumentType), out result)) return true;
+
+        if (IsTextOperator(pc, binary, left, right)) return false;
+        if (OperatorsOf(pc, argumentType, metamethod) is not { Overloads: [.., var other] } owner || receiverType == pc.Types.PrimNever.ID)
         {
             if (!IsMissingOperator(pc, receiverType, argumentType, metamethod, out var classType)) return false;
 
@@ -64,8 +66,6 @@ public sealed partial class InferTypesPass
 
         result = IsOrder(binary.Op) ? pc.Types.PrimBool.ID : other.ReturnType.ID;
         return true;
-
-        bool JoinsText() => binary.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, left) || IsText(pc, right));
     }
 
     /// <summary>
@@ -85,9 +85,12 @@ public sealed partial class InferTypesPass
     {
         result = pc.Types.PrimAny.ID;
         if (UnaryOpToMetamethod(unary.Op) is not { } metamethod) return false;
+        if (TryUnionOperator(pc, unary.Operand, operand, metamethod, new CallArguments(unary.Span, [], []), member => BuiltinResult(pc, unary.Op, member), out result)) return true;
         if (OperatorsOf(pc, operand, metamethod) is not { Overloads.Count: > 0 } declared) return false;
+        if (ReportsOperatorOfClass(pc, unary.Operand, operand)) return true;
 
-        var arguments = new CallArguments(unary.Span, [], [operand], receivers: 1);
+        EnsureNotNil(pc, unary.Operand.Span, operand);
+        var arguments = new CallArguments(unary.Span, [], [StripNil(pc, operand)], receivers: 1);
         if (PickOperator(pc, declared.Class, metamethod, arguments) is not { } picked) return false;
 
         result = SpecializedReturn(pc, picked, arguments);
@@ -96,13 +99,36 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// The overloads of the operator <paramref name="metamethod"/> that a value of
-    /// <paramref name="operand"/> has: those of its class, or of the class bounding a type parameter.
+    /// <paramref name="operand"/> has unless it is <c>nil</c>: those of its class, or of the class
+    /// bounding a type parameter. <c>null</c> for any other type, also for a union of classes.
     /// </summary>
     private (ClassType Class, List<FunctionType> Overloads)? OperatorsOf(PassContext pc, TypID operand, string metamethod)
     {
-        if (!pc.Pkg!.Types.GetByID(MemberTypeOf(pc, operand), out var type) || type is not ClassType classType) return null;
+        if (OperandsOf(pc, operand) is not [ClassType classType]) return null;
 
         return (classType, CollectMethodOverloads(pc, classType, metamethod, staticOnly: false).Fns);
+    }
+
+    /// <summary>
+    /// The type the operator <paramref name="metamethod"/> of <paramref name="classType"/> gives for
+    /// <paramref name="arguments"/>, the instance first, or <c>null</c> once the other operand is
+    /// reported as one it does not take, with <paramref name="help"/>.
+    /// </summary>
+    private TypID? ApplyOperator(PassContext pc, ClassType classType, string metamethod, CallArguments arguments, string? help = null)
+    {
+        if (PickOperator(pc, classType, metamethod, arguments) is { } picked) return SpecializedReturn(pc, picked, arguments);
+
+        ReportRefusedOperand(pc, classType, metamethod, arguments.Written[0], arguments.Types[1], help);
+        return null;
+    }
+
+    private void ReportRefusedOperand(PassContext pc, ClassType classType, string metamethod, Expr operand, TypID type, string? help)
+    {
+        var accepted = CollectMethodOverloads(pc, classType, metamethod, staticOnly: false).Fns
+            .Where(overload => overload.ParamTypes.Count > 1)
+            .Select(overload => TypeName(pc, overload.ParamTypes[1].ID))
+            .Distinct();
+        pc.Diag.ReportWithHelp(operand.Span, DiagnosticCode.ErrTypeMismatch, help ?? NamedTypeHelp(pc, operand, classType.ID, GetType(pc, type)), null, string.Join(" or ", accepted), GivenName(pc, operand, type));
     }
 
     /// <summary>

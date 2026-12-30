@@ -840,6 +840,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         switch (typ)
         {
             case EnumType et: return et.Name;
+            case EnumTableType table: return $"enum {table.Enum.Name}";
             case ClassType ct: return IR.Type.WithTypeArguments(ct.Name, ct.ShownArguments, Part);
             case InterfaceType it: return IR.Type.WithTypeArguments(it.Name, it.ShownArguments, Part);
             case FunctionType { Overloads.Count: > 0 } overloaded:
@@ -1032,6 +1033,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         switch (typ)
         {
             case EnumType et: AddNamedRef(result, et.Name, seen, refs); break;
+            case EnumTableType table: AddNamedRef(result, table.Enum.Name, seen, refs); break;
             case ClassType ct:
                 if (AddNamedRef(result, ct.Name, seen, refs))
                 {

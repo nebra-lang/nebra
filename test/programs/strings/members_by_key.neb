@@ -1,0 +1,29 @@
+enum Name
+    Bob = "bob"
+end
+
+local text: string = "abc"
+local mode: "on" | "off" = "on"
+local key: "upper" | "lower" = "upper"
+local name: string = "len"
+local unknown: any = "rep"
+
+print(text["upper"](text), text.len(text), text["sub"](text, 2))    --> ABC	3	bc
+print(mode["upper"](mode), Name.Bob["upper"]("x"), text[key](text))    --> ON	X	ABC
+print(text[name](text), text[unknown](text, 2))    --> 3	abcabc
+
+local length: number = text["len"](text)
+print(length)    --> 3
+
+local anything: any = "abc"
+print(anything[1], anything["len"](anything))    --> nil	3
+
+extend string
+    get reverse(): string return "getter" end
+
+    operator []=(position: number, value: string)
+        print(self, position, value)
+    end
+end
+print(text.reverse, text["reverse"](text))    --> getter	cba
+text[2] = "x"    --> abc	2	x

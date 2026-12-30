@@ -245,10 +245,11 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version. `super` is no value, so accessors and fields are read through `self`, and a static function calls `Base.f()`. There is no `self` in the arguments of `super(...)` or in the defaults of constructor parameters.
 - One name per class stands for one kind of member, private and inherited ones included; after 0.5.25 anything else is an error. A method the base constructor calls is the overridden one, and runs before the fields of the subclass are set.
 - `override` is required to avoid a warning, and an error if the base has no method of that name. Up to 0.5.24 the types are not compared (verified): other parameter types add an overload next to the base method, and another return type breaks callers at runtime. Later versions report both, and `async` on only one of the two. If a subclass needs another signature, use another method name or composition.
-- Constructors may be overloaded. `sealed class` cannot be extended. `local constructor` allows creation only inside the class.
+- Constructors may be overloaded. `sealed class` cannot be extended. `local constructor` allows creation only inside the class; after 0.5.25 `super(...)` cannot reach it either.
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
 - Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods. An operator belongs to its left operand, takes no `override`, and `>`, `>=` and `~=` follow from `<`, `<=` and `==`.
-- After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, and nothing before 5.3 has `//` and bitwise metamethods. `__gc` never runs on 5.1 and LuaJIT.
+- After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, nothing before 5.3 has `//` and bitwise metamethods, `==` with a value that is no table is always false, and a number given to `operator []` is shifted by `index_base`. `__gc` never runs on 5.1 and LuaJIT.
+- After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 - After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports.
@@ -310,6 +311,9 @@ print(new Person():shout(), describe(State.Idle))
 - A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
 - Enum members without values count from 0. A value is a constant or an operation on constants, such as `1 << 3`; after 0.5.25 anything else is E4050. Where the enum type is expected, `Idle` stands for `State.Idle`.
+- The name of a class or enum is not a value of its type: after 0.5.25 `take(Animal)` for `animal: Animal` and `paint(Color)` for `color: Color` are E2001. Type a parameter that takes the class itself `any` or `table`.
+- Interfaces, contracts and type parameters have no value at runtime; after 0.5.25 using their name as one is E4069. `reflect.Of(Shape)` and names of a `declare interface` are fine.
+- An enum cannot be changed: after 0.5.25 `Color.Red = 5`, `Color.New = 1` and `function Color.name()` are E406A.
 - An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
 - A match arm is `case pattern then`, ends at the next `case`, and the whole match has one `end`.
 
@@ -389,7 +393,7 @@ main()
 `await` works only in `async` functions, on an async function or one taking a callback as its last parameter, which is left out of the call. It gives all values the function returns or the callback receives. On 5.1 `await` cannot be used inside `try`, nor `defer` inside async functions.
 
 - There is no promise object: a call without `await` starts the function and gives no value. In versions after 0.5.25 using that value is an error (`E2043`); up to 0.5.25 it compiles and is `nil` at runtime.
-- To get the result in a plain function, pass a function after the arguments: `load(1, function(item: string): nil print(item) end)`. This does not work for an async function taking `...`.
+- To get the result in a plain function, pass a function after the arguments: `load(1, function(item: string): nil print(item) end)`. It stands behind the last parameter, so write `nil` for optional ones left out. This does not work for an async function taking `...`. After 0.5.25 anything else at this place is an error.
 - A parameter holding an async function to await is typed with its callback: `task: (number, (string) -> nil) -> nil`, then `await task(1)`.
 - Errors of an awaited function are raised at the `await`. Versions after 0.5.25 check the arguments of an awaited call and only take the first call of a callback; earlier ones do neither.
 
@@ -436,13 +440,13 @@ A build writes the exports of the project to `<output>/<name>.d.neb` unless `gen
 
 | Operator | Note |
 |---|---|
-| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. Between `any` values it stays Lua's addition |
+| `+` | concatenates when a side is typed `string`: `"10" + 5` is `"105"`, not 15 as in Lua. After 0.5.25 the other side takes any value, `nil` and booleans included, through `tostring`. Between `any` values it stays Lua's addition |
 | `..` | concatenates, but builds a range between two numbers |
 | `x++ ++x x~~ ~~x` | increment and decrement; `~~` is not a double bitwise not |
 | `&& \|\| ! !=` | same as `and or not ~=` |
 | `& \| ~ << >>` | an error on 5.1; `bit` library calls on LuaJIT |
 | `//` | works on every target |
-| `typeof x`, `x instanceof C` | runtime checks |
+| `typeof x`, `x instanceof C` | runtime checks; up to 0.5.25 `typeof` names the declared type of a primitive or enum also when the value is `nil` |
 | `` `text {expression}` `` | interpolation; escape braces as `\{ \}` |
 
 There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` when `a` is never falsy.
@@ -542,7 +546,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E1009 | bitwise operator on 5.1 | arithmetic, a library, or another target |
 | E2001 | type mismatch, often `T \| nil` | narrow through a local, correct the annotation |
 | E2001 mentioning `number[]` | `..` between two numbers built a range | `tostring` or interpolation |
-| E2002 | dynamic key on a struct, after 0.5.25 only with `allow_any = false` or a key that is no string | annotate a map |
+| E2002 | dynamic key on a struct, after 0.5.25 only with `allow_any = false` or a key that is no string; after 0.5.25 also `text[1]` on a string | annotate a map; `text:sub(1, 1)` |
 | E2004 | too few or too many arguments | mark the parameter `T?` or give a default; remove the argument |
 | E2006 | possibly nil under `strict_nil` | narrow, `?.`, `??` |
 | E2007 | match misses cases | handle each variant |
@@ -560,7 +564,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4022 | type argument does not fit the bound | another type, or a wider bound |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |
-| E403B | field never initialized | default, constructor assignment or `T?` |
+| E403B | field never initialized, after 0.5.25 also a static one | default, for instance fields also a constructor assignment, or `T?` |
 | E403D | field not declared on the type | declare it, assign it in the same file, or use a map |
 | E4050 | value of an enum member is no constant | a number, a string or an operation on them |
 | E4052 | member declared twice in an interface or struct type | remove one |
@@ -571,6 +575,10 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
 | E4065 | two imported modules extend the type with the same name | import only one of them |
 | E4067 (warning) | `__gc` method on Lua 5.1 or LuaJIT, which never call it | a method the program calls itself |
+| E4069 | name of an interface, contract or type parameter used as a value | a class or table, or `is` for a test |
+| E406A | assignment to an enum or a member of it | a table for values that change |
+| E406B | interface extending a class, an enum or a contract | extend an interface |
+| E406C | `declare type` with a name of your own; there are no type aliases | `declare interface`, or write the type out |
 | E5008 | annotation argument is a name or a calculation | write a literal |
 | E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |

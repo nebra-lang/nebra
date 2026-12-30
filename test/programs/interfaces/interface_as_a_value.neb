@@ -1,0 +1,39 @@
+interface Shape
+    area: number
+
+    function describe(): string
+        return "shape"
+    end
+end
+
+contract Settings
+    port: number
+end
+
+declare interface Host
+    function find(name: string): number
+end
+
+class Box implements Shape
+    area: number = 2
+end
+
+local function take(shape: Shape?) end
+
+take(Shape)    --!! E4069
+print(Shape.describe())    --!! E4069
+print(Settings)    --!! E4069
+print(Partial)    --!! E4069
+
+local shape: Shape = Shape    --!! E4069
+local settings: { [string]: any } = { settings = Settings }    --!! E4069
+Shape.area = 1    --!! E4069
+
+local box: any = new Box()
+print(match box
+    case Shape then "shape"    --!! E4069
+    case _ then "other"
+end)
+
+for name in pairs(Shape) do print(name) end    --!! E4069
+print(box is Shape, box instanceof Shape, Host ~= nil)

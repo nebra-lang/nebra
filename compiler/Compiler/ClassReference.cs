@@ -2,20 +2,26 @@ using Nebra.IR;
 
 namespace Nebra.Compiler;
 
-/// <summary>Tells a class from an object of it, which the type of an expression does not.</summary>
+/// <summary>Tells the name of a class, an enum or another type from a value of it.</summary>
 internal static class ClassReference
 {
     /// <summary>
     /// Whether <paramref name="expression"/> names a class itself: one declared here, one imported by
     /// name or one of a module imported as a whole, as in <c>shapes.Circle</c>.
     /// </summary>
-    public static bool IsClass(PackageContext package, Expr expression) => expression switch
+    public static bool IsClass(PackageContext package, Expr expression) => SymbolOf(package, expression) is { } symbol && KindOf(symbol) == SymbolKind.Class;
+
+    /// <summary>The declaration <paramref name="expression"/> names, by itself or as a member of a module imported as a whole.</summary>
+    public static Symbol? SymbolOf(PackageContext package, Expr expression) => expression switch
     {
-        NameExpr name => package.Syms.GetByID(name.Name.Sym, out var symbol) && IsClass(symbol),
-        DotAccessExpr member => MemberOfModule(package, member) is { } exported && IsClass(exported),
-        ParenExpr inner => IsClass(package, inner.Inner),
-        _ => false,
+        NameExpr name => package.Syms.GetByID(name.Name.Sym, out var symbol) ? symbol : null,
+        DotAccessExpr member => MemberOfModule(package, member),
+        ParenExpr inner => SymbolOf(package, inner.Inner),
+        _ => null,
     };
+
+    /// <summary>What <paramref name="symbol"/> names, which for an import is what the other module declares.</summary>
+    public static SymbolKind KindOf(Symbol symbol) => symbol.ImportedKind ?? symbol.Kind;
 
     /// <summary>The export <paramref name="member"/> reads from a module imported as a whole, if it does.</summary>
     public static Symbol? MemberOfModule(PackageContext package, DotAccessExpr? member)
@@ -28,6 +34,4 @@ internal static class ClassReference
     {
         return expression is NameExpr name && package.Syms.GetByID(name.Name.Sym, out var symbol) ? symbol.Module : null;
     }
-
-    private static bool IsClass(Symbol symbol) => (symbol.ImportedKind ?? symbol.Kind) == SymbolKind.Class;
 }

@@ -1,0 +1,46 @@
+class Amount
+    value: number
+
+    constructor(value: number)
+        self.value = value
+    end
+
+    operator ==(other: number): boolean return self.value == other end
+end
+class Weight extends Amount
+end
+class Doubled extends Amount
+    operator ==(other: number): boolean return self.value * 2 == other end
+end
+class Shelf
+    first: Amount = new Weight(4)
+    second: Amount? = new Weight(4)
+end
+
+local maybe: Amount? = new Amount(4)
+print(maybe == 4, maybe == 5, maybe ~= 4, maybe ~= 5)    --> true	false	false	true
+local none: Amount? = nil
+print(none == 4, none ~= 4, none == nil)    --> false	true	true
+
+local function compare(value: Amount | number | string): boolean return value == 4 end
+print(compare(new Amount(4)), compare(new Amount(5)), compare(4), compare(5), compare("4"))    --> true	false	true	false	false
+
+local function bounded<T extends Amount>(value: T, other: T?): string return `{value == 4} {other == 4}` end
+print(bounded(new Weight(4), new Doubled(2)))    --> true true
+print(bounded(new Doubled(4), nil))    --> false false
+
+local shelf = new Shelf()
+print(shelf.first == 4, shelf.second == 4, shelf.second ~= 4)    --> true	true	false
+local function find(): Amount? return new Amount(4) end
+print(find() == 4)    --> true
+if maybe == 4 then print("if") elseif maybe == 5 then print("elseif") end    --> if
+while maybe ~= 4 do print("while") break end
+local function check(amount: Amount?): string
+    guard amount == 4 else "another"
+    return "four"
+end
+print(check(new Amount(4)), check(new Amount(5)), check(nil))    --> four	another	another
+print(maybe == 4 and "and" or "or", not (maybe == 4))    --> and	false
+local overridden: Amount = new Doubled(2)
+print(overridden == 4)    --> true
+print(4 == maybe, 4 == new Amount(4))    --> false	false

@@ -1,0 +1,41 @@
+class Named
+    function __tostring(): string return "a named thing" end
+end
+
+class Vector
+    x: number = 1
+
+    operator +(other: any): string return "vector + " .. tostring(other) end
+end
+
+enum Color
+    Red
+    Blue = "blue"
+end
+
+interface Shape
+end
+
+local function none() end
+local function both(): (number, number) return 1, 2 end
+local function kind(value: string): string return (value:match("^x(%a+)")) end
+
+local isOn = true
+local items = { 1, 2 }
+local missing: string? = nil
+local anything: any = false
+local named = new Named()
+local vector = new Vector()
+local shape: Shape? = nil
+
+print("a" + isOn, isOn + "a", "a" + not isOn)    --> atrue	truea	afalse
+print("a" + nil, "a" + missing, missing + "a", "a" + shape)    --> anil	anil	nila	anil
+print("a" + none(), "a" + both(), "a" + anything)    --> anil	a1	afalse
+print("a" + named, named + "a")    --> aa named thing	a named thinga
+print("a" + Color.Red, Color.Red + "a", Color.Blue + 1)    --> a0	0a	blue1
+print(kind("x" + items), kind("x" + print), kind("x" + { size = 1 }))    --> table	function	table
+print("a" + isOn + nil + 1 + 2, 1 + 2 + "a", "a" + (1 + 2))    --> atruenil12	3a	a3
+
+print(vector + "a")    --> vector + a
+print(kind("x" + vector) ~= nil, "a" + (vector + 1))    --> true	avector + 1
+print(`{isOn} {nil} {named}`)    --> true nil a named thing

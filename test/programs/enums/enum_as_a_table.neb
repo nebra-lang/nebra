@@ -1,0 +1,49 @@
+enum Color
+    Red
+    Green
+end
+
+enum Name
+    Bob = "bob"
+end
+
+class Palette
+    static colors = Color
+    main = Color.Red
+    held = Color
+end
+
+local function takeAny(value: any): any return value end
+local function id<T>(value: T): T return value end
+local function sum(colors: { Red: number, Green: number }): number return colors.Red + colors.Green end
+local function count(colors: { [string]: number }): number
+    local total = 0
+    for _ in pairs(colors) do total++ end
+    return total
+end
+
+local names: string[] = {}
+for name, value in pairs(Color) do
+    local color: Color = value
+    table.insert(names, name .. "=" .. color)
+end
+table.sort(names)
+print(table.concat(names, " "))    --> Green=1 Red=0
+
+local alias = Color
+local color: Color = alias.Green
+print(color, id(Color).Green, takeAny(Color).Red)    --> 1	1	0
+
+local palette = new Palette()
+palette.main = Color.Green
+print(Palette.colors.Green, palette.main, palette.held.Red)    --> 1	1	0
+print(sum(Color), count(Color))    --> 1	2
+
+local name = "Green"
+local found: Color? = Color[name]
+print(found, Color["Red"], rawget(Color, "Green"))    --> 1	0	1
+
+local held: table = Color
+local first = next(held)
+print(type(first), type(Color), Color == held, typeof Color, typeof color)    --> string	table	true	Color	Color
+print(Name.Bob:upper(), #Name.Bob, Name.Bob.upper("x"))    --> BOB	3	X

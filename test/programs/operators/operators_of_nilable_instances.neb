@@ -1,0 +1,37 @@
+class Vector
+    x: number
+
+    constructor(x: number)
+        self.x = x
+    end
+
+    operator +(other: Vector): Vector return new Vector(self.x + other.x) end
+    operator +(other: number): Vector return new Vector(self.x + other) end
+    operator -(other: number): Vector return new Vector(self.x - other) end
+    operator *(factor: number): Vector return new Vector(self.x * factor) end
+    operator //(factor: number): number return math.floor(self.x / factor) end
+    operator -(): Vector return new Vector(-self.x) end
+    operator #(): number return self.x end
+    operator ..(text: string): string return self.x .. text end
+    operator <(other: Vector): boolean return self.x < other.x end
+    operator <=(other: Vector): boolean return self.x <= other.x end
+    operator [](key: number): number return self.x + key end
+    operator ()(by: number): number return self.x * by end
+end
+
+local vector: Vector? = new Vector(3)
+print((vector + 1).x, (vector + vector).x, (vector * 2).x, vector // 2)    --> 4	6	6	1
+print((-vector).x, #vector, vector .. "!")    --> -3	3	3!
+print(vector < vector, vector <= vector, vector > new Vector(1), new Vector(1) >= vector)    --> false	true	true	false
+print(vector[1], vector(4))    --> 4	12
+print(`{#vector}{vector // 1}`)    --> 33
+vector++
+print(vector.x)    --> 4
+local before = vector~~
+print(before.x, vector.x, (++vector).x)    --> 4	3	4
+
+class Plain
+end
+local plain: Plain? = new Plain()
+print(plain * 2)    --!! E2001
+print(plain[1])    --!! E2002

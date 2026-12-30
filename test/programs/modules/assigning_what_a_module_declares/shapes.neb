@@ -1,0 +1,14 @@
+export enum Color
+    Red
+end
+
+export class Box
+    static count: number = 0
+
+    static function make(): number return 1 end
+end
+
+export interface Shape
+end
+
+export function helper(): string return "helper" end

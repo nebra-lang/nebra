@@ -28,6 +28,18 @@ public sealed class AsyncMessageTests
         Assert.Contains("takes 1 argument(s), but 0", error.Message);
     }
 
+    [Theory]
+    [InlineData("load(1, 5)\n", "expected '((string) -> nil) | nil', but got 'number'")]
+    [InlineData("load(1, function(count: number) end)\n", "expected '((string) -> nil) | nil', but got '(number) -> nil'")]
+    public void TheCallbackForTheResultIsExplained(string call, string message)
+    {
+        var error = Error("async function load(id: number): string return \"\" end\n" + call);
+
+        Assert.Equal(DiagnosticCode.ErrTypeMismatch, error.Code);
+        Assert.Equal(message, error.Message);
+        Assert.Contains("a call of an async function without 'await' takes a function for its result after its arguments", error.Notes!);
+    }
+
     [Fact]
     public void AnAsyncFunctionIsNamedAsSuchWhereAValueIsExpected()
     {

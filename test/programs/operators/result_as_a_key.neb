@@ -1,0 +1,30 @@
+--! [code]
+--! index_base = 0
+class Point
+    x: number
+    y: number
+
+    constructor(x: number, y: number)
+        self.x = x
+        self.y = y
+    end
+
+    operator +(other: Point): Point return new Point(self.x + other.x, self.y + other.y) end
+    operator *(factor: number): string return self.x * factor .. ":" .. self.y * factor end
+    operator -(other: Point): number return self.x - other.x end
+    operator -(): Point return self end
+end
+
+local p = new Point(1, 2)
+local names: { [string]: string } = {}
+names["2:4"] = "double"
+print(names[p * 2])    --> double
+
+local places: { [Point]: string } = {}
+places[p] = "here"
+print(places[-p])    --> here
+
+local list = { "a", "b", "c" }
+print(list[new Point(3, 0) - p])    --> c
+local a: any = 1
+print(list[a + 0], list[a - 1], list[a + 1])    --> b	a	c

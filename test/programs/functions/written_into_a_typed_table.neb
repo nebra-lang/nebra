@@ -1,0 +1,52 @@
+local handlers: { run: (count: number) -> number, stop: (self: any, reason: string) -> string, done: (() -> nil)? } = {
+    run = function(count) return count end,
+    stop = function(self, reason) return reason end,
+}
+
+function handlers.run(count) return count + 1 end
+function handlers:stop(reason) return "stop " .. reason end
+function handlers.done() print("done") end
+print(handlers.run(1), handlers:stop("now"))    --> 2	stop now
+handlers.done()    --> done
+
+interface Shape
+    method area(scale: number): number
+end
+
+class Box implements Shape
+    listener: (text: string) -> string = function(text) return text end
+
+    function area(scale: number): number return scale end
+end
+
+local box = new Box()
+local shape: Shape = box
+function box.listener(text) return text:upper() end
+function shape:area(scale) return scale * 10 end
+print(box.listener("x"), box:area(2))    --> X	20
+shape.area = function(self, scale) return scale * 100 end
+print(shape:area(2))    --> 200
+
+local callbacks: { [string]: (count: number) -> number } = {}
+function callbacks.double(count) return count * 2 end
+print(callbacks.double(4))    --> 8
+
+declare class Entity
+    Touch: ((other: string) -> string)?
+end
+declare function newEntity(): Entity
+rawset(_G, "newEntity", function() return {} end)
+local entity = newEntity()
+function entity:Touch(other) return other:upper() end
+function Box.describe() return "box" end
+
+local plain = { size = 1, inner = {} }
+function plain.grow(by: number) plain.size = plain.size + by end
+function plain.inner.name() return "inner" end
+function plain:shrink() self.size = 0 end
+plain.grow(2)
+print(plain.size, plain.inner.name())    --> 3	inner
+
+function string.shout(text: string): string return text:upper() end
+function math.floor(x) return 0 end
+print((string as any).shout("a"), math.floor(1.5))    --> A	0

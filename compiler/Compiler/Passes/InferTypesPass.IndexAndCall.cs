@@ -16,7 +16,15 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryIndexOperator(PassContext pc, IndexAccessExpr idx, Type objectType, TypID key, out TypID result)
     {
-        if (TryClassOperator(pc, objectType, IndexOperator, new CallArguments(idx.Index.Span, [idx.Index], [key]), out result))
+        var written = new CallArguments(idx.Index.Span, [idx.Index], [key]);
+        if (HasOperator(pc, objectType, IndexOperator) && ReportsOperatorOfClass(pc, idx.Object, objectType.ID))
+        {
+            result = pc.Types.PrimAny.ID;
+            return true;
+        }
+
+        if (TryUnionIndexOperator(pc, idx, objectType, IndexOperator, written, out result)) return true;
+        if (TryClassOperator(pc, objectType, IndexOperator, written, out result))
         {
             idx.UsesIndexOperator = true;
             return true;
@@ -40,15 +48,18 @@ public sealed partial class InferTypesPass
 
         if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
 
+        if (HasOperator(pc, type, NewIndexOperator) && ReportsOperatorOfClass(pc, target.Object, type.ID)) return true;
+        if (TryUnionIndexOperator(pc, target, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _)) return true;
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
         {
             target.UsesIndexOperator = true;
             return true;
         }
 
-        if (type is ClassType && TryClassOperator(pc, type, IndexOperator, new CallArguments(target.Index.Span, [target.Index], [key]), out _))
+        if (MembersOf(pc, objectType).FirstOrDefault(member => HasOperator(pc, member, IndexOperator) && !HasOperator(pc, member, NewIndexOperator)) is { } readOnly)
         {
-            pc.Diag.Report(target.Span, DiagnosticCode.ErrIndexWithoutAssignment, TypeName(pc, objectType));
+            TryClassOperator(pc, readOnly, IndexOperator, new CallArguments(target.Index.Span, [target.Index], [key]), out _);
+            pc.Diag.Report(target.Span, DiagnosticCode.ErrIndexWithoutAssignment, TypeName(pc, readOnly.ID));
             return true;
         }
 
@@ -68,6 +79,7 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (IsClassName(pc, call.Callee)) return false;
 
+        if (TryUnionCallOperator(pc, call, calleeType, arguments, out result)) return true;
         if (TryCallHeld(pc, calleeType, arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;
 

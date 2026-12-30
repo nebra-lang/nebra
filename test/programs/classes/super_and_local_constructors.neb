@@ -1,0 +1,53 @@
+class Connection
+    target: string
+
+    local constructor(port: number)
+        self.target = "port " .. port
+    end
+
+    constructor(url: string)
+        self.target = url
+    end
+
+    static function on(port: number): Connection return new Connection(port) end
+end
+
+class Secure extends Connection
+    constructor(url: string)
+        super("https://" .. url)
+    end
+end
+
+class Wrong extends Connection
+    constructor(port: number)
+        super(port)    --!! E4039
+    end
+end
+
+class Middle extends Connection
+end
+
+class Leaf extends Middle
+    constructor()
+        super(80)    --!! E4039
+    end
+end
+
+class Box<T>
+    content: any = nil
+
+    local constructor()
+    end
+
+    constructor(content: T)
+        self.content = content
+    end
+end
+
+class Forgotten extends Box<number>
+    constructor()    --!! E400C
+    end
+end
+
+print(new Middle(80))    --!! E4039
+print(Connection.on(80).target, new Secure("a").target, new Middle("b").target)

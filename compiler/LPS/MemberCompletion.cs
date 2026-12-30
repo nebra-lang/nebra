@@ -107,6 +107,7 @@ public sealed class MemberCompletion
             ClassType classType => InstanceMembers(classType).Concat(Extensions(classType)),
             InterfaceType interfaceType => _isTypeName ? [] : InterfaceMembers(NebraType.BaseInterfacesOf(interfaceType).Prepend(interfaceType)).Concat(Extensions(interfaceType)),
             EnumType enumType when _isTypeName => _isMethodCall ? [] : enumType.Members.Select(member => EnumMember(enumType, member)),
+            EnumTableType table => _isMethodCall ? [] : table.Enum.Members.Select(member => EnumMember(table.Enum, member)),
             StructType structType => Fields(structType).Concat(Extensions(structType)),
             _ => Extensions(type),
         };

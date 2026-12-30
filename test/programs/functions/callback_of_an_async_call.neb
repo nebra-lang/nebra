@@ -1,0 +1,50 @@
+async function get(url: string, tries: number?): string return url .. "!" end
+async function pair(): (number, string) return 1, "x" end
+async function nothing(): nil end
+async function untyped(value) return value end
+async function rest(...: any): number return select("#", ...) end
+
+class Loader
+    async function load(id: number): string return "item " .. id end
+    async function pick(id: number): string return "number" end
+    async function pick(id: string): string return "string" end
+    static async function make(): Loader return new Loader() end
+end
+
+extend string
+    async function send(): number return #self end
+end
+
+local async function own(count: number): number return count * 2 end
+local handler = async function(count: number): number return count + 1 end
+local loader = new Loader()
+
+get("a")
+get("a", nil, function(text) print(text:upper()) end)    --> A!
+get("a", 1, function() print("done") end)    --> done
+get("a", 1, nil)
+pair(function(count, text) print(count + 1, text:upper()) end)    --> 2	X
+pair(function(count) print(count) end)    --> 1
+nothing(function() print("nothing") end)    --> nothing
+untyped(1, function(value) print(value) end)    --> 1
+untyped(2, print)    --> 2
+rest(1, 2, function() print("never called") end)
+loader:load(1, function(text) print(text:upper()) end)    --> ITEM 1
+loader:pick(1, function(text) print(text:upper()) end)    --> NUMBER
+loader:pick("a", function(text) print(text:upper()) end)    --> STRING
+Loader.make(function(made) made:load(2, function(text) print(text) end) end)    --> item 2
+own(2, function(count) print(count + 1) end)    --> 5
+handler(1, function(count) print(count + 1) end)    --> 3
+local text = "four"
+text:send(function(length) print(length + 1) end)    --> 5
+
+local callback: ((string) -> nil)? = nil
+local anything: any = nil
+get("a", 1, callback)
+get("a", 1, anything)
+
+local function several(): (string, number, boolean) return "b", 1, true end
+get(several())
+
+async function generic<T>(value: T): T return value end
+generic(3, function(value) print(value + 1) end)    --> 4

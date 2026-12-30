@@ -1,0 +1,52 @@
+class Amount
+    value: number
+
+    constructor(value: number)
+        self.value = value
+    end
+
+    operator ==(other: number | string): boolean return tostring(self.value) == tostring(other) end
+end
+
+local function name(amount: Amount?): string
+    match amount
+    case nil then return "nothing"
+    case 1 then return "one"
+    case "2" then return "two"
+    case 3 when amount ~= nil then return "three"
+    case _ then return "many"
+    end
+end
+print(name(nil), name(new Amount(1)), name(new Amount(2)), name(new Amount(3)), name(new Amount(4)))    --> nothing	one	two	three	many
+
+local function size(amount: Amount | number): string
+    return match amount
+        case 1 then "small"
+        case 10 then "large"
+        case _ then "medium"
+    end
+end
+print(size(new Amount(1)), size(1), size(new Amount(10)), size(10), size(new Amount(5)), size(5))    --> small	small	large	large	medium	medium
+
+local function kept(amount: Amount | number): string
+    if amount == 1 then return amount is Amount and "object" or "number" end
+    return "none"
+end
+print(kept(new Amount(1)), kept(1))    --> object	number
+
+class First
+    operator ==(other: First | Second): boolean return true end
+end
+class Second
+    operator ==(other: First | Second): boolean return true end
+end
+local first = new First()
+local second = new Second()
+match first
+case second then print("equal")    --> equal
+case _ then print("different")
+end
+match first
+case 5 then print("five")    --!! E2001
+case _ then print("other")
+end

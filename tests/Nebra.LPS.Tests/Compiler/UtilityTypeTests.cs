@@ -75,6 +75,17 @@ public sealed class UtilityTypeTests
     }
 
     [Fact]
+    public void OnlyTypesOfTheCompilerAreDeclaredWithDeclareType()
+    {
+        var build = ProjectBuild.Run(_ => { }, ("src/types.d.neb", "declare type Wrapped<T>\ndeclare type Partial<T>\n"), ("src/main.neb", "print(1)\n"));
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal(DiagnosticCode.ErrUnknownIntrinsicType, error.Code);
+        Assert.Equal("'Wrapped' is no type the compiler builds itself, so it cannot be declared with 'declare type'", error.Message);
+        Assert.Equal("the compiler builds Partial, Required, Pick, Omit; describe a type of your own with 'declare interface Wrapped'", error.Help);
+    }
+
+    [Fact]
     public void GeneratedDeclarationsKeepUtilityTypesAsWritten()
     {
         var root = Directory.CreateTempSubdirectory("nebra-declgen").FullName;

@@ -1,0 +1,20 @@
+export interface Shape
+    area: number
+end
+
+export contract Settings
+    port: number
+end
+
+export class Circle
+    static count: number = 2
+end
+
+export enum Color
+    Red
+    Green
+end
+
+export function paint(color: Color, circle: Circle): number
+    return color
+end

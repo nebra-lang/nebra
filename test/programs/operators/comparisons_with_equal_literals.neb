@@ -1,0 +1,17 @@
+enum Level
+    Low
+    Middle = 1.0
+    High = 2
+end
+
+local bit: 0 | 1 = -0
+print(bit == -0, bit == 0.0, bit == 0x0, bit == 1.0)    --> true	true	true	false
+print(0 == -0, 1 == 1.0, 0 == 0.0, 0x10 == 16, 1e1 == 10)    --> true	true	true	true	true
+
+print(match bit
+    case -0 then "zero"
+    case 1.0 then "one"
+end)    --> zero
+
+local level: Level = Level.Low
+print(level == 0, level == -0.0, Level.Middle == 1, 2.0 == Level.High)    --> true	true	true	true

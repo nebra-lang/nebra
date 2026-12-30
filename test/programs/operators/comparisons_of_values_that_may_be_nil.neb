@@ -1,0 +1,17 @@
+enum State
+    Idle
+    Running
+end
+
+enum Color
+    Red
+end
+
+local function same(text: string, count: number): boolean return text == count end
+local function sameState(state: State, color: Color): boolean return state == color end
+print(same(nil, nil), same("1", 1))    --> true	false
+print(sameState(nil, nil), sameState(State.Running, Color.Red))    --> true	false
+
+local text: string
+local isOn: boolean
+print(text == isOn, text ~= isOn, (text and "x") == isOn)    --> true	false	true

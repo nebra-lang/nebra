@@ -65,7 +65,7 @@ public sealed class MethodReturnInferenceTests
     }
 
     [Theory]
-    [InlineData("interface Named\n    function name()\n        return \"x\"\n    end\nend\n\nprint(Named)\n")]
+    [InlineData("interface Named\n    function name()\n        return \"x\"\n    end\nend\n\nlocal named: Named? = nil\nprint(named)\n")]
     [InlineData("extend string\n    function shout()\n        return self\n    end\nend\n\nprint((\"a\"):shout())\n")]
     [InlineData("class Point\n    operator +(other: Point)\n        return other\n    end\nend\n\nprint(new Point() + new Point())\n")]
     [InlineData("class Gate\n    function open(level: number)\n        if level > 1 then\n            return 1\n        end\n    end\nend\n\nprint(new Gate():open(1))\n")]

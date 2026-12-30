@@ -33,6 +33,29 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
+    /// Whether the configuration makes the symbol of <paramref name="bin"/> join text and one side is a
+    /// string: <c>+</c> unless <c>concat_operator</c> names another one.
+    /// </summary>
+    private bool IsTextOperator(PassContext pc, BinaryExpr bin, TypID left, TypID right) =>
+        bin.Op != BinaryOp.Concat && bin.Op == Codegen.LuaGenerator.ConcatOperator(pc.Config) && (IsText(pc, left) || IsText(pc, right));
+
+    /// <summary>
+    /// Marks <paramref name="bin"/> as joining text if it does. Next to a string the other side may be
+    /// anything, <c>nil</c> included, as it goes through <c>tostring</c>. Where only a value that may
+    /// be <c>nil</c> is the string, nothing tells that text is joined at all.
+    /// </summary>
+    private bool TryJoinText(PassContext pc, BinaryExpr bin, TypID left, TypID right)
+    {
+        if (!IsTextOperator(pc, bin, left, right)) return false;
+
+        bin.JoinsText = true;
+        if (!IsCertain(left) && !IsCertain(right)) EnsureNotNil(pc, IsText(pc, left) ? bin.Left.Span : bin.Right.Span, IsText(pc, left) ? left : right);
+        return true;
+
+        bool IsCertain(TypID type) => IsText(pc, type) && !IsNullable(pc, type);
+    }
+
+    /// <summary>
     /// Whether arithmetic on a value of <paramref name="type"/> may give anything: it is unknown and
     /// may define the operators itself, as the vectors of many hosts do. Where every type has to be
     /// spelled out, it counts as a number.
@@ -98,7 +121,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Warns about <c>==</c> between values that are never equal: a literal the other side cannot be,
-    /// such as a misspelled member of a union, or members of two enums.
+    /// such as a misspelled member of a union, or members of two enums. Two values that may both be
+    /// <c>nil</c> are equal then, whatever their types are.
     /// </summary>
     private void CheckComparable(PassContext pc, BinaryExpr bin)
     {
@@ -106,12 +130,31 @@ public sealed partial class InferTypesPass
 
         var (left, right) = (ComparedTypes(pc, bin.Left), ComparedTypes(pc, bin.Right));
         if (left == null || right == null) return;
-        if (left.Any(one => right.Any(other => IsTypeAssignable(pc, one.ID, other.ID) || IsTypeAssignable(pc, other.ID, one.ID)))) return;
+        if (left.Any(one => right.Any(other => CouldBeEqual(pc, one, other)))) return;
+        if (!Presence.IsNeverNil(pc.Types, bin.Left, pc.Config.Rules.StrictNil) && !Presence.IsNeverNil(pc.Types, bin.Right, pc.Config.Rules.StrictNil)) return;
 
-        pc.Diag.Report(bin.Span, DiagnosticCode.WrnNeverEqual, NameOf(left), NameOf(right), bin.Op == BinaryOp.Eq ? "false" : "true");
+        var help = left is [EnumType enumeration] && right is [EnumType] ? $"these are two enums, whose values only agree by chance; compare with a member of '{enumeration.Name}'" : null;
+        pc.Diag.ReportWithHelp(bin.Span, DiagnosticCode.WrnNeverEqual, help, null, NameOf(left), NameOf(right), bin.Op == BinaryOp.Eq ? "false" : "true");
 
         string NameOf(List<Type> types) => string.Join(" | ", types.Select(FormatTypeName));
     }
+
+    private bool CouldBeEqual(PassContext pc, Type one, Type other) => (one, other) switch
+    {
+        (EnumType enumeration, LiteralType literal) => HasValue(enumeration, literal.Value),
+        (LiteralType literal, EnumType enumeration) => HasValue(enumeration, literal.Value),
+        _ => IsTypeAssignable(pc, one.ID, other.ID) || IsTypeAssignable(pc, other.ID, one.ID),
+    };
+
+    /// <summary>Whether a member of <paramref name="enumeration"/> has the value <paramref name="literal"/>, or may have it as its value is not declared.</summary>
+    private static bool HasValue(EnumType enumeration, LiteralValue literal) => enumeration.Members.Count == 0 || enumeration.Members.Exists(member => member.Value switch
+    {
+        string text => LiteralValue.Of(text) == literal,
+        bool truth => LiteralValue.Of(truth) == literal,
+        long number => LiteralValue.Of((double)number) == literal,
+        double number => LiteralValue.Of(number) == literal,
+        _ => true,
+    });
 
     /// <summary>
     /// The types an operand of <c>==</c> is declared with, regardless of what conditions told about

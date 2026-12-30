@@ -85,19 +85,27 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// Reports an assignment, or a <c>++</c> or <c>~~</c>, to a property that only has a getter.
     /// </summary>
-    private void CheckAssignableTarget(PassContext pc, Expr target)
+    private bool ReportsReadOnly(PassContext pc, Expr target)
     {
+        if (target is DotAccessExpr { Extension: not null } extended)
+        {
+            pc.Diag.Report(extended.FieldName.Span, DiagnosticCode.ErrWriteToReadonly, extended.FieldName.Name);
+            return true;
+        }
+
         var (owner, name, span) = target switch
         {
             DotAccessExpr access => (access.Object, access.FieldName.Name, access.FieldName.Span),
             IndexAccessExpr { Index: StringLiteralExpr key } access => (access.Object, key.Value, key.Span),
             _ => default,
         };
-        if (owner == null || GetType(pc, MemberTypeOf(pc, StripNil(pc, FirstValue(pc, owner.Type)))) is not ClassType classType) return;
+        if (owner == null || GetType(pc, MemberTypeOf(pc, StripNil(pc, FirstValue(pc, owner.Type)))) is not ClassType classType) return false;
 
         var members = classType.MembersNamed(name).ToList();
-        if (members.Exists(member => member.Kind == MemberKind.Getter) && !members.Exists(member => member.Kind is MemberKind.Field or MemberKind.Setter))
-            pc.Diag.Report(span, DiagnosticCode.ErrWriteToReadonly, name);
+        if (!members.Exists(member => member.Kind == MemberKind.Getter) || members.Exists(member => member.Kind is MemberKind.Field or MemberKind.Setter)) return false;
+
+        pc.Diag.Report(span, DiagnosticCode.ErrWriteToReadonly, name);
+        return true;
     }
 
     /// <summary>
@@ -140,9 +148,16 @@ public sealed partial class InferTypesPass
         member == "new" && receiver is NameExpr name && IsClassName(pc, receiver) ? $"create an instance with 'new {name.Name.Name}(...)'" : null;
 
     /// <summary>
-    /// The method of an interface as a class implementing it has it: with a leading <c>self</c>
-    /// parameter, unless the declaration writes one itself.
+    /// The method of an interface as an object of <paramref name="receiver"/> has it: with a leading
+    /// <c>self</c> parameter, unless the declaration writes one itself.
     /// </summary>
-    private FunctionType WithReceiver(PassContext pc, ClassType classType, FunctionType method) =>
-        StartsWithSelfParam(method) ? method : WithSelfParam(pc, classType, method);
+    private FunctionType WithReceiver(PassContext pc, Type receiver, FunctionType method) =>
+        StartsWithSelfParam(method) ? method : WithSelfParam(pc, receiver, method);
+
+    /// <summary>The type of <c>value.name</c> for the method <paramref name="method"/> of an interface, which is no call.</summary>
+    private TypID MethodValue(PassContext pc, InterfaceType receiver, ClassMember method)
+    {
+        var overloads = CollectMethodOverloads(pc, receiver, method.Name, staticOnly: false).Fns.Select(overload => WithReceiver(pc, receiver, overload));
+        return ValueOfOverloads(pc, overloads) ?? WithReceiver(pc, receiver, (FunctionType)method.Type).ID;
+    }
 }

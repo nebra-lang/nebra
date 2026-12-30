@@ -1,0 +1,13 @@
+interface Shape
+    method area(scale: number): number
+end
+
+contract Settings
+    name: string
+end
+
+function Shape.make() end    --!! E4069
+function Shape:other() end    --!! E4069
+function Settings.make() end    --!! E4069
+Shape.make = function() end    --!! E4069
+Shape = nil    --!! E4069

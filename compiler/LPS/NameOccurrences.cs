@@ -300,7 +300,7 @@ public sealed class NameOccurrences
 
     private NameRole MemberRole(DotAccessExpr access)
     {
-        if (_types.GetByID(access.Object.Type, out var owner) && owner is EnumType) return NameRole.EnumMember;
+        if (_types.GetByID(access.Object.Type, out var owner) && owner is EnumTableType) return NameRole.EnumMember;
         return _types.GetByID(access.Type, out var type) && type is FunctionType ? NameRole.Method : NameRole.Field;
     }
 

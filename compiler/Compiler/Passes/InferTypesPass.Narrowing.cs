@@ -65,7 +65,7 @@ public sealed partial class InferTypesPass
         switch (path)
         {
             case SymPath variable:
-                return pc.Pkg!.Syms.GetByID(variable.Sym, out var symbol) && symbol.Type != TypID.Invalid ? symbol.Type : pc.Types.PrimAny.ID;
+                return pc.Pkg!.Syms.GetByID(variable.Sym, out var symbol) ? TypeOfSymbol(pc, symbol) : pc.Types.PrimAny.ID;
             case FieldPath field:
                 return FieldOf(pc, ResolveAccessPathType(pc, field.Base), field.Field)?.ID ?? pc.Types.PrimAny.ID;
             case IndexPath entry:
@@ -318,7 +318,7 @@ public sealed partial class InferTypesPass
         if (!isLiteral && type is not EnumType) return null;
 
         return new ValueTest(
-            member => member.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter || IsTypeAssignable(pc, member.ID, type.ID) ? [member] : [],
+            member => member.Kind is TypeKind.PrimitiveAny or TypeKind.TypeParameter || IsTypeAssignable(pc, member.ID, type.ID) || EqualsByOperator(pc, member, type) ? [member] : [],
             member => member is LiteralType && member.ID == type.ID ? [] : [member]);
     }
 
@@ -634,7 +634,7 @@ public sealed partial class InferTypesPass
     /// </summary>
     private ImmutableDictionary<AccessPath, TypID> EnterArm(PassContext pc, Expr scrutinee, ref TypID remaining, MatchPattern pattern, Expr? guard)
     {
-        var test = PatternTest(pc, FirstValue(pc, scrutinee.Type), DeclaredTypeOf(pc, scrutinee), pattern);
+        var test = PatternTest(pc, scrutinee, pattern);
         var (passing, failing) = test == null ? (remaining, remaining) : Split(pc, remaining, test);
         var outcome = test == null ? new Outcome(_narrowed, _narrowed) : Ask(pc, scrutinee, test);
         if (pattern.Binding is { } binding && binding.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(binding.Sym, passing ?? remaining);
@@ -655,12 +655,13 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// The test <paramref name="pattern"/> makes of a value of type <paramref name="scrutinee"/>,
-    /// reporting a pattern no value of the type it is <paramref name="declared"/> with matches.
-    /// <c>null</c> for a pattern every value matches or one that tells nothing.
+    /// The test <paramref name="pattern"/> makes of <paramref name="scrutinee"/>, reporting a pattern
+    /// no value of the type it is declared with matches. <c>null</c> for a pattern every value
+    /// matches or one that tells nothing.
     /// </summary>
-    private ValueTest? PatternTest(PassContext pc, TypID scrutinee, TypID declared, MatchPattern pattern)
+    private ValueTest? PatternTest(PassContext pc, Expr scrutinee, MatchPattern pattern)
     {
+        var declared = DeclaredTypeOf(pc, scrutinee);
         if (pattern.Kind == MatchPatternKind.TypeBinding && pattern.TypeRef is { } type)
         {
             CheckPatternFits(pc, declared, type.ResolvedType, pattern.Span);
@@ -670,9 +671,9 @@ public sealed partial class InferTypesPass
 
         if (pattern.ValueExpr is not { } value) return null;
 
-        var valueType = SynthesizeFor(pc, value, scrutinee);
+        var valueType = SynthesizeFor(pc, value, FirstValue(pc, scrutinee.Type));
         if (value is NameExpr { IsUnresolved: true, Enum: null } name) _patternNames[name] = TypeName(pc, declared) is { Length: <= LongestTypeInHelp } matched ? matched : "any";
-        if (Unparen(value) is not NilLiteralExpr) CheckPatternFits(pc, declared, valueType, value.Span);
+        if (!TryComparePattern(pc, pattern, scrutinee, value) && Unparen(value) is not NilLiteralExpr) CheckPatternFits(pc, declared, valueType, value.Span);
         return EqualityTest(pc, Unparen(value));
     }
 

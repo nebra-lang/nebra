@@ -1,0 +1,51 @@
+class Circle
+    radius: number = 2
+    operator +(other: number): number return self.radius + other end
+    operator -(): number return -self.radius end
+    operator #(): number return self.radius end
+    operator ..(other: string): string return "circle" .. other end
+    operator <(other: number): boolean return self.radius < other end
+    operator //(other: number): number return 1 end
+    operator [](key: number): number return key end
+    operator []=(key: number, value: number) self.radius = value end
+    operator ()(value: number): number return value end
+end
+class Square
+    side: number = 3
+    operator +(other: number): string return "square" .. self.side + other end
+    operator -(): number return -self.side end
+    operator #(): number return self.side end
+    operator ..(other: string): string return "square" .. other end
+    operator <(other: number): boolean return self.side < other end
+    operator //(other: number): number return 2 end
+    operator [](key: number): string return `[{key}]` end
+    operator []=(key: number, value: number) self.side = value end
+    operator ()(value: number): string return `({value})` end
+end
+
+local function show(shape: Circle | Square | nil)
+    local sum: number | string = shape + 1
+    print(sum, -shape, #shape, shape .. "!", shape < 3, shape // 1)
+    local entry: number | string = shape[1]
+    local called: number | string = shape(1)
+    print(entry, called)
+    shape[1] = 9
+    print(#shape)
+end
+show(new Circle())    --> 3	-2	2	circle!	true	1
+                      --> 1	1
+                      --> 9
+show(new Square())    --> square4	-3	3	square!	false	2
+                      --> [1]	(1)
+                      --> 9
+
+local function add(value: Circle | number): number return value + 1 end
+print(add(new Circle()), add(5))    --> 3	6
+local function length(value: Circle | string | number[]): number return #value end
+print(length(new Circle()), length("four"), length({ 1 }))    --> 2	4	1
+local function join(value: Circle | string): string return value .. "!" end
+print(join(new Circle()), join("text"))    --> circle!	text!
+local function call(value: Circle | ((number) -> number)): number return value(7) end
+print(call(new Circle()), call(function(x) return x * 2 end))    --> 7	14
+local function bounded<T extends Circle | Square>(value: T): number return #value end
+print(bounded(new Square()))    --> 3

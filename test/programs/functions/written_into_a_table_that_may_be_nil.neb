@@ -1,0 +1,10 @@
+--! [rules]
+--! strict_nil = true
+local handlers: { run: (() -> nil)? }? = nil
+function handlers.run() end    --!! E2006
+
+local other: { run: (() -> nil)? } = {}
+if other.run == nil then
+    function other.run() print("run") end
+    other.run()    --> run
+end

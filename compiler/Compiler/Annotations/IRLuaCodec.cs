@@ -49,6 +49,7 @@ public sealed partial class IRLuaCodec
         "ResolvedType",
         "JoinsText",
         "CallsOperatorDirectly",
+        nameof(MatchPattern.Comparison),
         "IsUnresolved",
         "EnumMember",
         "Enum",

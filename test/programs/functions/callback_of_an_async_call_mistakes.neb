@@ -1,0 +1,43 @@
+async function get(url: string, tries: number?): string return url end
+async function nothing(): nil end
+async function untyped(value) return value end
+
+class Loader
+    async function load(id: number): string return "x" end
+    async function pick(id: number): string return "n" end
+    async function pick(id: string): string return "s" end
+end
+
+interface Source
+    async method load(id: number): string
+end
+
+local loader = new Loader()
+local source: Source = loader as any
+local handler = async function(count: number): number return count end
+
+get("a", 1, 5)    --!! E2001
+get("a", 1, function(count: number) end)    --!! E2001
+get("a", 1, function(text: string, count: number) end)    --!! E2001
+get("a", function(text) end)    --!! E2001
+get("a", 1, function(text) end, 2)    --!! E2004
+nothing(5)    --!! E2001
+nothing(function(count: number) end)    --!! E2001
+untyped(1, 2)    --!! E2001
+untyped(1, print, 3)    --!! E2004
+loader:load(1, 5)    --!! E2001
+source:load(1, 5)    --!! E2001
+loader:pick(1, 5)    --!! E4046
+handler(1, 2)    --!! E2001
+
+declare async function host(id: number): string
+host(1, 2)    --!! E2001
+host(1, function(count: number) end)    --!! E2001
+
+async function main(): nil
+    await get("a", 1, 2)    --!! E2004
+    await get("a", 1, function(text) end)    --!! E2004
+    await loader:load(1, 2)    --!! E2004
+    await untyped(1, 2)    --!! E2004
+end
+main()

@@ -1,0 +1,21 @@
+--! [code]
+--! index_base = 0
+class Row
+    operator [](key: number): string return `row {key}` end
+    operator []=(key: number, value: string) print("row", key, value) end
+end
+class Column
+    operator [](key: number): string return `column {key}` end
+    operator []=(key: number, value: string) print("column", key, value) end
+end
+local function first(line: Row | Column | nil): string
+    line[0] = "value"
+    return line[0]
+end
+print(first(new Row()))    --> row	0	value
+                           --> row 0
+print(first(new Column()))    --> column	0	value
+                              --> column 0
+local function mixed(line: Row | string[], key: number)
+    print(line[key])    --!! E2002
+end

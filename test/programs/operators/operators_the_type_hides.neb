@@ -1,0 +1,33 @@
+--! [code]
+--! index_base = 0
+class A
+    operator [](key: number): number return key end
+end
+local a: any = new A()
+print(a[3])    --> 4
+class V
+    x: number = 4
+    operator ==(o: number): boolean return self.x == o end
+end
+class B end
+class W extends B
+    operator ==(o: number): boolean return true end
+end
+local b: B = new W()
+local v: any = new V()
+print(b == 4, v == 4, v ~= 4)    --> false	false	true
+class Circle
+    radius: number = 2
+    operator *(factor: number): number return self.radius * factor end
+end
+
+class Label
+    text: string = "ab"
+    operator *(count: number): string return self.text:rep(count) end
+end
+
+local function double(value: Circle | Label | number): number | string
+    return value * 2
+end
+
+print(double(new Circle()), double(new Label()), double(5))    --> 4	abab	10

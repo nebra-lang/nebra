@@ -113,7 +113,7 @@ public sealed class ContractTests
     [InlineData("@pattern(\"a\")\n    x: number", DiagnosticCode.ErrContractRuleType)]
     public void AMalformedRuleIsReported(string field, DiagnosticCode expected)
     {
-        Assert.Equal([expected], Errors($"contract T\n    {field}\nend\n\nprint(T)\n"));
+        Assert.Equal([expected], Errors($"contract T\n    {field}\nend\n\nlocal value: T? = nil\nprint(value)\n"));
     }
 
     [Theory]
@@ -123,7 +123,7 @@ public sealed class ContractTests
     [InlineData("@range(0, 1)\n    x: number?")]
     public void OneSidedAndOptionalRulesAreAccepted(string field)
     {
-        Assert.Empty(Errors($"contract T\n    {field}\nend\n\nprint(T)\n"));
+        Assert.Empty(Errors($"contract T\n    {field}\nend\n\nlocal value: T? = nil\nprint(value)\n"));
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class ContractTests
     [Fact]
     public void RulesAreOnlyKnownInAContract()
     {
-        Assert.Equal([DiagnosticCode.ErrUnknownAnnotation], Errors("interface T\n    @range(1, 2)\n    age: number\nend\n\nprint(T)\n"));
+        Assert.Equal([DiagnosticCode.ErrUnknownAnnotation], Errors("interface T\n    @range(1, 2)\n    age: number\nend\n\nlocal value: T? = nil\nprint(value)\n"));
     }
 
     [Theory]

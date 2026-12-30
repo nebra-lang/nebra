@@ -97,6 +97,9 @@ public sealed class MatchPattern(MatchPatternKind kind, Expr? valueExpr, TypeRef
     public TypeRef? TypeRef { get; } = typeRef;
     public NameRef? Binding { get; } = binding;
     public TextSpan Span { get; } = span;
+
+    /// <summary>Set by type inference for a pattern that is a value: the comparison of what is matched with it.</summary>
+    public BinaryExpr? Comparison { get; set; }
 }
 
 public sealed class MatchArm(MatchPattern pattern, Expr? guard, List<Stmt> body, TextSpan span)

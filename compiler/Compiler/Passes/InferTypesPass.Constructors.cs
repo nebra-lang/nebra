@@ -131,10 +131,8 @@ public sealed partial class InferTypesPass
         return ValueOfOverloads(pc, values) ?? values.FirstOrDefault()?.ID ?? pc.Types.PrimAny.ID;
     }
 
-    /// <summary>Whether the base class of a class with its own constructor can be created without arguments.</summary>
-    private static bool HasArgumentlessConstructor(ClassType classType)
-    {
-        var inherited = ResolveConstructorOverloads(classType);
-        return inherited == null || inherited.Value.Overloads.Any(constructor => constructor.MinParamCount == 0);
-    }
+    /// <summary>Whether the base class of a class with its own constructor can be created without arguments, by a constructor that is not local.</summary>
+    private static bool HasArgumentlessConstructor(ClassType classType) =>
+        ResolveConstructorOverloads(classType) is not var (owner, overloads)
+        || overloads.Any(constructor => constructor.MinParamCount == 0 && (owner.Definition.HasLocalConstructor || !owner.LocalConstructors.Contains(constructor)));
 }

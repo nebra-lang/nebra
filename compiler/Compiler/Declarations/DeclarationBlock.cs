@@ -229,7 +229,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         {
             DocCommentWriter.Write(text, _indent + Indent, member.Doc);
             text.Append(_indent).Append(Indent).Append(member.Name.Name);
-            if (values.GetValueOrDefault(member.Name.Name) is { } value) text.Append(" = ").Append(_folder.Literal(new ConstantFolder.Constant(value)));
+            if (values.GetValueOrDefault(member.Name.Name) is { } value) text.Append(" = ").Append(_folder.Write(value));
             text.Append('\n');
         }
 

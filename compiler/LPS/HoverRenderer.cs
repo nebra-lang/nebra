@@ -83,9 +83,10 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
     {
         var receiver = WithoutNil(receiverType);
 
-        if (receiver is EnumType enumType)
+        var enumeration = receiver is EnumTableType table ? table.Enum : receiver as EnumType;
+        if (enumeration != null && ForEnumMember(enumeration, name) is { } member)
         {
-            return ForEnumMember(enumType, name);
+            return member;
         }
 
         if (receiver is StructType structType && structType.Fields.Find(field => field.Name.Name == name) is { } entry)

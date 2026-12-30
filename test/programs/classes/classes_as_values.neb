@@ -1,0 +1,41 @@
+interface Factory
+    function make(): Circle
+    function describe(): string
+end
+
+class Circle implements Factory
+    static count: number = 0
+    radius: number = 1
+
+    static function make(): Circle
+        Circle.count++
+        return new Circle()
+    end
+
+    static function describe(): string return "a circle" end
+end
+
+local function takeAny(value: any): any return value end
+local function takeTable(value: table): table return value end
+local function id<T>(value: T): T return value end
+local function bounded<T extends Circle>(value: T): T return value end
+local function make(factory: Factory): Circle return factory.make() end
+local function firstOf(...values: any): any return values[0] end
+
+print(takeAny(Circle) == Circle, takeTable(Circle) == Circle)    --> true	true
+print(id(Circle).make().radius, bounded(Circle).describe())    --> 1	a circle
+print(make(Circle).radius, Circle.count)    --> 1	2
+print(firstOf(Circle) == Circle)    --> true
+
+local alias = Circle
+print(alias.count, new alias().radius)    --> 2	1
+
+local list: any[] = { Circle }
+local byName: { [string]: table } = { circle = Circle }
+local open = { class = Circle }
+local either: Circle | table = Circle
+print(list[0] == Circle, byName.circle == Circle, open.class.count, either == Circle)    --> true	true	2	true
+
+local plain = setmetatable({}, { __index = Circle })
+print(plain.describe())    --> a circle
+print(getmetatable(new Circle()) == Circle, Circle ~= nil)    --> true	true

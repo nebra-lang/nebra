@@ -339,8 +339,7 @@ public sealed partial class InferTypesPass
         if (pc.Pkg!.Types.GetByID(indexType, out var index) && index is TypeParameterType { ExtendsBound: not null })
             return pc.Pkg.Types.DeclareType(new IndexedAccessType(baseType, index)).ID;
 
-        var keys = idx.Index is StringLiteralExpr literal ? [literal.Value] : LiteralKeys(GetType(pc, Evaluate(pc, indexType)));
-        if (keys == null) return null;
+        if (KeysOf(pc, idx, indexType) is not { } keys) return null;
 
         var missing = keys.FirstOrDefault(key => !names.Contains(key));
         if (missing != null)
@@ -359,6 +358,10 @@ public sealed partial class InferTypesPass
             : GetType(pc, pc.Types.UnionOf(keys.Select(key => (Type)pc.Types.LiteralOf(LiteralValue.Of(key)))));
         return Evaluate(pc, pc.Pkg.Types.DeclareType(new IndexedAccessType(baseType, keyType)).ID);
     }
+
+    /// <summary>The names <paramref name="access"/> may read by a key of type <paramref name="key"/>, as far as they are known; <c>null</c> otherwise.</summary>
+    private List<string>? KeysOf(PassContext pc, IndexAccessExpr access, TypID key) =>
+        access.Index is StringLiteralExpr literal ? [literal.Value] : LiteralKeys(GetType(pc, Evaluate(pc, key)));
 
     /// <summary>
     /// Assignability involving literal types: a literal fits the same literal and whatever its

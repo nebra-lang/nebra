@@ -1,0 +1,10 @@
+--! [rules]
+--! strict_nil = true
+local function same(text: string?, count: number?): boolean return text == count end
+local function never(text: string, count: number?): boolean return text == count end    --!! W2030
+
+local function narrowed(text: string?, count: number?): boolean
+    return text ~= nil and text == count    --!! W2030
+end
+
+print(same(nil, nil), never("a", nil), narrowed("a", 1))    --> true	false	false

@@ -218,7 +218,7 @@ public sealed partial class InferTypesPass
             var set = places;
             foreach (var target in assignment.Targets)
             {
-                if (PlaceOf(target) is { } place && tracked.Contains(place)) set = Set(place, set);
+                if (GetAccessPath(target) is { } place && tracked.Contains(place)) set = Set(place, set);
                 else Read(target, places);
             }
 
@@ -296,16 +296,8 @@ public sealed partial class InferTypesPass
 
             _unset.AddRange(VariableUsage.OwnNodes(expression)
                 .OfType<NameExpr>()
-                .Where(name => PlaceOf(name) is { } place && tracked.Contains(place) && !places.Contains(place)));
+                .Where(name => GetAccessPath(name) is { } place && tracked.Contains(place) && !places.Contains(place)));
         }
-
-        /// <summary>The place <paramref name="target"/> names: a variable, or a field of one.</summary>
-        private static AccessPath? PlaceOf(Expr target) => target switch
-        {
-            NameExpr name => new SymPath(name.Name.Sym),
-            DotAccessExpr { Object: NameExpr owner } field => new FieldPath(new SymPath(owner.Name.Sym), field.FieldName.Name),
-            _ => null,
-        };
 
         private static bool TrustsTypes(Stmt statement) => statement switch
         {

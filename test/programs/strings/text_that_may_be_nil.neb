@@ -1,0 +1,8 @@
+--! [rules]
+--! strict_nil = true
+local missing: string? = nil
+
+print(missing + 1)    --!! E2006
+print(1 + missing)    --!! E2006
+print(missing + missing)    --!! E2006
+print("a" .. missing)    --!! E2006

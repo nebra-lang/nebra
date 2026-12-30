@@ -388,6 +388,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             case ParameterizedType parameterized:
                 foreach (var target in Members(parameterized.Definition, name, visited)) yield return target;
                 yield break;
+            case EnumTableType table:
+                foreach (var target in Members(table.Enum, name, visited)) yield return target;
+                yield break;
             case StructType or EnumType when DeclaredMembers(type).Contains(name):
                 yield return new MemberTarget(type, name);
                 yield break;

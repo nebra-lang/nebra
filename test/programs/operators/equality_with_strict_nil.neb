@@ -1,0 +1,17 @@
+--! [rules]
+--! strict_nil = true
+class Vector
+    x: number = 3
+    operator ==(other: Vector): boolean return self.x == other.x end
+end
+local vector = new Vector()
+local function find(isThere: boolean): Vector?
+    if isThere then return new Vector() end
+    return nil
+end
+print(vector == find(true), find(true) == vector, vector == find(false), find(false) ~= vector)    --> true	true	false	true
+local function mixed(isObject: boolean): Vector | string
+    if isObject then return new Vector() end
+    return "text"
+end
+print(vector == mixed(true), vector == mixed(false), mixed(true) == vector, mixed(false) == "text")    --> true	false	true	true

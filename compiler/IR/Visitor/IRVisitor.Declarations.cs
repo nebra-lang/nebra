@@ -469,12 +469,13 @@ internal partial class IRVisitor
     public override Node VisitDeclareIntrinsicType(NebraParser.DeclareIntrinsicTypeContext context)
     {
         var keyword = context.NAME(0);
-        if (keyword.GetText() != "type")
+        var isType = keyword.GetText() == "type";
+        if (!isType)
             diag.Report(SpanFromTerm(keyword), DiagnosticCode.ErrUnexpectedToken, $"unexpected `{keyword.GetText()}`; a built-in type is declared with `declare type`");
 
         var declaration = new InterfaceDecl(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME(1)), [], [], [], isDeclare: true);
         declaration.TypeParams = VisitTypeParamListContent(context.typeParamList());
-        declaration.IsIntrinsic = true;
+        declaration.IsIntrinsic = isType;
         return declaration;
     }
 

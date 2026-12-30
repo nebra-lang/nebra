@@ -1,0 +1,25 @@
+--! [rules]
+--! strict_nil = true
+class Vector
+    x: number = 3
+    operator +(other: number): number return self.x + other end
+    operator -(): number return -self.x end
+    operator #(): number return self.x end
+    operator <(other: Vector): boolean return self.x < other.x end
+    operator [](key: number): number return self.x + key end
+    operator ()(by: number): number return self.x * by end
+    operator ==(other: Vector | number): boolean return true end
+end
+local vector = new Vector()
+local maybe: Vector? = vector
+local function find(): Vector? return vector end
+local found = find()
+print(found + 1)    --!! E2006
+print(-found)    --!! E2006
+print(#found)    --!! E2006
+print(found < vector)    --!! E2006
+print(vector > found)    --!! E2006
+print(found[1])    --!! E2006
+print(found(1))    --!! E2006
+print(found == vector, vector == found, found == 4, found ~= nil)
+if found ~= nil then print(found + 1, -found, #found, found < vector, found[1], found(1)) end

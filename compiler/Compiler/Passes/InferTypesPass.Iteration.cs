@@ -22,7 +22,7 @@ public sealed partial class InferTypesPass
             ? "loop over 'ipairs(...)' of the list, as in 'for index, value in ipairs(list) do'"
             : members.All(member => LuaTypeNames(member) is ["number"] && member is not EnumType)
                 ? "loop over a range, as in 'for i in 1..count do'"
-                : members.All(member => member is EnumType || LuaTypeNames(member) is ["table"])
+                : members.All(member => LuaTypeNames(member) is ["table"])
                     ? "loop over 'pairs(...)' of the table, as in 'for key, value in pairs(table) do'"
                     : null;
         pc.Diag.ReportWithHelp(loop.Iterators[0].Span, DiagnosticCode.ErrNotIterable, help, null, TypeName(pc, type.ID));

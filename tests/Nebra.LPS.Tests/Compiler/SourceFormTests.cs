@@ -365,6 +365,16 @@ public sealed class SourceFormTests
     }
 
     [Fact]
+    public void AStaticFieldThatIsNeverInitializedGetsAHelpOfItsOwn()
+    {
+        var build = ProjectBuild.Run(config => config.Rules.StrictNil = true, ("src/main.neb", "class Counters\n    static total: number\nend\n\nprint(Counters.total)\n"));
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal(DiagnosticCode.ErrUninitializedField, error.Code);
+        Assert.Equal("give it a default value, or make its type nullable with '?'", error.Help);
+    }
+
+    [Fact]
     public void LiteralExpressionsAreFoldedTheWayLuaComputesThem()
     {
         var build = ProjectBuild.Run(config => config.Target = Nebra.Configuration.LuaVersion.Lua54, ("src/main.neb",

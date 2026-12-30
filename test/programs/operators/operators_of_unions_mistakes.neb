@@ -1,0 +1,24 @@
+class Circle
+    operator +(other: number): number return 1 end
+    operator #(): number return 1 end
+    operator ()(value: number): number return value end
+    operator [](key: number): number return key end
+    operator ==(other: number): boolean return true end
+end
+class Square
+    operator +(other: string): number return 1 end
+    operator ()(value: string): number return 1 end
+    operator ==(other: Square): boolean return true end
+end
+class Point
+end
+local function show(one: Circle | Square, other: Circle | Point, value: Circle | boolean)
+    print(one + 1)    --!! E2001
+    print(one(1))    --!! E2001
+    print(#one)    --!! E2001
+    print(other + 1)    --!! E2001
+    print(other(1))    --!! E2001
+    print(value + 1, value(1))    --!! E2001 E2001
+    print(one == 4)    --!! E2001
+    print(one == one, other == 4, value == 4, value == true)
+end

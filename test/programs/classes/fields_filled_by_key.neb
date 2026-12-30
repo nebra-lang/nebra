@@ -1,0 +1,28 @@
+--! [rules]
+--! strict_nil = true
+class Keyed
+    name: string
+    size: number
+
+    constructor(size: number)
+        self["name"], self[("size")] = "keyed", size
+    end
+end
+
+class Closed
+    name: string
+
+    constructor()
+        error("closed", 0)
+    end
+end
+
+local keyed = new Keyed(2)
+print(keyed.name, keyed.size)    --> keyed	2
+local ok, message = pcall(function() return new Closed() end)
+print(ok, message)    --> false	closed
+
+local options: { size: number? } = { size = 3 }
+if options[("size")] ~= nil then
+    print(options.size + 1)    --> 4
+end

@@ -203,13 +203,15 @@ public sealed partial class InferTypesPass
 
         var parameter = TakingDefault(pc, function, position, type.ID);
         var argument = arguments.Types[position];
-        if (IsTypeAssignable(pc, parameter, argument)) return true;
+        var written = arguments.WrittenAt(position);
+        if (Fits(pc, parameter, argument, written)) return true;
         if (ReportsBoundViolation(pc, function, arguments, position, violated)) return false;
 
-        var written = arguments.WrittenAt(position);
         var name = position < function.ParamNames.Count ? function.ParamNames[position] : "...";
         CheckValue(pc, written, written?.Span ?? arguments.Span, ExpectedForMessage(pc, parameter), argument,
-            name == $"arg{position}" ? null : $"it is given to the parameter '{name}'");
+            name == ResultCallback ? "a call of an async function without 'await' takes a function for its result after its arguments"
+            : name == $"arg{position}" ? null
+            : $"it is given to the parameter '{name}'");
         return false;
     }
 
@@ -266,7 +268,6 @@ public sealed partial class InferTypesPass
         if (function.IsVararg) return true;
 
         var written = arguments.Written.Count == 0 ? given : arguments.Receivers + arguments.Written.Count;
-        var most = function.ParamTypes.Count + (function.IsAsync ? 1 : 0);
-        return Math.Min(given, written) <= most || function.ParamTypes is [.., { Kind: TypeKind.PrimitiveAny }];
+        return Math.Min(given, written) <= function.ParamTypes.Count || !function.IsAsync && function.ParamTypes is [.., { Kind: TypeKind.PrimitiveAny }];
     }
 }

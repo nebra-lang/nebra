@@ -762,6 +762,29 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is {1}, which only exists as a type and has no value")]
+    [Help("a type is written where one is expected, such as after ':' or 'is'; use a class or a table for something that exists while the program runs")]
+    ErrTypeUsedAsValue = 0x4069,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("cannot assign to {0}: an enum keeps the members it is declared with, whose values are constants")]
+    [Help("use a table for values that change")]
+    ErrAssignToEnum = 0x406A,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("Cannot extend '{0}': it is {1}, {2}")]
+    [Help("declare the members both have in common in an interface")]
+    ErrExtendsNonInterface = 0x406B,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is no type the compiler builds itself, so it cannot be declared with 'declare type'")]
+    ErrUnknownIntrinsicType = 0x406C,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]
     [Help("move the use below the definition, or into a function that runs later")]
     ErrUsedBeforeDefinition = 0x403A,

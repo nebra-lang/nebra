@@ -1,0 +1,7 @@
+declare type Partial<T>
+declare type Pick<T, K>
+declare type Omit<T>    --!! E4021
+declare type Wrapped<T>    --!! E406C
+
+local changes: Partial<{ name: string, size: number }> = { name = "a" }
+print(changes.name)

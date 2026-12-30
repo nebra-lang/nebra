@@ -114,6 +114,7 @@ public sealed partial class InferTypesPass
     {
         var help = (type, name) switch
         {
+            (EnumType value, _) when value.Members.Exists(member => member.Name == name) => $"this is a value of the enum; its members belong to the enum itself: '{value.Name}.{name}'",
             ({ Kind: TypeKind.PrimitiveString }, "length" or "size" or "count") => "write '#' in front of the string for its length",
             (TableArrayType, "length" or "size" or "count" or "n") => "write '#' in front of the list for its length",
             (TableArrayType, "push" or "add" or "append" or "insert") => "add an element with 'table.insert(list, value)'",
@@ -125,9 +126,11 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>Reports reading a name off a whole module that it does not export, as importing that name would.</summary>
-    private static bool ReportsMissingExport(PassContext pc, DotAccessExpr dot)
+    private bool ReportsMissingExport(PassContext pc, DotAccessExpr dot)
     {
         if (ClassReference.ModuleOf(pc.Pkg!, dot.Object) is not { } module) return false;
+        if (module.Exports.Symbols.TryGetValue(dot.FieldName.Name, out var exported) && module.Exports.Package.Syms.GetByID(exported, out var symbol)
+            && ReportsTypeAsValue(pc, dot.FieldName, symbol)) return true;
 
         var code = module.Exports.Declares(dot.FieldName.Name) ? DiagnosticCode.ErrSymbolNotExported : DiagnosticCode.ErrSymbolNotFound;
         pc.Diag.Report(dot.FieldName.Span, code, dot.FieldName.Name, module.Name);

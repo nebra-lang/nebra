@@ -558,7 +558,7 @@ public sealed class UnionType(IEnumerable<Type> types) : Type(TypeKind.Union)
     }
 }
 
-public sealed class StructType(IEnumerable<StructType.Field> fields, Type? elementType = null) : Type(TypeKind.Struct)
+public class StructType(IEnumerable<StructType.Field> fields, Type? elementType = null) : Type(TypeKind.Struct)
 {
     public List<Field> Fields { get; } = fields.ToList();
 
@@ -779,6 +779,9 @@ public sealed class EnumType(string name, IEnumerable<EnumType.Member> members, 
     /// </summary>
     public bool IsDeclared { get; set; }
 
+    /// <summary>The type of the table with the members, once <see cref="TypeTable.TableOf"/> was asked for it.</summary>
+    public EnumTableType? Table { get; set; }
+
     protected override TypeKey GenerateNewKey()
     {
         return Origin == null ? $"enum<{Name}>" : $"enum<{Name}@{Origin}>";
@@ -789,6 +792,18 @@ public sealed class EnumType(string name, IEnumerable<EnumType.Member> members, 
         public string Name { get; } = name;
         public object? Value { get; } = value;
     }
+}
+
+/// <summary>
+/// The type of the name of an enum: the table holding its members, while <see cref="EnumType"/> is
+/// that of a value of the enum.
+/// </summary>
+public sealed class EnumTableType(EnumType enumeration)
+    : StructType(enumeration.Members.Select(member => new Field(new NameRef(member.Name, Diagnostics.TextSpan.Empty), enumeration)))
+{
+    public EnumType Enum { get; } = enumeration;
+
+    protected override TypeKey GenerateNewKey() => $"table<{Enum.Key.Value}>";
 }
 
 public sealed class ClassType(
@@ -1537,6 +1552,9 @@ public sealed partial class TypeTable
         var enumType = new EnumType(name, members, baseType) { Origin = origin };
         return (EnumType)DeclareType(enumType);
     }
+
+    /// <summary>The type of the table <paramref name="enumeration"/> compiles to.</summary>
+    public EnumTableType TableOf(EnumType enumeration) => enumeration.Table ??= (EnumTableType)DeclareType(new EnumTableType(enumeration));
 
     public ClassType ClassOf(string name, ClassType? baseClass = null, List<InterfaceType>? interfaces = null, bool isAbstract = false, string? origin = null)
     {

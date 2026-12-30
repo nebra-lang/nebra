@@ -22,10 +22,13 @@ public sealed record LiteralValue(LiteralKind Kind, string Text, string? StringV
 
     public static LiteralValue Of(bool value) => new(LiteralKind.Boolean, value ? "true" : "false", null);
 
+    /// <summary>The literal value of a number. There is one zero, as <c>0 == -0</c>.</summary>
+    public static LiteralValue Of(double value) => new(LiteralKind.Number, (value == 0 ? 0 : value).ToString("R", CultureInfo.InvariantCulture), null);
+
     public static LiteralValue Of(NumberLiteralExpr literal, bool negative = false)
     {
         var value = Parse(literal);
-        return new LiteralValue(LiteralKind.Number, (negative ? -value : value).ToString("R", CultureInfo.InvariantCulture), null);
+        return Of(negative ? -value : value);
     }
 
     /// <summary>The literal value of <paramref name="expression"/>, or <c>null</c> when it is no literal.</summary>

@@ -1,0 +1,38 @@
+class Point
+    x: number = 1
+end
+
+enum Color
+    Red
+end
+
+contract Settings
+    name: string
+end
+
+interface Named
+    name: string
+end
+
+interface FromClass extends Point    --!! E406B
+end
+
+interface FromEnum extends Named, Color    --!! E406B
+end
+
+interface FromContract extends Settings    --!! E406B
+end
+
+interface FromParameter<T> extends T    --!! E406B
+end
+
+contract Wrong extends Point, Color    --!! E406B E406B
+end
+
+contract Fine extends Settings, Named
+    size: number
+end
+
+local function title(value: FromContract): string return value.name end
+local fine: Fine = { name = "a", size = 1 }
+print(fine.name, title)

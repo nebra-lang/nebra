@@ -8,7 +8,7 @@ internal sealed partial class ModuleEmitter
     {
         var (left, right) = (binary.Left, binary.Right);
         if (binary.IsRange) return Call(_gen.GetRangeHelper(), LowerInOrder(new Operand(left), new Operand(right)));
-        if (binary.Extension != null) return LowerOperatorCall(binary, ResolveExtension(binary.Extension));
+        if (OperatorFunctionOf(binary) is { } function) return LowerOperatorCall(binary, function);
 
         switch (binary.Op)
         {
@@ -19,8 +19,6 @@ internal sealed partial class ModuleEmitter
         }
 
         if (IsConcatenation(binary)) return LowerConcatenation(binary);
-        if (binary.CallsOperatorDirectly) return LowerOperatorCall(binary, _gen.GetEqualityOperatorHelper());
-        if (OperatorTheTargetIgnores(binary) is { } metamethod) return LowerOperatorCall(binary, _gen.GetBinaryOperatorHelper(metamethod));
 
         if (binary.Op == BinaryOp.FloorDiv && !_gen.Features.HasFloorDiv)
         {
@@ -221,11 +219,11 @@ internal sealed partial class ModuleEmitter
         return isAlone ? joined[0] : LuaCode.Join(Precedence.Concat, [.. joined]);
     }
 
-    private LuaCode ToText(Expr expression, LuaCode code)
-    {
-        var mayBeMissing = !code.IsName && MayGiveSeveralValues(expression);
-        return Call(_gen.Global("tostring"), mayBeMissing ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code);
-    }
+    private LuaCode ToText(Expr expression, LuaCode code) => Call(_gen.Global("tostring"), AsOneValue(expression, code));
+
+    /// <summary>The <paramref name="code"/> of an argument for a function of Lua that fails without one, as a call may give no value at all.</summary>
+    private LuaCode AsOneValue(Expr expression, LuaCode code) =>
+        !code.IsName && MayGiveSeveralValues(expression) ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code;
 
     private bool IsTextInLua(Expr expression, bool onlyStrings)
     {
@@ -238,16 +236,24 @@ internal sealed partial class ModuleEmitter
             BinaryExpr { Extension: null, IsRange: false } binary when binary.Op == BinaryOp.Concat || IsConcatenation(binary) => TypeOf(binary)?.Kind == TypeKind.PrimitiveString,
             BinaryExpr { Extension: null, Op: BinaryOp.Add or BinaryOp.Sub or BinaryOp.Mul or BinaryOp.Div or BinaryOp.Mod or BinaryOp.Pow or BinaryOp.FloorDiv } binary =>
                 !onlyStrings && TypeOf(binary)?.Kind == TypeKind.PrimitiveNumber && !HasClassOperand(binary),
-            UnaryExpr { Extension: null, Op: UnaryOp.Length } length => !onlyStrings && TypeOf(length)?.Kind == TypeKind.PrimitiveNumber && TypeOf(length.Operand) is not (null or ClassType),
+            UnaryExpr { Extension: null, Op: UnaryOp.Length } length => !onlyStrings && TypeOf(length)?.Kind == TypeKind.PrimitiveNumber && !MayBeObject(length.Operand),
             _ => false,
         };
 
-        bool HasClassOperand(BinaryExpr binary) => TypeOf(binary.Left) is null or ClassType || TypeOf(binary.Right) is null or ClassType;
+        bool HasClassOperand(BinaryExpr binary) => MayBeObject(binary.Left) || MayBeObject(binary.Right);
     }
 
     #endregion
 
     #region Class Operators
+
+    /// <summary>The function an operator is written as a call of, or <c>null</c> where that of Lua does.</summary>
+    private string? OperatorFunctionOf(BinaryExpr binary)
+    {
+        if (binary.Extension != null) return ResolveExtension(binary.Extension);
+        if (binary.CallsOperatorDirectly) return _gen.GetEqualityOperatorHelper();
+        return OperatorTheTargetIgnores(binary) is { } metamethod ? _gen.GetBinaryOperatorHelper(metamethod) : null;
+    }
 
     /// <summary>
     /// The metamethod of a class operator that the target would not call by itself: older versions
@@ -272,6 +278,20 @@ internal sealed partial class ModuleEmitter
         if (metamethod == null || binary is { Left: NilLiteralExpr } or { Right: NilLiteralExpr }) return null;
 
         return DeclaresOperator(binary.Left, metamethod) || DeclaresOperator(binary.Right, metamethod) ? metamethod : null;
+    }
+
+    /// <summary>Whether <paramref name="operand"/> may be an instance of a class, whose operators give what they like.</summary>
+    private bool MayBeObject(Expr operand)
+    {
+        return IsObject(TypeOf(operand));
+
+        bool IsObject(IR.Type? type) => type switch
+        {
+            null or ClassType => true,
+            UnionType union => union.Types.Any(IsObject),
+            TypeParameterType { ExtendsBound: { } bound } => IsObject(ctx.Types.GetByID(bound, out var boundType) ? boundType : null),
+            _ => false,
+        };
     }
 
     private bool DeclaresOperator(Expr operand, string metamethod)

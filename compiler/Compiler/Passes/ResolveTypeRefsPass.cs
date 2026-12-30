@@ -224,6 +224,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (sym.Type != TypID.Invalid) return;
 
         var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
+        if (decl.IsIntrinsic) CheckIntrinsicType(decl);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
         NameType(pkg, interfaceType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
@@ -992,6 +993,17 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         ["Pick"] = (UtilityKind.Pick, 2),
         ["Omit"] = (UtilityKind.Omit, 2),
     };
+
+    /// <summary>Reports a <c>declare type</c> for a type the compiler does not build itself, or with other type parameters than it has.</summary>
+    private void CheckIntrinsicType(InterfaceDecl declaration)
+    {
+        var name = declaration.Name.Name;
+        if (!UtilityTypes.TryGetValue(name, out var utility))
+            _ctx.Diag.ReportWithHelp(declaration.Name.Span, DiagnosticCode.ErrUnknownIntrinsicType,
+                $"the compiler builds {string.Join(", ", UtilityTypes.Keys)}; describe a type of your own with 'declare interface {name}'", null, name);
+        else if (declaration.TypeParams.Count != utility.Arity)
+            _ctx.Diag.Report(declaration.Name.Span, DiagnosticCode.ErrTypeParamArityMismatch, name, utility.Arity, declaration.TypeParams.Count);
+    }
 
     /// <summary>Whether <paramref name="symbol"/> names a type declared with <c>declare type</c>, such as the standard library's <c>Partial</c>.</summary>
     private bool IsIntrinsicType(TypeTable tt, SymID symbol)

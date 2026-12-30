@@ -1,0 +1,19 @@
+local function create<T>(kind: string): T
+    print(T)    --!! E4069
+    return T    --!! E4069
+end
+
+class Store<K>
+    kind: any = K    --!! E4069
+
+    function key(): any
+        return K    --!! E4069
+    end
+
+    function named(K: number): number
+        return K
+    end
+end
+
+local store: Store<string> = new Store()
+print(create("a"), store:key())

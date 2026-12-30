@@ -1,0 +1,22 @@
+import { Color, Color as Paint, Box, Shape, helper } from "shapes"
+import * as shapes from "shapes"
+
+Color.Red = 1    --!! E406A
+Paint.Red = 1    --!! E406A
+Paint = nil    --!! E406A
+shapes.Color = nil    --!! E406A
+shapes.Color.Red = 1    --!! E406A
+shapes.Color.Red++    --!! E406A
+function shapes.Color.name() end    --!! E406A
+
+Box = nil    --!! E4035
+Box["make"] = nil    --!! E4035
+shapes.Box = nil    --!! E4035
+shapes.Box.make = nil    --!! E4035
+function shapes.Box.make() end    --!! E4035
+function shapes.Shape.make() end    --!! E4069
+function Shape.make() end    --!! E4069
+
+shapes.Box.count = 5
+helper = function(): string return "own" end
+shapes.helper = helper

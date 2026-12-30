@@ -1,0 +1,75 @@
+interface Shape
+    method area(): number
+end
+
+interface Marker
+end
+
+class Circle implements Shape, Marker
+    radius: number = 1
+
+    function area(): number return self.radius end
+
+    operator +(other: Circle): number return self.radius + other.radius end
+
+    operator [](key: string): string return key end
+
+    operator []=(key: string, value: string) end
+
+    operator #(): number return 3 end
+end
+
+abstract class Base
+    name: string = "base"
+end
+
+local function take(circle: Circle): number return circle.radius end
+local function takeShape(shape: Shape): number return shape:area() end
+local function takeMarker(marker: Marker) end
+local function either(value: Circle | string) end
+local function several(first: number, ...rest: Circle) end
+local function byDefault(circle: Circle = Circle) end    --!! E2001
+
+print(take(Circle))    --!! E2001
+print(takeShape(Circle))    --!! E2001
+takeMarker(Circle)    --!! E2001
+either(Circle)    --!! E2001
+several(1, new Circle(), Circle)    --!! E2001
+byDefault((Circle))    --!! E2001
+
+local annotated: Circle = Circle    --!! E2001
+local shape: Shape = Circle    --!! E2001
+local optional: Circle? = Circle    --!! E2001
+local list: Circle[] = { new Circle(), Circle }    --!! E2001
+local byName: { [string]: Circle } = { a = Circle }    --!! E2001
+local fields: { circle: Circle } = { circle = Circle }    --!! E2001
+local base: Base = Base    --!! E2001
+local number: number = Circle    --!! E2001
+local isKnown = annotated ~= nil
+local chosen: Circle = isKnown and Circle or new Circle()    --!! E2001
+local matched: Circle = match isKnown
+    case true then Circle    --!! E2001
+    case _ then new Circle()
+end
+
+annotated = Circle    --!! E2001
+fields.circle = Circle    --!! E2001
+list[1] = Circle    --!! E2001
+
+local function single(): Circle return Circle end    --!! E2001
+local function pair(): (number, Circle) return 1, Circle end    --!! E2001
+
+class Holder
+    circle: Circle = Circle    --!! E2001
+    static shared: Circle = Circle    --!! E2001
+
+    constructor()
+        self.circle = Circle    --!! E2001
+    end
+end
+
+print(Circle + new Circle())    --!! E2001
+print(new Circle() + Circle)    --!! E2001
+print(Circle["other"])    --!! E2001
+Circle["other"] = "x"    --!! E2001
+print(#Circle)    --!! E2001

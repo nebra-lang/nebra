@@ -117,7 +117,7 @@ public sealed class Effects
 
     private static bool MayCallOperator(BinaryExpr binary, TypeTable types)
     {
-        if (binary.Extension != null || binary.IsRange) return true;
+        if (binary.Extension != null || binary.IsRange || binary.CallsOperatorDirectly) return true;
         if (binary.Op is BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce) return false;
         if (binary.Op is BinaryOp.Eq or BinaryOp.Neq) return !IsPlain(binary.Left, types) && !IsPlain(binary.Right, types);
         return !IsPlain(binary.Left, types) || !IsPlain(binary.Right, types);

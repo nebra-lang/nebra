@@ -1,0 +1,25 @@
+extend string
+    get first(): string return self:sub(1, 1) end
+
+    function shout(): string return self:upper() end
+end
+
+local text: string = "abc"
+local mode: "on" | "off" = "on"
+local position = 2
+local maybe: string? = "a"
+
+local first: string = text[1]    --!! E2002
+print(first, text[position], text[#text])    --!! E2002 E2002
+print(mode[1], maybe[1], ("abc")[1])    --!! E2002 E2002 E2002
+print(text["nope"], text["first"], text["shout"])    --!! E2012 E2012 E2012
+
+local function begin<T extends string>(value: T): string return value[1] end    --!! E2002
+print(begin("a"))
+
+text[1] = "x"    --!! E2002
+text["upper"] = nil    --!! E2002
+text.upper = nil    --!! E2002
+text.other = 1    --!! E2012
+text.first = "x"    --!! E4008
+text[1]++    --!! E2002

@@ -1,0 +1,36 @@
+enum Color
+    Red
+    Green
+end
+
+declare enum Outside
+    A
+end
+
+local other = 1
+Color.Red = Color.Green    --!! E406A
+Color.Red = 5    --!! E406A
+Color.Red++    --!! E406A
+Color["Red"] = 1    --!! E406A
+Color["New"] = 1    --!! E406A
+Color.New = 1    --!! E406A
+Color = nil    --!! E406A
+Color++    --!! E406A
+other, Color.Red = 1, 2    --!! E406A
+Outside.A = 2    --!! E406A
+Outside = nil    --!! E406A
+
+function Color.name() end    --!! E406A
+function Color:describe() end    --!! E406A
+function Outside.name() end    --!! E406A
+
+local function change(name: string)
+    local colors = Color
+    colors.Red = 5    --!! E406A
+    colors[name] = 5    --!! E406A
+end
+
+local paint: { color: Color, colors: any } = { color = Color.Red, colors = Color }
+paint.color = Color.Green
+paint.colors.Red = 5
+change("Red")

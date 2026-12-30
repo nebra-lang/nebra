@@ -1,0 +1,23 @@
+import * as shapes from "./shapes"
+import { Shape, Settings, Circle, Color as Paint, paint } from "./shapes"
+import type { Color } from "./shapes"
+
+print(shapes.Shape)    --!! E4069
+print(shapes.Settings)    --!! E4069
+print(Shape, Settings)    --!! E4069 E4069
+
+paint(shapes.Color, new Circle())    --!! E2001
+paint(Paint, new Circle())    --!! E2001
+paint(Paint.Red, Circle)    --!! E2001
+paint(shapes.Color.Red, shapes.Circle)    --!! E2001
+local whole: Color = shapes.Color    --!! E2001
+print(shapes.Color.Blue, Paint.Blue)    --!! E4045 E4045
+print(Paint.Red.Green)    --!! E2012
+
+local color: Color = shapes.Color.Green
+paint(color, new Circle())
+for name, value in pairs(shapes.Color) do
+    local shade: Color = value
+    print(name, shade)
+end
+print(shapes.Circle.count, Paint.Green, typeof shapes.Color)

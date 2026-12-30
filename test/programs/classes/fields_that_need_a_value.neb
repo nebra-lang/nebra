@@ -1,0 +1,61 @@
+--! [rules]
+--! strict_nil = true
+class Failing
+    name: string
+
+    constructor()
+        error("use Failing.named")
+    end
+
+    constructor(name: string)
+        self.name = name
+    end
+end
+
+class Refused
+    name: string
+
+    constructor(allowed: boolean)
+        if allowed then
+            self.name = "a"
+        else
+            error("not allowed for " .. type(self))
+        end
+    end
+end
+
+class Keyed
+    name: string
+    size: number
+
+    constructor(size: number)
+        self["name"], self[("size")] = "keyed", size
+    end
+end
+
+class SometimesKeyed
+    name: string    --!! E403B
+
+    constructor(key: string)
+        if key == "name" then self["name"] = key end
+    end
+end
+
+class Counters
+    static total: number    --!! E403B
+    static names: string[]    --!! E403B
+    static last: string?
+    static limit: number = 10
+    static anything: any
+end
+
+class Registry<T>
+    static entries: T[]    --!! E403B
+end
+
+declare class Host
+    static version: string
+end
+
+print(Counters.last, Counters.limit, Counters.anything)
+print(new Keyed(2).name, new Refused(true).name, new Failing("b").name)

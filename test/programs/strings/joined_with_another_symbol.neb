@@ -1,0 +1,4 @@
+--! [code]
+--! concat_operator = "/"
+local isOn = true
+print("a" / isOn / nil / 1, 4 / 2 == 2)    --> atruenil1	true

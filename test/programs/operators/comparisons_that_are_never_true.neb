@@ -1,0 +1,42 @@
+enum State
+    Idle
+    Running
+end
+
+enum Color
+    Red
+    Green
+end
+
+enum Name
+    Bob = "bob"
+end
+
+declare enum Mode
+    Fast
+end
+
+local state: State = State.Idle
+local color: Color = Color.Red
+local name: Name = Name.Bob
+local mode: "on" | "off" = "on"
+local text: string = "a"
+local count: number = 1
+
+print(state == Color.Red)    --!! W2030
+print(state ~= Color.Red)    --!! W2030
+print(Color.Red == state)    --!! W2030
+print(State.Idle == Color.Red)    --!! W2030
+print(state == 5, 5 ~= state)    --!! W2030 W2030
+print(name == "ann", state == "Idle")    --!! W2030 W2030
+print(mode == "of")    --!! W2030
+print(text == 1, 1 == text)    --!! W2030 W2030
+print(#text == text, text .. "x" == count)    --!! W2030 W2030
+print((text or "x") == count, typeof text == count)    --!! W2030 W2030
+
+print(match state
+    case Color.Red then "red"    --!! E2001
+    case _ then "other"
+end)
+
+print(Mode.Fast == 5, state == 1, name == "bob", mode == "on", color == Color.Green)

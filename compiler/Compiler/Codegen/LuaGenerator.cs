@@ -916,14 +916,15 @@ public sealed class LuaGenerator(Config config)
     }
 
     /// <summary>
-    /// A helper calling the <c>operator ==</c> of <c>a</c> for a right operand of any type. As in
-    /// Lua, a value equals itself, and <c>nil</c> equals no object.
+    /// A helper calling the <c>operator ==</c> of <c>a</c>, if it has one, for a right operand of any
+    /// type. As in Lua, a value equals itself, and <c>nil</c> equals no object.
     /// </summary>
     public string GetEqualityOperatorHelper()
     {
         var lookup = GetMetamethodHelper();
         return RequireHelper("equals", name =>
-            $"local function {name}(a, b) if a == nil or b == nil or rawequal(a, b) then return rawequal(a, b) end return not not {lookup}(a, \"__eq\")(a, b) end");
+            $"local function {name}(a, b) local operator = b ~= nil and not rawequal(a, b) and {lookup}(a, \"__eq\") " +
+            "if operator then return not not operator(a, b) end return a == b end");
     }
 
     /// <summary>The counterpart of <see cref="GetBinaryOperatorHelper"/> for an operator with one operand.</summary>

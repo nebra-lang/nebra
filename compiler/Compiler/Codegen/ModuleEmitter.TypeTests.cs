@@ -141,23 +141,35 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// The name of a value's type. It is known while compiling for a primitive, whose operand then
-    /// only has to be evaluated if that does something, for an enum, whose values are plain numbers
-    /// and strings at runtime, and for a class declared for code compiled elsewhere.
+    /// The name of a value's type. It is known while compiling for a primitive, for an enum, whose
+    /// values are plain numbers and strings at runtime, and for a class declared for code compiled
+    /// elsewhere. The operand then only has to be evaluated if that does something, or to tell
+    /// <c>nil</c> where the value may be missing whatever its type says.
     /// </summary>
     private LuaCode LowerTypeOf(TypeOfExpr typeOf)
     {
-        var name = TypeOf(typeOf.Inner) switch
+        var type = TypeOf(typeOf.Inner) is LiteralType literal ? literal.BaseType : TypeOf(typeOf.Inner);
+        var declaredName = type switch
         {
             EnumType enumeration => enumeration.Name,
+            EnumTableType table => table.Enum.Name,
             ClassType { IsCompiledFromSource: false } declared => declared.Name,
-            { Kind: TypeKind.PrimitiveString } => "string",
-            { Kind: TypeKind.PrimitiveNumber } => "number",
-            { Kind: TypeKind.PrimitiveBool } => "boolean",
-            { Kind: TypeKind.PrimitiveNil } => "nil",
+            _ => null,
+        };
+        var name = declaredName ?? type?.Kind switch
+        {
+            TypeKind.PrimitiveNil => "nil",
+            TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool => LuaTypeName(type),
             _ => null,
         };
         if (name == null) return Call(_gen.GetTypeOfHelper(), Lower(typeOf.Inner));
+
+        if (type!.Kind != TypeKind.PrimitiveNil && !Presence.IsNeverNil(ctx.Types, typeOf.Inner, ctx.Config.Rules.StrictNil))
+        {
+            return declaredName == null
+                ? Call(_gen.Global("type"), AsOneValue(typeOf.Inner, Lower(typeOf.Inner)))
+                : LuaCode.Join(Precedence.Or, Lower(typeOf.Inner).AtLeast(Precedence.BitwiseOr), " == nil and \"nil\" or ", LuaString.Quote(name));
+        }
 
         if (EffectsOf([typeOf.Inner]).RunsCode || VariableUsage.OwnNodes(typeOf.Inner).Any(node => node is IncDecExpr))
             _gen.Prerequisite(() => _gen.Statement(() => Discard(typeOf.Inner)));

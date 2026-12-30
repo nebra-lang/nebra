@@ -1,0 +1,45 @@
+local handlers: { run: (count: number) -> number, stop: (self: any, reason: string) -> string, name: string } = {
+    run = function(count) return count end,
+    stop = function(self, reason) return reason end,
+    name = "",
+}
+
+function handlers.run(count: string): string return count end    --!! E2001
+function handlers.run() return "x" end    --!! E2001
+function handlers:stop(reason: number): string return "" end    --!! E2001
+function handlers.name() end    --!! E2001
+function handlers.other() end    --!! E403D
+function handlers:other() end    --!! E403D
+
+interface Shape
+    name: string
+    method area(scale: number): number
+end
+
+class Box implements Shape
+    name: string = "box"
+    static count: number = 0
+
+    get size(): number return 1 end
+
+    function area(scale: number): number return scale end
+end
+
+local box = new Box()
+local shape: Shape = box
+function shape:area(scale: string): number return 1 end    --!! E2001
+function shape.name() end    --!! E2001
+function shape:other() end    --!! E4045
+function box:area(scale) return "x" end    --!! E2001
+function box:other() end    --!! E2012
+function box.size() end    --!! E4008
+function Box.count() end    --!! E2001
+function math.floor(x) return "x" end    --!! E2001
+
+local callbacks: { [string]: (count: number) -> number } = {}
+function callbacks.shout(text: string): string return text end    --!! E2001
+
+local count = 5
+function count.next() end    --!! E2012
+local function helper() end
+function helper.next() end    --!! E2012

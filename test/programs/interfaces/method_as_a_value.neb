@@ -1,0 +1,21 @@
+interface Shape
+    method size(scale: number): number
+    method area(scale: number): number
+    method area(scale: string): string
+    function make(): string
+end
+
+class Box implements Shape
+    function size(scale: number): number return scale end
+    function area(scale: number): number return scale * 2 end
+    function area(scale: string): string return scale .. "!" end
+    static function make(): string return "made" end
+end
+
+local shape: Shape = new Box()
+local size = shape.size
+print(size(shape, 1))    --> 1
+
+local function each(callback: (count: number) -> number) print(callback(1)) end
+each(shape.size)    --!! E2001
+each(function(count) return shape:size(count) end)

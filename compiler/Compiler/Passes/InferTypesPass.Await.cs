@@ -28,6 +28,36 @@ public sealed partial class InferTypesPass
             function.DefaultParams.Where(index => index < count), function.Predicate);
     }
 
+    /// <summary>The name of the parameter <see cref="WithResultCallback"/> adds, which no declaration can write.</summary>
+    private const string ResultCallback = "(result)";
+
+    /// <summary>
+    /// <paramref name="function"/> as a call takes it: without the callback an <c>await</c> passes,
+    /// and with one for the result where an async function is only started.
+    /// </summary>
+    private FunctionType AsCalled(PassContext pc, FunctionType function, CallArguments arguments, bool isAwaited) =>
+        isAwaited ? WithoutCallback(pc, function) : WithResultCallback(pc, function, arguments);
+
+    /// <summary>
+    /// An async <paramref name="function"/> with the function it calls with its result as one more
+    /// parameter, where an argument is written for it. One taking <c>...</c> has no place for it.
+    /// </summary>
+    private FunctionType WithResultCallback(PassContext pc, FunctionType function, CallArguments arguments)
+    {
+        if (!function.IsAsync || function.IsVararg || arguments.Receivers + arguments.Written.Count <= function.ParamTypes.Count) return function;
+
+        var results = function.ReturnType switch
+        {
+            TupleType { Fields: [.. var first, { Type: VariadicType tail }] } => pc.Types.FuncOf(first.Select(field => field.Type), pc.Types.PrimNil, true, tail.ElementType),
+            TupleType tuple => pc.Types.FuncOf(tuple.Fields.Select(field => field.Type), pc.Types.PrimNil),
+            VariadicType variadic => pc.Types.FuncOf(new List<Type>(), pc.Types.PrimNil, true, variadic.ElementType),
+            { Kind: TypeKind.PrimitiveNil } => pc.Types.FuncOf(new List<Type>(), pc.Types.PrimNil),
+            var single => pc.Types.FuncOf([single], pc.Types.PrimNil),
+        };
+        return new FunctionType(function.ParamTypes.Append(GetType(pc, MakeNullable(pc, results))), function.ParamNames.Append(ResultCallback).ToList(),
+            function.ReturnType, false, null, function.DefaultParams, true);
+    }
+
     /// <summary>
     /// The type of a call that is not awaited. That of an async function gives no value: its
     /// result reaches only an <c>await</c>, or the callback the call was given.

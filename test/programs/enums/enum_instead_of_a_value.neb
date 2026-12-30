@@ -1,0 +1,43 @@
+enum Color
+    Red
+    Green
+end
+
+enum Name
+    Bob = "bob"
+end
+
+declare enum Mode
+    Fast = 1
+end
+
+local function paint(color: Color): Color return color end
+local function join(...colors: Color) end
+
+local color: Color = Color.Red
+print(color.Green)    --!! E2012
+print(Color.Red.Green, Name.Bob.Bob)    --!! E2012 E2012
+print(pairs(color))    --!! E2001
+print(next(Color.Red))    --!! E2001
+table.insert(color, 1)    --!! E2001
+for name in pairs(color) do print(name) end    --!! E2001
+local asTable: table = color    --!! E2001
+
+paint(Color)    --!! E2001
+paint(Mode)    --!! E2001
+join(Color.Red, Color)    --!! E2001
+local whole: Color = Color    --!! E2001
+local number: number = Color    --!! E2001
+local list: Color[] = { Color.Red, Color }    --!! E2001
+local fields: { color: Color } = { color = Color }    --!! E2001
+local function back(): Color return Color end    --!! E2001
+color = Color    --!! E2001
+local alias = Color
+paint(alias)    --!! E2001
+print(alias.Blue, Color.Blue)    --!! E4045 E4045
+
+print(Color + 1)    --!! E2001
+print(-Color)    --!! E2001
+print("a" .. Color)    --!! E2001
+print(Color < Color.Red)    --!! E2001
+print(Color[1])    --!! E2002

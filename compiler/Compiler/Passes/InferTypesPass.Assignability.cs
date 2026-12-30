@@ -9,8 +9,8 @@ public sealed partial class InferTypesPass
     /// Assignability to and from the types that only say what a value is to Lua. <c>function</c> and
     /// <c>table</c> take every such value, and are themselves as unchecked as <c>any</c> where a
     /// signature, a list or a table with fields is wanted. A class stays closed to a <c>table</c>,
-    /// since only <c>new</c> makes its instances. The name of an enum is its table, and a type parameter
-    /// without a bound may stand for one. <c>userdata</c> takes what the host declares.
+    /// since only <c>new</c> makes its instances. A type parameter without a bound may stand for one.
+    /// <c>userdata</c> takes what the host declares.
     /// </summary>
     private bool FitsCategory(PassContext pc, TypID destination, TypID source)
     {
@@ -18,7 +18,7 @@ public sealed partial class InferTypesPass
         if (wanted.Kind == TypeKind.PrimitiveFunction) return given is FunctionType;
         if (given.Kind == TypeKind.PrimitiveFunction) return wanted is FunctionType;
         if (wanted.Kind == TypeKind.PrimitiveUserdata) return given is ClassType or InterfaceType && LuaTypeNames(given).Contains("userdata");
-        if (IsAnyTable(wanted)) return given is ClassType or InterfaceType or StructType or UtilityType or TableArrayType or TableMapType or EnumType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
+        if (IsAnyTable(wanted)) return given is ClassType or InterfaceType or StructType or UtilityType or TableArrayType or TableMapType or TypeParameterType { ExtendsBound: null, ImplementsBounds.Count: 0 };
         return IsAnyTable(given) && wanted is TableArrayType or TableMapType or StructType or InterfaceType;
     }
 

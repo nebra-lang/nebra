@@ -1,0 +1,31 @@
+enum Color
+    Red
+end
+declare class Host
+    name: string
+end
+declare function host(): Host
+rawset(_G, "host", function() return nil end)
+local s: string
+local n: number
+local b: boolean
+local c: Color
+local h = host()
+print(typeof s, typeof n, typeof b, typeof c, typeof h)    --> nil	nil	nil	nil	nil
+s, n, b, c = "a", 1, true, Color.Red
+print(typeof s, typeof n, typeof b, typeof c)    --> string	number	boolean	Color
+print(typeof "a", typeof 1, typeof true, typeof nil, typeof Color.Red, typeof Color)    --> string	number	boolean	nil	Color	Color
+print(typeof (n + 1), typeof #s, typeof (s .. "x"), typeof (n == 1), typeof (not b), typeof (-n))    --> number	number	string	boolean	boolean	number
+local function text(): string return nil end
+print(typeof text(), typeof s:match("b"), typeof s:upper())    --> nil	nil	string
+local list: number[] = { 1 }
+print(typeof list[5], typeof list[0])    --> nil	number
+local i = 0
+print(typeof (i++), i)    --> number	1
+print(match typeof s case "string" then "text" case "nil" then "none" case _ then "other" end)    --> text
+s = nil
+print(match typeof s case "string" then "text" case "nil" then "none" case _ then "other" end)    --> none
+print(typeof s == "nil", typeof c == "Color")    --> true	true
+local function none() end
+print(typeof none(), typeof print)    --> nil	function
+print("" .. typeof c, typeof c .. "x", #typeof c)    --> Color	Colorx	5
