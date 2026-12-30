@@ -3572,7 +3572,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (objType.Kind != TypeKind.PrimitiveAny)
             {
-                pc.Diag.Report(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod,
+                pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, ConstructorHelp(pc, mc.Object, mc.MethodName.Name), null,
                     TypeName(pc, objTyp), mc.MethodName.Name);
             }
             return pc.Types.PrimAny.ID;

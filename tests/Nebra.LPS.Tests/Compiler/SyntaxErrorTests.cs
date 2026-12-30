@@ -61,6 +61,11 @@ public sealed class SyntaxErrorTests
     [InlineData("class B\n    protected set x(v: number) end\nend\n", 2, "a getter or setter takes no `protected`", "a property always belongs to the instances of its class and is public; write a method instead")]
     [InlineData("abstract class B\n    abstract get x(): number\nend\n", 2, "a getter or setter takes no `abstract`", "declare an abstract method, or a getter with a body that subclasses override")]
     [InlineData("local x = new Box<number>(1)\n", 1, "`new` takes no type arguments", "they follow from the arguments, or from the type the object is written for: `local value: Box<...> = new Box()`")]
+    [InlineData("abstract class B\n    abstract function f(): number return 1 end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("abstract class B\n    abstract function f(): number\n        print(\"x\")\n        return 1\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("abstract class B\n    abstract function f(): number\n        local x = 1\n        return x\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("extend string\n    x: number = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
+    [InlineData("extend string\n    x = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

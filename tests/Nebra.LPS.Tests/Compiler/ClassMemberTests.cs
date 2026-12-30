@@ -155,4 +155,17 @@ public sealed class ClassMemberTests
         Assert.Equal(DiagnosticCode.ErrTypeMismatch, error.Code);
         Assert.Equal(help, error.Help);
     }
+
+    [Theory]
+    [InlineData("class A\nend\nprint(A.new())\n", DiagnosticCode.ErrNoSuchField, "create an instance with 'new A(...)'")]
+    [InlineData("class A\nend\nprint(A:new())\n", DiagnosticCode.ErrNoSuchMethod, "create an instance with 'new A(...)'")]
+    [InlineData("class A\n    x: number = 1\n    function f(): number return this.x end\nend\n", DiagnosticCode.ErrUndeclaredSymbol, "a method reaches its instance through 'self'")]
+    [InlineData("class A\n    x: any = self\nend\n", DiagnosticCode.ErrSelfOutsideInstance, "give the field its value in the constructor")]
+    [InlineData("class A\n    x: any = function() return self end\nend\n", DiagnosticCode.ErrSelfOutsideInstance, "give the field its value in the constructor")]
+    public void AHabitOfOtherLanguagesIsExplained(string source, DiagnosticCode code, string help)
+    {
+        var error = Assert.Single(Check(source));
+
+        Assert.Equal((code, help), (error.Code, error.Help));
+    }
 }

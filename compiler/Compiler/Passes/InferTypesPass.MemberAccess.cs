@@ -121,9 +121,13 @@ public sealed partial class InferTypesPass
         var name = dot.FieldName.Name;
         if (FindExtension(pc, classType, ExtensionMemberKind.Method, name) is { Signature: { } extension }) return extension.ID;
 
-        pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, classType.Name, name);
+        pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, ConstructorHelp(pc, dot.Object, name), null, classType.Name, name);
         return pc.Types.PrimAny.ID;
     }
+
+    /// <summary>What to write instead of <c>Player.new(...)</c>, the way plain Lua creates an instance.</summary>
+    private static string? ConstructorHelp(PassContext pc, Expr receiver, string member) =>
+        member == "new" && receiver is NameExpr name && IsClassName(pc, receiver) ? $"create an instance with 'new {name.Name.Name}(...)'" : null;
 
     /// <summary>
     /// The method of an interface as a class implementing it has it: with a leading <c>self</c>

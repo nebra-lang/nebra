@@ -77,7 +77,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? AccessorModifier(parser, token)) is { } mistake) return mistake;
+            ?? OperatorModifier(parser, token) ?? AccessorModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -170,6 +170,32 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// A body behind the signature of an abstract method, on the same line or further in. Parts of
+    /// it read as fields and operators, so the error can be in its middle.
+    /// </summary>
+    private static SyntaxMistake? AbstractBody(Parser parser, IToken token)
+    {
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.ClassDeclContext or NebraParser.BlockContext)) context = context.Parent;
+        if ((context as NebraParser.ClassDeclContext)?.classMember().OfType<NebraParser.ClassAbstractMethodMemberContext>().LastOrDefault() is not { exception: null, Stop: { } end } method) return null;
+
+        var first = NextToken(parser, end);
+        var isBody = first.Line == end.Line ? first == token : first.Column > method.Start.Column;
+        return isBody && first.TokenIndex <= token.TokenIndex
+            ? Unexpected("an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`") with { Token = method.ABSTRACT().Symbol }
+            : null;
+    }
+
+    /// <summary>A field declared in an <c>extend</c> block, which only adds functions.</summary>
+    private static SyntaxMistake? ExtensionField(ParserRuleContext? context, IToken token, IToken? previous)
+    {
+        if (token.Type is not (NebraParser.COLON or NebraParser.ASSIGN) || previous is not { Type: NebraParser.NAME }) return null;
+        if (context is not NebraParser.ExtendDeclContext && context?.Parent is not NebraParser.ExtendDeclContext) return null;
+
+        return Unexpected("an extension cannot add a field", $"it adds methods, getters and operators, such as `get {previous.Text}(): type`") with { Token = previous };
     }
 
     /// <summary>Type arguments written behind the class of a <c>new</c>, as in other languages.</summary>
@@ -359,6 +385,13 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var (start, size) = (token.StopIndex + 1, token.InputStream.Size);
         return start < size ? token.InputStream.GetText(new Interval(start, size - 1)).Split('\n')[0] : "";
+    }
+
+    private static IToken NextToken(Parser parser, IToken token)
+    {
+        var index = token.TokenIndex + 1;
+        while (parser.TokenStream.Get(index).Channel != TokenConstants.DefaultChannel) index++;
+        return parser.TokenStream.Get(index);
     }
 
     private static IToken? PreviousToken(Parser parser, IToken token)

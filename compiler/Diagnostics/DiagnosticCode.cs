@@ -50,7 +50,7 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
-    [Format("Invalid operator '{0}'")]
+    [Format("Invalid operator: {0}")]
     ErrInvalidOperator = 0x0003,
     
     [Level(DiagnosticLevel.Error)]

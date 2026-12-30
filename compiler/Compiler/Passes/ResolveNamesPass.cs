@@ -21,6 +21,8 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
     /// </summary>
     private string? _selfUnavailableIn;
 
+    private const string DefaultOfField = "the default value of a field";
+
     public override bool Run(PassContext context)
     {
         if (context.Pkg == null || context.File == null) return false;
@@ -92,14 +94,16 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
     /// <summary>
     /// Resolves the members of a class or interface. Those with <paramref name="bodiesWithoutSelf"/>
     /// have no instance, and <paramref name="kind"/> says what they are when one uses <c>self</c>.
+    /// The default value of a field has none either, as it is evaluated before there is one.
     /// </summary>
     private void ResolveMembers(Decl declaration, string kind, IEnumerable<(List<Stmt> Body, ReturnStmt? Return)> bodiesWithoutSelf)
     {
         var withoutSelf = bodiesWithoutSelf.SelectMany(function => function.Return == null ? function.Body : function.Body.Append(function.Return)).ToHashSet<Node>();
+        var defaults = declaration is ClassDecl classDecl ? classDecl.Fields.Select(field => field.DefaultValue).ToHashSet<Node?>() : [];
         var enclosing = _selfUnavailableIn;
         foreach (var child in NodeTree.Children(declaration))
         {
-            _selfUnavailableIn = withoutSelf.Contains(child) ? kind : null;
+            _selfUnavailableIn = withoutSelf.Contains(child) ? kind : defaults.Contains(child) ? DefaultOfField : null;
             Resolve(child);
         }
 
@@ -139,7 +143,8 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         }
         else if (name.Name == "self" && _selfUnavailableIn != null)
         {
-            _context.Diag.Report(name.Span, DiagnosticCode.ErrSelfOutsideInstance, _selfUnavailableIn);
+            _context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrSelfOutsideInstance,
+                _selfUnavailableIn == DefaultOfField ? "give the field its value in the constructor" : null, null, _selfUnavailableIn);
         }
         else
         {
@@ -157,6 +162,12 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         {
             context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol,
                 $"the local '{name.Name}' of line {local.Span.StartLn} can only be used after its declaration", null, name.Name);
+            return;
+        }
+
+        if (name.Name == "this")
+        {
+            context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol, "a method reaches its instance through 'self'", null, name.Name);
             return;
         }
 
