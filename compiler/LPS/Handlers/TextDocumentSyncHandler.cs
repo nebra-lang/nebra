@@ -18,9 +18,10 @@ public sealed class TextDocumentSyncHandler(NebraWorkspace workspace) : TextDocu
         return Unit.Task;
     }
 
+    /// <summary>The changes apply in the order they are given, and each holds the full text, so the last one is what the document contains.</summary>
     public override Task<Unit> Handle(DidChangeTextDocumentParams request, CancellationToken ct)
     {
-        var text = request.ContentChanges.FirstOrDefault()?.Text;
+        var text = request.ContentChanges.LastOrDefault()?.Text;
         if (text != null)
             workspace.OnDocumentChanged(request.TextDocument.Uri.ToString(), text);
         return Unit.Task;
