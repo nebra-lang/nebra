@@ -22,6 +22,9 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
     /// </summary>
     private string? _selfUnavailableIn;
 
+    /// <summary>The <c>self</c> of a method around a class, while a default value of one of its fields is resolved.</summary>
+    private SymID _hiddenSelf = SymID.Invalid;
+
     private const string DefaultOfField = "the default value of a field";
 
     public override bool Run(PassContext context)
@@ -66,7 +69,7 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
             case NameExpr use:
                 ResolveValue(use);
                 break;
-            case MethodCallExpr { IsSuper: true, Object: NameExpr receiver } call when Lookup(receiver.Name, call.ID).Count == 0:
+            case MethodCallExpr { IsSuper: true, Object: NameExpr receiver } call when Meanings(receiver.Name, call.ID).Count == 0:
                 _context.Diag.ReportWithHelp(call.Span, DiagnosticCode.ErrSuperMethodWithoutBase,
                     _selfUnavailableIn == null ? null : $"there is no instance in {_selfUnavailableIn}; call a function of the base class by its name, such as `Base.{call.MethodName.Name}()`",
                     null, call.MethodName.Name);
@@ -103,20 +106,23 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
     /// <summary>
     /// Resolves the members of a class or interface. Those with <paramref name="bodiesWithoutSelf"/>
     /// have no instance, and <paramref name="kind"/> says what they are when one uses <c>self</c>.
-    /// The default value of a field has none either, as it is evaluated before there is one.
+    /// The default value of a field has none either, as it is evaluated before there is one. That of the method the
+    /// class is declared in does not count there, since the constructor that evaluates the value has its own.
     /// </summary>
     private void ResolveMembers(Decl declaration, string kind, IEnumerable<(List<Stmt> Body, ReturnStmt? Return)> bodiesWithoutSelf)
     {
         var withoutSelf = bodiesWithoutSelf.SelectMany(function => function.Return == null ? function.Body : function.Body.Append(function.Return)).ToHashSet<Node>();
         var defaults = declaration is ClassDecl classDecl ? classDecl.Fields.Select(field => field.DefaultValue).ToHashSet<Node?>() : [];
-        var enclosing = _selfUnavailableIn;
+        var instanceDefaults = declaration is ClassDecl type ? type.Fields.Where(field => !field.IsStatic).Select(field => field.DefaultValue).ToHashSet<Node?>() : [];
+        var enclosing = (_selfUnavailableIn, _hiddenSelf);
         foreach (var child in NodeTree.Children(declaration))
         {
             _selfUnavailableIn = withoutSelf.Contains(child) ? kind : defaults.Contains(child) ? DefaultOfField : null;
+            _hiddenSelf = instanceDefaults.Contains(child) ? Lookup(new NameRef("self", child.Span), child.ID).FirstOrDefault(SymID.Invalid) : enclosing._hiddenSelf;
             Resolve(child);
         }
 
-        _selfUnavailableIn = enclosing;
+        (_selfUnavailableIn, _hiddenSelf) = enclosing;
         foreach (var function in NodeTree.FunctionsOf(declaration)) CheckDefaultValues(function);
     }
 
@@ -138,23 +144,30 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
 
     private List<SymID> Lookup(NameRef name, NodeID place) => _package.Scopes.LookupAt(place, name.Name, _package.Syms);
 
+    private List<SymID> Meanings(NameRef name, NodeID place)
+    {
+        var symbols = Lookup(name, place);
+        return _hiddenSelf != SymID.Invalid && symbols.Count > 0 && symbols[0] == _hiddenSelf ? [] : symbols;
+    }
+
     /// <summary>Points <paramref name="name"/>, written in <paramref name="place"/>, at what it means there.</summary>
     private void ResolveName(NameRef name, NodeID place)
     {
-        var symbols = Lookup(name, place);
+        var symbols = Meanings(name, place);
         if (symbols.Count > 0)
         {
             name.Sym = symbols[0];
             if (symbols.Count > 1) name.Overloads = symbols;
         }
-        else if (_context.Config.ReplMode)
+        else if (_context.Config.ReplMode && (name.Name != "self" || _selfUnavailableIn == null))
         {
             name.Sym = DeclareReplGlobal(name.Name);
         }
         else if (name.Name == "self" && _selfUnavailableIn != null)
         {
             _context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrSelfOutsideInstance,
-                _selfUnavailableIn == DefaultOfField ? "give the field its value in the constructor" : null, null, _selfUnavailableIn);
+                _hiddenSelf != SymID.Invalid ? "keep it in a local variable in front of the class"
+                : _selfUnavailableIn == DefaultOfField ? "give the field its value in the constructor" : null, null, _selfUnavailableIn);
         }
         else
         {

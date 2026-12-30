@@ -1,0 +1,35 @@
+class Base
+    function hi(): string return "hi" end
+end
+class Outer
+    name: string = "outer"
+    function build(): nil
+        class Inner extends Base
+            tag: string = self.name    --!! E2013
+            owner: Outer = self    --!! E2013
+            show: () -> string = function(): string return self.name end    --!! E2013
+            greeting: string = super:hi()    --!! E100F
+            own: (Outer) -> string = function(self: Outer): string return self.name end
+            static last: string = self.name
+        end
+        local inner = new Inner()
+        print(Inner.last, inner.own(self))    --> outer	outer
+    end
+    function kept(): string
+        local outer = self
+        class Inner
+            tag: string = outer.name
+            function tagged(): string return self.tag end
+        end
+        return new Inner():tagged()
+    end
+end
+new Outer():build()
+print(new Outer():kept())    --> outer
+extend number
+    function boxed(): nil
+        class Box value: number = self end    --!! E2013
+        print(self + 1)    --> 2
+    end
+end
+(1):boxed()
