@@ -27,12 +27,14 @@ public sealed class SingleFileTests : IDisposable
     [InlineData("unexpected argument '--no-claen'", "--no-claen")]
     [InlineData("'types.d.neb' only declares types", "src/one.neb", "types.d.neb")]
     [InlineData("file not found: missing.toml", "missing.toml", "src/one.neb")]
+    [InlineData("'folder.neb' is a directory, not a file", "folder.neb")]
     [InlineData("second configuration", "nebra.toml", "nebra.toml", "src/one.neb")]
     public void BuildRefusesArgumentsItCannotUse(string message, params string[] arguments)
     {
         _workspace.Write("app/nebra.toml", "name = \"app\"");
         _workspace.Write("app/src/one.neb", "print(1)");
         _workspace.Write("app/foo.txt", "");
+        _workspace.Write("app/folder.neb/two.neb", "print(2)");
         _workspace.Write("app/types.d.neb", "declare x: number");
 
         var result = _workspace.Fail("app", ["build", .. arguments]);

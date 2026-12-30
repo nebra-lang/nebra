@@ -326,6 +326,18 @@ public sealed class ReplSessionTests : IDisposable
     }
 
     [Fact]
+    public void LoadTellsADirectoryFromAFileThatIsMissing()
+    {
+        var errors = new StringWriter();
+        var input = new StringReader($":load {_root}\n:load {_root}/missing.neb\n");
+
+        new ReplConsole(new Config { ProjectRoot = _root }, input.ReadLine, new StringWriter(), errors, useColor: false).Run();
+
+        Assert.Contains($":load: '{_root}' is a directory, not a file", errors.ToString());
+        Assert.Contains($":load: file not found: {_root}/missing.neb", errors.ToString());
+    }
+
+    [Fact]
     public void TheConsoleReadsInputsOverSeveralLinesAndCommands()
     {
         var output = new StringWriter();

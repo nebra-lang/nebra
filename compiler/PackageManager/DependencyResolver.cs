@@ -234,6 +234,8 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     private string DirectoryOf(PackageSpec spec, DependencyOrigin origin)
     {
         var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(origin.Directory, spec.Path!)));
+        if (File.Exists(directory))
+            throw new PackageManagerException($"'{directory}' of '{spec.Raw}' is a file, but a package is a directory");
         if (!Directory.Exists(directory))
             throw new PackageManagerException($"the directory '{directory}' of '{spec.Raw}' does not exist");
         if (SourcePaths.IsSame(directory, projectDirectory))

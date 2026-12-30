@@ -68,7 +68,7 @@ internal sealed class SourceArguments
         {
             if (ConfigPath != null) _errors.Add($"'{argument}' is a second configuration, only one can be used.");
             else if (File.Exists(path)) ConfigPath = path;
-            else _errors.Add($"file not found: {argument}");
+            else _errors.Add(MissingFile(argument, path));
         }
         else if (HasExtension(argument, ".d.neb"))
         {
@@ -76,13 +76,16 @@ internal sealed class SourceArguments
         }
         else if (!File.Exists(path))
         {
-            _errors.Add($"file not found: {argument}");
+            _errors.Add(MissingFile(argument, path));
         }
         else if (!_files.Contains(path, SourcePaths.Comparer))
         {
             _files.Add(path);
         }
     }
+
+    /// <summary>What to say about <paramref name="name"/> when there is no file at <paramref name="path"/>.</summary>
+    public static string MissingFile(string name, string path) => Directory.Exists(path) ? $"'{name}' is a directory, not a file" : $"file not found: {name}";
 
     private static bool HasExtension(string argument, string extension)
     {

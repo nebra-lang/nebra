@@ -42,6 +42,8 @@ public sealed class ProjectCreator
         if (Directory.Exists(specString))
             return await CreateFromLocalDirectoryAsync(Path.GetFullPath(specString), opts);
 
+        if (File.Exists(specString)) return await ReportNoTemplateAsync(specString);
+
         if (NamesLocalFile(specString))
         {
             await Console.Error.WriteLineAsync($"error: '{specString}' does not exist.");
@@ -58,6 +60,12 @@ public sealed class ProjectCreator
     private static bool NamesLocalFile(string specString)
     {
         return PackageSpec.LooksLikePath(specString) || (IsSetupScript(specString) && specString.IndexOfAny([':', '@']) < 0);
+    }
+
+    private static async Task<int> ReportNoTemplateAsync(string file)
+    {
+        await Console.Error.WriteLineAsync($"error: '{file}' is a file, but a template is a directory or a setup script (.neb or .lua).");
+        return 1;
     }
 
     /// <summary>
@@ -180,6 +188,8 @@ public sealed class ProjectCreator
         if (spec.Kind == SpecKind.File)
         {
             var src = Path.GetFullPath(spec.Path!);
+            if (File.Exists(src)) return await ReportNoTemplateAsync(spec.Path!);
+
             if (!Directory.Exists(src))
             {
                 await Console.Error.WriteLineAsync($"error: file spec path does not exist: {src}");

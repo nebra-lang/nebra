@@ -24,6 +24,22 @@ public sealed class CreateTests : IDisposable
         Assert.False(_workspace.Exists("work/game"));
     }
 
+    [Theory]
+    [InlineData("./notes.txt", "./notes.txt")]
+    [InlineData("notes.txt", "notes.txt")]
+    [InlineData("templates/nebra.toml", "templates/nebra.toml")]
+    [InlineData("file:notes.txt", "notes.txt")]
+    public void AFileThatIsNoSetupScriptIsNoTemplate(string specifier, string path)
+    {
+        _workspace.Write("work/notes.txt", "notes");
+        _workspace.Write("work/templates/nebra.toml", "name = \"template\"\n");
+
+        var result = _workspace.Fail("work", "create", specifier, "game");
+
+        Assert.Equal($"error: '{path}' is a file, but a template is a directory or a setup script (.neb or .lua).", result.Errors.Trim());
+        Assert.False(_workspace.Exists("work/game"));
+    }
+
     [Fact]
     public void AFailureLeavesNoEmptyDirectory()
     {

@@ -272,6 +272,19 @@ public sealed class InstallTests : IDisposable
     }
 
     [Theory]
+    [InlineData("notes.txt", "is a file, but a package is a directory")]
+    [InlineData("missing", "does not exist")]
+    public void ALocalPackageHasToBeADirectory(string path, string message)
+    {
+        WriteManifest("");
+        _workspace.Write("app/notes.txt", "notes");
+
+        var errors = _workspace.Fail("app", "add", $"file:{path}").Errors;
+
+        Assert.Contains($"'{_workspace.PathOf($"app/{path}")}' of 'file:{path}' {message}", errors);
+    }
+
+    [Theory]
     [InlineData(null, "nebra_modules/\n")]
     [InlineData("out", "out\nnebra_modules/\n")]
     [InlineData("# not nebra_modules\n", "# not nebra_modules\nnebra_modules/\n")]

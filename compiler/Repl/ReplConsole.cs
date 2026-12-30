@@ -114,7 +114,7 @@ internal sealed class ReplConsole(Config config, Func<string?> readLine, TextWri
 
         if (!File.Exists(path))
         {
-            errors.WriteLine($":load: file not found: {path}");
+            errors.WriteLine($":load: {SourceArguments.MissingFile(path, path)}");
             return;
         }
 
