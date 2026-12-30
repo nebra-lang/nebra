@@ -296,7 +296,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
                 pkg.Scopes.EnclosingScope(declareFunctionDecl.ID, out var scope);
                 if (declareFunctionDecl.NamePath.Count > 0)
                 {
-                    ResolveNameRef(pc, declareFunctionDecl.NamePath[0], scope, pkg);
+                    ResolveNameRefForDecl(pc, declareFunctionDecl.NamePath[0], scope, pkg, declareFunctionDecl.ID);
                 }
 
                 foreach (var p in declareFunctionDecl.Parameters)
