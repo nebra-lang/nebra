@@ -195,7 +195,7 @@ public sealed partial class InferTypesPass
         if (table.Fields.All(field => field.Kind == TableFieldKind.Positional))
             return pc.Types.ArrayOf(GetType(pc, TypeOfAll(entries.Select(entry => entry.Value))));
         if (table.Fields.All(field => field.Kind == TableFieldKind.Named))
-            return pc.Types.StructOf(entries.Select(entry => new StructType.Field(entry.Field.Name!, GetType(pc, entry.Value))));
+            return pc.Types.StructOf(entries.Select(entry => new StructType.Field(entry.Field.Name!, GetType(pc, TypeStartingWith(pc, entry.Field.Value, entry.Value)))));
 
         return pc.Types.MapOf(GetType(pc, TypeOfAll(entries.Select(entry => entry.Key))), GetType(pc, TypeOfAll(entries.Select(entry => entry.Value))));
 

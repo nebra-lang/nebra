@@ -1,0 +1,35 @@
+local count = nil
+count = 5
+print(count + 1)    --> 6
+
+local first, second = nil, nil
+first, second = "a", { x = 1 }
+print(first:upper(), second.x)    --> A	1
+
+local function find(list, wanted)
+    local found = nil
+    for index, value in ipairs(list) do
+        if value == wanted then found = index end
+    end
+    return found
+end
+print(find({ "a", "b" }, "b"), find({ "a" }, "b"))    --> 1	nil
+
+local state = { current = nil, name = "idle" }
+state.current = { id = 3 }
+print(state.current.id, state.name)    --> 3	idle
+
+class Turret
+    target = nil
+    static last = nil
+
+    function aim(target): nil
+        self.target = target
+        Turret.last = target
+    end
+end
+local turret = new Turret()
+turret:aim("tank")
+print(turret.target, Turret.last)    --> tank	tank
+turret.target = 4
+print(turret.target + 1)    --> 5

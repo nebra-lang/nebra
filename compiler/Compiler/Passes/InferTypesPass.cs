@@ -243,7 +243,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             CheckFieldDefault(pc, field);
             if (field.TypeAnnotation != null) continue;
 
-            var fieldType = GetType(pc, field.DefaultValue!.Type);
+            var fieldType = GetType(pc, TypeStartingWith(pc, field.DefaultValue!, field.DefaultValue!.Type));
             classType.InstanceFields[field.Name.Name] = new StructType.Field(field.Name, fieldType);
             if (field.IsStatic) SetStaticMemberType(pc, cd, field.Name.Name, 0, fieldType);
         }
@@ -923,7 +923,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (field.DefaultValue != null && field.TypeAnnotation == null) CheckFieldDefault(WithoutDiagnostics(pc), field);
             var fieldType = field.TypeAnnotation != null && field.TypeAnnotation.ResolvedType != TypID.Invalid
                 ? GetType(pc, field.TypeAnnotation.ResolvedType)
-                : (field.DefaultValue != null ? GetType(pc, field.DefaultValue.Type) : pc.Types.PrimAny);
+                : (field.DefaultValue != null ? GetType(pc, TypeStartingWith(pc, field.DefaultValue, field.DefaultValue.Type)) : pc.Types.PrimAny);
             classType.InstanceFields[field.Name.Name] = new StructType.Field(field.Name, fieldType);
             classType.MemberDeclarations.TryAdd(field.Name.Name, field.Name);
             if (field.IsStatic)
@@ -2231,7 +2231,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
             else
             {
-                finalType = inferred != TypID.Invalid ? inferred : pc.Types.PrimAny.ID;
+                finalType = inferred == TypID.Invalid ? pc.Types.PrimAny.ID : i < ld.Values.Count ? TypeStartingWith(pc, ld.Values[i], inferred) : inferred;
                 if (finalType == pc.Types.PrimAny.ID && variable.Name.Name != "_" && RejectsAny(pc, variable.Span))
                     pc.Diag.Report(variable.Span, DiagnosticCode.ErrInferredAnyNotAllowed, variable.Name.Name);
             }
@@ -2243,6 +2243,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
     }
+
+    /// <summary>
+    /// The type of a variable or field without an annotation that starts with <paramref name="value"/>,
+    /// of type <paramref name="type"/>. One written to start as <c>nil</c> gets its value later, so
+    /// that tells nothing, unless every type has to be spelled out.
+    /// </summary>
+    private static TypID TypeStartingWith(PassContext pc, Expr value, TypID type) =>
+        pc.Config.Rules.AllowAny && Unparen(value) is NilLiteralExpr ? pc.Types.PrimAny.ID : type;
 
     /// <summary>
     /// Whether the code at <paramref name="span"/> has to do without <c>any</c>. Declaration files
