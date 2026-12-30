@@ -399,6 +399,17 @@ end
 
 List files or directories with global declarations under `globals` in `nebra.toml`. `declare module "name"` types `import ... from "name"`. For a table of functions used as a global, declare an interface and a value of it, as with `Engine`. `declare interface MathLib` adds to the existing interface of that name. If the host creates objects by calling the class, annotate it with `@overrideCtor("$class($args)")`; the source still says `new`.
 
+Versions after 0.5.25 also understand:
+
+- Values of declared enums: `Monday = 1` or a bare `Tuesday` instead of `Monday: number`.
+- `import type { Item } from "other"` and `export { Item } from "other"` inside a `declare module`, and `local class`, `local interface` or `local enum` for a type the module uses but does not export.
+- `export declare class|function|name` in a declaration file beside a Lua file of the same name, for what can be imported from it.
+- `extend string ... end` inside a `declare module`.
+
+They are stricter as well: syntax errors and code in a declaration file are reported, importing a name the declared module lacks is an error, and the name of a `declare module` is not a variable. Up to 0.5.25 a syntax error in a declaration file silently drops what follows it, so check that the declared names are known.
+
+A build writes the exports of the project to `<output>/<name>.d.neb` unless `generate_declarations = false`. Up to 0.5.25 this file is incomplete: modules are not named after the package, and types of other modules, re-exports, enum values and inferred types are missing or wrong. Ship the sources of a library or write its declarations by hand there. Never write `@compiled` yourself; only the generator uses it.
+
 ## 12. Operators
 
 | Operator | Note |
