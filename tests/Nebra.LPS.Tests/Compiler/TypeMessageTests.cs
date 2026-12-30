@@ -16,6 +16,10 @@ public sealed class TypeMessageTests
     [InlineData("await 5\n", DiagnosticCode.ErrAwaitNonCallable)]
     public void AMistakeIsReportedOnce(string source, DiagnosticCode code) => Assert.Equal(code, Only(source).Code);
 
+    [Fact]
+    public void ATypeIsQuotedAsItIsWritten() =>
+        Assert.Contains("'(x: number, b: string) -> nil'", Only("local a: any = 1\nprint(a instanceof (x: number, b: string) -> nil)\n").Message);
+
     [Theory]
     [InlineData("print(#5)\n", "expected 'string' or 'table', but got 'number'", "`#` gives the length of a string or a table")]
     [InlineData("print(\"a\" .. true)\n", "expected 'number' or 'string', but got 'boolean'", "only strings and numbers can be joined; turn the value into text with `tostring(...)`")]

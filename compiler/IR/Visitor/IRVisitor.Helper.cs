@@ -1,4 +1,5 @@
 using Antlr4.Runtime;
+using Antlr4.Runtime.Misc;
 using Antlr4.Runtime.Tree;
 using Nebra.Diagnostics;
 using Nebra.Syntax;
@@ -381,6 +382,15 @@ internal partial class IRVisitor
     private NameRef NameRefFromTerm(ITerminalNode? node)
     {
         return node == null ? new NameRef("", TextSpan.Empty) : new NameRef(TextOf(node), SpanFromTerm(node));
+    }
+
+    /// <summary>What the author wrote for <paramref name="context"/>, on one line, or <c>null</c> where a syntax error is reported in it.</summary>
+    private static string? WrittenText(ParserRuleContext? context)
+    {
+        if (context?.Start is not { } first || context.Stop is not { } last || last.StopIndex < first.StartIndex || HasMissing(context)) return null;
+        return string.Join(' ', first.InputStream.GetText(new Interval(first.StartIndex, last.StopIndex)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        static bool HasMissing(IParseTree tree) => tree is IErrorNode or ParserRuleContext { exception: not null } || Enumerable.Range(0, tree.ChildCount).Any(index => HasMissing(tree.GetChild(index)));
     }
 
     /// <summary>The text of <paramref name="node"/>, which is empty for a token the parser made up to go on behind a missing one.</summary>

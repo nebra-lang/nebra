@@ -154,7 +154,7 @@ internal partial class IRVisitor
                 className = gt.Name;
                 break;
             default:
-                if (context.typeAtom()?.GetText() is { Length: > 0 } written) diag.Report(SpanFromCtx(context.typeAtom()), DiagnosticCode.ErrInstanceOfNonClass, written);
+                if (WrittenText(context.typeAtom()) is { } written) diag.Report(SpanFromCtx(context.typeAtom()), DiagnosticCode.ErrInstanceOfNonClass, written);
                 className = NameRefFromText("<error>", SpanFromCtx(context.typeAtom()));
                 break;
         }
