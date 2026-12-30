@@ -54,6 +54,32 @@ public sealed class CreateTests : IDisposable
     }
 
     [Fact]
+    public void ACreatedProjectIsReported()
+    {
+        _workspace.Write("template/src/main.neb", "print(1)\n");
+
+        var result = _workspace.Succeed("work", "create", "../template", "game");
+
+        Assert.Contains($"Project created at {_workspace.PathOf("work/game")}", result.Output);
+    }
+
+    [Theory]
+    [InlineData("a\nb")]
+    [InlineData("tab\there")]
+    [InlineData("quote\"and\\slash")]
+    [InlineData("bell\u0007")]
+    public void AProjectCanBeInitializedInADirectoryWithAnyName(string name)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        Directory.CreateDirectory(_workspace.PathOf(name));
+
+        _workspace.Succeed(name, "init");
+
+        Assert.Equal(name, Nebra.Configuration.ConfigLoader.LoadProject(_workspace.PathOf(name + "/nebra.toml"), out _).Name);
+    }
+
+    [Fact]
     public void ASetupScriptCanImportItsNeighbours()
     {
         _workspace.Write("template/names.neb", "export local fileName = \"made.txt\"");

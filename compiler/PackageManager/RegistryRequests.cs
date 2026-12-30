@@ -10,6 +10,13 @@ namespace Nebra.PackageManager;
 internal sealed class RegistryRequests(GitHubClient? gitHub, Action<string> openInBrowser)
 {
     private const string Marker = "<!-- nebra-registry-request -->";
+    private GitHubClient? _gitHub = gitHub;
+
+    /// <summary>
+    /// Logs in when a request cannot even be prepared without an account, and returns null when that
+    /// fails. Not set where nobody can answer.
+    /// </summary>
+    public Func<Task<GitHubClient?>>? LogIn { get; init; }
 
     /// <summary>How long to wait between two looks for the answer.</summary>
     public TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(5);
@@ -27,22 +34,23 @@ internal sealed class RegistryRequests(GitHubClient? gitHub, Action<string> open
     public async Task<int> SendAsync(string title, Dictionary<string, string> request)
     {
         var body = $"{Marker}\n```json\n{JsonSerializer.Serialize(request, new JsonSerializerOptions { WriteIndented = true })}\n```\n";
-        if (gitHub == null)
+        if (_gitHub == null)
         {
             await Console.Error.WriteLineAsync("error: not logged in to GitHub, so nothing was sent. Run `nebra login` and try again, or submit the request in your browser:");
             openInBrowser($"https://github.com/{Repository}/issues/new?title={Uri.EscapeDataString(title)}&body={Uri.EscapeDataString(body)}");
             return 1;
         }
 
-        var created = await gitHub.PostAsync($"/repos/{Repository}/issues", new { title, body });
+        var created = await _gitHub.PostAsync($"/repos/{Repository}/issues", new { title, body });
         var number = created.GetProperty("number").GetInt32();
         Console.WriteLine($"Sent request #{number} to {Repository}, waiting for its answer...");
-        return await AwaitAnswerAsync(gitHub, number);
+        return await AwaitAnswerAsync(_gitHub, number);
     }
 
     /// <summary>
     /// The registry name of a package: <paramref name="name"/> when it is scoped, else the name
-    /// under <paramref name="scope"/> or, without one, under the publisher's GitHub account.
+    /// under <paramref name="scope"/> or, without one, under the publisher's GitHub account, which
+    /// takes a login.
     /// </summary>
     public async Task<string> PackageNameAsync(string name, string? scope)
     {
@@ -54,10 +62,11 @@ internal sealed class RegistryRequests(GitHubClient? gitHub, Action<string> open
         }
         else
         {
-            if (scope == null && gitHub == null)
+            if (scope == null && _gitHub == null && LogIn != null) _gitHub = await LogIn();
+            if (scope == null && _gitHub == null)
                 throw new PackageManagerException("name the scope with --scope <scope>, or log in with `nebra login` to use your account's");
 
-            name = $"@{scope ?? await gitHub!.LoginNameAsync()}/{name}";
+            name = $"@{scope ?? await _gitHub!.LoginNameAsync()}/{name}";
         }
 
         PackageName.Require(name);

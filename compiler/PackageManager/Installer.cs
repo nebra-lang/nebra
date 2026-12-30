@@ -268,24 +268,46 @@ public sealed class Installer
         return 0;
     }
 
-    /// <summary>Links one package, with its install scripts before and after when those are allowed.</summary>
+    /// <summary>
+    /// Links one package, with its install scripts before and after when those are allowed. For a
+    /// package from git they run in a copy instead of the store, which other projects use as well.
+    /// The copy stays in later installations that do not allow the scripts. A local directory is
+    /// used as it is, so its scripts run there.
+    /// </summary>
     private static bool Link(ResolvedPackage package, ModulesDirectory modules, LinkerKind linker, InstallOptions options, List<string> skippedScripts)
     {
         var before = package.Manifest?.Scripts.PreInstall ?? [];
         var after = package.Manifest?.Scripts.PostInstall ?? [];
+        var hasScripts = before.Count + after.Count > 0;
         var isAllowed = options.IsScriptAllowed(package.Name);
+        if (hasScripts && !package.Entry.IsLocal)
+        {
+            if (isAllowed) return RunScriptsInCopy(package, modules, before, after);
+            if (modules.KeepScripted(package.Name, package.Entry.Integrity)) return true;
+        }
+
         if (!isAllowed && before.Count > 0) skippedScripts.Add($"  {package.Name}: pre_install ({before.Count} cmd)");
         if (!isAllowed && after.Count > 0) skippedScripts.Add($"  {package.Name}: post_install ({after.Count} cmd)");
 
         if (isAllowed && !ShellScript.RunAll(before, $"{package.Name}:pre_install", package.Directory)) return false;
 
-        var target = modules.MakeRoomFor(package.Name);
-        using (new Spinner($"Linking {package.Name}..."))
-        {
-            Linker.Link(package.Directory, target, linker);
-        }
-
+        var target = Put(package, modules, "Linking", path => Linker.Link(package.Directory, path, linker));
         return !isAllowed || ShellScript.RunAll(after, $"{package.Name}:post_install", target);
+    }
+
+    private static bool RunScriptsInCopy(ResolvedPackage package, ModulesDirectory modules, List<string> before, List<string> after)
+    {
+        var target = Put(package, modules, "Copying", path => Linker.Copy(package.Directory, path));
+        if (!ShellScript.RunAll(before, $"{package.Name}:pre_install", target) || !ShellScript.RunAll(after, $"{package.Name}:post_install", target)) return false;
+
+        modules.Scripted.Add(package.Name, package.Entry.Integrity, target);
+        return true;
+    }
+
+    private static string Put(ResolvedPackage package, ModulesDirectory modules, string activity, Action<string> link)
+    {
+        using var spinner = new Spinner($"{activity} {package.Name}...");
+        return modules.Put(package.Name, link);
     }
 
     private static void ReportSkippedScripts(List<string> skipped, InstallOptions options)

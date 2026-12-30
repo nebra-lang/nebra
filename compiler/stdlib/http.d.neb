@@ -1,6 +1,8 @@
 -- HTTP client exposed by the Nebra runtime. Accessible as the global `http`.
 --
--- All requests block the calling coroutine until they finish. Option tables
+-- All requests block the calling coroutine until they finish. Every request
+-- stands on its own: cookies of a response are not sent with the next one, a
+-- program that needs them passes the header "Cookie" itself. Option tables
 -- may carry: headers ({ [string]: string }), query ({ [string]: any }),
 -- body (string), json (any, encoded as JSON), timeout (number, seconds).
 
@@ -18,11 +20,11 @@ end
 
 --- Options for an HTTP request; every field is optional.
 declare interface HttpOptions
-    --- Request headers. A name with characters HTTP does not allow, such as a space, raises an error.
+    --- Request headers. A name with characters HTTP does not allow, such as a space, raises an error, and so does a value that is a table or a function.
     headers: { [string]: string }?
-    --- Query parameters appended to the URL.
+    --- Query parameters appended to the URL. A list repeats the parameter: `{ tag = { "a", "b" } }` is sent as `tag=a&tag=b`. Any other table and a function raise an error.
     query: { [string]: any }?
-    --- The request body as text.
+    --- The request body as text. For a form, write the fields yourself, such as `"a=1&b=2"`, and set the header `Content-Type`.
     body: string?
     --- A value sent as a JSON body, with the matching Content-Type.
     json: any?

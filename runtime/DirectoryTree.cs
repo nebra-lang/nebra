@@ -63,7 +63,7 @@ public sealed class DirectoryTree
     }
 
     /// <summary>Whether <paramref name="file"/> is a link to something that does not exist, or to itself.</summary>
-    private static bool LeadsNowhere(string file)
+    public static bool LeadsNowhere(string file)
     {
         var link = new FileInfo(file);
         if (link.LinkTarget == null) return false;
@@ -84,7 +84,7 @@ public sealed class DirectoryTree
     /// Copies the tree to <paramref name="destination"/>, over files that are there. Links that are
     /// not followed are copied as links.
     /// </summary>
-    /// <exception cref="IOException">The destination is in the tree. Nothing was written then.</exception>
+    /// <exception cref="IOException">The destination is in the tree, and not in a directory that was skipped. Nothing was written then.</exception>
     public void CopyTo(string destination)
     {
         RequireOutside(destination);
@@ -115,13 +115,23 @@ public sealed class DirectoryTree
     private void RequireOutside(string destination)
     {
         var root = RealPath(Root);
-        if (IsInside(RealPath(destination), root)) throw IntoItself(Root, destination);
+        if (IsInside(RealPath(destination), root) && !IsBelowSkipped(Path.GetRelativePath(root, RealPath(destination)))) throw IntoItself(Root, destination);
 
         foreach (var directory in _entries.Where(entry => entry.Kind == TreeEntryKind.Directory))
         {
             var target = Path.Combine(destination, directory.Name);
             if (Directory.Exists(target) && IsInside(RealPath(target), root)) throw IntoItself(Root, target);
         }
+    }
+
+    private bool IsBelowSkipped(string name)
+    {
+        for (var directory = name; !string.IsNullOrEmpty(directory); directory = Path.GetDirectoryName(directory))
+        {
+            if (_isSkipped(Path.Combine(Root, directory))) return true;
+        }
+
+        return false;
     }
 
     private static IOException IntoItself(string directory, string destination)

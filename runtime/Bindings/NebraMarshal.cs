@@ -157,7 +157,8 @@ public static class NebraMarshal
     /// Generic Lua to C# read used when no specific target type is available.
     /// Tables become <see cref="List{T}"/> when keyed as a 1..n sequence and
     /// <see cref="Dictionary{TKey,TValue}"/> otherwise, with keys that are no strings turned into
-    /// their text. A string that is not valid UTF-8 becomes a byte array. Userdata is unwrapped to
+    /// their text. Keys that would get lost this way, as they are not valid UTF-8 or have the text
+    /// of another one, are an error. A string that is not valid UTF-8 becomes a byte array. Userdata is unwrapped to
     /// the original CLR instance. Functions, threads and userdata of others are not
     /// representable and yield <c>null</c>.
     /// </summary>
@@ -307,7 +308,8 @@ public static class NebraMarshal
         state.PushNil();
         while (state.Next(abs))
         {
-            if (KeyText(state, -2) is { } key) dict[key] = ReadAny(rt, state, -1, ancestors);
+            if (KeyText(state, -2) is { } key && !dict.TryAdd(key, ReadAny(rt, state, -1, ancestors)))
+                throw new InvalidOperationException($"the table has two keys that are written '{key}', a text and another value");
             state.Pop(1);
         }
 
@@ -318,7 +320,7 @@ public static class NebraMarshal
     {
         return state.Type(idx) switch
         {
-            LuaType.String => state.ToString(idx, false),
+            LuaType.String => ReadText(state.ToBuffer(idx, false)) as string ?? throw new InvalidOperationException("the table has a key that is not valid UTF-8"),
             LuaType.Number when state.IsInteger(idx) => state.ToInteger(idx).ToString(CultureInfo.InvariantCulture),
             LuaType.Number => state.ToNumber(idx).ToString(CultureInfo.InvariantCulture),
             LuaType.Boolean => state.ToBoolean(idx) ? "true" : "false",

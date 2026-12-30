@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Text;
 using Nebra.Runtime.Bindings;
@@ -9,8 +10,11 @@ public sealed class HTTP
 {
     private const double DefaultTimeout = 60;
 
-    /// <summary>Waits without a limit of its own, as every request brings one.</summary>
-    private static readonly HttpClient Client = new() { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>
+    /// Waits without a limit of its own, as every request brings one, and keeps no cookies, as a
+    /// request must not depend on those before it.
+    /// </summary>
+    private static readonly HttpClient Client = new(new SocketsHttpHandler { UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     [NebraExport("get")]
     public static NebraTable Get(string url, IDictionary<string, object?>? options = null)
@@ -38,7 +42,7 @@ public sealed class HTTP
 
     /// <summary>
     /// Performs an HTTP request. Supported option keys:
-    /// <c>headers</c> (table), <c>query</c> (table), <c>body</c> (string),
+    /// <c>headers</c> (table), <c>query</c> (table, with a list for a repeated name), <c>body</c> (string),
     /// <c>json</c> (any - serialized as JSON with Content-Type application/json),
     /// <c>timeout</c> (seconds, number).
     /// Returns a table with <c>status</c>, <c>body</c>, <c>ok</c> and <c>headers</c>.
@@ -76,11 +80,16 @@ public sealed class HTTP
         return output.Length;
     }
 
-    /// <summary>A file that is deleted when it is closed.</summary>
+    /// <summary>
+    /// A file that is gone when it is closed, and when a signal ends the process before that. Windows
+    /// sees to this itself; elsewhere an open file can be used without a name.
+    /// </summary>
     private static FileStream CreateTemporaryFile()
     {
         var path = Path.Combine(Path.GetTempPath(), $"nebra-download-{Guid.NewGuid():N}");
-        return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        if (!OperatingSystem.IsWindows()) File.Delete(path);
+        return file;
     }
 
     /// <summary>
@@ -115,7 +124,7 @@ public sealed class HTTP
     {
         if (!options.TryGetValue("timeout", out var value) || value == null) return DefaultTimeout;
 
-        var text = ValueText.Of(value);
+        var text = ValueText.KindOf(value);
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
             ? seconds
             : throw new ArgumentException($"the timeout has to be a number of seconds above 0, but it is {text}");
@@ -133,9 +142,9 @@ public sealed class HTTP
     {
         if (options.TryGetValue("json", out var json)) return new StringContent(JSON.Encode(json), Encoding.UTF8, "application/json");
         if (!options.TryGetValue("body", out var body)) return null;
-        if (body is not byte[] bytes) return new StringContent(ValueText.Of(body), Encoding.UTF8);
-
-        return new ByteArrayContent(bytes);
+        if (body is byte[] bytes) return new ByteArrayContent(bytes);
+        if (body is IDictionary<string, object?> or IList) throw new ArgumentException("the option 'body' has to be a text; a table is sent with the option 'json'");
+        return new StringContent(ValueText.Of(body, "the option 'body'"), Encoding.UTF8);
     }
 
     /// <summary>
@@ -147,7 +156,7 @@ public sealed class HTTP
     {
         foreach (var (name, header) in ReadTable(options, "headers"))
         {
-            var text = ValueText.Of(header);
+            var text = ValueText.Of(header, $"the header '{name}'");
             if (!IsHeaderName(name)) throw new ArgumentException($"'{name}' is no name of a header");
             if (text.Any(character => char.IsControl(character) && character != '\t')) throw new ArgumentException($"the header '{name}' holds a line break or another control character");
             if (request.Headers.TryAddWithoutValidation(name, text) || request.Content == null) continue;
@@ -169,10 +178,23 @@ public sealed class HTTP
         if (query.Count == 0) return new Uri(url);
 
         var builder = new UriBuilder(url);
-        var parameters = query.Select(parameter => $"{Uri.EscapeDataString(parameter.Key)}={Uri.EscapeDataString(ValueText.Of(parameter.Value))}");
+        var parameters = query.SelectMany(parameter => Values(parameter.Value).Select(value => $"{Uri.EscapeDataString(parameter.Key)}={Escaped(value, parameter.Key)}"));
         builder.Query = string.Join('&', parameters.Prepend(builder.Query.TrimStart('?')).Where(parameter => parameter.Length > 0));
         return builder.Uri;
     }
+
+    /// <summary>The values a query parameter is sent with, once for each. An empty table does not tell that it is a list.</summary>
+    private static IEnumerable<object?> Values(object? value) => value switch
+    {
+        IDictionary<string, object?> { Count: 0 } => [],
+        IList items and not byte[] => items.Cast<object?>(),
+        _ => [value],
+    };
+
+    /// <summary>A value as part of an address. Bytes that are no text are sent as they are.</summary>
+    private static string Escaped(object? value, string parameter) => value is byte[] bytes
+        ? string.Concat(bytes.Select(character => char.IsAsciiLetterOrDigit((char)character) || "-._~".Contains((char)character) ? $"{(char)character}" : $"%{character:X2}"))
+        : Uri.EscapeDataString(ValueText.Of(value, $"the query parameter '{parameter}'"));
 
     private static NebraTable ReadResponse(HttpResponseMessage response)
     {

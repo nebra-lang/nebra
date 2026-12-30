@@ -52,13 +52,23 @@ public static class RegistryPublisher
         try
         {
             var token = await TokenAsync();
-            return await command(new RegistryRequests(token == null ? null : new GitHubClient(token), OpenInBrowser));
+            return await command(new RegistryRequests(token == null ? null : new GitHubClient(token), OpenInBrowser)
+            {
+                LogIn = Console.IsInputRedirected || Console.IsOutputRedirected ? null : LogInAsync,
+            });
         }
         catch (PackageManagerException exception)
         {
             await Console.Error.WriteLineAsync($"error: {exception.Message}");
             return 1;
         }
+    }
+
+    private static async Task<GitHubClient?> LogInAsync()
+    {
+        Console.WriteLine("Without --scope the package belongs to your GitHub account, so log in first.");
+        if (await GitHubLogin.LoginAsync() != 0) return null;
+        return await GitHubLogin.TokenAsync() is { } token ? new GitHubClient(token) : null;
     }
 
     /// <summary>The name in the <c>nebra.toml</c> of <paramref name="project"/>, or <c>null</c> when there is none.</summary>

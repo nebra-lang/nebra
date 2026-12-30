@@ -78,8 +78,9 @@ internal static class Upgrader
         Console.WriteLine($"Latest:  {latest}");
         Console.WriteLine($"Downloading {assetName}...");
 
-        var tempArchive = Path.Combine(Path.GetTempPath(), $"nebra-upgrade-{Guid.NewGuid():N}{(assetName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ? ".tar.gz" : Path.GetExtension(assetName))}");
-        var tempDir = Path.Combine(Path.GetTempPath(), $"nebra-upgrade-{Guid.NewGuid():N}");
+        using var temporary = new TemporaryDirectory("nebra-upgrade");
+        var tempArchive = Path.Combine(temporary.Path, assetName);
+        var tempDir = Path.Combine(temporary.Path, "extracted");
         try
         {
             await DownloadAsync(asset.BrowserDownloadUrl, tempArchive);
@@ -99,50 +100,55 @@ internal static class Upgrader
             Directory.CreateDirectory(tempDir);
             await ExtractAsync(tempArchive, tempDir);
 
-            var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-            var binaryName = isWindows ? "nebra.exe" : "nebra";
-            var newBinary = FindBinary(tempDir, binaryName);
-            if (newBinary == null)
+            var isWindows = OperatingSystem.IsWindows();
+            var updates = InstalledPrograms.FindUpdates(Environment.ProcessPath!, tempDir, isWindows, InstalledPrograms.BelongsToNebra);
+            if (updates.Count == 0)
             {
-                await Console.Error.WriteLineAsync($"Extracted archive does not contain '{binaryName}'.");
+                await Console.Error.WriteLineAsync($"Extracted archive does not contain '{(isWindows ? "nebra.exe" : "nebra")}'.");
                 return 1;
             }
 
-            var currentPath = Environment.ProcessPath!;
-            Console.WriteLine($"Installing to {currentPath}...");
-            try
-            {
-                ReplaceBinary(currentPath, newBinary);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                var hint = isWindows
-                    ? "Try again from an Administrator shell."
-                    : "Try: sudo nebra upgrade  (or reinstall nebra to a user-writable path).";
-                await Console.Error.WriteLineAsync($"Permission denied writing to {currentPath}. {hint}");
-                return 1;
-            }
-            catch (Exception inPlaceEx)
-            {
-                Console.WriteLine($"In-place replace failed ({inPlaceEx.GetType().Name}: {inPlaceEx.Message}).");
-                Console.WriteLine("Scheduling deferred upgrade - a helper will apply it once this process exits.");
-                SpawnDeferredHelper(currentPath, newBinary);
-                Console.WriteLine($"Update will land at {currentPath} shortly. Run `nebra version` afterwards to confirm.");
-                return 0;
-            }
-
-            Console.WriteLine($"Updated nebra: {current} -> {latest}");
-            return 0;
+            return Install(updates, isWindows, $"{current} -> {latest}", SpawnDeferredHelper);
         }
         catch (Exception ex)
         {
             await Console.Error.WriteLineAsync($"Upgrade failed: {ex.Message}");
             return 1;
         }
-        finally
+    }
+
+    /// <summary>
+    /// Puts the new programs in place and returns the exit code of the upgrade. Only programs that
+    /// are in use are left to <paramref name="postpone"/>, as every other failure stays one.
+    /// </summary>
+    internal static int Install(IReadOnlyList<ProgramUpdate> updates, bool isWindows, string versions, Action<IReadOnlyList<ProgramUpdate>> postpone)
+    {
+        var names = string.Join(" and ", updates.Select(update => update.Target));
+        Console.WriteLine($"Installing to {names}...");
+        try
         {
-            try { if (File.Exists(tempArchive)) File.Delete(tempArchive); } catch { }
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            InstalledPrograms.Replace(updates, isWindows);
+            Console.WriteLine($"Updated nebra: {versions}");
+            return 0;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            var hint = isWindows
+                ? "Try again from an Administrator shell."
+                : "Try: sudo nebra upgrade  (or reinstall nebra to a user-writable path).";
+            Console.Error.WriteLine($"Permission denied writing to {names}. {hint}");
+            return 1;
+        }
+        catch (Exception error) when (InstalledPrograms.IsInUse(error, isWindows))
+        {
+            Console.WriteLine($"In use at the moment: {error.Message}");
+            postpone(updates);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"Could not replace {names}: {error.Message}");
+            return 1;
         }
     }
 
@@ -252,34 +258,20 @@ internal static class Upgrader
     }
 
     /// <summary>
-    /// The way out when <see cref="ReplaceBinary"/> fails, for example because the file system
-    /// cannot replace a program that is running. The new binary is copied to a directory of its own
-    /// and started there as <c>_upgrade_apply</c>. It waits for this process to end, copies the
-    /// staged binary over the target and removes its directory. It must not run from the path it
-    /// is going to overwrite, or it fails for the same reason.
+    /// The way out when the programs are in use. The new one is copied to a directory of its own and
+    /// started there as <c>_upgrade_apply</c>. It waits for this process to end, copies the staged
+    /// programs over their targets and removes its directory. It must not run from a path it is
+    /// going to overwrite, or it fails for the same reason.
     /// </summary>
-    private static void SpawnDeferredHelper(string currentPath, string newBinary)
+    private static void SpawnDeferredHelper(IReadOnlyList<ProgramUpdate> updates)
     {
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var helperDir = Path.Combine(Path.GetTempPath(), $"nebra-upgrade-helper-{Guid.NewGuid():N}");
         Directory.CreateDirectory(helperDir);
 
-        var helperBinaryName = isWindows ? "nebra-helper.exe" : "nebra-helper";
-        var helperBinary = Path.Combine(helperDir, helperBinaryName);
-        var stagedSource = Path.Combine(helperDir, isWindows ? "nebra.new.exe" : "nebra.new");
+        var helperBinary = Path.Combine(helperDir, OperatingSystem.IsWindows() ? "nebra-helper.exe" : "nebra-helper");
         var logPath = Path.Combine(helperDir, "log.txt");
-
-        File.Copy(newBinary, helperBinary, overwrite: true);
-        File.Copy(newBinary, stagedSource, overwrite: true);
-
-        if (!isWindows)
-        {
-            var execMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-                | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
-            File.SetUnixFileMode(helperBinary, execMode);
-            File.SetUnixFileMode(stagedSource, execMode);
-        }
+        File.Copy(updates[0].Source, helperBinary, overwrite: true);
+        InstalledPrograms.MakeExecutable(helperBinary);
 
         var psi = new ProcessStartInfo
         {
@@ -296,30 +288,36 @@ internal static class Upgrader
         psi.ArgumentList.Add("_upgrade_apply");
         psi.ArgumentList.Add("--pid");
         psi.ArgumentList.Add(Environment.ProcessId.ToString());
-        psi.ArgumentList.Add("--source");
-        psi.ArgumentList.Add(stagedSource);
-        psi.ArgumentList.Add("--target");
-        psi.ArgumentList.Add(currentPath);
+        foreach (var (target, source) in updates)
+        {
+            var staged = Path.Combine(helperDir, Path.GetFileName(target) + ".new");
+            File.Copy(source, staged, overwrite: true);
+            psi.ArgumentList.Add("--source");
+            psi.ArgumentList.Add(staged);
+            psi.ArgumentList.Add("--target");
+            psi.ArgumentList.Add(target);
+        }
         psi.ArgumentList.Add("--cleanup-dir");
         psi.ArgumentList.Add(helperDir);
         psi.ArgumentList.Add("--log");
         psi.ArgumentList.Add(logPath);
 
         Process.Start(psi);
-        // Intentionally don't wait. Helper continues independently after this
-        // process exits; on Unix init reaps it, on Windows the OS handles it.
+        Console.WriteLine("A helper replaces it once this command has ended. Run `nebra version` afterwards to confirm.");
+        Console.WriteLine($"If the version stays the same, the reason is in {logPath}.");
     }
 
     /// <summary>
     /// What the helper runs: waits until the <c>nebra</c> that started it is gone, then copies the
-    /// staged binary over the target. It tries several times, as another <c>nebra</c>, such as the
-    /// language server of an editor, may still be using the target.
+    /// staged programs over their targets. It tries several times, as another <c>nebra</c>, such as
+    /// the language server of an editor, may still be using them. Released versions start it with
+    /// one <c>--source</c> and <c>--target</c>, so these names have to stay.
     /// </summary>
     public static async Task<int> RunDeferredApplyAsync(string[] args)
     {
         int? pid = null;
         string? source = null;
-        string? target = null;
+        var updates = new List<ProgramUpdate>();
         string? cleanupDir = null;
         string? logPath = null;
 
@@ -333,7 +331,8 @@ internal static class Upgrader
                 case "--source" when i + 1 < args.Length:
                     source = args[++i]; break;
                 case "--target" when i + 1 < args.Length:
-                    target = args[++i]; break;
+                    if (source != null) updates.Add(new ProgramUpdate(args[++i], source));
+                    break;
                 case "--cleanup-dir" when i + 1 < args.Length:
                     cleanupDir = args[++i]; break;
                 case "--log" when i + 1 < args.Length:
@@ -341,7 +340,7 @@ internal static class Upgrader
             }
         }
 
-        if (source == null || target == null)
+        if (updates.Count == 0)
         {
             Log(logPath, "missing required --source or --target");
             return 1;
@@ -369,21 +368,14 @@ internal static class Upgrader
         // a tick to fully unmap the text segment. 500ms is generous.
         await Task.Delay(500);
 
-        Log(logPath, $"applying {source} -> {target}");
+        Log(logPath, $"applying {string.Join(", ", updates)}");
 
         Exception? lastError = null;
         for (var attempt = 1; attempt <= 10; attempt++)
         {
             try
             {
-                File.Copy(source, target, overwrite: true);
-                if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                {
-                    File.SetUnixFileMode(target,
-                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-                        | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                }
+                InstalledPrograms.Overwrite(updates);
                 Log(logPath, $"success on attempt {attempt}");
                 TryRemoveDir(cleanupDir);
                 return 0;
@@ -420,12 +412,7 @@ internal static class Upgrader
 
     public static void CleanupStaleBackup()
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-        var current = Environment.ProcessPath;
-        if (string.IsNullOrEmpty(current)) return;
-        var old = current + ".old";
-        if (!File.Exists(old)) return;
-        try { File.Delete(old); } catch { /* still locked from a sibling invocation; retry next time */ }
+        if (OperatingSystem.IsWindows() && Environment.ProcessPath is { Length: > 0 } running) InstalledPrograms.DeleteBackups(running);
     }
 
     private static void EmitNotice(string current, string latest)
@@ -532,15 +519,6 @@ internal static class Upgrader
         throw new NotSupportedException($"Unsupported archive format: {archivePath}");
     }
 
-    private static string? FindBinary(string root, string name)
-    {
-        var direct = Path.Combine(root, name);
-        if (File.Exists(direct)) return direct;
-        foreach (var f in Directory.EnumerateFiles(root, name, SearchOption.AllDirectories))
-            return f;
-        return null;
-    }
-
     private static string? PickAssetForPlatform()
     {
         var system = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : OperatingSystem.IsLinux() ? "linux" : "";
@@ -556,51 +534,6 @@ internal static class Upgrader
         ("linux" or "win", "x64" or "arm64") or ("osx", "arm64") => $"nebra-{system}-{processor}{(system == "win" ? ".zip" : ".tar.gz")}",
         _ => null,
     };
-
-    private static void ReplaceBinary(string currentPath, string newBinary)
-    {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            // Windows locks running .exe files: overwrite/delete are forbidden,
-            // but rename of the running .exe is allowed. Move current out of the
-            // way, drop the new binary in. The .old file is removed on the next
-            // nebra invocation (see CleanupStaleBackup).
-            var oldPath = currentPath + ".old";
-            if (File.Exists(oldPath))
-            {
-                try { File.Delete(oldPath); } catch { }
-            }
-            File.Move(currentPath, oldPath);
-            try
-            {
-                File.Move(newBinary, currentPath);
-            }
-            catch
-            {
-                try { File.Move(oldPath, currentPath); } catch { }
-                throw;
-            }
-        }
-        else
-        {
-            // Unix: replacing a running binary via rename(2) is safe (kernel
-            // keeps the old inode mapped for the running process). But if the
-            // staged file lives on a different filesystem than the target
-            // (e.g. extracted to /tmp which is tmpfs while the binary lives
-            // under $HOME on the root fs), File.Move falls back to copy+
-            // delete and the copy hits ETXTBSY because it opens the running
-            // exe for writing. Stage a sibling of the target so the final
-            // move is a same-fs rename.
-            var stagedPath = currentPath + ".new";
-            try { if (File.Exists(stagedPath)) File.Delete(stagedPath); } catch { }
-            File.Copy(newBinary, stagedPath, overwrite: true);
-            File.SetUnixFileMode(stagedPath,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-                | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            File.Move(stagedPath, currentPath, overwrite: true);
-        }
-    }
 
     /// <summary>
     /// Whether <paramref name="version"/> is a later one than <paramref name="other"/>. A version

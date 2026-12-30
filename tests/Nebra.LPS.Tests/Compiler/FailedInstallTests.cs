@@ -29,8 +29,8 @@ public sealed class FailedInstallTests : IDisposable
     private Dictionary<string, string> State()
     {
         var files = new[] { "nebra.toml", "nebra.lock" }.Where(name => _workspace.Exists($"app/{name}")).ToDictionary(name => name, name => _workspace.Read($"app/{name}"));
-        foreach (var package in Directory.GetFileSystemEntries(_workspace.PathOf("app/nebra_modules")))
-            files.Add(package, File.ReadAllText(Path.Combine(package, "version.txt")));
+        foreach (var entry in Directory.GetFileSystemEntries(_workspace.PathOf("app/nebra_modules")))
+            files.Add(entry, File.ReadAllText(Directory.Exists(entry) ? Path.Combine(entry, "version.txt") : entry));
         return files;
     }
 

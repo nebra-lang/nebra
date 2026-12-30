@@ -178,7 +178,7 @@ internal sealed class ConfigLoader
         }
         catch (TomlException exception)
         {
-            throw new ConfigException(path, exception.Message.Replace(") : error : ", "): "));
+            throw new ConfigException(path, TypeMismatch.Describe(exception.Message.Replace(") : error : ", "): "), path, text));
         }
     }
 

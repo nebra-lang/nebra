@@ -238,6 +238,7 @@ public sealed class ProjectCreator
 
         DirectoryTree.Of(stagingDir, directory => Path.GetFileName(directory) is ".git" or "nebra_modules" or BuildRecord.DirectoryName || skippedDirectory != null && SourcePaths.IsSame(directory, skippedDirectory)).CopyTo(project.Path);
         if (setupPath != null) Console.WriteLine($"Template copied to '{project.Path}'. Setup skipped.");
+        else ReportCreated(project);
         return 0;
     }
 
@@ -276,7 +277,7 @@ public sealed class ProjectCreator
             if (!runtime.RunFile(luaPath)) return 1;
 
             Console.WriteLine();
-            Console.WriteLine($"{Terminal.StyleOf(32)}✓{Terminal.StyleOf(0)} Project created at {project.Path}");
+            ReportCreated(project);
             return 0;
         }
         finally
@@ -284,6 +285,9 @@ public sealed class ProjectCreator
             Environment.CurrentDirectory = originalDirectory;
         }
     }
+
+    private static void ReportCreated(NewProjectDirectory project) =>
+        Console.WriteLine($"{Terminal.StyleOf(32)}✓{Terminal.StyleOf(0)} Project created at {project.Path}");
 
     private static async Task<bool> CompileSetupAsync(string setupPath, string outputDirectory, SourceLocations locations)
     {

@@ -29,12 +29,10 @@ public static class DocSiteBuilder
         if (!succeeded) return null;
 
         var site = new DocSite { ProjectName = config.Name ?? "nebra project", ProjectVersion = config.Version };
-        foreach (var package in compiler.Packages.Values)
+        var exports = new DocExports(compiler.AllPackages);
+        foreach (var (package, file) in FilesOnce(compiler).Where(source => IsInside(source.File.Filename, sourceDirectory)))
         {
-            foreach (var file in package.Files.Where(file => IsInside(file.Filename, sourceDirectory)))
-            {
-                site.Modules.AddRange(BuildModules(package, file, sourceDirectory).Where(module => module.Symbols.Count > 0 || module.Doc != null));
-            }
+            site.Modules.AddRange(BuildModules(exports, package, file, sourceDirectory).Where(module => module.Symbols.Count > 0 || module.Doc != null));
         }
 
         site.Modules.Sort((left, right) => string.CompareOrdinal(left.Name, right.Name));
@@ -64,6 +62,13 @@ public static class DocSiteBuilder
         return copy;
     }
 
+    /// <summary>Every file of a build once, as a declaration file is part of every package that imports it.</summary>
+    private static IEnumerable<(PackageContext Package, PreparsedFile File)> FilesOnce(NebraCompiler compiler) => compiler.Packages
+        .SelectMany(package => package.Value.Files.Select(file => (Package: package.Value, File: file, IsOwn: file.Filename == package.Key)))
+        .GroupBy(source => source.File.Filename)
+        .Select(sources => sources.OrderByDescending(source => source.IsOwn).First())
+        .Select(source => (source.Package, source.File));
+
     private static bool IsInside(string? file, string directory)
     {
         return !string.IsNullOrEmpty(file) && SourcePaths.IsInside(file, directory);
@@ -75,17 +80,16 @@ public static class DocSiteBuilder
     /// The module <paramref name="file"/> is, or for a declaration file every module it declares
     /// and one with its globals.
     /// </summary>
-    private static IEnumerable<DocModule> BuildModules(PackageContext package, PreparsedFile file, string sourceDirectory)
+    private static IEnumerable<DocModule> BuildModules(DocExports exports, PackageContext package, PreparsedFile file, string sourceDirectory)
     {
-        var writer = new SymbolWriter(new DocSignatures(package));
         var path = Path.GetRelativePath(sourceDirectory, file.Filename!).Replace('\\', '/');
         if (!file.IsDeclarationFile)
         {
-            yield return Module(path[..^".neb".Length], file.Hir.Body.SelectMany(writer.Exported));
+            yield return Module(path[..^".neb".Length], exports.OfSource(package, file));
             yield break;
         }
 
-        yield return Module(path[..^".d.neb".Length], file.Hir.Body.Where(statement => statement is not DeclareModuleDecl).SelectMany(writer.Declared));
+        yield return Module(path[..^".d.neb".Length], exports.OfDeclarationFile(package, file));
         foreach (var declared in file.Hir.Body.OfType<DeclareModuleDecl>())
         {
             yield return new DocModule
@@ -93,51 +97,63 @@ public static class DocSiteBuilder
                 Name = declared.ModuleName.Name,
                 FilePath = file.Filename!,
                 Doc = declared.Doc,
-                Symbols = declared.Members.SelectMany(writer.Declared).ToList(),
+                Symbols = Symbols(exports.OfModule(package, declared)),
             };
         }
 
-        DocModule Module(string name, IEnumerable<DocSymbol> symbols) => new()
+        DocModule Module(string name, IEnumerable<DocExport> exported) => new()
         {
             Name = name,
             FilePath = file.Filename!,
             Doc = file.Hir.Doc,
-            Symbols = symbols.ToList(),
+            Symbols = Symbols(exported),
         };
     }
+
+    private static List<DocSymbol> Symbols(IEnumerable<DocExport> exports) => exports.SelectMany(export => new SymbolWriter(new DocSignatures(export.Package)).Exported(export)).ToList();
 
     #endregion
 
     /// <summary>Turns declarations into the symbols of a page.</summary>
     private sealed class SymbolWriter(DocSignatures signatures)
     {
-        public IEnumerable<DocSymbol> Exported(Stmt statement) => statement switch
+        public IEnumerable<DocSymbol> Exported(DocExport export) => export switch
         {
-            ExportStmt export => Declared(export.Declaration),
-            ExtendDecl { IsExported: true, IsDeclare: false } extension => Declared(extension),
+            ExportedDeclaration declared => Declared(declared),
+            ExportedValue value => [Value(value)],
             _ => [],
         };
 
-        public IEnumerable<DocSymbol> Declared(Stmt statement)
+        private DocSymbol Value(ExportedValue exported)
         {
-            switch (statement)
+            if (exported.Value is not FunctionDefExpr function) return Variable(exported.Name, signatures.OfType(exported.Type), exported.Doc);
+
+            var inferred = signatures.TypeOf(exported.Type) as FunctionType;
+            return Function(exported.Name, inferred, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, exported.Doc);
+        }
+
+        private IEnumerable<DocSymbol> Declared(ExportedDeclaration exported)
+        {
+            var alias = exported.Alias;
+            switch (exported.Declaration)
             {
                 case FunctionDecl function:
-                    return [Function(Name(function.NamePath, function.MethodName), function.NamePath[0], function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                    return [Function(alias ?? Name(function.NamePath, function.MethodName), function.Signature ?? signatures.TypeOf(function.NamePath[0]) as FunctionType, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
                 case LocalFunctionDecl function:
-                    return [Function(function.Name.Name, function.Name, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                    return [Function(alias ?? function.Name.Name, signatures.TypeOf(function.Name) as FunctionType, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
                 case DeclareFunctionDecl function:
-                    return [Function(Name(function.NamePath, function.MethodName), function.NamePath[0], function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                    return [Function(alias ?? Name(function.NamePath, function.MethodName), signatures.TypeOf(function.NamePath[0]) as FunctionType, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
                 case LocalDecl local:
-                    return local.Variables.Select(variable => Variable(variable.Name, local.Doc));
+                    return local.Variables.Where(variable => exported.Only == null || variable.Name.Name == exported.Only)
+                        .Select(variable => Variable(alias ?? variable.Name.Name, signatures.OfSymbol(variable.Name), local.Doc));
                 case DeclareVariableDecl variable:
-                    return [Variable(variable.Name, variable.Doc)];
+                    return [Variable(alias ?? variable.Name.Name, signatures.OfSymbol(variable.Name), variable.Doc)];
                 case EnumDecl enumeration:
-                    return [Enumeration(enumeration)];
+                    return [Enumeration(enumeration, alias ?? enumeration.Name.Name)];
                 case ClassDecl type:
-                    return [Class(type)];
+                    return [Class(type, alias ?? type.Name.Name)];
                 case InterfaceDecl type:
-                    return [Interface(type)];
+                    return [Interface(type, alias ?? type.Name.Name)];
                 case ExtendDecl extension:
                     return [Extension(extension)];
                 default:
@@ -150,9 +166,9 @@ public static class DocSiteBuilder
             return string.Join(".", path.Select(part => part.Name)) + (method == null ? "" : ":" + method.Name);
         }
 
-        private DocSymbol Function(string name, NameRef symbol, bool isAsync, List<TypeParamDef> typeParameters, List<Parameter> parameters, TypeRef? returnType, DocComment? doc)
+        private DocSymbol Function(string name, FunctionType? inferred, bool isAsync, List<TypeParamDef> typeParameters, List<Parameter> parameters, TypeRef? returnType, DocComment? doc)
         {
-            var returned = signatures.OfReturn(returnType, signatures.TypeOf(symbol) as FunctionType);
+            var returned = signatures.OfReturn(returnType, inferred);
             return new DocSymbol
             {
                 Name = name,
@@ -162,22 +178,22 @@ public static class DocSiteBuilder
             };
         }
 
-        private DocSymbol Variable(NameRef name, DocComment? doc) => new()
+        private static DocSymbol Variable(string name, string type, DocComment? doc) => new()
         {
-            Name = name.Name,
+            Name = name,
             Kind = DocSymbolKind.Variable,
-            Signature = $"{name.Name}: {signatures.OfSymbol(name)}",
+            Signature = $"{name}: {type}",
             Doc = doc,
         };
 
-        private DocSymbol Enumeration(EnumDecl enumeration)
+        private DocSymbol Enumeration(EnumDecl enumeration, string name)
         {
             var values = (signatures.TypeOf(enumeration.Name) as EnumType)?.Members.DistinctBy(member => member.Name).ToDictionary(member => member.Name, member => member.Value);
             return new DocSymbol
             {
-                Name = enumeration.Name.Name,
+                Name = name,
                 Kind = DocSymbolKind.Enum,
-                Signature = $"enum {enumeration.Name.Name}",
+                Signature = $"enum {name}",
                 Doc = enumeration.Doc,
                 Members = enumeration.Members.Select(member => new DocMember
                 {
@@ -196,15 +212,15 @@ public static class DocSiteBuilder
             _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
         };
 
-        private DocSymbol Class(ClassDecl declaration)
+        private DocSymbol Class(ClassDecl declaration, string name)
         {
             var type = signatures.TypeOf(declaration.Name) as ClassType;
             var modifiers = (declaration.IsAbstract ? "abstract " : "") + (declaration.IsSealed ? "sealed " : "");
             return new DocSymbol
             {
-                Name = declaration.Name.Name,
+                Name = name,
                 Kind = DocSymbolKind.Class,
-                Signature = $"{modifiers}class {declaration.Name.Name}{signatures.TypeParameters(declaration.TypeParams)}",
+                Signature = $"{modifiers}class {name}{signatures.TypeParameters(declaration.TypeParams)}",
                 Doc = declaration.Doc,
                 BaseTypes = declaration.BaseClass == null ? [] : [type?.BaseClass == null ? declaration.BaseClass.Name : signatures.OfType(type.BaseClass)],
                 Implements = type?.Interfaces.Count == declaration.Interfaces.Count
@@ -261,14 +277,14 @@ public static class DocSiteBuilder
                 [], accessor.Parameters, returned, accessor.Doc);
         }
 
-        private DocSymbol Interface(InterfaceDecl declaration)
+        private DocSymbol Interface(InterfaceDecl declaration, string name)
         {
             var type = signatures.TypeOf(declaration.Name) as InterfaceType;
             return new DocSymbol
             {
-                Name = declaration.Name.Name,
+                Name = name,
                 Kind = DocSymbolKind.Interface,
-                Signature = $"{(declaration.IsContract ? "contract" : "interface")} {declaration.Name.Name}{signatures.TypeParameters(declaration.TypeParams)}",
+                Signature = $"{(declaration.IsContract ? "contract" : "interface")} {name}{signatures.TypeParameters(declaration.TypeParams)}",
                 Doc = declaration.Doc,
                 BaseTypes = type?.BaseInterfaces.Count == declaration.BaseInterfaces.Count
                     ? type.BaseInterfaces.Select(signatures.OfType).ToList()

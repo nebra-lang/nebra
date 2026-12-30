@@ -29,11 +29,11 @@ public sealed class RegistryRequestsTests
         }
     }
 
-    private RegistryRequests Requests(FakeGitHub? gitHub)
+    private RegistryRequests Requests(FakeGitHub? gitHub, Func<Task<GitHubClient?>>? logIn = null)
     {
         return new RegistryRequests(gitHub == null ? null : new GitHubClient("token", gitHub), _opened.Add)
         {
-            Interval = TimeSpan.Zero, Patience = TimeSpan.FromSeconds(20),
+            Interval = TimeSpan.Zero, Patience = TimeSpan.FromSeconds(20), LogIn = logIn,
         };
     }
 
@@ -78,6 +78,33 @@ public sealed class RegistryRequestsTests
     public async Task APackageIsPublishedUnderItsScopeOrTheAccount(string name, string? scope, string expected)
     {
         Assert.Equal(expected, await Requests(new FakeGitHub("{\"login\": \"Someone\"}")).PackageNameAsync(name, scope));
+    }
+
+    [Fact]
+    public async Task ANameThatNeedsTheAccountStartsTheLogin()
+    {
+        var gitHub = new FakeGitHub("{\"login\": \"Someone\"}", "{\"number\": 7}", "{\"state\": \"closed\"}", Comments("✅ published"));
+        var logins = 0;
+        var requests = Requests(null, () =>
+        {
+            logins++;
+            return Task.FromResult<GitHubClient?>(new GitHubClient("token", gitHub));
+        });
+
+        Assert.Equal("@someone/lib", await requests.PackageNameAsync("lib", null));
+        Assert.Equal(0, await requests.SendAsync("publish @someone/lib", Request));
+        Assert.Equal(1, logins);
+        Assert.Empty(_opened);
+    }
+
+    [Fact]
+    public async Task ALoginThatFailsOrIsNotNeededSendsNothing()
+    {
+        await Assert.ThrowsAsync<PackageManagerException>(() => Requests(null, () => Task.FromResult<GitHubClient?>(null)).PackageNameAsync("lib", null));
+
+        var unneeded = Requests(null, () => throw new InvalidOperationException("no login is needed"));
+        Assert.Equal("@my-org/lib", await unneeded.PackageNameAsync("lib", "my-org"));
+        Assert.Equal("@my-org/lib", await unneeded.PackageNameAsync("@my-org/lib", null));
     }
 
     [Theory]

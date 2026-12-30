@@ -22,6 +22,8 @@ internal sealed class DocSignatures(PackageContext package)
         return package.Syms.GetByID(name.Sym, out var symbol) && package.Types.GetByID(symbol.Type, out var type) ? type : null;
     }
 
+    public IR.Type? TypeOf(TypID id) => package.Types.GetByID(id, out var type) ? type : null;
+
     /// <summary>
     /// The type of a member. It has no symbol, so its annotation holds the type when there is one.
     /// </summary>

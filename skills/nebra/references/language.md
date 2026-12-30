@@ -517,9 +517,12 @@ In versions after 0.5.25:
 - `arg` is declared and empty without arguments. A project that declares `arg` itself has to drop that declaration. In 0.5.25 and before it has to be declared with `declare arg: string[]` and is nil without arguments.
 - A test imports project modules by the names the project uses, such as `from "calc"` for `src/calc.neb`. Up to 0.5.25 only `from "../src/calc"` works from `tests/`.
 - `nebra test` exits with 1 when no test matches the filter, and fails a test that calls `os.exit`. An error outside of a test fails its file only.
-- `toThrow(message)` looks into error objects, `toEqual` accepts tables that contain themselves, `toBeNear` fails for nan.
+- An async test or hook fails when it has not finished at the end of the test, such as one that awaits something nobody completes. Up to 0.5.25 it passes.
+- `toThrow(message)` looks into the field `message` and the text of an error and takes callable tables too, `toEqual` accepts tables that contain themselves, `toBeNear` fails for nan.
 - A failing library function raises an error with its position, which `pcall` catches any number of times. Up to 0.5.25 the second caught error ends the process.
 - `json`, `fs`, `http`, `console` and `project` pass UTF-8 text through, `fs` and `http` binary strings too. Up to 0.5.25 every byte beyond ASCII becomes `?`.
+- `os.execute` and `close` of `io.popen` return the exit code on Linux and macOS as Lua does, and `io.popen` works there. Up to 0.5.25 `io.popen` is refused and `os.execute` returns the code times 256.
+- `http` keeps no cookies between requests, a list in `query` repeats the parameter, and a table or function where a text belongs is an error.
 
 Up to 0.5.25 run every command in the directory of `nebra.toml`; later versions find it from any directory below.
 

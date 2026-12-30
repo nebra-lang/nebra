@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Nebra.Compiler;
 using Nebra.Configuration.Converter;
+using Nebra.Runtime;
 using Tomlyn.Serialization;
 
 namespace Nebra.PackageManager;
@@ -44,7 +45,7 @@ public static class Linker
                 TryJunctionThenFallback(source, target);
                 break;
             case LinkerKind.Copy:
-                CopyDirectory(source, target);
+                Copy(source, target);
                 break;
             default:
                 throw new NotSupportedException($"linker '{kind}' not supported");
@@ -66,7 +67,7 @@ public static class Linker
                 return;
             }
         }
-        CopyDirectory(source, target);
+        Copy(source, target);
     }
 
     private static void TryJunctionThenFallback(string source, string target)
@@ -96,7 +97,7 @@ public static class Linker
             using var proc = Process.Start(psi);
             if (proc is null)
             {
-                CopyDirectory(source, target);
+                Copy(source, target);
                 return;
             }
             proc.WaitForExit();
@@ -106,20 +107,16 @@ public static class Linker
         {
             // fall through
         }
-        CopyDirectory(source, target);
+        Copy(source, target);
     }
 
-    private static void CopyDirectory(string source, string target)
+    /// <summary>
+    /// Copies the package in <paramref name="source"/> to <paramref name="target"/>, without its
+    /// repository, the record of its builds and the packages installed in it. The target may be below the latter.
+    /// </summary>
+    public static void Copy(string source, string target)
     {
-        Directory.CreateDirectory(target);
-        foreach (var file in InstalledPackages.EnumerateFilesSafely(source, "*"))
-        {
-            var relative = Path.GetRelativePath(source, file);
-            if (relative.Split(Path.DirectorySeparatorChar)[0] is ".git" or BuildRecord.DirectoryName) continue;
-
-            var destination = Path.Combine(target, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination, overwrite: true);
-        }
+        string[] leftOut = [Path.Combine(source, ".git"), Path.Combine(source, BuildRecord.DirectoryName)];
+        DirectoryTree.Of(source, directory => leftOut.Contains(directory) || Path.GetFileName(directory) == InstalledPackages.ModulesDirName).CopyTo(target);
     }
 }

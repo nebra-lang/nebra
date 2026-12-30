@@ -1,6 +1,7 @@
 ﻿using System.Formats.Tar;
 using System.Security.Cryptography;
 using System.Text;
+using Nebra.Runtime;
 
 namespace Nebra.PackageManager;
 
@@ -163,10 +164,10 @@ public sealed class GitFetcher
     public async Task<string> EnsurePackageAsync(PackageSpec spec, string commit, bool offline = false)
     {
         var storePath = NebraHome.PackagePath(spec.Host!, spec.Owner!, spec.Repo!, commit, spec.Subdir);
-        if (HasFiles(storePath)) return storePath;
+        if (IsFetched(storePath)) return storePath;
 
         using var repository = await HomeLock.ForRepositoryAsync(spec);
-        if (HasFiles(storePath)) return storePath;
+        if (IsFetched(storePath)) return storePath;
 
         var barePath = NebraHome.BareClonePath(spec.Host!, spec.Owner!, spec.Repo!);
         if (!Directory.Exists(barePath) || !await CommitExistsAsync(barePath, commit))
@@ -180,8 +181,19 @@ public sealed class GitFetcher
                     : $"commit {commit[..8]} is no longer in {spec.CloneUrl}. Run `nebra pm update` with the name of the package to move to another one.");
         }
 
+        ModulesDirectory.Delete(storePath);
         await EnsureSnapshotAsync(barePath, commit, storePath, spec.Subdir, recordsIntegrity: true);
         return storePath;
+    }
+
+    /// <summary>
+    /// Whether the store has the package at <paramref name="storePath"/> as it was fetched. Nebra
+    /// 0.5.25 and earlier ran install scripts in the store and recorded nothing about it, so what
+    /// they left of a package with scripts is fetched again.
+    /// </summary>
+    private static bool IsFetched(string storePath)
+    {
+        return HasFiles(storePath) && (File.Exists(IntegrityPath(storePath)) || !PackageManifest.HasInstallScripts(PackageManifest.Load(storePath)));
     }
 
     private static bool HasFiles(string directory)
@@ -190,8 +202,8 @@ public sealed class GitFetcher
     }
 
     /// <summary>
-    /// The integrity <paramref name="storePath"/> had when it was fetched. Install scripts may
-    /// have changed the files since, which makes it no other package.
+    /// The integrity <paramref name="storePath"/> had when it was fetched, for what Nebra 0.5.25 and
+    /// earlier put there the one it has now.
     /// </summary>
     public static string FetchedIntegrity(string storePath)
     {
@@ -363,7 +375,7 @@ public sealed class GitFetcher
             var relBytes = Encoding.UTF8.GetBytes(rel + "\0");
             sha.TransformBlock(relBytes, 0, relBytes.Length, null, 0);
 
-            using var fs = File.OpenRead(f);
+            using var fs = Contents(f);
             int read;
             while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
                 sha.TransformBlock(buffer, 0, read, null, 0);
@@ -372,5 +384,11 @@ public sealed class GitFetcher
 
         sha.TransformFinalBlock([], 0, 0);
         return "sha256-" + Convert.ToHexString(sha.Hash!).ToLowerInvariant();
+    }
+
+    /// <summary>What is in <paramref name="file"/>, for a link that leads to nothing the path it names.</summary>
+    private static Stream Contents(string file)
+    {
+        return DirectoryTree.LeadsNowhere(file) ? new MemoryStream(Encoding.UTF8.GetBytes(new FileInfo(file).LinkTarget!)) : File.OpenRead(file);
     }
 }

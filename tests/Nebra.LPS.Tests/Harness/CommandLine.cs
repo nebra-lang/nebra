@@ -12,6 +12,9 @@ public sealed class CommandLine : IDisposable
     /// <summary>The directory the commands create their temporary files in.</summary>
     public string Temporary { get; }
 
+    /// <summary>What the commands read from their standard input.</summary>
+    public string Input { get; set; } = "";
+
     public CommandLine(params (string Path, string Content)[] files)
     {
         Root = Directory.CreateTempSubdirectory("nebra-command-line").FullName;
@@ -41,6 +44,7 @@ public sealed class CommandLine : IDisposable
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
 
         var process = Process.Start(start)!;
+        process.StandardInput.Write(Input);
         process.StandardInput.Close();
         return process;
     }

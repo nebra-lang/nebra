@@ -13,10 +13,14 @@ namespace Nebra.PackageManager;
 public sealed class ModulesDirectory : IDisposable
 {
     private const string SetAsideName = ".replaced";
+    private const int MostDeletions = 5;
+
+    private static readonly TimeSpan DeletionInterval = TimeSpan.FromMilliseconds(50);
 
     private readonly string _path;
     private readonly string _setAsidePath;
     private readonly Stack<(string Path, string? SetAside)> _changes = [];
+    private readonly string _scriptedPath;
     private readonly TerminationHandler _termination;
     private bool _isChanging;
     private bool _isNew;
@@ -25,8 +29,13 @@ public sealed class ModulesDirectory : IDisposable
     {
         _path = Path.Combine(projectDirectory, InstalledPackages.ModulesDirName);
         _setAsidePath = Path.Combine(_path, SetAsideName);
+        _scriptedPath = Path.Combine(_path, ScriptedPackages.FileName);
+        Scripted = ScriptedPackages.Load(_scriptedPath);
         _termination = new TerminationHandler(Restore);
     }
+
+    /// <summary>The packages whose install scripts ran, which are written down when the installation is finished.</summary>
+    internal ScriptedPackages Scripted { get; }
 
     /// <summary>Creates the directory, and refuses one that is a link, since its target belongs to someone else.</summary>
     public void Prepare()
@@ -49,9 +58,11 @@ public sealed class ModulesDirectory : IDisposable
         lock (_changes)
         {
             RequireChanging();
+            if (!Scripted.IsEmpty || File.Exists(_scriptedPath)) Replace(_scriptedPath);
+            if (!Scripted.IsEmpty) Scripted.Save(_scriptedPath);
             save();
             _isChanging = false;
-            Delete(_setAsidePath);
+            DeleteSetAside();
         }
     }
 
@@ -71,7 +82,7 @@ public sealed class ModulesDirectory : IDisposable
             _isChanging = false;
             while (_changes.TryPop(out var change))
             {
-                Delete(change.Path);
+                Discard(change.Path);
                 var parent = Path.GetDirectoryName(change.Path)!;
                 if (change.SetAside != null)
                 {
@@ -81,8 +92,41 @@ public sealed class ModulesDirectory : IDisposable
                 else if (parent != _path) DeleteWhenEmpty(parent);
             }
 
-            Delete(_setAsidePath);
+            DeleteSetAside();
             if (_isNew) DeleteWhenEmpty(_path);
+        }
+    }
+
+    /// <summary>
+    /// Takes away what the installation put at <paramref name="path"/>. A directory is moved away
+    /// first, because a script that is still running may go on writing into it.
+    /// </summary>
+    private void Discard(string path)
+    {
+        if (IsLink(path) || !Directory.Exists(path))
+        {
+            Delete(path);
+            return;
+        }
+
+        Directory.CreateDirectory(_setAsidePath);
+        Directory.Move(path, Path.Combine(_setAsidePath, $"discarded-{_changes.Count.ToString(CultureInfo.InvariantCulture)}"));
+    }
+
+    /// <summary>Deletes what was set aside. What cannot be deleted now is by the next installation.</summary>
+    private void DeleteSetAside()
+    {
+        for (var attempt = 0; attempt < MostDeletions; attempt++)
+        {
+            try
+            {
+                Delete(_setAsidePath);
+                return;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(DeletionInterval);
+            }
         }
     }
 
@@ -122,15 +166,28 @@ public sealed class ModulesDirectory : IDisposable
         else Directory.Move(source, target);
     }
 
-    /// <summary>
-    /// Makes room for the package <paramref name="name"/> and returns the path it is linked at. The
-    /// directory of its scope is created, and replaces a link of that name.
-    /// </summary>
-    public string MakeRoomFor(string name)
+    /// <summary>Whether the package <paramref name="name"/> is what its scripts made of the files with the integrity <paramref name="fetched"/> before.</summary>
+    internal bool KeepScripted(string name, string fetched)
     {
-        var path = PathFor(name);
-        Replace(path);
-        return path;
+        PackageName.Require(name);
+        return Scripted.Keep(name, fetched, Path.Combine([_path, .. name.Split('/')]));
+    }
+
+    /// <summary>
+    /// Makes room for the package <paramref name="name"/>, lets <paramref name="link"/> put it at the
+    /// path it is given, and returns that path. The directory of its scope is created, and replaces
+    /// a link of that name.
+    /// </summary>
+    public string Put(string name, Action<string> link)
+    {
+        lock (_changes)
+        {
+            RequireChanging();
+            var path = PathFor(name);
+            Replace(path);
+            link(path);
+            return path;
+        }
     }
 
     private string PathFor(string name)

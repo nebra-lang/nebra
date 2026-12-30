@@ -14,6 +14,12 @@ public static class Registry
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
+    /// <summary>
+    /// The old index used in place of one that could not be loaded, and where from. A command does
+    /// not try again for every package, which would take long and repeat the warning.
+    /// </summary>
+    private static (string Url, Dictionary<string, string> Index)? _outdated;
+
     private static string IndexCachePath => Path.Combine(NebraHome.CacheRoot, "registry", "index.json");
 
     /// <summary>
@@ -88,6 +94,7 @@ public static class Registry
     {
         if (!forceRefresh && TryReadFreshCache(out var cached))
             return cached;
+        if (_outdated is { } known && known.Url == EffectiveUrl()) return known.Index;
 
         try
         {
@@ -98,6 +105,7 @@ public static class Registry
             if (TryReadAnyCache(out var stale))
             {
                 Console.Error.WriteLine($"warning: registry refresh failed ({ex.Message}); using stale cache");
+                _outdated = (EffectiveUrl(), stale);
                 return stale;
             }
             throw new PackageManagerException($"could not load registry index from {EffectiveUrl()}: {ex.Message}");

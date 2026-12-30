@@ -17,7 +17,7 @@ public sealed class ConfigurationTests
     [Theory]
     [InlineData("name = \"test\"\n[[[broken\n", 1, "Unexpected token")]
     [InlineData("name = \"test\"\ntarget = \"9.9\"\n", 1, "Invalid Lua version string: '9.9'")]
-    [InlineData("name = \"test\"\n\n[code]\nindex_base = \"one\"\n", 3, "Expected Integer")]
+    [InlineData("name = \"test\"\n\n[code]\nindex_base = \"one\"\n", 3, "'code.index_base' has to be a whole number")]
     public async Task ABrokenConfigurationIsReportedAndNotUsed(string broken, int line, string message)
     {
         await using var session = await StartAsync(Strict);

@@ -447,7 +447,7 @@ declare math: MathLib
 
 --- An open file, as returned by `io.open`. Call its methods with `:`, such as `file:read("a")`.
 declare interface IoFile
-    --- Closes the file. For one opened with `io.popen`, how the program ended and its exit status follow (Lua 5.2+).
+    --- Closes the file. For one opened with `io.popen`, `"exit"` or `"signal"` and the exit code or the number of the signal follow (Lua 5.2+).
     --- @return boolean? true, or nil and an error message
     method close(): boolean?
     --- Writes any buffered data to the file.
@@ -581,7 +581,7 @@ declare interface OsLib
     function difftime(t2: number, t1: number): number
     --- Runs a shell command.
     --- @param command string? the command; without one, reports whether a shell is available
-    --- @return any whether it succeeded, how it ended and its exit status
+    --- @return any true or nil when it failed, `"exit"` or `"signal"`, and the exit code or the number of the signal (Lua 5.2+); Lua 5.1 and LuaJIT give one number
     function execute(command: string?): any
     --- Ends the program. Never returns.
     --- @param code any? `true` or an exit code for success (default), `false` for failure

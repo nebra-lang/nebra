@@ -3,6 +3,7 @@ local M = {}
 local dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, rawget, setmetatable, tostring, type, xpcall =
     dofile, getmetatable, ipairs, next, pairs, pcall, rawequal, rawget, setmetatable, tostring, type, xpcall
 local print, error, traceback = print, error, debug.traceback
+local getinfo, getlocal, getMetatable, getupvalue = debug.getinfo, debug.getlocal, debug.getmetatable, debug.getupvalue
 
 local GREEN = "\27[32m"
 local RED = "\27[31m"
@@ -22,6 +23,7 @@ local state = {
     filter = "",
     quiet = false,
     errorText = tostring,
+    asyncSteps = setmetatable({}, { __mode = "k" }),
 }
 
 local function newGroup(name)
@@ -90,6 +92,57 @@ local function run(errors, fn, ...)
     return ok
 end
 
+local function hasVarargCallback(fn)
+    local position = 1
+    local name = getupvalue(fn, position)
+    while name do
+        if string.find(name, "^__nebra_async_varargs") or string.find(name, "^__nebra_callback_argument") then return true end
+        position = position + 1
+        name = getupvalue(fn, position)
+    end
+    return false
+end
+
+local function callbackPosition(fn)
+    if type(fn) ~= "function" then return nil end
+    local info = getinfo(fn, "u")
+    if info.isvararg then return hasVarargCallback(fn) and info.nparams + 1 or nil end
+    if info.nparams > 0 and string.find(getlocal(fn, info.nparams), "^__done") then return info.nparams end
+    return nil
+end
+
+local function start(errors, name, fn)
+    local position = callbackPosition(fn)
+    if not position then return { name = name, hasSucceeded = run(errors, fn) } end
+
+    local call = { name = name, fn = fn, isWaiting = true, hasSucceeded = true }
+    local function done(first, problem)
+        call.isWaiting = false
+        if call.isOver or not rawequal(first, state.asyncSteps) then return end
+        call.hasSucceeded = false
+        errors[#errors + 1] = state.errorText(problem)
+    end
+    state.asyncSteps[done] = true
+
+    local arguments = { [position] = done }
+    if not run(errors, fn, table.unpack(arguments, 1, position)) then
+        call.isWaiting = false
+        call.hasSucceeded = false
+    end
+    return call
+end
+
+local function finish(errors, call)
+    call.isOver = true
+    if call.isWaiting then
+        local info = getinfo(call.fn, "S")
+        errors[#errors + 1] = state.errorText(info.short_src .. ":" .. info.linedefined .. ": " .. call.name
+            .. " did not finish: it is still waiting at an `await`")
+        return false
+    end
+    return call.hasSucceeded
+end
+
 local function guarded(errors, body)
     state.exitCall = nil
     body()
@@ -109,15 +162,20 @@ local function runTest(errors, fn)
     local isReady = true
     for _, group in ipairs(state.groups) do
         for _, hook in ipairs(group.beforeEach) do
-            isReady = isReady and run(errors, hook)
+            isReady = isReady and finish(errors, start(errors, "the beforeEach hook", hook))
         end
     end
 
-    if isReady then run(errors, fn) end
+    local calls = {}
+    if isReady then calls[1] = start(errors, "the test", fn) end
 
     for depth = #state.groups, 1, -1 do
-        for _, hook in ipairs(state.groups[depth].afterEach) do run(errors, hook) end
+        for _, hook in ipairs(state.groups[depth].afterEach) do
+            calls[#calls + 1] = start(errors, "the afterEach hook", hook)
+        end
     end
+
+    for _, call in ipairs(calls) do finish(errors, call) end
 end
 
 function M.test(name, fn)
@@ -147,7 +205,7 @@ function M.describe(name, fn)
     state.groups[depth + 1] = newGroup(name)
 
     local errors = {}
-    guarded(errors, function() run(errors, fn) end)
+    guarded(errors, function() finish(errors, start(errors, "the group", fn)) end)
     for i = #state.groups, depth + 1, -1 do state.groups[i] = nil end
     if #errors > 0 then recordFailure(name, errors) end
 end
@@ -277,9 +335,10 @@ end
 
 function Assertion:toBeNear(other, eps)
     eps = eps or 1e-9
-    if type(self.value) ~= "number" or type(other) ~= "number" then
+    if type(self.value) ~= "number" or type(other) ~= "number" or type(eps) ~= "number" then
         error("toBeNear requires numbers", 2)
     end
+    if self.value == other then return end
     local diff = self.value - other
     if diff < 0 then diff = -diff end
     if not (diff <= eps) then
@@ -343,30 +402,54 @@ end
 
 function Assertion:toMatch(pattern)
     if type(self.value) ~= "string" then error("toMatch requires a string", 2) end
-    if not string.find(self.value, pattern) then
+    local isPattern, position = pcall(string.find, self.value, pattern)
+    if not isPattern then error("toMatch requires a Lua pattern: " .. state.errorText(position), 2) end
+    if not position then
         error("expected " .. fmt(self.value) .. " to match " .. fmt(pattern), 2)
     end
 end
 
+local function lengthOf(value)
+    return #value
+end
+
 function Assertion:toHaveLength(n)
-    local len = #(self.value)
+    local hasLength, len = pcall(lengthOf, self.value)
+    if not hasLength then error("toHaveLength requires a string or a list, got " .. fmt(self.value), 2) end
     if len ~= n then
         error("expected length " .. tostring(n) .. ", got " .. tostring(len), 2)
     end
 end
 
+local function isCallable(value)
+    if type(value) == "function" then return true end
+    local metatable = getMetatable(value)
+    return metatable ~= nil and rawget(metatable, "__call") ~= nil
+end
+
+local function messageOf(problem)
+    return problem.message ~= nil and state.errorText(problem.message) or nil
+end
+
 function Assertion:toThrow(expected)
-    if type(self.value) ~= "function" then
-        error("toThrow requires a function", 2)
+    if not isCallable(self.value) then
+        error("toThrow requires a function or a callable table, got " .. fmt(self.value), 2)
+    end
+    if expected ~= nil and type(expected) ~= "string" then
+        error("toThrow requires the text the error contains, got " .. fmt(expected), 2)
     end
     local ok, err = pcall(self.value)
     if ok then error("expected function to throw", 2) end
-    if expected ~= nil then
-        local text = state.errorText(err)
-        if not string.find(text, expected, 1, true) then
-            error("expected error to contain " .. fmt(expected) .. ", got " .. fmt(text), 2)
-        end
-    end
+    if expected == nil then return end
+
+    local text = state.errorText(err)
+    local isReadable, message = pcall(messageOf, err)
+    if type(err) ~= "table" or not isReadable then message = nil end
+    if string.find(text, expected, 1, true) or message and string.find(message, expected, 1, true) then return end
+
+    local isInText = not message or string.find(text, message, 1, true)
+    error("expected error to contain " .. fmt(expected) .. ", got " .. fmt(text)
+        .. (isInText and "" or " with the message " .. fmt(message)), 2)
 end
 
 function M.expect(value)
@@ -378,6 +461,7 @@ function M.__start(options)
     state.filter = options.filter
     state.quiet = options.quiet
     state.errorText = options.errorText
+    _G.__nebra_async_steps = state.asyncSteps
 
     os.exit = function(code)
         state.exitCall = "os.exit(" .. (code == nil and "" or tostring(code)) .. ") was called, which would have ended the test run"

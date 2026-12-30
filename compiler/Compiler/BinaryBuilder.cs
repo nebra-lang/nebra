@@ -26,6 +26,13 @@ internal sealed class BinaryBuilder(string workingDirectory)
     private const string OutputRoot = "out";
     private const string PackagesRoot = "nebra_modules";
 
+    /// <summary>
+    /// Runs when a signal ends this process while it publishes, once nothing writes to the working
+    /// directory any more. Publishing takes a moment longer then, so that the signal ends the process
+    /// and not the failure it causes; where the signal is ignored, publishing fails.
+    /// </summary>
+    public Action? Interrupted { get; init; }
+
     /// <summary>Where the output of the project belongs before <see cref="CollectFiles"/> is called.</summary>
     public string OutputDirectory { get; } = Path.Combine(workingDirectory, OutputRoot);
 
@@ -96,10 +103,20 @@ internal sealed class BinaryBuilder(string workingDirectory)
         {
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
+            Environment = { ["MSBUILDDISABLENODEREUSE"] = "1" },
         };
         using var process = Process.Start(start);
         if (process == null) return null;
+        var isInterrupted = false;
+        using var termination = new TerminationHandler(() =>
+        {
+            isInterrupted = true;
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+            Interrupted?.Invoke();
+        });
         await process.WaitForExitAsync();
+        if (isInterrupted) await Task.Delay(TimeSpan.FromSeconds(3));
 
         var binary = Path.Combine(published, options.FileName);
         if (process.ExitCode != 0 || !File.Exists(binary)) return null;
@@ -122,6 +139,7 @@ internal sealed class BinaryBuilder(string workingDirectory)
                 <RuntimeIdentifier>{options.Target}</RuntimeIdentifier>
                 <SelfContained>true</SelfContained>
                 <InvariantGlobalization>true</InvariantGlobalization>
+                <NuGetAudit>false</NuGetAudit>
                 <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
                 <EnableDefaultItems>false</EnableDefaultItems>
                 {kind}

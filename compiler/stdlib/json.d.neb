@@ -2,7 +2,7 @@
 
 --- Converts values to and from JSON.
 declare interface JsonLib
-    --- Encodes a value as JSON. NaN, infinite numbers, strings that are not valid UTF-8 and tables containing themselves raise an error.
+    --- Encodes a value as JSON. NaN, infinite numbers, strings and keys that are not valid UTF-8, tables with both `1` and `"1"` as a key and tables containing themselves raise an error.
     --- @param value any the value: a table with the keys 1 to n becomes an array, every other one an object, the empty table too; a value JSON does not know, such as a function, becomes `null`
     --- @param pretty boolean? indent the output
     function encode(value: any, pretty: boolean?): string

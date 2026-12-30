@@ -35,6 +35,16 @@ internal sealed class CommandLineWorkspace : IDisposable
 
     private string Remotes => PathOf("remotes").Replace('\\', '/');
 
+    /// <summary>
+    /// Whether <c>nebra</c> is started by its own program, as an installed one is. Started with
+    /// <c>dotnet nebra.dll</c> it takes every <c>dotnet</c> it runs from the directory of that host
+    /// and never looks at <c>PATH</c>.
+    /// </summary>
+    public bool UsesOwnProgram { get; init; }
+
+    /// <summary>Sets a variable of the environment the commands run in.</summary>
+    public void Set(string variable, string value) => _environment[variable] = value;
+
     public string PathOf(string path) => Path.Combine(Root, path);
 
     public string Read(string path) => File.ReadAllText(PathOf(path));
@@ -93,7 +103,8 @@ internal sealed class CommandLineWorkspace : IDisposable
     /// <summary>Runs <c>nebra</c> with <paramref name="arguments"/> in <paramref name="directory"/>.</summary>
     public Result Run(string directory, params string[] arguments)
     {
-        return Start("dotnet", directory, [Path.Combine(AppContext.BaseDirectory, "nebra.dll"), .. arguments]);
+        var (program, all) = CommandOf(arguments);
+        return Start(program, directory, all);
     }
 
     /// <summary>Runs <c>nebra</c> like <see cref="Run"/> and expects it to succeed.</summary>
@@ -116,7 +127,23 @@ internal sealed class CommandLineWorkspace : IDisposable
     /// <summary>Starts <c>nebra</c> with <paramref name="arguments"/> in <paramref name="directory"/> without waiting for its end.</summary>
     public RunningCommand Begin(string directory, params string[] arguments)
     {
-        return new RunningCommand(StartInfo("dotnet", directory, [Path.Combine(AppContext.BaseDirectory, "nebra.dll"), .. arguments]));
+        var (program, all) = CommandOf(arguments);
+        return new RunningCommand(StartInfo(program, directory, all));
+    }
+
+    /// <summary>Starts <c>nebra</c> like <see cref="Begin"/>, with <paramref name="signal"/> ignored as a shell can arrange it.</summary>
+    public RunningCommand BeginIgnoring(string signal, string directory, params string[] arguments)
+    {
+        var (program, all) = CommandOf(arguments);
+        return new RunningCommand(StartInfo("bash", directory, ["-c", $"trap '' {signal}; exec \"$@\"", "bash", program, .. all]));
+    }
+
+    private (string Program, string[] Arguments) CommandOf(string[] arguments)
+    {
+        if (!UsesOwnProgram) return ("dotnet", [Path.Combine(AppContext.BaseDirectory, "nebra.dll"), .. arguments]);
+
+        Set("DOTNET_ROOT", Path.GetDirectoryName(Environment.ProcessPath)!);
+        return (Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "nebra.exe" : "nebra"), arguments);
     }
 
     private ProcessStartInfo StartInfo(string program, string directory, string[] arguments)

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Nebra.LPS.Tests.Harness;
 using Nebra.Runtime;
 
 namespace Nebra.LPS.Tests.Compiler;
@@ -114,6 +115,16 @@ public sealed class HttpLibraryTests : IDisposable
     [InlineData("headers = { ['X-A'] = 'x\\r\\nX-B: y' }", "the header 'X-A' holds a line break")]
     [InlineData("headers = { 'X-A: 1' }", "the option 'headers' has to be a table of names and their values")]
     [InlineData("query = 'a=1'", "the option 'query' has to be a table of names and their values")]
+    [InlineData("query = { tag = { a = 1 } }", "the query parameter 'tag' has to be a text, a number or a boolean, but it is a table")]
+    [InlineData("query = { tag = { 'a', { 'b' } } }", "the query parameter 'tag' has to be a text, a number or a boolean, but it is a table")]
+    [InlineData("query = { tag = print }", "the query parameter 'tag' has to be a text, a number or a boolean, but it is a function")]
+    [InlineData("query = { tag = console.spinner('x') }", "the query parameter 'tag' has to be a text, a number or a boolean, but it is an object")]
+    [InlineData("headers = { Accept = { 'a', 'b' } }", "the header 'Accept' has to be a text, a number or a boolean, but it is a table")]
+    [InlineData("headers = { Accept = print }", "the header 'Accept' has to be a text, a number or a boolean, but it is a function")]
+    [InlineData("body = { a = 1 }", "the option 'body' has to be a text; a table is sent with the option 'json'")]
+    [InlineData("body = print", "the option 'body' has to be a text, a number or a boolean, but it is a function")]
+    [InlineData("json = { ['\\xff'] = 1 }", "the table has a key that is not valid UTF-8")]
+    [InlineData("timeout = { 5 }", "the timeout has to be a number of seconds above 0, but it is a table")]
     public void OptionsThatCannotBeUsedAreErrors(string options, string message)
     {
         var requests = 0;
@@ -127,6 +138,32 @@ public sealed class HttpLibraryTests : IDisposable
     }
 
     [Fact]
+    public void AListRepeatsAQueryParameter()
+    {
+        Check("""
+            assert(http.get(url, { query = { tag = { "a", "b&", 3 } } }).body == "?tag=a&tag=b%26&tag=3")
+            assert(http.get(url .. "?x=1", { query = { tag = { "a", true } } }).body == "?x=1&tag=a&tag=true")
+            assert(http.get(url, { query = { tag = {} } }).body == "")
+            assert(http.get(url, { query = { tag = "a\xffb-c" } }).body == "?tag=a%FFb-c")
+            """, context => Reply(context, Encoding.UTF8.GetBytes(context.Request.RawUrl![1..])));
+    }
+
+    [Fact]
+    public void ARequestDoesNotSendTheCookiesOfAnotherOne()
+    {
+        Check("""
+            local first = http.get(url)
+            assert(first.headers["Set-Cookie"] == "sid=secret", first.headers["Set-Cookie"])
+            assert(http.get(url).body == "none" and http.getString(url) == "none")
+            assert(http.get(url, { headers = { Cookie = "sid=own" } }).body == "sid=own")
+            """, context =>
+        {
+            context.Response.Headers.Add("Set-Cookie", "sid=secret");
+            Reply(context, Encoding.UTF8.GetBytes(context.Request.Headers["Cookie"] ?? "none"));
+        });
+    }
+
+    [Fact]
     public void HeadersOfTheBodyAndEmptyOptionsAreFine()
     {
         Check("""
@@ -134,6 +171,29 @@ public sealed class HttpLibraryTests : IDisposable
             assert(http.get(url, { headers = { ["Content-Type"] = "text/plain", ["x-a.b~1"] = "a\tb" } }).body == "a\tb")
             assert(http.post(url, { body = "a", headers = { ["Content-Length"] = "17" } }).ok)
             """, context => Reply(context, Encoding.UTF8.GetBytes(context.Request.Headers["x-a.b~1"] ?? "")));
+    }
+
+    [Fact]
+    public async Task AnInterruptedDownloadLeavesNoTemporaryFile()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        using var workspace = new CommandLineWorkspace();
+        workspace.Write("app/main.neb", $"http.download(\"{_url}\", \"file\")\n");
+        workspace.Write("temporary/keep", "");
+        workspace.Set("TMPDIR", workspace.PathOf("temporary"));
+        using var command = workspace.Begin("app", "run", "main.neb");
+        var context = await _listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        context.Response.ContentLength64 = 1000;
+        context.Response.OutputStream.Write(new byte[10]);
+        context.Response.OutputStream.Flush();
+        command.WaitUntil(() => new DirectoryInfo($"/proc/{command.Process.Id}/fd").GetFiles().Any(file => file.LinkTarget?.Contains("nebra-download-", StringComparison.Ordinal) == true), "the temporary file");
+
+        command.Signal("TERM");
+        command.WaitForExit();
+
+        Assert.Empty(Directory.GetFiles(workspace.PathOf("temporary"), "nebra-download-*"));
+        Assert.False(workspace.Exists("app/file"));
     }
 
     [Fact]

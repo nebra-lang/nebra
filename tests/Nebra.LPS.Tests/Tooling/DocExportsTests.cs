@@ -1,0 +1,125 @@
+using Nebra.Configuration;
+using Nebra.Doc;
+
+namespace Nebra.LPS.Tests.Tooling;
+
+/// <summary>What <c>nebra docs</c> finds in a module besides the declarations it marks with <c>export</c>.</summary>
+public sealed class DocExportsTests
+{
+    private const string Library = """
+        --- Helps.
+        --- @param a The number
+        export function helper(a: number): number return a end
+        --- Over one.
+        export function over(a: number): number return a end
+        --- Over two.
+        export function over(a: string): string return a end
+        --- A class.
+        export class Thing
+            --- X.
+            x: number = 1
+        end
+        export local first, second = 1, "b"
+
+        """;
+
+    [Fact]
+    public void NamesPassedOnFromOtherModulesAreDocumented()
+    {
+        var site = Build(("util.neb", Library),
+            ("lib.neb", "export { helper, over, Thing as Item, second } from \"util\"\n"),
+            ("again.neb", "export { Item as Part } from \"lib\"\n"));
+
+        Assert.Equal(["function helper(a: number): number", "function over(a: number): number", "function over(a: string): string", "class Item", "second: string"], Signatures(site, "lib"));
+        var item = Module(site, "lib").Symbols.Single(symbol => symbol.Name == "Item");
+        Assert.Equal(("A class.", "X."), (item.Doc?.Summary, item.Members.Single().Doc?.Summary));
+        Assert.Equal(["class Part"], Signatures(site, "again"));
+    }
+
+    [Fact]
+    public void TheMembersOfAReturnedTableAreDocumented()
+    {
+        var site = Build(("lib.neb", """
+            local M = {
+                --- The version.
+                version = "1.0",
+            }
+            --- Goes.
+            --- @param a The way
+            function M.go(a: number): number return a end
+            function M.inferred() return "text" end
+            function M:turn() end
+            --- Assigned.
+            M.assigned = function(x: string) return x end
+            M.flag = true
+            M.flag = false
+            local function hidden() end
+            return M
+            """));
+
+        Assert.Equal(["M.version: string", "function M.go(a: number): number", "function M.inferred(): string", "function M:turn(): nil", "function M.assigned(x: string): string", "M.flag: boolean"], Signatures(site, "lib"));
+        Assert.Equal(["The version.", "Goes.", null, null, "Assigned.", null], Module(site, "lib").Symbols.Select(symbol => symbol.Doc?.Summary));
+    }
+
+    [Theory]
+    [InlineData("--- Goes.\nlocal function go(): number return 1 end\nclass Car end\nreturn { go = go, Car = Car, limit = 5 }\n", "function go(): number", "class Car", "limit: number")]
+    [InlineData("class Player end\nreturn Player\n", "class Player")]
+    [InlineData("local function only(): number return 1 end\nreturn only\n", "function only(): number")]
+    [InlineData("local count = 1\nreturn count\n", "count: number")]
+    public void AnyOtherReturnedValueIsDocumented(string source, params string[] expected)
+    {
+        Assert.Equal(expected, Signatures(Build(("lib.neb", source)), "lib"));
+    }
+
+    [Fact]
+    public void AModuleThatGivesNothingHasNoPage()
+    {
+        Assert.Empty(Build(("main.neb", "print(1)\n")).Modules);
+    }
+
+    [Fact]
+    public void ADeclarationFileShowsWhatImportersSee()
+    {
+        var site = Build(new Config { TypesOnly = true }, ("lib.d.neb", """
+            export declare function marked(): number
+            """), ("modules.d.neb", """
+            declare module "inner"
+                function go(): number
+            end
+            declare module "outer"
+                export { go as run } from "inner"
+                local interface Hidden
+                    x: number
+                end
+                function stop(): Hidden
+            end
+            """));
+
+        Assert.Equal(["function marked(): number"], Signatures(site, "lib"));
+        Assert.Equal(["function stop(): Hidden", "function run(): number"], Signatures(site, "outer"));
+    }
+
+    [Fact]
+    public void NamesPassedOnFromADeclarationFileAreDocumented()
+    {
+        var site = Build(("native.d.neb", "--- Goes.\nexport declare function go(): number\n"), ("lib.neb", "export { go } from \"native\"\n"));
+
+        Assert.Equal(["function go(): number"], Signatures(site, "lib"));
+        Assert.Equal("Goes.", Module(site, "lib").Symbols.Single().Doc?.Summary);
+    }
+
+    private static DocSite Build(params (string Name, string Text)[] sources) => Build(new Config(), sources);
+
+    private static DocSite Build(Config config, params (string Name, string Text)[] sources)
+    {
+        using var project = new CommandLineProject(sources.Select(source => ("src/" + source.Name, source.Text)).ToArray());
+        config.ProjectRoot = project.Root;
+        var site = DocSiteBuilder.Build(config, project.Root, out var diagnostics);
+        Assert.True(site != null, string.Join('\n', diagnostics.Select(diagnostic => diagnostic.Message)));
+        return site;
+    }
+
+    private static DocModule Module(DocSite site, string name) => site.Modules.Single(module => module.Name == name);
+
+    private static IEnumerable<string> Signatures(DocSite site, string name) => Module(site, name).Symbols.Select(symbol => symbol.Signature);
+}

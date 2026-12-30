@@ -48,8 +48,13 @@ public sealed partial class NebraRuntime : IDisposable
 
     private const string BeforeExitSource = """
         local before, exit = ..., os.exit
+        local error, tointeger, tonumber, type = error, math.tointeger, tonumber, type
         os.exit = function(...)
             local code = ...
+            if code ~= nil and type(code) ~= "boolean" and not tointeger(code) then
+                local problem = tonumber(code) and "number has no integer representation" or "number expected, got " .. type(code)
+                error("bad argument #1 to 'exit' (" .. problem .. ")", 2)
+            end
             before(code == nil or code == true or code == 0)
             return exit(...)
         end
@@ -125,6 +130,7 @@ public sealed partial class NebraRuntime : IDisposable
             return;
         }
 
+        if (!OperatingSystem.IsWindows()) PosixLibrary.Install(State);
         _flushOutput = LoadHelper(FlushOutputSource);
         LoadNebraLibrary();
         BeforeExit(_ => LiveDisplay.LeaveAll());

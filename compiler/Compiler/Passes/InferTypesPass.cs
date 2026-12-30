@@ -3528,7 +3528,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return true;
             }
 
-            // And the other way around, a list is a table keyed by numbers.
             if (dstTypeNode is TableMapType dstNumbered && srcTypeNode is TableArrayType srcList
                 && IsTypeAssignable(pc, dstNumbered.KeyType.ID, tt.PrimNumber.ID)
                 && IsTypeAssignable(pc, dstNumbered.ValueType.ID, srcList.ElementType.ID))

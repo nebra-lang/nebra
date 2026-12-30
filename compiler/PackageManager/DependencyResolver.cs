@@ -277,7 +277,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
             Resolved = $"{repository.Host}:{repository.Owner}/{repository.Repo}",
             Commit = commit,
             Version = version,
-            Integrity = VerifiedIntegrity(repository, commit, directory, manifest, entry),
+            Integrity = VerifiedIntegrity(repository, commit, directory, entry),
             Subdir = NebraHome.NormalizeSubdir(repository.Subdir),
         };
         return new ResolvedPackage(package, request.Spec, new DependencyOrigin(directory, repository, commit), manifest);
@@ -304,10 +304,9 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
 
     /// <summary>
     /// The integrity of the package in <paramref name="directory"/>, after checking that it is
-    /// what <paramref name="entry"/> locked and that nobody changed the files in the store. The
-    /// install scripts of a package may do the latter.
+    /// what <paramref name="entry"/> locked and that nobody changed the files in the store.
     /// </summary>
-    private static string VerifiedIntegrity(PackageSpec repository, string commit, string directory, Config? manifest, LockedPackage? entry)
+    private static string VerifiedIntegrity(PackageSpec repository, string commit, string directory, LockedPackage? entry)
     {
         var fetched = GitFetcher.FetchedIntegrity(directory);
         var locked = entry?.Integrity is null or "" or GitFetcher.IntegrityOfNothing ? fetched : entry.Integrity;
@@ -317,7 +316,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
                 $"integrity mismatch at commit {commit[..8]}: {Lockfile.FileName} has {locked}, the store {fetched}. {PruneHint(repository)}");
         }
 
-        if (!PackageManifest.HasInstallScripts(manifest) && GitFetcher.ComputeIntegrity(directory) != fetched)
+        if (GitFetcher.ComputeIntegrity(directory) != fetched)
         {
             throw new PackageManagerException($"integrity mismatch: the files in '{directory}' were changed after they were fetched. {PruneHint(repository)}");
         }

@@ -102,6 +102,11 @@ public sealed class RuntimeLibraryTests
     [InlineData("fs.readFile, {}", "bad argument #1 to 'readFile' (string expected, got table)")]
     [InlineData("http.get, 'http://localhost', 'x'", "bad argument #2 to 'get' (table expected, got string)")]
     [InlineData("console.select, 'which', { a = 1 }", "bad argument #2 to 'select' (list expected, got table)")]
+    [InlineData("console.select, 'which', { 'a', { 'b' } }", "option 2 has to be a text, a number or a boolean, but it is a table")]
+    [InlineData("console.multiselect, 'which', { 'a', print }", "option 2 has to be a text, a number or a boolean, but it is a function or something else without a text")]
+    [InlineData("json.encode, { ['\\xfe'] = 1, ['\\xff'] = 2 }", "bad argument #1 to 'encode' (the table has a key that is not valid UTF-8)")]
+    [InlineData("json.pretty, { { a = { ['a\\xff'] = 1 } } }", "bad argument #1 to 'pretty' (the table has a key that is not valid UTF-8)")]
+    [InlineData("json.encode, { [1] = 'a', ['1'] = 'b' }", "bad argument #1 to 'encode' (the table has two keys that are written '1', a text and another value)")]
     [InlineData("console.progress, 'x'", "bad argument #1 to 'progress' (number expected, got string)")]
     public void AWrongArgumentIsNamed(string call, string expected)
     {

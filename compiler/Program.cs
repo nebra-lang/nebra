@@ -525,10 +525,9 @@ internal static class Program
         var defaults = new Config();
         var projectName = Path.GetFileName(Environment.CurrentDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrWhiteSpace(projectName)) projectName = "myproject";
-        projectName = projectName.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
         var toml = $"""
-            name = "{projectName}"
+            name = {TomlText.Quote(projectName)}
             version = "0.1.0"
             target = "5.4"
 
@@ -957,10 +956,11 @@ internal static class Program
             return 1;
         }
 
-        var workingDirectory = Directory.CreateTempSubdirectory("nebra-compile-").FullName;
+        using var temporary = keepBuild ? null : new TemporaryDirectory("nebra-compile");
+        var workingDirectory = temporary?.Path ?? Directory.CreateTempSubdirectory("nebra-compile-").FullName;
         try
         {
-            var builder = new BinaryBuilder(workingDirectory);
+            var builder = new BinaryBuilder(workingDirectory) { Interrupted = temporary == null ? null : temporary.Delete };
             await WriteOutputAsync(BuildOutput.Of(compiler, builder.OutputDirectory));
             var entry = builder.FindEntry(config, sourceFiles.Length == 1 ? compiler.Layout.OutputPathOf(sourceFiles[0], builder.OutputDirectory) : null);
             if (entry == null)
@@ -1018,7 +1018,6 @@ internal static class Program
         finally
         {
             if (keepBuild) Console.WriteLine($"keep-build: temp dir retained at {workingDirectory}");
-            else Directory.Delete(workingDirectory, recursive: true);
         }
     }
 

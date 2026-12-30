@@ -29,8 +29,8 @@ declare module "nebra:test"
         method toMatch(pattern: string): nil
         --- Passes when the length of the string or list is `n`.
         method toHaveLength(n: number): nil
-        --- Passes when calling the function raises an error.
-        --- @param message string? text the error has to contain
+        --- Passes when calling the function or callable table raises an error.
+        --- @param message string? text the error has to contain, for an error object its field `message` or its text
         method toThrow(message: string?): nil
         --- Passes when the value is not `other`, compared with `==`.
         method toNotBe(other: any): nil
@@ -40,7 +40,8 @@ declare module "nebra:test"
         method toNotContain(needle: any): nil
     end
 
-    --- Registers and runs a test. A failing assertion or error inside `fn` fails it.
+    --- Registers and runs a test. A failing assertion or error inside `fn` fails it, and so does an
+    --- async `fn` that still waits at an `await` at the end.
     --- @param name string the test name, which `nebra test <filter>` matches against
     --- @param fn function the test body
     function test(name: string, fn: () -> nil): nil

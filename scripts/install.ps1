@@ -27,6 +27,29 @@ function Install-Nebra {
 
     function Write-Info($message) { Write-Host "==> $message" -ForegroundColor Cyan }
 
+    # Appends a directory to the PATH of the user and returns whether it was missing there. The value
+    # is read and written as it is stored, so entries such as %USERPROFILE%\bin keep their variable.
+    # The registry does not tell running programs about the change, setting any variable does.
+    function Add-ToUserPath([string] $directory) {
+        $environment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+        try {
+            $stored = [string] $environment.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $known  = $stored.Split(";") | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) }
+            if ($known -contains $directory) { return $false }
+
+            $kind = if ($environment.GetValueNames() -contains "Path") { $environment.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+            $path = if ($stored) { "$($stored.TrimEnd(';'));$directory" } else { $directory }
+            $environment.SetValue("Path", $path, $kind)
+        } finally {
+            $environment.Close()
+        }
+
+        $notice = "NEBRA_INSTALLER_$([System.Guid]::NewGuid().ToString('N'))"
+        [Environment]::SetEnvironmentVariable($notice, "1", "User")
+        [Environment]::SetEnvironmentVariable($notice, [NullString]::Value, "User")
+        return $true
+    }
+
     $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
         "AMD64" { "x64" }
         "ARM64" { "arm64" }
@@ -118,11 +141,7 @@ function Install-Nebra {
             }
         }
 
-        $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")
-        $entries  = if ($userPath) { $userPath.Split(";") } else { @() }
-        if ($entries -notcontains $InstallDir) {
-            $newPath = if ($userPath) { "$userPath;$InstallDir" } else { $InstallDir }
-            [Environment]::SetEnvironmentVariable("PATH", $newPath, "User")
+        if (Add-ToUserPath $InstallDir) {
             Write-Info "Added $InstallDir to user PATH."
             Write-Info "Restart your shell (or VSCode / your IDE) for new sessions to see nebra."
         } else {

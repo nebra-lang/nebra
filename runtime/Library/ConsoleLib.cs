@@ -108,36 +108,35 @@ public sealed class ConsoleLib
 
     /// <summary>
     /// Yes/no prompt. Accepts y/yes/n/no (case-insensitive). Blank input uses
-    /// <paramref name="defaultValue"/>.
+    /// <paramref name="defaultValue"/>, and so does an input that has ended. Any other answer is
+    /// asked for again, and is an error when nothing follows it.
     /// </summary>
     [NebraExport("confirm")]
     public static bool Confirm(string prompt, bool defaultValue = false)
     {
         var hint = defaultValue ? "[Y/n]" : "[y/N]";
-        SysConsole.Write($"{Cyan}?{Reset} {prompt} {Dim}{hint}{Reset} ");
-
-        if (SysConsole.IsInputRedirected)
+        string? misunderstood = null;
+        while (true)
         {
-            var line = SysConsole.In.ReadLine() ?? "";
-            SysConsole.WriteLine(line);
-            return ParseBool(line, defaultValue);
+            SysConsole.Write($"{Cyan}?{Reset} {prompt} {Dim}{hint}{Reset} ");
+            var line = SysConsole.In.ReadLine();
+            if (SysConsole.IsInputRedirected || line == null) SysConsole.WriteLine(line);
+            if (line == null && misunderstood != null) throw new ArgumentException($"confirm: the answer '{misunderstood}' is neither yes nor no");
+            if (ParseBool(line ?? "", defaultValue) is { } answer) return answer;
+
+            misunderstood = line;
+            Warn("Please answer yes or no.");
         }
-
-        var input = SysConsole.ReadLine() ?? "";
-        return ParseBool(input, defaultValue);
     }
 
-    private static bool ParseBool(string input, bool fallback)
+    /// <summary>What an answer means, or null when it means nothing.</summary>
+    private static bool? ParseBool(string input, bool fallback) => input.Trim().ToLowerInvariant() switch
     {
-        var trimmed = input.Trim().ToLowerInvariant();
-        return trimmed switch
-        {
-            "" => fallback,
-            "y" or "yes" or "true" or "1" => true,
-            "n" or "no" or "false" or "0" => false,
-            _ => fallback
-        };
-    }
+        "" => fallback,
+        "y" or "yes" or "true" or "1" => true,
+        "n" or "no" or "false" or "0" => false,
+        _ => null,
+    };
 
     /// <summary>
     /// Arrow-key select. Returns the chosen option as a string. When stdin is
@@ -146,7 +145,7 @@ public sealed class ConsoleLib
     [NebraExport("select")]
     public static string Select(string prompt, IList<object?> options, long defaultIndex = 1)
     {
-        var opts = options.Select(ValueText.Of).ToList();
+        var opts = TextsOf(options);
         if (opts.Count == 0) throw new ArgumentException("select: options must not be empty");
 
         var current = Math.Clamp((int)defaultIndex - 1, 0, opts.Count - 1);
@@ -183,15 +182,15 @@ public sealed class ConsoleLib
     [NebraExport("multiselect")]
     public static List<object?> MultiSelect(string prompt, IList<object?> options, IList<object?>? defaults = null)
     {
-        var opts = options.Select(ValueText.Of).ToList();
+        var opts = TextsOf(options);
         if (opts.Count == 0) throw new ArgumentException("multiselect: options must not be empty");
 
         var selected = new HashSet<int>();
         if (defaults != null)
         {
-            foreach (var d in defaults)
+            foreach (var d in TextsOf(defaults))
             {
-                var idx = opts.IndexOf(ValueText.Of(d));
+                var idx = opts.IndexOf(d);
                 if (idx >= 0) selected.Add(idx);
             }
         }
@@ -248,6 +247,8 @@ public sealed class ConsoleLib
     [NebraExport("progress")]
     public static ProgressBar StartProgress(long total, string? message = null)
         => new(total, message ?? "", IsInteractive);
+
+    private static List<string> TextsOf(IList<object?> options) => options.Select((option, index) => ValueText.Of(option, $"option {index + 1}")).ToList();
 
     private static string SelectText(List<string> opts, int current)
     {

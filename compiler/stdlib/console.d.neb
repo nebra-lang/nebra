@@ -61,7 +61,7 @@ declare interface ConsoleLib
     --- @param prompt string the question
     --- @return string the answer
     function password(prompt: string): string
-    --- Asks a yes/no question, accepting y, yes, n and no.
+    --- Asks a yes/no question, accepting y, yes, n and no. Any other answer is asked for again; when the input ends after one, an error is raised.
     --- @param prompt string the question
     --- @param defaultValue boolean? what an empty answer stands for, no when omitted
     --- @return boolean whether the answer was yes
