@@ -37,4 +37,18 @@ internal partial class IRVisitor
         diag.ReportWithHelp(SpanFromTerm(name), DiagnosticCode.ErrUnexpectedToken, help, null, $"unexpected `{name.GetText()}`");
         return true;
     }
+
+    /// <summary>
+    /// The <c>get</c> or <c>set</c> in front of a <c>constructor</c> on the same line, which the grammar takes for a field
+    /// followed by the constructor of the class: any other name behind the word makes an accessor of that name.
+    /// </summary>
+    private static ITerminalNode? NameOfAccessorCalledConstructor(ParserRuleContext member, ParserRuleContext next)
+    {
+        if (member is not NebraParser.ClassFieldMemberContext field || field.classField() is not { ChildCount: 1 } declared) return null;
+        if (next is not NebraParser.ClassConstructorMemberContext constructor || constructor.LOCAL() != null || constructor.annotationList().ChildCount > 0) return null;
+
+        var name = declared.NAME();
+        return name?.GetText() is "get" or "set" && field.LOCAL() == null && field.PROTECTED() == null && field.STATIC() == null
+            && name.Symbol.Line == constructor.Start.Line ? name : null;
+    }
 }

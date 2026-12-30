@@ -711,12 +711,27 @@ internal partial class IRVisitor
         var constructors = new List<ClassConstructorNode>();
         var accessors = new List<ClassAccessorNode>();
 
-        foreach (var member in context.classMember())
+        var members = context.classMember();
+        foreach (var (index, member) in members.Index())
         {
             switch (member)
             {
                 case NebraParser.ClassFieldMemberContext field when IsModifierOfOtherLanguage(field, context):
                     break;
+                case NebraParser.ClassFieldMemberContext field when index + 1 < members.Length && NameOfAccessorCalledConstructor(field, members[index + 1]) != null:
+                    break;
+                case NebraParser.ClassConstructorMemberContext named when index > 0 && NameOfAccessorCalledConstructor(members[index - 1], named) is { } keyword:
+                {
+                    var (parameters, returnType, body, ret) = VisitFuncBodyContent(named.funcBody());
+                    var rejected = RejectTypeParams(named.funcBody().typeParamList(), "a getter or setter");
+                    var kind = ResolveAccessorKind(keyword.GetText(), keyword, parameters);
+                    accessors.Add(new ClassAccessorNode(kind, new NameRef("constructor", SpanFromTerm(named.CONSTRUCTOR())), parameters, returnType, body, ret, false, SpanFromCtx(named))
+                    {
+                        TypeParams = rejected,
+                        Annotations = VisitAnnotationListContent(((NebraParser.ClassFieldMemberContext)members[index - 1]).annotationList()),
+                    });
+                    break;
+                }
                 case NebraParser.ClassFieldMemberContext field:
                 {
                     var isLocal = field.LOCAL() != null;

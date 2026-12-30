@@ -1,0 +1,14 @@
+class Plan
+    steps = 1
+    get constructor(): number return self.steps end
+    set constructor(value: number) self.steps = value end
+    constructor(steps: number) self.steps = steps end
+end
+class Field
+    get
+    constructor() self.get = 5 end
+end
+local plan = new Plan(3)
+print(plan.constructor)    --> 3
+plan.constructor = 4
+print(plan.constructor, plan.steps, new Field().get)    --> 4	4	5
