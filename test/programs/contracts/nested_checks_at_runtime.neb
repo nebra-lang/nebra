@@ -1,0 +1,76 @@
+class Animal
+    name: string = "animal"
+end
+class Dog extends Animal
+end
+interface Point
+    x: number
+    y: number?
+end
+interface Linked
+    value: number
+    next: Linked?
+end
+interface Speaker
+    name: string
+    method speak(): string
+end
+enum Mode
+    Off
+    On
+end
+enum Suit
+    Hearts = "h"
+    Spades = "s"
+    Clubs = "c"
+    Diamonds = "d"
+    Joker = "j"
+end
+contract Everything
+    pet: Animal
+    point: Point
+    inline: { a: number, b: string? }
+    list: Linked
+    mode: Mode
+    suit: Suit?
+    speaker: Speaker?
+    kind: "a" | "b" | 3
+    items: number[]
+    @range(1, 5)
+    anything: any
+end
+class Parrot implements Speaker
+    name: string = "polly"
+    function speak(): string return "hi" end
+end
+local function base(): any
+    return {
+        pet = new Dog(), point = { x = 1 }, inline = { a = 1 }, list = { value = 1, next = { value = 2 } },
+        mode = 1, kind = "a", items = {}, anything = 2
+    }
+end
+local function check(change: (any) -> nil): boolean
+    local value = base()
+    change(value)
+    return value is Everything
+end
+print(check(function(v) end))
+print(check(function(v) v.suit = "j" end), check(function(v) v.suit = "x" end))
+print(check(function(v) v.pet = {} end), check(function(v) v.pet = { name = "x" } end), check(function(v) v.point = {} end))
+print(check(function(v) v.point = { x = 1, y = "a" } end), check(function(v) v.point = { x = 1, z = 2 } end))
+print(check(function(v) v.inline = { a = "x" } end), check(function(v) v.inline = { a = 1, b = 2 } end))
+print(check(function(v) v.list.next.next = 5 end), check(function(v) v.list.next.next = { value = "a" } end))
+print(check(function(v) v.mode = 2 end), check(function(v) v.kind = 3 end), check(function(v) v.kind = "c" end))
+print(check(function(v) v.speaker = new Parrot() end), check(function(v) v.speaker = { name = "x" } end))
+print(check(function(v) v.anything = 9 end), check(function(v) v.anything = "9" end), check(function(v) v.anything = nil end))
+print(check(function(v) v.extra = 1 end))
+--> true
+--> true	false
+--> false	false	false
+--> false	true
+--> false	false
+--> false	false
+--> false	true	false
+--> true	false
+--> false	false	true
+--> false

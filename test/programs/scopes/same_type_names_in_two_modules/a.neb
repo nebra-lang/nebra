@@ -1,0 +1,6 @@
+export interface Drawable
+    method draw(): string
+end
+export class Shape implements Drawable
+    function draw(): string return "a" end
+end

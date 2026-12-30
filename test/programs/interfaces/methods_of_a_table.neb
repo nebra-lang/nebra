@@ -1,0 +1,8 @@
+interface I
+    method m(a: number): string
+end
+local a: I = { m = function(self: I, a: string): string return "" end }    --!! E2001
+local b: I = { m = function(self: I, a: number): number return 1 end }    --!! E2001
+local c: I = { m = function(self: I, a: number): string return "c" .. a end }
+local d: I = { m = function(self, a) return "d" .. a end }
+print(c:m(1), d:m(2))

@@ -160,6 +160,7 @@ internal sealed partial class ModuleEmitter
 
         if (current.Declares("__op_call")) _gen.WriteStatement($"{name}.__call = function(self, ...) return {name}.__op_call(self, ...) end");
         _gen.WriteStatement($"{name}.__name = {LuaString.Quote(current.Declaration.Name.Name)}");
+        if (current.Type is { SharesName: true, ReflectionId: { } id }) _gen.WriteStatement($"{name}.__nebra_id = {LuaString.Quote(id)}");
     }
 
     private void EmitHelperMethod(string header, string parameters, params string[] lines)
@@ -180,7 +181,7 @@ internal sealed partial class ModuleEmitter
     {
         if (current.Type == null) return;
 
-        var names = IR.Type.ImplementedInterfaces(current.Type).Select(implemented => implemented.Name)
+        var names = IR.Type.ImplementedInterfaces(current.Type).Select(implemented => implemented.RuntimeName ?? implemented.Name)
             .Distinct().Order(StringComparer.Ordinal)
             .Select(name => $"[{LuaString.Quote(name)}] = true")
             .ToList();

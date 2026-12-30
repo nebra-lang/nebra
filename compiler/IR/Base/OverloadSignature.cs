@@ -93,6 +93,7 @@ public static class OverloadSignature
     {
         var name = type switch
         {
+            { SharesName: true, ReflectionId: { } id } => id,
             ClassType classType => classType.Name,
             InterfaceType interfaceType => interfaceType.Name,
             EnumType enumType => enumType.Name,

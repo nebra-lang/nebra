@@ -91,6 +91,7 @@ public sealed partial class TypeTable
             instance.NewIndexHook = definition.NewIndexHook;
             instance.IsTemplate = definition.IsTemplate;
             instance.ReflectionId = definition.ReflectionId;
+            instance.SharesName = definition.SharesName;
             instance.DeclaredAt = definition.DeclaredAt;
             instance.ConstructorSide = definition.ConstructorSide;
             instance.BaseClass = definition.BaseClass == null ? null : Substitute(definition.BaseClass, map) as ClassType;
@@ -138,6 +139,8 @@ public sealed partial class TypeTable
             var map = Substitution(definition.TypeParams, instance.TypeArguments, definition.ID, instance);
 
             instance.ReflectionId = definition.ReflectionId;
+            instance.SharesName = definition.SharesName;
+            instance.RuntimeName = definition.RuntimeName;
             instance.DeclaredAt = definition.DeclaredAt;
             Replace(instance.BaseInterfaces, definition.BaseInterfaces.Select(iface => Substitute(iface, map)).OfType<InterfaceType>());
             Replace(instance.Fields, definition.Fields, field => new StructType.Field(field.Name, Substitute(field.Type, map), field.IsMeta));

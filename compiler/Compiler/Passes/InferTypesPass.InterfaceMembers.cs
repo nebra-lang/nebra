@@ -332,4 +332,21 @@ public sealed partial class InferTypesPass
             pc.Diag.Report(MemberSpan(cd, mismatch), DiagnosticCode.ErrInterfaceFieldType, name, cd.Name.Name,
                 TypeName(pc, mismatch.ValueType.ID), contract.Name, TypeName(pc, expected.ID));
     }
+
+    /// <summary>
+    /// Whether a function of a table can stand for <paramref name="method"/> of
+    /// <paramref name="contract"/>. A <c>method</c> hands it the table first, which it may type as it
+    /// likes when it calls that parameter <c>self</c>.
+    /// </summary>
+    private bool FitsInterfaceMethod(PassContext pc, InterfaceType contract, string method, Type given)
+    {
+        if (given is not FunctionType function) return given.Kind is TypeKind.PrimitiveFunction or TypeKind.PrimitiveAny;
+
+        var expected = contract.MethodOverloads.GetValueOrDefault(method) ?? [contract.Methods[method]];
+        if (!contract.MethodNodes.TryGetValue(method, out var node) || !node.IsMethod || expected.Any(StartsWithSelfParam))
+            return expected.Any(overload => IsFunctionAssignable(pc, overload, function));
+
+        var receiver = StartsWithSelfParam(function) ? function.ParamTypes[0] : contract;
+        return expected.Any(overload => IsFunctionAssignable(pc, WithSelfParam(pc, receiver, overload), function));
+    }
 }

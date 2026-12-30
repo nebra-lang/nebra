@@ -27,14 +27,19 @@ public static class BuiltinAnnotations
     /// <summary>
     /// Written into generated declarations: Nebra compiled the Lua of the class, interface or enum,
     /// so code using it is compiled the way it is beside its source. On a method of an interface it
-    /// names the export holding the default implementation. On a class, a second argument
-    /// <see cref="Initializer"/> tells that it has a <see cref="ClassType.HasInitializer">function
-    /// constructing a given instance</see>.
+    /// names the export holding the default implementation. Further arguments tell more about the
+    /// generated code: <see cref="Initializer"/> and <see cref="Qualified"/>.
     /// </summary>
     public const string Compiled = "compiled";
 
-    /// <summary>The second argument of <c>@compiled</c> on a class.</summary>
+    /// <summary>
+    /// An argument of <c>@compiled</c> on a class with a <see cref="ClassType.HasInitializer">function
+    /// constructing a given instance</see>.
+    /// </summary>
     public const string Initializer = "initializer";
+
+    /// <summary>An argument of <c>@compiled</c> on a type that <see cref="Type.SharesName">shares its name</see> with another one of the library.</summary>
+    public const string Qualified = "qualified";
 
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
 
@@ -178,9 +183,10 @@ public static class BuiltinAnnotations
         return ExtractTemplate(annotations, Compiled);
     }
 
-    /// <summary>Whether <c>@compiled</c> marks a class whose instances a class extending it creates.</summary>
-    public static bool HasInitializer(List<Annotation> annotations) =>
-        annotations.Any(annotation => annotation is { Name.Name: Compiled, Args: [_, { Value: StringLiteralExpr { Value: Initializer } }] });
+    /// <summary>Whether <c>@compiled</c> carries <paramref name="mark"/> behind the namespace.</summary>
+    public static bool IsCompiledWith(List<Annotation> annotations, string mark) =>
+        annotations.Any(annotation => annotation.Name.Name == Compiled
+            && annotation.Args.Skip(1).Any(argument => argument.Value is StringLiteralExpr text && text.Value == mark));
 
     private static string? ExtractTemplate(List<Annotation>? annotations, string annotationName)
     {

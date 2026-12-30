@@ -810,7 +810,7 @@ public sealed class LuaGenerator(Config config)
     public string GetInternalNamesHelper()
     {
         var names = MetamethodNames.Except(["__call", "__tostring", "__close", "__gc", "__pairs", "__ipairs"])
-            .Concat(["new", "__index", "__newindex", "__name", "__interfaces", "__op_index", "__op_newindex", "__op_call", "__nebra", "__nebra_fields", "__nebra_proxy", "__nebra_init"]);
+            .Concat(["new", "__index", "__newindex", "__name", "__interfaces", "__op_index", "__op_newindex", "__op_call", "__nebra", "__nebra_fields", "__nebra_proxy", "__nebra_init", "__nebra_id"]);
         return RequireHelper("internal", name => $"local {name} = {{ {string.Join(", ", names.Select(internalName => internalName + " = true"))} }}");
     }
 
@@ -958,10 +958,10 @@ public sealed class LuaGenerator(Config config)
     /// <summary>
     /// A helper telling whether a value is an instance of the class named by its second argument
     /// or of a class extending it, comparing the <c>__name</c> each class table carries so the
-    /// class itself need not be in scope.
+    /// class itself need not be in scope. Classes of the same name carry an id as well.
     /// </summary>
     public string GetClassCheckHelper() =>
-        RequireClassWalk("is_class", ", className", "if rawget(c, \"__name\") == className then return true end", "false");
+        RequireClassWalk("is_class", ", className, id", "if rawget(c, \"__name\") == className and rawget(c, \"__nebra_id\") == id then return true end", "false");
 
     /// <summary>A helper telling whether a value is an instance of a class or of a class extending it.</summary>
     public string GetInstanceOfHelper() =>
@@ -1019,7 +1019,7 @@ public sealed class LuaGenerator(Config config)
         var implements = GetImplementsHelper();
         var arguments = GetGenericArgumentsHelper();
         return RequireHelper("implements_args", name =>
-            $"local function {name}(v, key, args) return {implements}(v, key) and {arguments}(v, key, args) end");
+            $"local function {name}(v, interface, key, args) return {implements}(v, interface) and {arguments}(v, key, args) end");
     }
 
     /// <summary>

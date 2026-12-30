@@ -25,7 +25,7 @@ public sealed record ContractRule(ContractRuleKind Kind, string Name, double? Mi
     {
         ContractRuleKind.Range => "must be " + Bounds(),
         ContractRuleKind.Integer => "must be a whole number",
-        ContractRuleKind.Length => "must have a length " + Bounds(),
+        ContractRuleKind.Length => "must have a length " + (Minimum != null && Maximum != null && Minimum != Maximum ? "" : "of ") + Bounds(),
         ContractRuleKind.NonEmpty => "must not be empty",
         _ => $"must match the pattern '{Pattern}'"
     };
@@ -39,9 +39,17 @@ public sealed record ContractRule(ContractRuleKind Kind, string Name, double? Mi
             ContractRuleKind.Integer => NumberOf(value) is { } number && number % 1 != 0,
             ContractRuleKind.Length => LengthOf(value) is { } length && !IsWithin(length),
             ContractRuleKind.NonEmpty => LengthOf(value) == 0,
-            _ => value is StringLiteralExpr text && ContractRules.Matches(text.Value, Pattern!) == false
+            _ => WithoutParentheses(value) is StringLiteralExpr text && ContractRules.Matches(text.Value, Pattern!) == false
         };
     }
+
+    /// <summary>What <c>type</c> returns for the values this rule can test.</summary>
+    public IReadOnlyList<string> LuaTypes => Kind switch
+    {
+        ContractRuleKind.Range or ContractRuleKind.Integer => ["number"],
+        ContractRuleKind.Pattern => ["string"],
+        _ => ["string", "table"]
+    };
 
     /// <summary>The Lua condition that holds when <paramref name="value"/> passes this rule.</summary>
     public string LuaCondition(string value)
@@ -63,9 +71,9 @@ public sealed record ContractRule(ContractRuleKind Kind, string Name, double? Mi
 
     private string Bounds()
     {
-        if (Minimum == Maximum) return "of " + Format(Minimum!.Value);
-        if (Maximum == null) return "of at least " + Format(Minimum!.Value);
-        if (Minimum == null) return "of at most " + Format(Maximum.Value);
+        if (Minimum == Maximum) return Format(Minimum!.Value);
+        if (Maximum == null) return "at least " + Format(Minimum!.Value);
+        if (Minimum == null) return "at most " + Format(Maximum.Value);
 
         return $"between {Format(Minimum.Value)} and {Format(Maximum.Value)}";
     }
@@ -86,13 +94,15 @@ public sealed record ContractRule(ContractRuleKind Kind, string Name, double? Mi
 
     private static double? NumberOf(Expr value)
     {
-        var literal = LiteralValue.Of(value);
+        var literal = LiteralValue.Of(WithoutParentheses(value));
         return literal?.Kind == LiteralKind.Number ? double.Parse(literal.Text, CultureInfo.InvariantCulture) : null;
     }
 
+    private static Expr WithoutParentheses(Expr value) => value is ParenExpr parenthesized ? WithoutParentheses(parenthesized.Inner) : value;
+
     private static double? LengthOf(Expr value)
     {
-        return value switch
+        return WithoutParentheses(value) switch
         {
             StringLiteralExpr text => Encoding.UTF8.GetByteCount(text.Value),
             TableConstructorExpr table when table.Fields.All(field => field.Kind == TableFieldKind.Positional) => table.Fields.Count,
@@ -171,7 +181,7 @@ public static class ContractRules
         var exact = kind == ContractRuleKind.Length && annotation.Args.Count == 1 && positional.Count == 1;
         if (exact) maximum = minimum;
 
-        problem = BoundsProblem(annotation, minimum, maximum);
+        problem = BoundsProblem(annotation, minimum, maximum) ?? (kind == ContractRuleKind.Length ? LengthProblem(minimum, maximum) : null);
         return problem == null ? new ContractRule(kind, annotation.Name.Name, minimum, maximum) : null;
     }
 
@@ -182,6 +192,9 @@ public static class ContractRules
 
         return minimum > maximum ? "has a minimum above its maximum" : null;
     }
+
+    private static string? LengthProblem(double? minimum, double? maximum) =>
+        new[] { minimum, maximum }.Any(bound => bound is { } length && (length < 0 || length % 1 != 0)) ? "takes whole numbers from 0 on, as a length is one" : null;
 
     private static double? Bound(Annotation annotation, string name, List<AnnotationArg> positional, int index)
     {

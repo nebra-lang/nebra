@@ -1253,7 +1253,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
-        classType.HasInitializer = cd.IsDeclare && Annotations.BuiltinAnnotations.HasInitializer(cd.Annotations);
+        classType.HasInitializer = cd.IsDeclare && Annotations.BuiltinAnnotations.IsCompiledWith(cd.Annotations, Annotations.BuiltinAnnotations.Initializer);
 
         foreach (var accessor in cd.Accessors)
         {
@@ -3662,12 +3662,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     /// <summary>
     /// Rebuilds <paramref name="ft"/> with a leading <c>self</c> parameter typed as
-    /// <paramref name="classType"/>, the shape class instance methods are stored in. Default
+    /// <paramref name="receiver"/>, the shape class instance methods are stored in. Default
     /// parameter indices shift along with the inserted parameter.
     /// </summary>
-    private FunctionType WithSelfParam(PassContext pc, ClassType classType, FunctionType ft)
+    private FunctionType WithSelfParam(PassContext pc, Type receiver, FunctionType ft)
     {
-        var parameters = new List<Tuple<string, Type>> { new("self", classType) };
+        var parameters = new List<Tuple<string, Type>> { new("self", receiver) };
         for (var i = 0; i < ft.ParamTypes.Count; i++)
         {
             parameters.Add(new Tuple<string, Type>(ft.ParamNames[i], ft.ParamTypes[i]));
@@ -4552,6 +4552,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 }
             }
 
+            if (dstTypeNode is InterfaceType { IsContract: true } closed && srcTypeNode is InterfaceType wider && HasMemberOutside(wider, closed)) return false;
+
             if (dstTypeNode is InterfaceType dstIface)
             {
                 var candidates = srcTypeNode switch
@@ -4642,6 +4644,18 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return field == null ? IsNullable(pc, expected.ID) : IsTypeAssignable(pc, expected.ID, field.Type.ID);
     }
 
+    /// <summary>Whether <paramref name="type"/> has members <paramref name="contract"/> does not have, which a contract does not accept.</summary>
+    private static bool HasMemberOutside(InterfaceType type, InterfaceType contract)
+    {
+        if (type.Definition == contract.Definition) return false;
+
+        var names = MemberNamesOf(contract).ToHashSet(StringComparer.Ordinal);
+        return MemberNamesOf(type).Any(name => !names.Contains(name));
+    }
+
+    private static IEnumerable<string> MemberNamesOf(InterfaceType type) =>
+        Type.BaseInterfacesOf(type).Prepend(type).SelectMany(candidate => candidate.Fields.Keys.Concat(candidate.Methods.Keys));
+
     private static bool HasFieldOutside(StructType table, InterfaceType contract)
     {
         var members = Type.BaseInterfacesOf(contract).Prepend(contract).ToList();
@@ -4665,7 +4679,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             foreach (var method in iface.Methods.Keys)
             {
                 var field = table.Fields.FirstOrDefault(candidate => !candidate.IsMeta && candidate.Name.Name == method);
-                if (field == null || field.Type.Kind is not (TypeKind.Function or TypeKind.PrimitiveFunction or TypeKind.PrimitiveAny)) return false;
+                if (field == null || !FitsInterfaceMethod(pc, iface, method, field.Type)) return false;
             }
         }
 

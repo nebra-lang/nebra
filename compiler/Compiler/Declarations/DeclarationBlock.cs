@@ -223,7 +223,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         var values = (TypeOf(package, declaration.Name) as EnumType)?.Members.DistinctBy(member => member.Name).ToDictionary(member => member.Name, member => member.Value) ?? [];
 
-        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare));
+        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare, TypeOf(package, declaration.Name)));
         text.Append(_indent).Append(prefix).Append("enum ").Append(NameOf(declaration.Name)).Append('\n');
         foreach (var member in declaration.Members)
         {
@@ -240,7 +240,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         if (TypeOf(package, declaration.Name) is not ClassType type) return;
 
-        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare, type.HasInitializer));
+        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare, type));
         text.Append(_indent).Append(prefix);
         if (declaration.IsAbstract) text.Append("abstract ");
         if (declaration.IsSealed) text.Append("sealed ");
@@ -319,7 +319,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     {
         if (TypeOf(package, declaration.Name) is not InterfaceType type) return;
 
-        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare));
+        WriteHeader(text, _indent, declaration.Doc, declaration.Annotations, CompiledMark(declaration, declaration.IsDeclare, TypeOf(package, declaration.Name)));
         text.Append(_indent).Append(prefix).Append(declaration.IsContract ? "contract " : "interface ").Append(NameOf(declaration.Name))
             .Append(TypeParameters(declaration.TypeParams));
         if (type.BaseInterfaces.Count > 0) text.Append(" extends ").Append(string.Join(", ", type.BaseInterfaces.Select(Format)));
@@ -402,13 +402,17 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// The mark of a type whose Lua is written by Nebra, with the name reflection knows its module
     /// by, or the one it was declared with.
     /// </summary>
-    private string? CompiledMark(Decl declaration, bool isDeclared, bool hasInitializer = false)
+    private string? CompiledMark(Decl declaration, bool isDeclared, Type? type)
     {
         var module = isDeclared
             ? BuiltinAnnotations.ExtractCompiled(AnnotationsOf(declaration))
             : ReflectionRegistry.Namespace(context, declaration.Span.File);
-        var initializer = hasInitializer ? ", " + LuaString.Quote(BuiltinAnnotations.Initializer) : "";
-        return module == null ? null : $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(module)}{initializer})";
+        if (module == null) return null;
+
+        var arguments = new List<string> { module };
+        if (type is ClassType { HasInitializer: true }) arguments.Add(BuiltinAnnotations.Initializer);
+        if (type is { SharesName: true }) arguments.Add(BuiltinAnnotations.Qualified);
+        return $"@{BuiltinAnnotations.Compiled}({string.Join(", ", arguments.Select(LuaString.Quote))})";
     }
 
     /// <summary>

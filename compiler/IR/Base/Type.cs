@@ -87,6 +87,19 @@ public class Type(TypeKind kind)
     public string? ReflectionId { get; set; }
 
     /// <summary>
+    /// Whether another class, interface or enum of the build has the name of this one, so generated
+    /// code tells the two apart by their <see cref="ReflectionId"/>. A type of a library keeps what
+    /// the library's own build used.
+    /// </summary>
+    public bool SharesName { get; set; }
+
+    /// <summary>
+    /// The name an interface is recorded under on the classes implementing it: its
+    /// <see cref="ReflectionId"/>, or its plain name when it describes code Nebra did not compile.
+    /// </summary>
+    public string? RuntimeName { get; set; }
+
+    /// <summary>
     /// The name a class, interface or enum was declared under, carrying its span and file; null
     /// for every other type. Lets tooling go from a type to its declaration.
     /// </summary>
