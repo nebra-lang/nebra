@@ -18,7 +18,11 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Window;
 using NebraDiagnostic = Nebra.Diagnostics.Diagnostic;
 using NebraDiagnosticCode = Nebra.Diagnostics.DiagnosticCode;
 using LspDiagnostic = OmniSharp.Extensions.LanguageServer.Protocol.Models.Diagnostic;
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
 using Nebra.Syntax;
+=======
+using LspRange = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
 
 namespace Nebra.LPS;
 
@@ -50,6 +54,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
     private ILanguageServer? _server;
     private Config _config = new();
+    private LoadedConfig _loadedConfig = new(null, [], []);
 
     private string? _rootPath;
 
@@ -78,12 +83,30 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     public void Initialize(string? rootPath)
     {
         _rootPath = rootPath;
-        if (rootPath != null)
-        {
-            var configPath = Path.Combine(rootPath, "nebra.toml");
-            var loaded = Config.LoadFromFile(configPath);
-            _config = loaded ?? new Config { ProjectRoot = Path.GetFullPath(rootPath) };
-        }
+        if (rootPath == null) return;
+
+        _config = new Config { ProjectRoot = Path.GetFullPath(rootPath) };
+        LoadConfig();
+    }
+
+    private string? ConfigPath => _rootPath == null ? null : Path.Combine(Path.GetFullPath(_rootPath), ProjectDirectory.ConfigFileName);
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is the <c>nebra.toml</c> of this project or one of the files it extends.
+    /// </summary>
+    public bool IsConfiguredBy(string path) => PathComparer.Equals(path, ConfigPath) || _loadedConfig.Files.Contains(path, PathComparer);
+
+    /// <summary>
+    /// Reads the configuration again. One with mistakes is not used: the project goes on with the
+    /// last that worked, and the mistakes are published as diagnostics of the file they are in.
+    /// </summary>
+    private void LoadConfig()
+    {
+        var path = ConfigPath!;
+        _loadedConfig = File.Exists(path)
+            ? ConfigLoader.Read(path)
+            : new LoadedConfig(new Config { ProjectRoot = Path.GetFullPath(_rootPath!) }, [], []);
+        if (_loadedConfig.Config != null) _config = _loadedConfig.Config;
     }
 
     public void SetServer(ILanguageServer server)
@@ -260,17 +283,57 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         }
     }
 
+    /// <summary>
+    /// The view the document at <paramref name="uri"/> would have with the best of
+    /// <paramref name="texts"/> in place of its own, or null when that is no program. For asking the
+    /// compiler about code that is still being typed; nothing of it is kept.
+    /// </summary>
+    public async Task<AnalysisResult?> AnalyzeAsync(string uri, IEnumerable<CompletedSource> texts, CancellationToken cancellationToken = default)
+    {
+        var path = PathOf(uri);
+        if (path == null) return null;
+
+        var config = CreateBuildConfig();
+        config.AnnotationFile = IsAnnotationFile(path);
+        return await Task.Run(() =>
+        {
+            var text = CompletedSource.Best(texts).Text;
+            config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, PathComparer) { [path] = text };
+            var snapshot = WorkspaceSnapshot.Build(Interlocked.Read(ref _version), config, [new SourceDocument(path, text, uri)],
+                new Dictionary<string, string>(), isWorkspace: false, cancellationToken);
+            return snapshot.Failure == null ? snapshot.GetResult(path) : null;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     private WorkspaceSnapshot BuildDocumentSnapshot(string path, long version)
     {
         var config = CreateBuildConfig();
         config.AnnotationFile = IsAnnotationFile(path);
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
         var document = _openDocuments.TryGetValue(path, out var open)
             ? new SourceDocument(path, open.Text, open.Uri)
             : new SourceDocument(path, SourceEncoding.Read(path));
+=======
+        var document = _openDocuments.TryGetValue(path, out var open) ? new SourceDocument(path, open.Text, open.Uri) : ReadDocument(path, config);
+        List<SourceDocument> documents = document == null ? [] : [document];
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
 
-        var snapshot = WorkspaceSnapshot.Build(version, config, [document], _lastParsed, isWorkspace: false);
-        RememberParsed(snapshot, [document]);
+        var snapshot = WorkspaceSnapshot.Build(version, config, documents, _lastParsed, isWorkspace: false);
+        RememberParsed(snapshot, documents);
         return snapshot;
+    }
+
+    /// <summary>The file at <paramref name="path"/>, or null when it cannot be read, as one deleted a moment ago.</summary>
+    private static SourceDocument? ReadDocument(string path, Config config)
+    {
+        try
+        {
+            return new SourceDocument(path, config.ReadSource(path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -284,8 +347,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         return config;
     }
 
+    /// <summary>Keeps the texts <paramref name="snapshot"/> was compiled from, to go on with when a later version cannot be compiled.</summary>
     private void RememberParsed(WorkspaceSnapshot snapshot, IEnumerable<SourceDocument> documents)
     {
+        if (snapshot.Failure != null) return;
+
         foreach (var document in documents)
         {
             if (!snapshot.IsStale(document.Path) && snapshot.GetResult(document.Path) != null)
@@ -300,19 +366,16 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     public void OnDocumentChanged(string uri, string text) => UpdateDocument(uri, text);
 
     /// <summary>
-    /// Handles files changed outside the editor. A changed <c>nebra.toml</c> reloads the
-    /// configuration; any other change only invalidates the snapshot, since every build reads the
-    /// files it does not have open from disk anyway.
+    /// Handles files changed outside the editor. A changed <c>nebra.toml</c>, or a file it extends,
+    /// reloads the configuration; any other change only invalidates the snapshot, since every build
+    /// reads the files it does not have open from disk anyway.
     /// </summary>
     public void OnFilesChanged(IEnumerable<string> uris)
     {
         var paths = uris.Select(PathOf).OfType<string>().ToList();
         if (paths.Count == 0) return;
 
-        if (paths.Any(path => Path.GetFileName(path).Equals("nebra.toml", StringComparison.OrdinalIgnoreCase)))
-        {
-            Initialize(_rootPath);
-        }
+        if (paths.Any(IsConfiguredBy)) LoadConfig();
 
         foreach (var path in paths.Where(path => !_openDocuments.ContainsKey(path)))
         {
@@ -387,7 +450,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
         foreach (var path in EnumerateProjectSources(config))
         {
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
             documents[path] = new SourceDocument(path, SourceEncoding.Read(path));
+=======
+            if (ReadDocument(path, config) is { } document) documents[path] = document;
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
         }
 
         foreach (var (path, open) in _openDocuments)
@@ -564,6 +631,9 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
             paths.UnionWith(_published.Keys);
             paths.UnionWith(touched);
 
+            var configProblems = _loadedConfig.Problems.ToLookup(problem => problem.File, PathComparer);
+            paths.UnionWith(configProblems.Select(file => file.Key));
+
             foreach (var path in paths)
             {
                 if (IsInNestedProject(path))
@@ -573,16 +643,18 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                 }
 
                 var inWorkspace = snapshot.SourcePaths.Contains(path, PathComparer) || _openDocuments.ContainsKey(path);
+                var hasDiagnostics = inWorkspace || configProblems.Contains(path);
                 var source = inWorkspace && IsAnnotationFile(path)
                     ? await GetDocumentSnapshotAsync(path, snapshot.Version).ConfigureAwait(false)
                     : snapshot;
-                var diagnostics = inWorkspace ? source.DiagnosticsFor(path).Select(ToLspDiagnostic).ToList() : [];
+                var diagnostics = configProblems[path].Select(ToLspDiagnostic)
+                    .Concat(inWorkspace ? source.DiagnosticsFor(path).Select(ToLspDiagnostic) : []).ToList();
                 var fingerprint = string.Join("\n", diagnostics.Select(d => $"{d.Range}|{d.Code}|{d.Message}"));
 
                 var changed = !_published.TryGetValue(path, out var previous) || previous != fingerprint;
                 if (!changed && !touched.Contains(path, PathComparer)) continue;
 
-                if (inWorkspace) _published[path] = fingerprint;
+                if (hasDiagnostics) _published[path] = fingerprint;
                 else _published.Remove(path);
 
                 var uri = _openDocuments.TryGetValue(path, out var open) ? open.Uri : DocumentUri.FromFileSystemPath(path).ToString();
@@ -591,6 +663,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                     Uri = DocumentUri.Parse(uri),
                     Diagnostics = new Container<LspDiagnostic>(diagnostics)
                 });
+
+                if (changed && configProblems[path].FirstOrDefault(problem => problem.IsError) is { } mistake)
+                {
+                    ShowMessage(MessageType.Error, $"{Path.GetFileName(path)}, line {mistake.Line}: {mistake.Message}");
+                }
             }
         }
         finally
@@ -707,6 +784,18 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         };
     }
 
+    /// <summary>A problem of a configuration file, marked from its place to the end of the line.</summary>
+    private static LspDiagnostic ToLspDiagnostic(ConfigProblem problem)
+    {
+        return new LspDiagnostic
+        {
+            Range = new LspRange(problem.Line - 1, problem.Column - 1, problem.Line, 0),
+            Severity = problem.IsError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+            Source = "nebra",
+            Message = problem.IsError ? $"{problem.Message}\nUntil this is fixed the editor goes on with the last configuration that worked, or the defaults." : problem.Message
+        };
+    }
+
     private static LspDiagnostic ToLspDiagnostic(NebraDiagnostic d)
     {
         return new LspDiagnostic
@@ -720,9 +809,17 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                 _ => DiagnosticSeverity.Hint
             },
             Source = "nebra",
-            Message = d.Message,
-            Code = d.Code.ToString()
+            Message = MessageOf(d),
+            Code = DiagnosticCodes.Text(d.Code)
         };
+    }
+
+    /// <summary>The message with the help and the notes <c>nebra build</c> prints below it.</summary>
+    private static string MessageOf(NebraDiagnostic diagnostic)
+    {
+        var lines = diagnostic.Notes.Select(note => $"note: {note}");
+        if (diagnostic.Help != null) lines = lines.Prepend($"help: {diagnostic.Help}");
+        return string.Join('\n', lines.Prepend(diagnostic.Message));
     }
 
     public static OmniSharp.Extensions.LanguageServer.Protocol.Models.Range SpanToRange(TextSpan span)
@@ -1155,33 +1252,6 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         return new TypeDeclLocation(filePath, span);
     }
 
-    /// <summary>
-    /// Every use of the symbol <paramref name="targetSym"/> across the workspace, including uses
-    /// in other files through an import of it. <paramref name="originResult"/> has to come from
-    /// <see cref="GetWorkspaceResultAsync"/>; a single-document snapshot only knows its own file.
-    /// </summary>
-    public List<Location> FindUsages(SymID targetSym, AnalysisResult originResult)
-    {
-        var snapshot = originResult.Snapshot;
-        var origin = snapshot.Origin(targetSym);
-        var locations = new List<Location>();
-
-        foreach (var other in snapshot.SourceResults())
-        {
-            foreach (var nameRef in NodeFinder.CollectAllNameRefs(other.Hir))
-            {
-                if (nameRef.Sym == SymID.Invalid || snapshot.Origin(nameRef.Sym) != origin) continue;
-                locations.Add(new Location
-                {
-                    Uri = DocumentUri.Parse(other.Uri),
-                    Range = SpanToRange(nameRef.Span)
-                });
-            }
-        }
-
-        return locations;
-    }
-
     public Dictionary<string, ExportInfo>? CollectExportsFromModule(AnalysisResult result, string moduleName)
     {
         if (moduleName.EndsWith(".neb")) moduleName = moduleName[..^4];
@@ -1285,84 +1355,48 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     }
 
     /// <summary>
-    /// Searches the workspace root for <c>.neb</c> / <c>.d.neb</c> files that export
-    /// a top-level symbol with the given name and returns each as a tuple of
-    /// (absolute path, module specifier suitable for <c>import { X } from "..."</c>).
+    /// Compiles the file at <paramref name="path"/> with the text the editor shows and writes the
+    /// same output as <c>nebra build</c> with that file. Returns whether it could, and what to tell
+    /// about it.
     /// </summary>
-    /// <summary>
-    /// The source files of <paramref name="origin"/>'s snapshot whose text mentions
-    /// <paramref name="symbolName"/>, which narrows a workspace-wide edit to the files it can touch.
-    /// <paramref name="origin"/> has to come from <see cref="GetWorkspaceResultAsync"/>.
-    /// </summary>
-    public static List<AnalysisResult> FilesMentioning(AnalysisResult origin, string symbolName)
+    public async Task<(bool Succeeded, string Message)> CompileFileAsync(string path)
     {
-        return origin.Snapshot.SourceResults()
-            .Where(result => result.SourceText.Contains(symbolName, StringComparison.Ordinal))
-            .ToList();
+        path = Path.GetFullPath(path);
+        var name = Path.GetFileName(path);
+        if (IsAnnotationFile(path)) return (false, $"'{name}' declares annotations, which run while other files are compiled. It has no output of its own.");
+
+        if (_loadedConfig.Problems.FirstOrDefault(problem => problem.IsError) is { } problem)
+        {
+            return (false, $"'{name}' was not compiled: {problem.Message} in {Path.GetRelativePath(_config.ProjectRoot, problem.File)}, line {problem.Line}");
+        }
+
+        var config = CreateBuildConfig();
+        var isInProject = ConfigPath != null && File.Exists(ConfigPath);
+        if (_rootPath == null) config.ProjectRoot = Path.GetDirectoryName(path)!;
+
+        var compiler = new NebraCompiler { Config = config };
+        compiler.AddSource(path, config.ReadSource(path));
+        if (!compiler.Compile()) return (false, $"'{name}' was not compiled: {DescribeErrors(compiler.Diagnostics, config)}");
+
+        var output = Program.OutputPathOf(compiler, path, config, isInProject);
+        if (output == null) return (false, $"'{name}' holds declarations only. It has no output of its own.");
+
+        var problems = await Program.WriteBuiltFilesAsync(compiler, [path], config, isInProject).ConfigureAwait(false);
+        return problems.Count > 0
+            ? (false, $"'{name}' was not compiled: {string.Join(", ", problems)}")
+            : (true, $"Compiled '{name}' to '{Path.GetRelativePath(config.ProjectRoot, output)}'.");
     }
 
-    /// <summary>
-    /// Compiles a single file using the standard compiler pipeline so that the
-    /// 'Compile this file' code action reports the same diagnostics a CLI build
-    /// would produce. Returns true on success along with a human-readable summary.
-    /// </summary>
-    public bool CompileFile(string filePath, out string message)
+    private static string DescribeErrors(DiagnosticsBag diagnostics, Config config)
     {
-        try
-        {
-            var compiler = new NebraCompiler { Config = _config.Clone() };
-            compiler.AddSource(filePath);
-            var ok = compiler.Compile();
-            if (!ok)
-            {
-                var errs = compiler.Diagnostics.Diagnostics.Count(d => d.Level == DiagnosticLevel.Error);
-                message = $"Compile failed ({errs} error{(errs == 1 ? "" : "s")}). See Problems panel.";
-                return false;
-            }
-            message = $"Compiled '{Path.GetFileName(filePath)}'.";
-            return true;
-        }
-        catch (Exception ex)
-        {
-            message = $"Compile failed: {ex.Message}";
-            return false;
-        }
+        var errors = diagnostics.Diagnostics.Where(diagnostic => diagnostic.Level == DiagnosticLevel.Error).ToList();
+        var first = errors[0];
+        var place = first.Span.File == null ? "" : $" in {Path.GetRelativePath(config.ProjectRoot, first.Span.File)}, line {first.Span.StartLn}";
+        return $"{first.Message}{place}{(errors.Count == 1 ? "" : $", and {errors.Count - 1} more")}";
     }
 
     public void ShowMessage(MessageType type, string message)
     {
         _server?.Window.ShowMessage(new ShowMessageParams { Type = type, Message = message });
-    }
-
-    /// <summary>
-    /// Whether <paramref name="symbol"/> is declared in <paramref name="scope"/>; the package's
-    /// root scope also holds what the shared libraries declare at their top level.
-    /// </summary>
-    private static bool IsDeclaredIn(AnalysisResult result, Symbol symbol, ScopeID scope)
-    {
-        if (symbol.Owner == scope) return true;
-        return scope == result.Package.Root && result.Scopes.Library is { } library && symbol.Owner == library.Root;
-    }
-
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId)
-    {
-        var symbols = new List<Symbol>();
-        var seen = new HashSet<string>();
-        var currentScope = scopeId;
-
-        while (currentScope != ScopeID.Invalid)
-        {
-            foreach (var (id, sym) in result.Syms.Visible)
-            {
-                if (IsDeclaredIn(result, sym, currentScope) && seen.Add(sym.Name))
-                    symbols.Add(sym);
-            }
-
-            if (!result.Scopes.ParentScope(currentScope, out var parent))
-                break;
-            currentScope = parent;
-        }
-
-        return symbols;
     }
 }

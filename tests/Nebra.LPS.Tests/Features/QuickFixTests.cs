@@ -1,3 +1,4 @@
+using Nebra.Diagnostics;
 using Nebra.LPS.Tests.Harness;
 
 namespace Nebra.LPS.Tests.Features;
@@ -14,7 +15,7 @@ public sealed class QuickFixTests
     private static async Task<IReadOnlyDictionary<string, string>> ApplyFix(LspSession session, string path, string code, string title)
     {
         var diagnostics = await session.OpenAsync(path);
-        var diagnostic = Assert.Single(diagnostics, candidate => candidate.Code?.String == code);
+        var diagnostic = Assert.Single(diagnostics, candidate => Nebra.Diagnostics.DiagnosticCodes.Parse(candidate.Code?.String).ToString() == code);
         var actions = await session.CodeActionsAsync(path, [diagnostic]);
         var fix = Assert.Single(actions, action => action.Title == title);
         var changed = session.Apply(fix.Edit);
@@ -22,7 +23,7 @@ public sealed class QuickFixTests
         var version = 2;
         foreach (var (file, text) in changed) await session.ChangeAsync(file, text, version++);
 
-        var after = await session.DiagnosticsWithout(path, code);
+        var after = await session.DiagnosticsWithout(path, DiagnosticCodes.Text(Enum.Parse<DiagnosticCode>(code)));
         Assert.DoesNotContain(after, candidate => candidate.Severity == OmniSharp.Extensions.LanguageServer.Protocol.Models.DiagnosticSeverity.Error);
         return changed;
     }

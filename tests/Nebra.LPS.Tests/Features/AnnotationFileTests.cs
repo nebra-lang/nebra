@@ -1,3 +1,4 @@
+using Nebra.Diagnostics;
 using Nebra.LPS.Tests.Harness;
 
 namespace Nebra.LPS.Tests.Features;
@@ -57,8 +58,8 @@ public sealed class AnnotationFileTests
 
         var diagnostics = await session.OpenAsync("annotations/Hook.neb");
 
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Code?.String == "ErrAnnotationMissingApply" && diagnostic.Range.Start.Line == 0);
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Code?.String == "ErrAnnotationMetaInvalid" && diagnostic.Message.Contains("Funktion"));
+        Assert.Contains(diagnostics, diagnostic => DiagnosticCodes.Parse(diagnostic.Code?.String) == DiagnosticCode.ErrAnnotationMissingApply && diagnostic.Range.Start.Line == 0);
+        Assert.Contains(diagnostics, diagnostic => DiagnosticCodes.Parse(diagnostic.Code?.String) == DiagnosticCode.ErrAnnotationMetaInvalid && diagnostic.Message.Contains("Funktion"));
     }
 
     [Fact]

@@ -23,13 +23,13 @@ internal sealed class LuaVersionConverter : TomlConverter<LuaVersion>
     public override LuaVersion Read(TomlReader reader)
     {
         var str = reader.GetString()?.ToLowerInvariant()?.Trim();
-        reader.Read();
         if (str == null)
-            throw new TomlException("Expected a string value for Lua version, got empty string");
+            throw reader.CreateException("Expected a string value for Lua version, got empty string");
 
         if (!StringToLuaVersion.TryGetValue(str, out var luaVersion))
-            throw new TomlException($"Invalid Lua version string: '{str}'. Supported versions are: {string.Join(", ", StringToLuaVersion.Keys)}");
+            throw reader.CreateException($"Invalid Lua version string: '{str}'. Supported versions are: {string.Join(", ", StringToLuaVersion.Keys)}");
 
+        reader.Read();
         return luaVersion;
     }
 

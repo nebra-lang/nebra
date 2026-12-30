@@ -43,6 +43,26 @@ public sealed class InlayHintTests
     }
 
     [Fact]
+    public async Task ArgumentsShowTheParametersOfTheOverloadTheyFit()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", """
+            class Printer
+                function show(text: string): nil end
+                function show(count: number, times: number): nil end
+            end
+            local printer = new Printer()
+            printer:show({|text|}"a")
+            printer:show({|count|}1, {|times|}2)
+            """));
+
+        await session.OpenAsync("src/main.neb");
+        var hints = await session.InlayHintsAsync("src/main.neb");
+
+        Assert.Equal([(session.Location("text"), "text:"), (session.Location("count"), "count:"), (session.Location("times"), "times:")],
+            hints.Where(hint => hint.Label != ": Printer"));
+    }
+
+    [Fact]
     public async Task TypeHintsCanBeTurnedOffInTheSettings()
     {
         await using var session = await LspSession.StartAsync(

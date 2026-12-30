@@ -1,5 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Pipelines;
+using System.Reactive.Threading.Tasks;
 using Nebra.LPS.Handlers;
 using Microsoft.Extensions.DependencyInjection;
+using OmniSharp.Extensions.JsonRpc;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Server;
@@ -8,17 +13,75 @@ namespace Nebra.LPS;
 
 public static class NebraLanguageServer
 {
-    public static async Task RunAsync()
-    {
-        var server = await LanguageServer.From(options =>
-        {
-            Configure(options, new NebraWorkspace());
-            options
-                .WithInput(Console.OpenStandardInput())
-                .WithOutput(Console.OpenStandardOutput());
-        }).ConfigureAwait(false);
+    /// <summary>How long messages sent right before the input ended may take, an <c>exit</c> among them.</summary>
+    private static readonly TimeSpan TimeForLastMessages = TimeSpan.FromSeconds(2);
 
-        await server.WaitForExit;
+    /// <summary>
+    /// Serves an editor over the standard streams until it sends <c>exit</c>, closes the input or its
+    /// process ends. Returns the exit code of the server: 0 only after a <c>shutdown</c> and an <c>exit</c>.
+    /// </summary>
+    public static async Task<int> RunAsync()
+    {
+        var input = new Pipe();
+        var editor = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var exit = ServeAsync(input.Reader, editor);
+        var gone = Task.WhenAny(Task.Run(() => ForwardAsync(Console.OpenStandardInput(), input.Writer)), EndOfAsync(editor.Task));
+        if (await Task.WhenAny(exit, gone).ConfigureAwait(false) != exit)
+        {
+            await Task.WhenAny(exit, Task.Delay(TimeForLastMessages)).ConfigureAwait(false);
+        }
+
+        return exit.IsCompleted ? await exit.ConfigureAwait(false) : 1;
+    }
+
+    private static async Task<int> ServeAsync(PipeReader input, TaskCompletionSource<long?> editor)
+    {
+        var server = await LanguageServer.From(options => Configure(options, new NebraWorkspace())
+            .OnInitialize((_, request, _) =>
+            {
+                editor.TrySetResult(request.ProcessId);
+                return Task.CompletedTask;
+            })
+            .WithInput(input)
+            .WithOutput(Console.OpenStandardOutput())).ConfigureAwait(false);
+
+        return await server.Exit.ToTask().ConfigureAwait(false);
+    }
+
+    /// <summary>Hands <paramref name="source"/> on until it ends.</summary>
+    private static async Task ForwardAsync(Stream source, PipeWriter target)
+    {
+        try
+        {
+            await source.CopyToAsync(target).ConfigureAwait(false);
+        }
+        finally
+        {
+            await target.CompleteAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Waits for the end of the process the editor names. Never completes for one that cannot be
+    /// seen from here, as that of an editor outside of the container the server runs in.
+    /// </summary>
+    private static async Task EndOfAsync(Task<long?> editor)
+    {
+        if (await editor.ConfigureAwait(false) is { } id)
+        {
+            try
+            {
+                using var process = Process.GetProcessById((int)id);
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                return;
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+            }
+        }
+
+        await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -31,6 +94,9 @@ public static class NebraLanguageServer
             .WithServices(services =>
             {
                 services.AddSingleton(workspace);
+                services.AddSingleton<ShutdownReceiver>();
+                services.AddSingleton<IReceiver>(provider => provider.GetRequiredService<ShutdownReceiver>());
+                services.AddSingleton<IOutputFilter>(provider => provider.GetRequiredService<ShutdownReceiver>());
             })
             .WithHandler<TextDocumentSyncHandler>()
             .WithHandler<HoverHandler>()

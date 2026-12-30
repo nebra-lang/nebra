@@ -1,5 +1,4 @@
 using Antlr4.Runtime;
-using Antlr4.Runtime.Misc;
 using Nebra.Diagnostics;
 
 namespace Nebra.Syntax;
@@ -26,9 +25,8 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     {
         Count++;
         _lastLine = line;
-        var input = (ICharStream)recognizer.InputStream;
-        var character = input.GetText(new Interval(input.Index, input.Index));
-        diagnostics?.Report(new TextSpan(filename, line, charPositionInLine + 1, line, charPositionInLine + 2), DiagnosticCode.ErrLexerUndefinedToken, character);
+        var character = ((NebraLexer)recognizer).UnexpectedCharacter;
+        diagnostics?.Report(new TextSpan(filename, line, charPositionInLine + 1, line, charPositionInLine + 1 + character.Length), DiagnosticCode.ErrLexerUndefinedToken, character);
     }
 
     public override void SyntaxError(TextWriter output, IRecognizer recognizer, IToken offendingSymbol, int line, int charPositionInLine,

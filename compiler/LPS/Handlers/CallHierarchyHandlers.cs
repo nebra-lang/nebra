@@ -61,21 +61,12 @@ public sealed class CallHierarchyPrepareHandler(NebraWorkspace workspace) : Call
         var result = await workspace.GetWorkspaceResultAsync(request.TextDocument.Uri.ToString(), ct);
         if (result == null) return null;
 
-        var target = CursorTarget.At(result, request.Position.Line + 1, request.Position.Character + 1);
-        if (target == null) return null;
+        if (NodeFinder.FindName(result.Hir, request.Position.Line + 1, request.Position.Character + 1) is not { } written) return null;
 
         var graph = CallGraph.Build(result.Snapshot);
-        var declaration = target.IsMember ? target.MemberDeclaration : DeclarationOf(result, target);
-        var callable = declaration == null ? null : graph.Find(declaration);
+        var callable = result.Snapshot.Names.DeclarationsOf(result, written).Select(graph.Find).FirstOrDefault(found => found != null);
 
         return callable == null ? null : new Container<CallHierarchyItem>(CallHierarchyItems.From(callable));
-    }
-
-    private static IR.NameRef? DeclarationOf(AnalysisResult result, CursorTarget target)
-    {
-        var snapshot = result.Snapshot;
-        if (!snapshot.TryGetSymbol(snapshot.Origin(target.Symbol), out var symbol)) return null;
-        return snapshot.TryGetNode(symbol.DeclaringNode, out var node, out _) ? NodeFinder.DeclaredName(node, symbol.Name) : null;
     }
 
     protected override CallHierarchyRegistrationOptions CreateRegistrationOptions(

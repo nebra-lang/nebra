@@ -7,7 +7,8 @@ namespace Nebra.LPS.Handlers;
 
 /// <summary>
 /// Picks up changes made outside the editor - a checkout, a generator run, an edited
-/// <c>nebra.toml</c> - which the workspace would otherwise only notice after the next edit.
+/// <c>nebra.toml</c> or a file it extends - which the workspace would otherwise only notice after
+/// the next edit.
 /// </summary>
 public sealed class WatchedFilesHandler(NebraWorkspace workspace) : DidChangeWatchedFilesHandlerBase
 {
@@ -24,7 +25,7 @@ public sealed class WatchedFilesHandler(NebraWorkspace workspace) : DidChangeWat
         {
             Watchers = new Container<OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher>(
                 Watch("**/*.neb"),
-                Watch("**/nebra.toml"))
+                Watch("**/*.toml"))
         };
     }
 

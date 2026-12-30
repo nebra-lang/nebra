@@ -1,3 +1,4 @@
+using Nebra.Diagnostics;
 using Nebra.LPS.Tests.Harness;
 
 namespace Nebra.LPS.Tests.Features;
@@ -37,7 +38,7 @@ public sealed class ReflectionTests
         var diagnostics = await session.OpenAsync("src/main.neb");
 
         var warning = Assert.Single(diagnostics);
-        Assert.Equal("WarnUnknownReflectionId", warning.Code?.String);
+        Assert.Equal(DiagnosticCode.WarnUnknownReflectionId, DiagnosticCodes.Parse(warning.Code?.String));
         Assert.Contains("main::Plyer", warning.Message);
     }
 
@@ -49,7 +50,7 @@ public sealed class ReflectionTests
         var diagnostics = await session.OpenAsync("src/main.neb");
 
         var warning = Assert.Single(diagnostics);
-        Assert.Equal("WarnNotReflected", warning.Code?.String);
+        Assert.Equal(DiagnosticCode.WarnNotReflected, DiagnosticCodes.Parse(warning.Code?.String));
         Assert.Contains("Player", warning.Message);
 
         var labels = await session.CompletionLabelsAsync("id");
@@ -64,7 +65,7 @@ public sealed class ReflectionTests
 
         var diagnostics = await session.OpenAsync("src/main.neb");
 
-        Assert.Equal("WarnReflectionDisabled", Assert.Single(diagnostics).Code?.String);
+        Assert.Equal(DiagnosticCode.WarnReflectionDisabled, DiagnosticCodes.Parse(Assert.Single(diagnostics).Code?.String));
     }
 
     [Fact]

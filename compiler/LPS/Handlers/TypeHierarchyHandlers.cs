@@ -12,7 +12,8 @@ namespace Nebra.LPS.Handlers;
 /// <summary>
 /// Turns classes and interfaces into type hierarchy items, finds them again from an item, and
 /// relates them: a class's supertypes are its base class and the interfaces it lists, an
-/// interface's are the interfaces it extends; subtypes are the reverse.
+/// interface's are the interfaces it extends; subtypes are the reverse. A generic type stands for
+/// itself with any type arguments.
 /// </summary>
 internal static class TypeHierarchyItems
 {
@@ -47,22 +48,23 @@ internal static class TypeHierarchyItems
 
     public static IEnumerable<Type> Supertypes(Type type)
     {
-        return type switch
+        IEnumerable<Type> supertypes = type switch
         {
             ClassType classType => (classType.BaseClass == null ? [] : new Type[] { classType.BaseClass }).Concat(classType.Interfaces),
             InterfaceType interfaceType => interfaceType.BaseInterfaces,
             _ => []
         };
+        return supertypes.Select(NameResolver.Definition);
     }
 
     public static IEnumerable<Type> Subtypes(IEnumerable<Type> types, Type type)
     {
-        return types.Where(candidate => !ReferenceEquals(candidate, type) && Supertypes(candidate).Contains(type));
+        return types.Where(candidate => !ReferenceEquals(candidate, type) && Supertypes(candidate).Contains(NameResolver.Definition(type)));
     }
 
     public static Container<TypeHierarchyItem> Items(IEnumerable<Type> types)
     {
-        return new Container<TypeHierarchyItem>(types.Distinct().Select(From).OfType<TypeHierarchyItem>());
+        return new Container<TypeHierarchyItem>(types.Select(NameResolver.Definition).Distinct().Select(From).OfType<TypeHierarchyItem>());
     }
 }
 
@@ -75,9 +77,10 @@ public sealed class TypeHierarchyPrepareHandler(NebraWorkspace workspace) : Type
 
         var target = CursorTarget.At(result, request.Position.Line + 1, request.Position.Character + 1);
         if (target == null || target.IsMember || !result.Snapshot.TryGetSymbol(target.Symbol, out var symbol)) return null;
-        if (!result.Types.GetByID(symbol.Type, out var type) || type is not (ClassType or InterfaceType)) return null;
+        if (!result.Types.GetByID(symbol.Type, out var type)) return null;
 
-        var item = TypeHierarchyItems.From(type);
+        var shown = type is UnionType union ? union.Types.FirstOrDefault(member => member.Kind != TypeKind.PrimitiveNil) : type;
+        var item = shown is ClassType or InterfaceType ? TypeHierarchyItems.From(shown) : null;
         return item == null ? null : new Container<TypeHierarchyItem>(item);
     }
 

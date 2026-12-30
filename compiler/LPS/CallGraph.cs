@@ -71,18 +71,16 @@ public sealed class CallGraph
     {
         return node switch
         {
-            MethodCallExpr call => (call.MethodName, CursorTarget.MemberDeclarationOf(result, call.MethodName)),
-            FunctionCallExpr { Callee: DotAccessExpr dot } => (dot.FieldName, CursorTarget.MemberDeclarationOf(result, dot.FieldName)),
-            FunctionCallExpr { Callee: NameExpr name } => (name.Name, DeclarationOf(result.Snapshot, name.Name.Sym)),
+            MethodCallExpr call => (call.MethodName, DeclarationOf(result, new WrittenName(call.MethodName, WrittenRole.MemberAccess, call))),
+            FunctionCallExpr { Callee: DotAccessExpr dot } => (dot.FieldName, DeclarationOf(result, new WrittenName(dot.FieldName, WrittenRole.MemberAccess, dot))),
+            FunctionCallExpr { Callee: NameExpr name } => (name.Name, DeclarationOf(result, new WrittenName(name.Name, WrittenRole.Use, name))),
             _ => (null, null)
         };
     }
 
-    private static NameRef? DeclarationOf(WorkspaceSnapshot snapshot, SymID symbol)
+    private static NameRef? DeclarationOf(AnalysisResult result, WrittenName called)
     {
-        if (symbol == SymID.Invalid || !snapshot.TryGetSymbol(snapshot.Origin(symbol), out var declared)) return null;
-        if (!snapshot.TryGetNode(declared.DeclaringNode, out var node, out _)) return null;
-        return NodeFinder.DeclaredName(node, declared.Name);
+        return result.Snapshot.Names.DeclarationsOf(result, called).FirstOrDefault();
     }
 
     private static Callable? Enclosing(List<Callable> callables, TextSpan span)

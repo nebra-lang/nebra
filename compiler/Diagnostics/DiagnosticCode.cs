@@ -29,6 +29,12 @@ public enum DiagnosticCode
     [Format("Looking up symbol {0} in non-existing scope {1} is not allowed")]
     ErrLookingUpInNonExistingScope = -0x0004,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Internal)]
+    [Format("the compiler failed on this version of the file: {0}")]
+    [Help("this is a mistake in the compiler, please report it with the code; the editor goes on with the last version it could read")]
+    ErrCompilerFailed = -0x0005,
+
     #endregion
 
     #region Syntax

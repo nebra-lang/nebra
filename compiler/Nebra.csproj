@@ -42,4 +42,8 @@
     <PropertyGroup>
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     </PropertyGroup>
+
+    <ItemGroup>
+      <RuntimeHostConfigurationOption Include="System.Threading.DefaultStackSize" Value="67108864" />
+    </ItemGroup>
 </Project>

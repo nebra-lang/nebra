@@ -28,7 +28,7 @@ internal sealed class ConfigLoader
     private readonly string _root;
     private readonly bool _isPackage;
     private readonly HashSet<string> _merged = new(StringComparer.Ordinal);
-    private readonly List<string> _warnings = [];
+    private readonly List<ConfigProblem> _warnings = [];
 
     private ConfigLoader(string path, bool isPackage)
     {
@@ -43,12 +43,37 @@ internal sealed class ConfigLoader
     public static Config LoadProject(string path, out IReadOnlyList<string> warnings)
     {
         var loader = new ConfigLoader(path, isPackage: false);
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
         warnings = loader._warnings;
         var config = loader.Load(path);
         if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
             throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
 
         return config;
+=======
+        var config = loader.Load(path);
+        warnings = loader._warnings.Select(loader.Describe).ToList();
+        return config;
+    }
+
+    /// <summary>Loads the configuration of a project for an editor, which shows the mistakes at their places.</summary>
+    public static LoadedConfig Read(string path)
+    {
+        var loader = new ConfigLoader(path, isPackage: false);
+        try
+        {
+            return new LoadedConfig(loader.Load(path), loader._warnings, loader._merged);
+        }
+        catch (ConfigException exception)
+        {
+            return new LoadedConfig(null, [.. loader._warnings, ConfigProblem.Of(exception.File, exception.Message, isError: true)], loader._merged);
+        }
+    }
+
+    private string Describe(ConfigProblem problem)
+    {
+        return $"{Path.GetRelativePath(_root, problem.File)}({problem.Line},{problem.Column}): {problem.Message}";
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
     }
 
     /// <summary>
@@ -78,7 +103,7 @@ internal sealed class ConfigLoader
     private TomlTable ReadMerged(string path, List<string> chain)
     {
         _merged.Add(path);
-        var text = Read(path);
+        var text = TextOf(path);
         var syntax = ConfigSyntax.Parse(path, text);
         var config = Deserialize(path, text);
         if (!_isPackage) Check(path, syntax, config);
@@ -102,6 +127,8 @@ internal sealed class ConfigLoader
             if (!File.Exists(file))
             {
                 if (_isPackage) continue;
+
+                _merged.Add(file);
                 throw new ConfigException(path, $"{syntax.PositionOf(ExtendsKey)}: the file '{extended}' to extend does not exist");
             }
 
@@ -113,7 +140,7 @@ internal sealed class ConfigLoader
         return own;
     }
 
-    private static string Read(string path)
+    private static string TextOf(string path)
     {
         try
         {
@@ -133,7 +160,7 @@ internal sealed class ConfigLoader
         }
         catch (TomlException exception)
         {
-            throw new ConfigException(path, exception.Message);
+            throw new ConfigException(path, exception.Message.Replace(") : error : ", "): "));
         }
     }
 
@@ -177,6 +204,6 @@ internal sealed class ConfigLoader
 
     private void Warn(string path, string problem)
     {
-        _warnings.Add($"{Path.GetRelativePath(_root, path)}{problem}");
+        _warnings.Add(ConfigProblem.Of(path, problem, isError: false));
     }
 }

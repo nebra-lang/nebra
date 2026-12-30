@@ -37,6 +37,21 @@ public sealed class SignatureHelpTests
     }
 
     [Fact]
+    public async Task AnExtensionMethodShowsItsDocumentation()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb",
+            "extend string\n    --- Says it louder.\n    function shout(times: number): string\n        return string.upper(self)\n    end\nend\nprint((\"a\"):shout({|call|}2))\n"));
+
+        await session.OpenAsync("src/main.neb");
+        var help = await session.SignatureHelpAsync("call");
+
+        Assert.NotNull(help);
+        var signature = help.Signatures.Single();
+        Assert.Contains("times: number", signature.Label);
+        Assert.Contains("Says it louder.", signature.Documentation?.MarkupContent?.Value ?? signature.Documentation?.String);
+    }
+
+    [Fact]
     public async Task InsideSuperTheBaseConstructorIsShown()
     {
         await using var session = await LspSession.StartAsync(("src/main.neb", Formats + "print(new Iso())\n"));

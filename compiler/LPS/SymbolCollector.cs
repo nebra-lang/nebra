@@ -36,17 +36,18 @@ public static class SymbolCollector
                 CollectStatement(export.Declaration, source, symbols);
                 break;
             case FunctionDecl function when function.NamePath.Count > 0:
-                symbols.Add(Symbol(FunctionName(function), LspSymbolKind.Function, function.Span, function.NamePath[0].Span));
+                symbols.Add(Symbol(FunctionName(function), LspSymbolKind.Function, function.Span, function.NamePath[0].Span, TypesIn(function.Body, source)));
                 break;
             case LocalFunctionDecl function:
-                symbols.Add(Symbol(function.Name.Name, LspSymbolKind.Function, function.Span, function.Name.Span));
+                symbols.Add(Symbol(function.Name.Name, LspSymbolKind.Function, function.Span, function.Name.Span, TypesIn(function.Body, source)));
                 break;
             case LocalDecl local:
                 symbols.AddRange(local.Variables.Select(variable =>
                     Symbol(variable.Name.Name, LspSymbolKind.Variable, variable.Span, variable.Name.Span)));
+                symbols.AddRange(TypesIn(NodeTree.Children(local), source));
                 break;
             case ClassDecl classDecl:
-                symbols.Add(Symbol(classDecl.Name.Name, LspSymbolKind.Class, classDecl.Span, classDecl.Name.Span, ClassMembers(classDecl)));
+                symbols.Add(Symbol(classDecl.Name.Name, LspSymbolKind.Class, classDecl.Span, classDecl.Name.Span, ClassMembers(classDecl, source)));
                 break;
             case InterfaceDecl interfaceDecl:
                 symbols.Add(Symbol(interfaceDecl.Name.Name, LspSymbolKind.Interface, interfaceDecl.Span, interfaceDecl.Name.Span,
@@ -59,7 +60,7 @@ public static class SymbolCollector
             case ExtendDecl extendDecl when extendDecl.TargetType != null:
                 symbols.Add(Symbol("extend " + SourceOf(extendDecl.TargetType.Span, source), LspSymbolKind.Namespace,
                     extendDecl.Span, extendDecl.TargetType.Span,
-                    extendDecl.Methods.Select(method => Symbol(method.Name.Name, LspSymbolKind.Method, method.Span, method.Name.Span)).ToList()));
+                    extendDecl.Methods.Select(method => Symbol(method.Name.Name, LspSymbolKind.Method, method.Span, method.Name.Span, TypesIn(method.Body, source))).ToList()));
                 break;
             case DeclareFunctionDecl function when function.NamePath.Count > 0:
                 symbols.Add(Symbol(string.Join(".", function.NamePath.Select(part => part.Name)), LspSymbolKind.Function,
@@ -75,16 +76,32 @@ public static class SymbolCollector
                 symbols.Add(Symbol(module.ModuleName.Name, LspSymbolKind.Module, module.Span, module.ModuleName.Span, members));
                 break;
             }
+            default:
+                symbols.AddRange(TypesIn(NodeTree.Children(statement), source));
+                break;
         }
     }
 
-    private static List<DocumentSymbol> ClassMembers(ClassDecl classDecl)
+    /// <summary>The classes, interfaces and enums declared below <paramref name="nodes"/>, such as in the body of a function.</summary>
+    private static List<DocumentSymbol> TypesIn(IEnumerable<Node> nodes, string source)
+    {
+        var types = new List<DocumentSymbol>();
+        foreach (var node in nodes)
+        {
+            if (node is ClassDecl or InterfaceDecl or EnumDecl) CollectStatement((Stmt)node, source, types);
+            else types.AddRange(TypesIn(NodeTree.Children(node), source));
+        }
+
+        return types;
+    }
+
+    private static List<DocumentSymbol> ClassMembers(ClassDecl classDecl, string source)
     {
         var members = new List<DocumentSymbol>();
 
         foreach (var classConstructor in classDecl.Constructors)
         {
-            members.Add(Symbol("constructor", LspSymbolKind.Constructor, classConstructor.Span, classConstructor.Span));
+            members.Add(Symbol("constructor", LspSymbolKind.Constructor, classConstructor.Span, classConstructor.Span, TypesIn(classConstructor.Body, source)));
         }
 
         foreach (var field in classDecl.Fields)
@@ -96,13 +113,13 @@ public static class SymbolCollector
         {
             var isOperator = method.IsOperator && method.OperatorSymbol != null;
             members.Add(Symbol(isOperator ? "operator " + method.OperatorSymbol : method.Name.Name,
-                isOperator ? LspSymbolKind.Operator : LspSymbolKind.Method, method.Span, method.Name.Span));
+                isOperator ? LspSymbolKind.Operator : LspSymbolKind.Method, method.Span, method.Name.Span, TypesIn(method.Body, source)));
         }
 
         foreach (var accessor in classDecl.Accessors)
         {
             var prefix = accessor.Kind == AccessorKind.Getter ? "get " : "set ";
-            members.Add(Symbol(prefix + accessor.Name.Name, LspSymbolKind.Property, accessor.Span, accessor.Name.Span));
+            members.Add(Symbol(prefix + accessor.Name.Name, LspSymbolKind.Property, accessor.Span, accessor.Name.Span, TypesIn(accessor.Body, source)));
         }
 
         return members;

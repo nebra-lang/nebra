@@ -4,7 +4,6 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
-using Nebra.Syntax;
 
 using NebraSymbolKind = Nebra.IR.SymbolKind;
 
@@ -158,13 +157,8 @@ public static class DependencyExports
         var declared = new Dictionary<string, NebraSymbolKind>(StringComparer.Ordinal);
         var reExports = new List<ReExport>();
 
-        var visitor = new IRVisitor(path, new IDAlloc<NodeID>(), new DiagnosticsBag(), config);
-        if (visitor.Visit(ParseTreeCache.Parse(config.ReadSource(path))) is not IRScript script)
-        {
-            return new FileExports(declared, reExports);
-        }
-
-        foreach (var statement in script.Body)
+        var file = SourceLoader.Load(path, config.ReadSource(path), new IDAlloc<NodeID>(), new DiagnosticsBag(), config);
+        foreach (var statement in file?.Hir.Body ?? [])
         {
             if (statement is ImportStmt { IsReExport: true } reExport)
             {

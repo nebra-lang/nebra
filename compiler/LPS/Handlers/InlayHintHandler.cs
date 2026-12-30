@@ -29,14 +29,8 @@ public sealed class InlayHintHandler(NebraWorkspace workspace) : InlayHintsHandl
                 case LocalDecl local when settings.InlayTypeHints:
                     hints.AddRange(TypeHints(result, local));
                     break;
-                case FunctionCallExpr call when settings.InlayParameterHints:
-                    hints.AddRange(ParameterHints(Signature(result, call.Callee), call.Arguments));
-                    break;
-                case MethodCallExpr call when settings.InlayParameterHints:
-                    hints.AddRange(ParameterHints(MethodSignature(result, call), call.Arguments));
-                    break;
-                case NewExpr creation when settings.InlayParameterHints:
-                    hints.AddRange(ParameterHints(ConstructorSignature(result, creation), creation.Arguments));
+                case FunctionCallExpr or MethodCallExpr or NewExpr when settings.InlayParameterHints:
+                    hints.AddRange(ParameterHints(CallSignatures.Called(result, (Expr)node), CallSignatures.ArgumentsOf((Expr)node)));
                     break;
             }
         }
@@ -61,55 +55,24 @@ public sealed class InlayHintHandler(NebraWorkspace workspace) : InlayHintsHandl
         }
     }
 
-    private static IEnumerable<InlayHint> ParameterHints(FunctionType? signature, List<Expr> arguments)
+    private static IEnumerable<InlayHint> ParameterHints(CallSignature? signature, IReadOnlyList<Expr> arguments)
     {
         if (signature == null) yield break;
 
-        var offset = signature.ParamNames.Count > 0 && signature.ParamNames[0] == "self" ? 1 : 0;
-        for (var index = 0; index < arguments.Count; index++)
+        foreach (var (argument, parameter) in arguments.Zip(signature.Parameters))
         {
-            var parameterIndex = index + offset;
-            if (parameterIndex >= signature.ParamNames.Count) yield break;
-
-            var name = signature.ParamNames[parameterIndex];
-            if (string.IsNullOrEmpty(name) || name == "...") continue;
-            if (arguments[index] is NameExpr argument && argument.Name.Name == name) continue;
+            var name = signature.Function.ParamNames[parameter];
+            if (string.IsNullOrEmpty(name) || name == "..." || argument is MissingExpr) continue;
+            if (argument is NameExpr variable && variable.Name.Name == name) continue;
 
             yield return new InlayHint
             {
-                Position = NebraWorkspace.SpanToRange(arguments[index].Span).Start,
+                Position = NebraWorkspace.SpanToRange(argument.Span).Start,
                 Label = name + ":",
                 Kind = InlayHintKind.Parameter,
                 PaddingRight = true
             };
         }
-    }
-
-    private static FunctionType? Signature(AnalysisResult result, Expr callee)
-    {
-        return result.Types.GetByID(callee.Type, out var type) ? Unwrap(type) as FunctionType : null;
-    }
-
-    private static FunctionType? MethodSignature(AnalysisResult result, MethodCallExpr call)
-    {
-        return result.Types.GetByID(call.Object.Type, out var receiver)
-            ? MemberResolver.FindMethod(receiver, call.MethodName.Name)
-            : null;
-    }
-
-    private static FunctionType? ConstructorSignature(AnalysisResult result, NewExpr creation)
-    {
-        if (!result.Snapshot.TryGetSymbol(creation.ClassName.Sym, out var symbol)) return null;
-        return result.Types.GetByID(symbol.Type, out var type) && type is ClassType classType
-            ? classType.ConstructorType
-            : null;
-    }
-
-    private static Type Unwrap(Type type)
-    {
-        if (type is not UnionType union) return type;
-        var present = union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
-        return present.Count == 1 ? present[0] : type;
     }
 
     private static bool IsUninformative(Type type)

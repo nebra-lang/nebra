@@ -1,4 +1,3 @@
-using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
@@ -27,160 +26,144 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         "and", "or", "not", "nil", "true", "false", "function", "new", "await", "typeof", "instanceof", "match", "as", "super"
     ];
 
+    private static readonly string[] PrimitiveTypes =
+        ["string", "number", "boolean", "any", "void", "nil", "never", "function", "thread", "userdata"];
+
     public override async Task<CompletionList> Handle(CompletionParams request, CancellationToken ct)
     {
+        var uri = request.TextDocument.Uri.ToString();
+        var result = await workspace.GetResultAsync(uri, ct);
+        if (result == null) return new CompletionList(Keywords.Select(KeywordItem));
+
+        var code = CodeAtCursor.Read(result.SourceText, SourceText.Offset(result.SourceText, request.Position.Line + 1, request.Position.Character + 1));
+        if (code.Place == CursorPlace.Comment) return new CompletionList();
+
+        if (ItemsOfSpecialPlace(result, request.Position) is { } special) return new CompletionList(special);
+
+        if (code.Place == CursorPlace.Code && (code.IsAfterDot || code.IsAfterColon && !code.IsAnnotation))
+        {
+            return new CompletionList(WithCallParentheses(await MemberItemsAsync(uri, code, ct), result.SourceText, code));
+        }
+
+        var lineText = LineText(result, request.Position.Line);
+        var typePosition = TypePositionAtCursor.Find(lineText, request.Position.Character);
+        if (typePosition != null) return new CompletionList(await TypeItemsAsync(uri, result, code, typePosition, lineText, request.Position, ct));
+
+        return new CompletionList(await ValueItemsAsync(uri, result, code, lineText, request.Position, ct));
+    }
+
+    /// <summary>
+    /// The items of the places that have their own: the ids of declarations, the table of an
+    /// annotation file, annotations and imports. Null everywhere else.
+    /// </summary>
+    private List<CompletionItem>? ItemsOfSpecialPlace(AnalysisResult result, Position position)
+    {
+        return TryReflectionIdCompletion(result, position)
+            ?? (workspace.ProjectFor(result.FilePath).IsAnnotationFile(result.FilePath) ? TryAnnotationMetaCompletion(result, position) : null)
+            ?? TryAnnotationCompletion(result, position)
+            ?? TryImportPathCompletion(result, position)
+            ?? TryImportSpecifierCompletion(result, position);
+    }
+
+    /// <summary>The members of the value before the cursor; a value the compiler knows nothing about has none to offer.</summary>
+    private async Task<List<CompletionItem>> MemberItemsAsync(string uri, CodeAtCursor code, CancellationToken cancellationToken)
+    {
+        var analysis = await workspace.AnalyzeAsync(uri, code.WithMember(), cancellationToken);
+        return analysis?.Placeholder is { Role: WrittenRole.MemberAccess } placeholder ? MemberCompletion.Items(analysis, placeholder, code.IsAssigned) : [];
+    }
+
+    private async Task<List<CompletionItem>> TypeItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, TypePositionAtCursor typePosition, string lineText, Position position, CancellationToken cancellationToken)
+    {
+        var analysis = await workspace.AnalyzeAsync(uri, code.WithType(), cancellationToken);
+        var (result, symbols) = VisibleSymbols(written, analysis, position);
+        if (typePosition.KeysOf is { } keysOf && FieldNameItems(result, symbols, keysOf, lineText, position) is { Count: > 0 } keyItems) return keyItems;
+        if (StringAtCursor.OpenStringStart(lineText, position.Character) != null) return [];
+
+        var items = new List<CompletionItem> { KeywordItem("keyof") };
+        items.AddRange(PrimitiveTypes.Select(name => new CompletionItem { Label = name, Kind = CompletionItemKind.TypeParameter, Detail = "primitive type" }));
+        items.AddRange(symbols.Where(symbol => IsTypeKind(DeclaredKind(result, symbol))).Select(symbol => SymbolItem(result, symbol)));
+
+        var visible = symbols.Select(symbol => symbol.Name).ToHashSet(StringComparer.Ordinal);
+        items.AddRange(AutoImportCompletion.Items(written, workspace.LatestSnapshotFor(written.FilePath), true, visible));
+        return WithTypeArguments(items, result, symbols, lineText, position);
+    }
+
+    /// <summary>
+    /// What a value or a statement can start with at the cursor. The names in scope come from the
+    /// program with a value at the cursor, since a line that is empty or not finished belongs to no
+    /// function in the program as it is written.
+    /// </summary>
+    private async Task<List<CompletionItem>> ValueItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, string lineText, Position position, CancellationToken cancellationToken)
+    {
+        var isInString = code.Place == CursorPlace.String;
+        if (isInString && (StringAtCursor.OpenStringStart(lineText, position.Character) is not { } quote || lineText[quote] == '`')) return [];
+
+        var analysis = await workspace.AnalyzeAsync(uri, code.WithValue(), cancellationToken);
+        var (result, symbols) = VisibleSymbols(written, analysis, position);
+
+        var column = code.WordStart - SourceText.Offset(written.SourceText, position.Line + 1, 1) + 1;
+        var isInterpolation = StringAtCursor.Find(lineText, position.Character).InInterpolation;
+        var expected = isInterpolation ? null : ExpectedTypeAtCursor.Find(result, written.SourceText, position.Line + 1, column, symbols);
+
         var items = new List<CompletionItem>();
-
-        var result = await workspace.GetResultAsync(request.TextDocument.Uri.ToString(), ct);
-        if (result != null)
+        if (expected != null && LiteralCompletion.ValuesOf(expected, result.Types) is { Count: > 0 } literals)
         {
-            var line = request.Position.Line + 1;
-            var col = request.Position.Character + 1;
-
-            var reflectionItems = TryReflectionIdCompletion(result, request.Position);
-            if (reflectionItems != null)
-                return new CompletionList(reflectionItems);
-
-            var metaItems = workspace.ProjectFor(result.FilePath).IsAnnotationFile(result.FilePath)
-                ? TryAnnotationMetaCompletion(result, request.Position)
-                : null;
-            if (metaItems != null)
-                return new CompletionList(metaItems);
-
-            var annotationItems = TryAnnotationCompletion(result, request.Position);
-            if (annotationItems != null)
-                return new CompletionList(annotationItems);
-
-            var importItems = TryImportPathCompletion(result, request.Position);
-            if (importItems != null)
-                return new CompletionList(importItems);
-
-            var importSpecItems = TryImportSpecifierCompletion(result, request.Position);
-            if (importSpecItems != null)
-                return new CompletionList(importSpecItems);
-
-            var memberItems = TryMemberCompletion(result, request.Position);
-            if (memberItems != null)
-            {
-                return new CompletionList(WithCallParentheses(memberItems, result, request.Position));
-            }
-
-            var lineText = LineText(result, request.Position.Line);
-            var typePosition = TypePositionAtCursor.Find(lineText, request.Position.Character);
-            var typeContext = typePosition != null;
-            var stringAtCursor = StringAtCursor.Find(lineText, request.Position.Character);
-            var openString = stringAtCursor.OpenStart;
-            if (openString is { } template && lineText[template] == '`')
-                return new CompletionList();
-
-            var node = NodeFinder.Find(result.Hir, line, col);
-            var scopeId = result.Package.Root;
-            if (node != null)
-                result.Scopes.EnclosingScope(node.ID, out scopeId);
-
-            var symbols = workspace.CollectVisibleSymbols(result, scopeId);
-
-            if (typePosition?.KeysOf is { } keysOf && FieldNameItems(result, symbols, keysOf, lineText, request.Position) is { Count: > 0 } keyItems)
-                return new CompletionList(keyItems);
-            if (typeContext && openString != null)
-                return new CompletionList();
-
-            var expected = typeContext || stringAtCursor.InInterpolation ? null : ExpectedTypeAtCursor.Find(result, line, openString is { } quote ? quote + 1 : col, symbols);
-            if (expected != null)
-            {
-                var literals = LiteralCompletion.ValuesOf(expected, result.Types);
-                if (literals.Count > 0)
-                {
-                    var literalItems = LiteralCompletion.Items(literals, workspace.FormatType(result.Types, expected.ID), lineText, request.Position);
-                    if (openString != null) return new CompletionList(literalItems);
-                    items.AddRange(literalItems);
-                }
-            }
-
-            if (!typeContext)
-            {
-                foreach (var kw in stringAtCursor.InInterpolation ? ExpressionKeywords : Keywords)
-                {
-                    items.Add(new CompletionItem
-                    {
-                        Label = kw,
-                        Kind = CompletionItemKind.Keyword
-                    });
-                }
-            }
-            else
-            {
-                items.Add(new CompletionItem { Label = "keyof", Kind = CompletionItemKind.Keyword });
-                foreach (var prim in new[] { "string", "number", "boolean", "any", "void", "nil", "never", "function", "thread", "userdata" })
-                {
-                    items.Add(new CompletionItem
-                    {
-                        Label = prim,
-                        Kind = CompletionItemKind.TypeParameter,
-                        Detail = "primitive type"
-                    });
-                }
-            }
-
-            var containingClass = FindContainingClass(result.Hir, line, col);
-            if (containingClass != null && !typeContext)
-                AppendSelfMemberSnippets(result, containingClass, items);
-
-            var symbolTypes = new Dictionary<string, NebraType>(StringComparer.Ordinal);
-            foreach (var sym in symbols)
-            {
-                var kind = DeclaredKind(result, sym);
-                if (typeContext && !IsTypeKind(kind))
-                    continue;
-
-                if (!IsTypeKind(kind) && result.Types.GetByID(sym.Type, out var symbolType))
-                    symbolTypes.TryAdd(sym.Name, symbolType);
-
-                var typeStr = workspace.FormatType(result.Types, sym.Type);
-                items.Add(new CompletionItem
-                {
-                    Label = sym.Name,
-                    Kind = AutoImportCompletion.KindOf(kind),
-                    Detail = typeStr,
-                    Documentation = BuildSymbolDocumentation(result, sym),
-                    Tags = IsDeprecated(result, sym) ? new Container<CompletionItemTag>(CompletionItemTag.Deprecated) : null
-                });
-            }
-
-            var visible = symbols.Select(sym => sym.Name).ToHashSet(StringComparer.Ordinal);
-            if (openString == null)
-            {
-                items.AddRange(AutoImportCompletion.Items(result, workspace.LatestSnapshotFor(result.FilePath), typeContext, visible));
-            }
-
-            if (typeContext)
-            {
-                items = WithTypeArguments(items, result, symbols, lineText, request.Position);
-            }
-
-            if (expected != null)
-            {
-                items = RankByExpectedType(items, expected, symbolTypes, symbols);
-            }
-
-            if (!typeContext)
-            {
-                items = WithCallParentheses(items, result, request.Position);
-            }
-        }
-        else
-        {
-            foreach (var kw in Keywords)
-            {
-                items.Add(new CompletionItem
-                {
-                    Label = kw,
-                    Kind = CompletionItemKind.Keyword
-                });
-            }
+            items.AddRange(LiteralCompletion.Items(literals, workspace.FormatType(result.Types, expected.ID), lineText, position));
         }
 
-        return new CompletionList(items);
+        if (isInString) return items;
+
+        items.AddRange((isInterpolation ? ExpressionKeywords : Keywords).Select(KeywordItem));
+        if (symbols.Find(symbol => symbol.Name == "self") is { } self && result.Types.GetByID(self.Type, out var selfType) && selfType is ClassType classType)
+        {
+            items.AddRange(MemberCompletion.ItemsOfSelf(result, classType));
+        }
+
+        items.AddRange(symbols.Select(symbol => SymbolItem(result, symbol)));
+
+        var visible = symbols.Select(symbol => symbol.Name).ToHashSet(StringComparer.Ordinal);
+        items.AddRange(AutoImportCompletion.Items(written, workspace.LatestSnapshotFor(written.FilePath), false, visible));
+
+        if (expected != null) items = RankByExpectedType(items, expected, ValueTypes(result, symbols), symbols);
+        return WithCallParentheses(items, written.SourceText, code);
+    }
+
+    /// <summary>
+    /// The symbols a name at the cursor can stand for, and the program they belong to:
+    /// <paramref name="analysis"/>, in which the code at the cursor is completed, or
+    /// <paramref name="written"/> when that did not succeed.
+    /// </summary>
+    private static (AnalysisResult Program, List<Symbol> Symbols) VisibleSymbols(AnalysisResult written, AnalysisResult? analysis, Position position)
+    {
+        var (program, line, col) = analysis?.Placeholder is { } placeholder
+            ? (analysis, placeholder.Name.Span.StartLn, placeholder.Name.Span.StartCol)
+            : (written, position.Line + 1, position.Character + 1);
+        return (program, program.VisibleAt(NodeFinder.Find(program.Hir, line, col)?.ID ?? program.Hir.ID));
+    }
+
+    private static Dictionary<string, NebraType> ValueTypes(AnalysisResult result, IEnumerable<Symbol> symbols)
+    {
+        var types = new Dictionary<string, NebraType>(StringComparer.Ordinal);
+        foreach (var symbol in symbols)
+        {
+            if (!IsTypeKind(DeclaredKind(result, symbol)) && result.Types.GetByID(symbol.Type, out var type)) types.TryAdd(symbol.Name, type);
+        }
+
+        return types;
+    }
+
+    private static CompletionItem KeywordItem(string keyword) => new() { Label = keyword, Kind = CompletionItemKind.Keyword };
+
+    private CompletionItem SymbolItem(AnalysisResult result, Symbol symbol)
+    {
+        return new CompletionItem
+        {
+            Label = symbol.Name,
+            Kind = AutoImportCompletion.KindOf(DeclaredKind(result, symbol)),
+            Detail = workspace.FormatType(result.Types, symbol.Type),
+            Documentation = BuildSymbolDocumentation(result, symbol),
+            Tags = IsDeprecated(result, symbol) ? new Container<CompletionItemTag>(CompletionItemTag.Deprecated) : null
+        };
     }
 
     /// <summary>
@@ -261,14 +244,12 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
 
     /// <summary>
     /// Completes functions and methods as a call: their name followed by parentheses with the
-    /// cursor between them, opening the signature help. Left alone when the cursor already sits
-    /// before an opening parenthesis, or when an item brings its own text.
+    /// cursor between them, opening the signature help. Left alone when the name at the cursor
+    /// already has its parentheses, or when an item brings its own text.
     /// </summary>
-    private static List<CompletionItem> WithCallParentheses(List<CompletionItem> items, AnalysisResult result, Position position)
+    private static List<CompletionItem> WithCallParentheses(List<CompletionItem> items, string source, CodeAtCursor code)
     {
-        var lines = result.SourceText.Split('\n');
-        var rest = position.Line < lines.Length ? lines[position.Line].TrimEnd('\r')[Math.Min(position.Character, lines[position.Line].TrimEnd('\r').Length)..] : "";
-        if (rest.TrimStart().StartsWith('(')) return items;
+        if (source.AsSpan(code.WordEnd).TrimStart(" \t").StartsWith("(")) return items;
 
         return items.Select(item => IsCallable(item) && item.InsertText == null && item.TextEdit == null
                 ? item with
@@ -313,89 +294,6 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         if (sym.DeclaringNode == NodeID.Invalid) return null;
         if (!result.NodeRegistry.TryGetValue(sym.DeclaringNode, out var node)) return null;
         return node is Decl d ? d.Doc : null;
-    }
-
-    /// <summary>
-    /// Returns the <see cref="ClassDecl"/> whose body span contains the given line/column,
-    /// or null if the cursor is outside any class. Considers exported classes too.
-    /// </summary>
-    private static ClassDecl? FindContainingClass(IRScript hir, int line, int col)
-    {
-        foreach (var stmt in hir.Body)
-        {
-            ClassDecl? cd = stmt switch
-            {
-                ClassDecl c => c,
-                ExportStmt e when e.Declaration is ClassDecl ce => ce,
-                _ => null
-            };
-            if (cd != null && SpanContains(cd.Span, line, col))
-                return cd;
-        }
-        return null;
-    }
-
-    private static bool SpanContains(TextSpan span, int line, int col)
-    {
-        var afterStart = span.StartLn < line || (span.StartLn == line && span.StartCol <= col);
-        var beforeEnd = span.EndLn > line || (span.EndLn == line && span.EndCol >= col);
-        return afterStart && beforeEnd;
-    }
-
-    /// <summary>
-    /// Adds <c>self.&lt;member&gt;</c> snippet completions for instance fields, methods,
-    /// getters and inherited members of the class containing the cursor. Helps avoid
-    /// having to first type <c>self.</c> to get class member suggestions.
-    /// </summary>
-    private void AppendSelfMemberSnippets(AnalysisResult result, ClassDecl containingClass, List<CompletionItem> items)
-    {
-        if (containingClass.Name.Sym == SymID.Invalid) return;
-        if (!result.Syms.GetByID(containingClass.Name.Sym, out var classSym)) return;
-        if (!result.Types.GetByID(classSym.Type, out var t) || t is not ClassType classType) return;
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var current = classType;
-        while (current != null)
-        {
-            foreach (var (name, field) in current.InstanceFields)
-            {
-                if (!seen.Add(name)) continue;
-                items.Add(new CompletionItem
-                {
-                    Label = "self." + name,
-                    Kind = CompletionItemKind.Field,
-                    Detail = workspace.FormatType(result.Types, field.Type.ID),
-                    InsertText = "self." + name,
-                    SortText = "0_" + name
-                });
-            }
-            foreach (var (name, method) in current.Methods)
-            {
-                if (name.StartsWith("__")) continue;
-                if (!seen.Add(name)) continue;
-                items.Add(new CompletionItem
-                {
-                    Label = "self." + name,
-                    Kind = CompletionItemKind.Method,
-                    Detail = workspace.FormatType(result.Types, method.ID),
-                    InsertText = "self." + name,
-                    SortText = "0_" + name
-                });
-            }
-            foreach (var (name, getter) in current.Getters)
-            {
-                if (!seen.Add(name)) continue;
-                items.Add(new CompletionItem
-                {
-                    Label = "self." + name,
-                    Kind = CompletionItemKind.Property,
-                    Detail = workspace.FormatType(result.Types, getter.ReturnType.ID),
-                    InsertText = "self." + name,
-                    SortText = "0_" + name
-                });
-            }
-            current = current.BaseClass;
-        }
     }
 
     private static string LineText(AnalysisResult result, int line)
@@ -445,337 +343,6 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
             InterfaceType interfaceType => interfaceType.TypeParams.Count,
             _ => 0,
         };
-    }
-
-    /// <summary>
-    /// Detects whether the cursor position is preceded by a member-access operator (`.` or `?.`),
-    /// resolves the receiver chain to a type, and returns its struct fields as completion items.
-    /// Returns null if this is not a member-completion context.
-    /// </summary>
-    /// <summary>The extension getters visible on <paramref name="type"/> whose names are not taken yet.</summary>
-    private IEnumerable<CompletionItem> ExtensionGetterItems(Nebra.IR.Type type, AnalysisResult result, HashSet<string> seen)
-    {
-        foreach (var getter in Nebra.IR.Type.EnumerateExtensionGetters(type, result.Types.PrimFunction))
-        {
-            if (getter.Signature == null || !seen.Add(getter.Name.Name)) continue;
-            yield return new CompletionItem
-            {
-                Label = getter.Name.Name,
-                Kind = CompletionItemKind.Property,
-                Detail = "(extension) " + workspace.FormatType(result.Types, getter.Signature.ReturnType.ID)
-            };
-        }
-    }
-
-    private List<CompletionItem>? TryMemberCompletion(AnalysisResult result,
-        OmniSharp.Extensions.LanguageServer.Protocol.Models.Position pos)
-    {
-        var lines = result.SourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return null;
-        var lineText = lines[pos.Line];
-        if (lineText.EndsWith("\r")) lineText = lineText[..^1];
-
-        var cursor = Math.Min(pos.Character, lineText.Length);
-
-        var nameEnd = cursor;
-        var i = cursor;
-        while (i > 0 && (char.IsLetterOrDigit(lineText[i - 1]) || lineText[i - 1] == '_')) i--;
-        var nameStart = i;
-
-        if (i <= 0 || (lineText[i - 1] != '.' && lineText[i - 1] != ':')) return null;
-        i--;
-        if (i > 0 && lineText[i - 1] == '?') i--;
-
-        var chainEnd = i;
-        var j = i;
-        while (true)
-        {
-            var segEnd = j;
-            while (j > 0 && (char.IsLetterOrDigit(lineText[j - 1]) || lineText[j - 1] == '_')) j--;
-            if (j == segEnd) return null;
-
-            if (j > 0 && (lineText[j - 1] == '.' || lineText[j - 1] == ':'))
-            {
-                j--;
-                if (j > 0 && lineText[j - 1] == '?') j--;
-                continue;
-            }
-
-            break;
-        }
-
-        var chainText = lineText.Substring(j, chainEnd - j);
-        if (string.IsNullOrEmpty(chainText)) return null;
-
-        var segments = new List<(string Name, bool Optional)>();
-        var k = 0;
-        while (k < chainText.Length)
-        {
-            var optional = false;
-            if (k > 0)
-            {
-                if (chainText[k] == '?' && k + 1 < chainText.Length && chainText[k + 1] == '.')
-                {
-                    optional = true;
-                    k += 2;
-                }
-                else if (chainText[k] == '.' || chainText[k] == ':')
-                {
-                    k++;
-                }
-                else
-                {
-                    return null;
-                }
-            }
-
-            var nStart = k;
-            while (k < chainText.Length && (char.IsLetterOrDigit(chainText[k]) || chainText[k] == '_')) k++;
-            if (k == nStart) return null;
-            segments.Add((chainText.Substring(nStart, k - nStart), optional));
-        }
-
-        if (segments.Count == 0) return null;
-
-        var lspLine = pos.Line + 1;
-        var lspCol = Math.Max(1, pos.Character);
-        var node = NodeFinder.Find(result.Hir, lspLine, lspCol);
-        var scopeId = result.Package.Root;
-        if (node != null) result.Scopes.EnclosingScope(node.ID, out scopeId);
-
-        if (!result.Scopes.Lookup(scopeId, segments[0].Name, out var headSym)) return null;
-        if (!result.Syms.GetByID(headSym, out var headSymbol)) return null;
-        var currentTypeId = headSymbol.Type;
-
-        for (var s = 1; s < segments.Count; s++)
-        {
-            currentTypeId = StripNil(result.Types, currentTypeId);
-            if (!result.Types.GetByID(currentTypeId, out var t)) return null;
-            switch (t)
-            {
-                case StructType st:
-                {
-                    var field = st.Fields.FirstOrDefault(f => f.Name.Name == segments[s].Name);
-                    if (field == null) return null;
-                    currentTypeId = field.Type.ID;
-                    break;
-                }
-                case ClassType ct:
-                {
-                    if (!TryLookupClassMember(ct, segments[s].Name, out currentTypeId)) return null;
-                    break;
-                }
-                case InterfaceType it:
-                {
-                    if (!TryLookupInterfaceMember(it, segments[s].Name, out currentTypeId)) return null;
-                    break;
-                }
-                default:
-                    return null;
-            }
-        }
-
-        var finalTypeId = StripNil(result.Types, currentTypeId);
-        if (!result.Types.GetByID(finalTypeId, out var finalType)) return null;
-
-        if (finalType is EnumType enumType)
-        {
-            var items = new List<CompletionItem>();
-            foreach (var m in enumType.Members)
-            {
-                items.Add(new CompletionItem
-                {
-                    Label = m.Name,
-                    Kind = CompletionItemKind.EnumMember,
-                    Detail = m.Value != null ? $"{enumType.Name}.{m.Name} = {m.Value}" : $"{enumType.Name}.{m.Name}"
-                });
-            }
-
-            return items;
-        }
-
-        if (finalType is InterfaceType ifaceType)
-        {
-            var ifaceItems = new List<CompletionItem>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            void Walk(InterfaceType it)
-            {
-                foreach (var (name, field) in it.Fields)
-                {
-                    if (!seen.Add(name)) continue;
-                    ifaceItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Field,
-                        Detail = workspace.FormatType(result.Types, field.Type.ID)
-                    });
-                }
-                foreach (var (name, method) in it.Methods)
-                {
-                    if (name.StartsWith("__")) continue;
-                    if (!seen.Add(name)) continue;
-                    ifaceItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = workspace.FormatType(result.Types, method.ID)
-                    });
-                }
-                foreach (var (name, method) in it.ExtensionMethods)
-                {
-                    if (name.StartsWith("__")) continue;
-                    if (!seen.Add(name)) continue;
-                    ifaceItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                    });
-                }
-                foreach (var bi in it.BaseInterfaces) Walk(bi);
-            }
-            Walk(ifaceType);
-            return ifaceItems;
-        }
-
-        if (finalType is ClassType classType)
-        {
-            var classItems = new List<CompletionItem>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            for (var cur = classType; cur != null; cur = cur.BaseClass)
-            {
-                foreach (var (name, field) in cur.InstanceFields)
-                {
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Field,
-                        Detail = workspace.FormatType(result.Types, field.Type.ID)
-                    });
-                }
-
-                foreach (var (name, method) in cur.Methods)
-                {
-                    if (name.StartsWith("__")) continue;
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = workspace.FormatType(result.Types, method.ID)
-                    });
-                }
-
-                foreach (var (name, method) in cur.StaticMethods)
-                {
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = workspace.FormatType(result.Types, method.ID)
-                    });
-                }
-
-                foreach (var (name, getter) in cur.Getters)
-                {
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Property,
-                        Detail = workspace.FormatType(result.Types, getter.ReturnType.ID)
-                    });
-                }
-            }
-
-            foreach (var iface in Nebra.IR.Type.ImplementedInterfaces(classType))
-            {
-                foreach (var (name, field) in iface.Fields)
-                {
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Field,
-                        Detail = workspace.FormatType(result.Types, field.Type.ID)
-                    });
-                }
-
-                foreach (var (name, method) in iface.Methods)
-                {
-                    if (name.StartsWith("__")) continue;
-                    if (!seen.Add(name)) continue;
-                    classItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = workspace.FormatType(result.Types, method.ID)
-                    });
-                }
-            }
-
-            foreach (var (name, method) in Nebra.IR.Type.EnumerateExtensions(classType, result.Types.PrimFunction))
-            {
-                if (name.StartsWith("__")) continue;
-                if (!seen.Add(name)) continue;
-                classItems.Add(new CompletionItem
-                {
-                    Label = name,
-                    Kind = CompletionItemKind.Method,
-                    Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                });
-            }
-
-            classItems.AddRange(ExtensionGetterItems(classType, result, seen));
-
-            if (classType.ConstructorType != null)
-            {
-                classItems.Add(new CompletionItem
-                {
-                    Label = "new",
-                    Kind = CompletionItemKind.Constructor,
-                    Detail = workspace.FormatType(result.Types, classType.ConstructorType.ID)
-                });
-            }
-
-            return classItems;
-        }
-
-        if (finalType is not StructType finalStruct)
-        {
-            // Primitive (or other non-member) receiver: still offer extension methods
-            // declared on it via `extend number` / `extend string`.
-            var extItems = new List<CompletionItem>();
-            var extSeen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (name, method) in Nebra.IR.Type.EnumerateExtensions(finalType, result.Types.PrimFunction))
-            {
-                if (name.StartsWith("__")) continue;
-                if (!extSeen.Add(name)) continue;
-                extItems.Add(new CompletionItem
-                {
-                    Label = name,
-                    Kind = CompletionItemKind.Method,
-                    Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                });
-            }
-            extItems.AddRange(ExtensionGetterItems(finalType, result, extSeen));
-            return extItems;
-        }
-
-        var structItems = new List<CompletionItem>();
-        foreach (var f in finalStruct.Fields)
-        {
-            structItems.Add(new CompletionItem
-            {
-                Label = f.Name.Name,
-                Kind = f.Type is FunctionType ? CompletionItemKind.Method : CompletionItemKind.Field,
-                Detail = workspace.FormatType(result.Types, f.Type.ID)
-            });
-        }
-
-        return structItems;
     }
 
     private List<CompletionItem>? TryImportPathCompletion(AnalysisResult result,
@@ -1081,60 +648,6 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
             "nil" => "nil",
             _ => "..."
         };
-    }
-
-    /// <summary>
-    /// Walks the class inheritance chain looking for a member named
-    /// <paramref name="name"/>. Returns its type via <paramref name="typeId"/>
-    /// when found. Required so a chain like <c>player.GetValue</c> resolves
-    /// even when <c>GetValue</c> is defined on <c>Entity</c>, the base class
-    /// of <c>Player</c>.
-    /// </summary>
-    private static bool TryLookupClassMember(ClassType ct, string name, out TypID typeId)
-    {
-        for (var cur = ct; cur != null; cur = cur.BaseClass)
-        {
-            if (cur.InstanceFields.TryGetValue(name, out var f)) { typeId = f.Type.ID; return true; }
-            if (cur.Methods.TryGetValue(name, out var m)) { typeId = m.ID; return true; }
-            if (cur.Getters.TryGetValue(name, out var g)) { typeId = g.ReturnType.ID; return true; }
-            if (cur.StaticMethods.TryGetValue(name, out var sm)) { typeId = sm.ID; return true; }
-        }
-        typeId = TypID.Invalid;
-        return false;
-    }
-
-    /// <summary>
-    /// Walks the interface inheritance chain (breadth-first across BaseInterfaces)
-    /// looking for a member named <paramref name="name"/>. Companion to
-    /// <see cref="TryLookupClassMember"/>.
-    /// </summary>
-    private static bool TryLookupInterfaceMember(InterfaceType it, string name, out TypID typeId)
-    {
-        var visited = new HashSet<InterfaceType>();
-        var queue = new Queue<InterfaceType>();
-        queue.Enqueue(it);
-        while (queue.TryDequeue(out var cur))
-        {
-            if (!visited.Add(cur)) continue;
-            if (cur.Fields.TryGetValue(name, out var f)) { typeId = f.Type.ID; return true; }
-            if (cur.Methods.TryGetValue(name, out var m)) { typeId = m.ID; return true; }
-            foreach (var b in cur.BaseInterfaces) queue.Enqueue(b);
-        }
-        typeId = TypID.Invalid;
-        return false;
-    }
-
-    private static TypID StripNil(TypeTable types, TypID id)
-    {
-        if (!types.GetByID(id, out var t)) return id;
-        if (t is UnionType u)
-        {
-            var nonNil = u.Types.Where(m => m.Kind != TypeKind.PrimitiveNil).ToList();
-            if (nonNil.Count == 1) return nonNil[0].ID;
-            if (nonNil.Count > 1) return types.UnionOf(nonNil);
-        }
-
-        return id;
     }
 
     public override Task<CompletionItem> Handle(CompletionItem request, CancellationToken ct)

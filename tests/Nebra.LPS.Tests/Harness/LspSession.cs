@@ -1,4 +1,5 @@
 using System.IO.Pipelines;
+using System.Threading.Channels;
 using OmniSharp.Extensions.LanguageServer.Client;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client;
@@ -37,6 +38,7 @@ public sealed class LspSession : IAsyncDisposable
     private readonly Dictionary<string, MarkedSource> _files;
     private readonly DiagnosticsCollector _diagnostics;
     private readonly ILanguageServer _server;
+    private readonly ChannelReader<ShowMessageParams> _messages;
 
     public string Root { get; }
     public ILanguageClient Client { get; }
@@ -45,10 +47,11 @@ public sealed class LspSession : IAsyncDisposable
     public ProgressRecorder Progress { get; }
 
     private LspSession(string root, Dictionary<string, MarkedSource> files, ILanguageServer server,
-        ILanguageClient client, DiagnosticsCollector diagnostics, ProgressRecorder progress)
+        ILanguageClient client, DiagnosticsCollector diagnostics, ProgressRecorder progress, ChannelReader<ShowMessageParams> messages)
     {
         Root = root;
         Progress = progress;
+        _messages = messages;
         _files = files;
         _server = server;
         Client = client;
@@ -93,6 +96,7 @@ public sealed class LspSession : IAsyncDisposable
         var serverToClient = new Pipe();
         var diagnostics = new DiagnosticsCollector();
         var progress = new ProgressRecorder();
+        var messages = Channel.CreateUnbounded<ShowMessageParams>();
 
         var serverTask = LanguageServer.From(options =>
         {
@@ -109,6 +113,7 @@ public sealed class LspSession : IAsyncDisposable
                 .WithOutput(clientToServer.Writer)
                 .WithRootUri(DocumentUri.FromFileSystemPath(root))
                 .OnPublishDiagnostics(diagnostics.Record)
+                .OnShowMessage(message => messages.Writer.TryWrite(message))
                 .OnWorkDoneProgressCreate(request =>
                 {
                     progress.Accept(request);
@@ -125,7 +130,7 @@ public sealed class LspSession : IAsyncDisposable
 
         await Task.WhenAll(serverTask, clientTask);
         progress.Attach(clientTask.Result);
-        return new LspSession(root, parsed, serverTask.Result, clientTask.Result, diagnostics, progress);
+        return new LspSession(root, parsed, serverTask.Result, clientTask.Result, diagnostics, progress, messages.Reader);
     }
 
     public DocumentUri Uri(string path) => DocumentUri.FromFileSystemPath(FullPath(path));
@@ -220,6 +225,12 @@ public sealed class LspSession : IAsyncDisposable
         return _diagnostics.WaitForAny(Uri(path)).WaitAsync(DiagnosticsTimeout);
     }
 
+    /// <summary>The next message the server shows to the user.</summary>
+    public async Task<ShowMessageParams> NextMessageAsync()
+    {
+        return await _messages.ReadAsync().AsTask().WaitAsync(DiagnosticsTimeout);
+    }
+
     /// <summary>
     /// Changes files on disk behind the editor's back - writing the given text, or deleting the
     /// file when it is null - and reports it the way an editor's file watcher does.
@@ -303,7 +314,7 @@ public sealed class LspSession : IAsyncDisposable
             Position = at.Position
         });
 
-        return result
+        return (result ?? new LocationOrLocationLinks())
             .Select(link => link.IsLocation
                 ? ToSourceLocation(link.Location!.Uri, link.Location.Range.Start)
                 : ToSourceLocation(link.LocationLink!.TargetUri, link.LocationLink.TargetSelectionRange.Start))
@@ -470,7 +481,7 @@ public sealed class LspSession : IAsyncDisposable
             Context = new ReferenceContext { IncludeDeclaration = includeDeclaration }
         });
 
-        return result
+        return (result ?? new LocationContainer())
             .Select(location => ToSourceLocation(location.Uri, location.Range.Start))
             .OrderBy(location => location.Path, StringComparer.Ordinal)
             .ThenBy(location => location.Line)
@@ -503,6 +514,13 @@ public sealed class LspSession : IAsyncDisposable
             .ThenBy(location => location.Line)
             .ThenBy(location => location.Character)
             .ToList();
+    }
+
+    /// <summary>Requests a rename the server has to refuse and returns the message it gives.</summary>
+    public async Task<string> RenameRefusalAsync(string marker, string newName)
+    {
+        var refusal = await Assert.ThrowsAnyAsync<Exception>(() => RenameAsync(marker, newName));
+        return refusal.Message;
     }
 
     public async Task<IReadOnlyList<CompletionItem>> CompletionItemsAsync(string marker)

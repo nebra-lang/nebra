@@ -1,3 +1,4 @@
+using Nebra.Diagnostics;
 using Nebra.LPS.Tests.Harness;
 
 namespace Nebra.LPS.Tests.Features;
@@ -25,7 +26,7 @@ public sealed class InterfaceMethodTests
         var diagnostics = await session.OpenAsync("src/main.neb");
 
         var error = Assert.Single(diagnostics);
-        Assert.Equal("ErrInterfaceMethodNeedsColon", error.Code?.String);
+        Assert.Equal(DiagnosticCode.ErrInterfaceMethodNeedsColon, DiagnosticCodes.Parse(error.Code?.String));
     }
 
     [Fact]
@@ -57,7 +58,7 @@ public sealed class InterfaceMethodTests
 
         var diagnostics = await session.OpenAsync("src/main.neb");
 
-        Assert.Equal("ErrInterfaceMethodNeedsColon", Assert.Single(diagnostics).Code?.String);
+        Assert.Equal(DiagnosticCode.ErrInterfaceMethodNeedsColon, DiagnosticCodes.Parse(Assert.Single(diagnostics).Code?.String));
     }
 
     [Fact]
@@ -92,7 +93,7 @@ public sealed class InterfaceMethodTests
         var diagnostics = await session.OpenAsync("src/main.neb");
 
         var error = Assert.Single(diagnostics);
-        Assert.Equal("ErrInvalidInterfaceMemberKind", error.Code?.String);
+        Assert.Equal(DiagnosticCode.ErrInvalidInterfaceMemberKind, DiagnosticCodes.Parse(error.Code?.String));
         Assert.Equal(session.Marker("kind").Position, error.Range.Start);
     }
 
@@ -119,7 +120,7 @@ public sealed class InterfaceMethodTests
         var diagnostics = await session.OpenAsync("src/math_test.neb");
 
         var error = Assert.Single(diagnostics);
-        Assert.Equal("ErrInterfaceMethodNeedsColon", error.Code?.String);
+        Assert.Equal(DiagnosticCode.ErrInterfaceMethodNeedsColon, DiagnosticCodes.Parse(error.Code?.String));
         Assert.Equal(3, error.Range.Start.Line);
     }
 

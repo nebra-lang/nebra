@@ -105,15 +105,29 @@ internal partial class IRVisitor
         foreach (var stmt in stmtCtxs)
         {
             if (stmt == null) continue;
-            var node = Visit(stmt);
-            if (node is Stmt s) stmts.Add(s);
+            if (VisitRecovered(stmt) is Stmt s) stmts.Add(s);
         }
 
-        ReturnStmt? ret = null;
-        if (ctx.returnStat() != null)
-            ret = (ReturnStmt)Visit(ctx.returnStat());
-
+        var ret = ctx.returnStat() is { } returned ? VisitRecovered(returned) as ReturnStmt : null;
         return (stmts, ret);
+    }
+
+    /// <summary>
+    /// The node of a statement, or null when a syntax error, which is reported already, left out a
+    /// part it cannot do without. The statements around it are kept.
+    /// </summary>
+    private Node? VisitRecovered(ParserRuleContext statement)
+    {
+        var depth = _depth;
+        try
+        {
+            return Visit(statement);
+        }
+        catch (Exception exception) when (diag.HasErrors && exception is not NestingException)
+        {
+            _depth = depth;
+            return null;
+        }
     }
 
     private (List<Parameter> parameters, TypeRef? returnType, List<Stmt> body, ReturnStmt? ret) VisitFuncBodyContent(

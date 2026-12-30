@@ -42,7 +42,7 @@ public static class DiagnosticRenderer
         var sb = new StringBuilder();
 
         sb.Append(C(color + Bold, severity));
-        sb.Append(C(color + Bold, $"[E{(ushort)(int)d.Code:X4}]"));
+        sb.Append(C(color + Bold, $"[{DiagnosticCodes.Text(d.Code)}]"));
         sb.Append(C(Bold, ": "));
         sb.Append(C(Bold, d.Message));
         sb.Append('\n');

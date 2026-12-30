@@ -8,6 +8,18 @@ public sealed class ProjectTests
     private const string ConfigWithTypes = Config + "globals = [\"types\"]\n";
 
     [Fact]
+    public async Task AFileThatCannotBeReadDoesNotStopTheOthers()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", "local {|count|}count: number = 1\nprint({|use|}count)\n"));
+        File.CreateSymbolicLink(session.FullPath("src/gone.neb"), session.FullPath("nowhere.neb"));
+
+        Assert.Empty(await session.OpenAsync("src/main.neb"));
+
+        Assert.Equal([session.Location("count")], await session.DefinitionAsync("use"));
+        Assert.Equal(2, (await session.ReferencesAsync("use", includeDeclaration: true)).Count);
+    }
+
+    [Fact]
     public async Task ANestedProjectIsCompiledWithItsOwnConfiguration()
     {
         await using var session = await LspSession.StartAsync(

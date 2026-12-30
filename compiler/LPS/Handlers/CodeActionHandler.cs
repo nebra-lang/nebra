@@ -32,7 +32,11 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
             CollectRefactorings(result, request, actions);
 
             foreach (var diagnostic in request.Context.Diagnostics ?? [])
-                actions.AddRange(QuickFixes.For(result, workspace.LatestSnapshotFor(result.FilePath), diagnostic).Select(fix => new CommandOrCodeAction(fix)));
+            {
+                var named = diagnostic with { Code = Diagnostics.DiagnosticCodes.Parse(diagnostic.Code?.String)?.ToString() };
+                actions.AddRange(QuickFixes.For(result, workspace.LatestSnapshotFor(result.FilePath), named)
+                    .Select(fix => new CommandOrCodeAction(fix with { Diagnostics = new Container<Diagnostic>(diagnostic) })));
+            }
         }
 
         actions.Add(new CommandOrCodeAction(new CodeAction
@@ -96,7 +100,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 
         foreach (var diag in request.Context.Diagnostics)
         {
-            if (diag.Code?.String != nameof(Diagnostics.DiagnosticCode.ErrUndeclaredSymbol)) continue;
+            if (Diagnostics.DiagnosticCodes.Parse(diag.Code?.String) != Diagnostics.DiagnosticCode.ErrUndeclaredSymbol) continue;
 
             var symbolName = ExtractQuotedName(diag.Message);
             if (symbolName == null) continue;
@@ -171,35 +175,39 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
 
 /// <summary>
 /// Server-side handler for <c>workspace/executeCommand</c> with command name
-/// <c>nebra.compileFile</c>. Compiles the URI passed as the first argument and
-/// reports the outcome through the language server's window/showMessage channel.
+/// <c>nebra.compileFile</c>. Compiles the URI passed as the first argument, writes its
+/// output and reports the outcome through the language server's window/showMessage channel.
 /// </summary>
 public sealed class ExecuteCompileCommandHandler(NebraWorkspace workspace) : ExecuteCommandHandlerBase
 {
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
     public const string CommandName = "nebra.compileFile";
 
     public override Task<Unit> Handle(ExecuteCommandParams request, CancellationToken ct)
+=======
+    public override async Task<Unit> Handle(ExecuteCommandParams request, CancellationToken ct)
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
     {
         if (request.Arguments == null || request.Arguments.Count == 0)
-            return Unit.Task;
+            return Unit.Value;
 
         var uri = request.Arguments[0]?.ToString();
-        if (string.IsNullOrEmpty(uri)) return Unit.Task;
+        if (string.IsNullOrEmpty(uri)) return Unit.Value;
 
         var filePath = DocumentUri.GetFileSystemPath(DocumentUri.Parse(uri));
-        if (filePath == null) return Unit.Task;
+        if (filePath == null) return Unit.Value;
 
         try
         {
-            var ok = workspace.CompileFile(filePath, out var message);
-            workspace.ShowMessage(ok ? MessageType.Info : MessageType.Error, message);
+            var (succeeded, message) = await workspace.CompileFileAsync(filePath);
+            workspace.ShowMessage(succeeded ? MessageType.Info : MessageType.Error, message);
         }
         catch (Exception ex)
         {
             workspace.ShowMessage(MessageType.Error, $"Compile failed: {ex.Message}");
         }
 
-        return Unit.Task;
+        return Unit.Value;
     }
 
     protected override ExecuteCommandRegistrationOptions CreateRegistrationOptions(ExecuteCommandCapability capability,

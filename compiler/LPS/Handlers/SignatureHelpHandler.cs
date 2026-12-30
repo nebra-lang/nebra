@@ -1,4 +1,3 @@
-using Nebra.Diagnostics;
 using Nebra.IR;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
@@ -10,232 +9,76 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
 {
     public override async Task<SignatureHelp?> Handle(SignatureHelpParams request, CancellationToken ct)
     {
-        var result = await workspace.GetResultAsync(request.TextDocument.Uri.ToString(), ct);
-        if (result == null) return null;
+        var uri = request.TextDocument.Uri.ToString();
+        var written = await workspace.GetResultAsync(uri, ct);
+        if (written == null) return null;
 
-        var line = request.Position.Line + 1;
-        var col = request.Position.Character + 1;
+        var code = CodeAtCursor.Read(written.SourceText, SourceText.Offset(written.SourceText, request.Position.Line + 1, request.Position.Character + 1));
+        if (code.Place == CursorPlace.Comment) return null;
+        if (TryAnnotationSignatureHelp(written, request.Position) is { } annotationHelp) return annotationHelp;
+        if (code.Argument() is not { } argument) return null;
 
-        var annotationHelp = TryAnnotationSignatureHelp(result, request.Position);
-        if (annotationHelp != null) return annotationHelp;
+        var result = await workspace.AnalyzeAsync(uri, argument.Texts, ct);
+        if (result?.Placeholder is not { } placeholder || CallSignatures.CallAround(result, placeholder) is not { } call) return null;
 
-        var call = ResolveCall(result, line, col);
-        if (call == null) return null;
-        var (callNode, ft, sym, calleeLabel) = call.Value;
+        var signatures = CallSignatures.Of(result, call);
+        if (signatures.Count == 0) return null;
 
-        var activeParam = CountActiveParam(result.SourceText, request.Position);
-
-        var paramInfos = new List<ParameterInformation>();
-        List<Parameter>? declParams = null;
-        Doc.DocComment? doc = null;
-
-        if (sym != null && sym.DeclaringNode != NodeID.Invalid && result.NodeRegistry.TryGetValue(sym.DeclaringNode, out var declNode))
-        {
-            declParams = declNode switch
-            {
-                FunctionDecl fd => fd.Parameters,
-                LocalFunctionDecl lfd => lfd.Parameters,
-                _ => null
-            };
-            if (declNode is Decl declWithDoc) doc = declWithDoc.Doc;
-        }
-
-        var regularIdx = 0;
-        if (declParams != null)
-        {
-            foreach (var dp in declParams)
-            {
-                if (dp.IsVararg)
-                {
-                    var vaType = ft.VarargType != null
-                        ? workspace.FormatType(result.Types, ft.VarargType)
-                        : "any";
-                    var vaName = dp.Name.Name != "..." ? dp.Name.Name : "...";
-                    paramInfos.Add(new ParameterInformation
-                    {
-                        Label = new ParameterInformationLabel($"...{vaName}: {vaType}")
-                    });
-                }
-                else
-                {
-                    var pType = regularIdx < ft.ParamTypes.Count
-                        ? workspace.FormatType(result.Types, ft.ParamTypes[regularIdx])
-                        : "any";
-                    var label2 = $"{dp.Name.Name}: {pType}";
-                    if (dp.DefaultValue != null)
-                        label2 += " = ...";
-                    var pi = new ParameterInformation
-                    {
-                        Label = new ParameterInformationLabel(label2)
-                    };
-                    var pdesc = Doc.DocMarkdown.ParamDescription(doc, dp.Name.Name);
-                    if (pdesc != null)
-                        pi = new ParameterInformation
-                        {
-                            Label = pi.Label,
-                            Documentation = new StringOrMarkupContent(new MarkupContent { Kind = MarkupKind.Markdown, Value = pdesc })
-                        };
-                    paramInfos.Add(pi);
-                    regularIdx++;
-                }
-            }
-        }
-        else
-        {
-            var skipFirst = callNode is MethodCallExpr
-                && ft.ParamTypes.Count > 0 && ft.ParamNames.Count > 0
-                && ft.ParamNames[0] == "self";
-            for (var i = skipFirst ? 1 : 0; i < ft.ParamTypes.Count; i++)
-            {
-                var pType = workspace.FormatType(result.Types, ft.ParamTypes[i]);
-                var defaultHint = ft.DefaultParams.Contains(i) ? " = ..." : "";
-                var argName = $"arg{i}";
-                if (ft.ParamNames != null && i < ft.ParamNames.Count && !string.IsNullOrEmpty(ft.ParamNames[i]))
-                    argName = ft.ParamNames[i];
-                paramInfos.Add(new ParameterInformation
-                {
-                    Label = new ParameterInformationLabel($"{argName}: {pType}{defaultHint}")
-                });
-            }
-            if (ft.IsVararg)
-            {
-                var vaType = ft.VarargType != null
-                    ? workspace.FormatType(result.Types, ft.VarargType)
-                    : "any";
-                paramInfos.Add(new ParameterInformation
-                {
-                    Label = new ParameterInformationLabel($"...: {vaType}")
-                });
-            }
-        }
-
-        var retType = workspace.FormatType(result.Types, ft.ReturnType);
-        var paramStr = string.Join(", ", paramInfos.Select(p => p.Label.Label));
-        var label = $"{calleeLabel}({paramStr}) -> {retType}";
-
-        var sigInfo = new SignatureInformation
-        {
-            Label = label,
-            Parameters = new Container<ParameterInformation>(paramInfos),
-            Documentation = doc != null && !doc.IsEmpty
-                ? new StringOrMarkupContent(new MarkupContent
-                {
-                    Kind = MarkupKind.Markdown,
-                    Value = Doc.DocMarkdown.Render(doc)
-                })
-                : null
-        };
-
+        var active = CallSignatures.Fitting(result, signatures, CallSignatures.ArgumentsOf(call), argument.Index);
+        var shown = signatures.Select(signature => Show(result, signature, argument.Index)).ToList();
         return new SignatureHelp
         {
-            Signatures = new Container<SignatureInformation>(sigInfo),
-            ActiveSignature = 0,
-            ActiveParameter = Math.Min(activeParam, Math.Max(0, paramInfos.Count - 1))
+            Signatures = new Container<SignatureInformation>(shown),
+            ActiveSignature = active,
+            ActiveParameter = shown[active].ActiveParameter
         };
     }
 
-    private static ClassType? ClassOfSymbol(AnalysisResult result, SymID sym)
+    private SignatureInformation Show(AnalysisResult result, CallSignature signature, int argument)
     {
-        if (!result.Syms.GetByID(sym, out var symbol)) return null;
-        return result.Types.GetByID(symbol.Type, out var type) ? type as ClassType : null;
-    }
-
-    /// <summary>
-    /// The class whose declaration encloses the position, the innermost one when classes nest.
-    /// </summary>
-    private static ClassType? EnclosingClass(AnalysisResult result, int line, int col)
-    {
-        var enclosing = result.NodeRegistry.Values
-            .OfType<ClassDecl>()
-            .Where(decl => Contains(decl.Span, line, col))
-            .MinBy(decl => (decl.Span.EndLn - decl.Span.StartLn, decl.Span.EndCol - decl.Span.StartCol));
-        return enclosing == null ? null : ClassOfSymbol(result, enclosing.Name.Sym);
-    }
-
-    private static bool Contains(TextSpan span, int line, int col)
-    {
-        if (line < span.StartLn || line > span.EndLn) return false;
-        if (line == span.StartLn && col < span.StartCol) return false;
-        return line != span.EndLn || col <= span.EndCol;
-    }
-
-    /// <summary>
-    /// The constructor a <c>new</c> of <paramref name="classType"/> runs: its own, or else the
-    /// nearest inherited one.
-    /// </summary>
-    private static FunctionType? ConstructorOf(ClassType? classType)
-    {
-        for (var current = classType; current != null; current = current.BaseClass)
+        var function = signature.Function;
+        var parameters = signature.Parameters
+            .Select(index => ShowParameter(signature.Doc, function.ParamNames[index],
+                $"{function.ParamNames[index]}: {workspace.FormatType(result.Types, function.ParamTypes[index])}{(HasDefaultValue(function, index) ? " = ..." : "")}"))
+            .ToList();
+        if (function.IsVararg)
         {
-            if (current.ConstructorType != null) return current.ConstructorType;
+            parameters.Add(ShowParameter(signature.Doc, "...", $"...: {(function.VarargType != null ? workspace.FormatType(result.Types, function.VarargType) : "any")}"));
         }
 
-        return null;
+        return new SignatureInformation
+        {
+            Label = $"{signature.Name}({string.Join(", ", parameters.Select(parameter => parameter.Label.Label))}) -> {workspace.FormatType(result.Types, function.ReturnType)}",
+            Parameters = new Container<ParameterInformation>(parameters),
+            Documentation = signature.Doc is { IsEmpty: false } ? Markdown(Doc.DocMarkdown.Render(signature.Doc)) : null,
+            ActiveParameter = Math.Min(argument, Math.Max(0, parameters.Count - 1))
+        };
     }
 
-    /// <summary>
-    /// Looks up a method/field-as-function on the receiver expression's type,
-    /// walking class inheritance and interface base graphs. Returns the
-    /// <see cref="FunctionType"/> when the member exists, null otherwise.
-    /// Used so signature help works on calls whose callee has no bound
-    /// symbol — e.g. <c>player:GetValue(...)</c> inheriting from
-    /// <c>Entity</c>, or <c>Events.CallRemote(...)</c> with side-overloaded
-    /// dispatch.
-    /// </summary>
-    private static FunctionType? ResolveMemberAsFunction(AnalysisResult result, Expr receiver, string name, bool isStatic)
+    /// <summary>Whether the parameter has a default value; one that may be <c>nil</c> can be left out as well, which its type says already.</summary>
+    private static bool HasDefaultValue(FunctionType function, int index)
     {
-        if (receiver.Type == TypID.Invalid) return null;
-        if (!result.Types.GetByID(receiver.Type, out var rt)) return null;
-
-        if (rt is UnionType u)
-        {
-            foreach (var m in u.Types)
-                if (m.Kind != TypeKind.PrimitiveNil) { rt = m; break; }
-        }
-
-        if (rt is ClassType ct)
-        {
-            for (var cur = ct; cur != null; cur = cur.BaseClass)
-            {
-                if (isStatic && cur.StaticMethods.TryGetValue(name, out var sm)) return sm;
-                if (!isStatic && cur.Methods.TryGetValue(name, out var im)) return im;
-            }
-
-            if (isStatic) return null;
-
-            foreach (var iface in Nebra.IR.Type.ImplementedInterfaces(ct))
-            {
-                if (iface.Methods.TryGetValue(name, out var im)) return im;
-            }
-            return null;
-        }
-        if (rt is InterfaceType ift)
-        {
-            var visited = new HashSet<InterfaceType>();
-            var queue = new Queue<InterfaceType>();
-            queue.Enqueue(ift);
-            while (queue.TryDequeue(out var cur))
-            {
-                if (!visited.Add(cur)) continue;
-                if (cur.Methods.TryGetValue(name, out var m)) return m;
-                foreach (var b in cur.BaseInterfaces) queue.Enqueue(b);
-            }
-            return null;
-        }
-        if (rt is StructType st)
-        {
-            var field = st.Fields.FirstOrDefault(f => f.Name.Name == name);
-            return field?.Type as FunctionType;
-        }
-        return null;
+        return function.DefaultParams.Contains(index)
+            && !(function.ParamTypes[index] is UnionType union && union.Types.Any(member => member.Kind == TypeKind.PrimitiveNil));
     }
+
+    private static ParameterInformation ShowParameter(Doc.DocComment? doc, string name, string label)
+    {
+        return new ParameterInformation
+        {
+            Label = new ParameterInformationLabel(label),
+            Documentation = Doc.DocMarkdown.ParamDescription(doc, name) is { } description ? Markdown(description) : null
+        };
+    }
+
+    private static StringOrMarkupContent Markdown(string text) => new(new MarkupContent { Kind = MarkupKind.Markdown, Value = text });
 
     /// <summary>
     /// Signature help inside <c>@Name(...)</c>: the annotation's parameters, with the one being
     /// written highlighted. Read from the source, because applied annotations no longer appear
     /// in the analysed program.
     /// </summary>
-    private static SignatureHelp? TryAnnotationSignatureHelp(AnalysisResult result, OmniSharp.Extensions.LanguageServer.Protocol.Models.Position pos)
+    private static SignatureHelp? TryAnnotationSignatureHelp(AnalysisResult result, Position pos)
     {
         var call = AnnotationCatalog.CallAt(result.SourceText, pos.Line, pos.Character);
         if (call == null) return null;
@@ -278,37 +121,6 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
         return Math.Min(arguments.Count - 1, entry.Parameters.Count - 1);
     }
 
-    internal static int CountActiveParam(string sourceText, OmniSharp.Extensions.LanguageServer.Protocol.Models.Position pos)
-    {
-        var lines = sourceText.Split('\n');
-        if (pos.Line < 0 || pos.Line >= lines.Length) return 0;
-        var lineText = lines[pos.Line].TrimEnd('\r');
-        var cursor = Math.Min(pos.Character, lineText.Length);
-
-        var depth = 0;
-        var commas = 0;
-
-        for (var i = cursor - 1; i >= 0; i--)
-        {
-            var ch = lineText[i];
-            switch (ch)
-            {
-                case ')' or ']' or '}':
-                    depth++;
-                    break;
-                case '(' or '[' or '{':
-                    if (depth == 0) return commas;
-                    depth--;
-                    break;
-                case ',' when depth == 0:
-                    commas++;
-                    break;
-            }
-        }
-
-        return commas;
-    }
-
     protected override SignatureHelpRegistrationOptions CreateRegistrationOptions(
         SignatureHelpCapability capability, ClientCapabilities clientCapabilities)
     {
@@ -317,66 +129,5 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
             DocumentSelector = TextDocumentSelector.ForLanguage("nebra"),
             TriggerCharacters = new Container<string>("(", ",", "@", "=", " ")
         };
-    }
-
-    /// <summary>
-    /// The call the cursor at <paramref name="line"/>, <paramref name="col"/> writes an argument
-    /// of: its node, the signature it calls, the symbol of the callee when it has one and the
-    /// name to show for it. Shared with completion, which offers what fits the parameter.
-    /// </summary>
-    internal static (Node Call, FunctionType Function, Symbol? Symbol, string Label)? ResolveCall(AnalysisResult result, int line, int col)
-    {
-        var callNode = NodeFinder.FindEnclosingCall(result.Hir, line, col);
-        if (callNode == null) return null;
-
-        var calleeSym = SymID.Invalid;
-        FunctionType? ft = null;
-        string calleeLabel = "fn";
-
-        switch (callNode)
-        {
-            case FunctionCallExpr fce:
-                if (fce.Callee is NameExpr ne) calleeSym = ne.Name.Sym;
-                if (calleeSym == SymID.Invalid && fce.Callee is DotAccessExpr fcDot)
-                {
-                    ft = ResolveMemberAsFunction(result, fcDot.Object, fcDot.FieldName.Name, isStatic: true);
-                    if (ft != null) calleeLabel = fcDot.FieldName.Name;
-                }
-                break;
-            case MethodCallExpr mce:
-                calleeSym = mce.MethodName.Sym;
-                if (calleeSym == SymID.Invalid)
-                {
-                    ft = ResolveMemberAsFunction(result, mce.Object, mce.MethodName.Name, isStatic: false);
-                    if (ft != null) calleeLabel = mce.MethodName.Name;
-                }
-                break;
-            case NewExpr creation:
-                ft = ConstructorOf(ClassOfSymbol(result, creation.ClassName.Sym));
-                calleeLabel = creation.ClassName.Name;
-                break;
-            case SuperCallExpr:
-                ft = ConstructorOf(EnclosingClass(result, line, col)?.BaseClass);
-                calleeLabel = "super";
-                break;
-            default:
-                return null;
-        }
-
-        if (ft == null && callNode is NewExpr or SuperCallExpr) return null;
-
-        Symbol? sym = null;
-        if (ft == null)
-        {
-            if (calleeSym == SymID.Invalid || !result.Syms.GetByID(calleeSym, out var s))
-                return null;
-            sym = s;
-            if (!result.Types.GetByID(sym.Type, out var typ) || typ is not FunctionType bound)
-                return null;
-            ft = bound;
-            calleeLabel = sym.Name;
-        }
-
-        return (callNode, ft, sym, calleeLabel);
     }
 }

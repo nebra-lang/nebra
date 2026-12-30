@@ -1,29 +1,43 @@
 using Antlr4.Runtime;
-using Nebra.Compiler;
-using Nebra.Diagnostics;
 using Nebra.Syntax;
 
 /// <summary>
 /// The tokens whose end depends on what they contain. Their rules match only the opening and call
-/// one of these methods, which reads up to the end. Also counts the open brackets, because the
-/// parser looks ahead over all of them at each one, before it opens any rule.
+/// one of these methods, which reads up to the end.
 /// </summary>
 public partial class NebraLexer
 {
     private string? _source;
-    private int _openBrackets;
 
     private string Source => _source ??= InputStream.ToString()!;
 
     private int Position => InputStream.Index;
 
-    public override void Emit(IToken token)
+    /// <summary>
+    /// Reports a character no token starts with. The base class fails to describe one outside of
+    /// the basic plane, such as an emoji, which is two UTF-16 units long.
+    /// </summary>
+    public override void NotifyListeners(LexerNoViableAltException exception)
     {
-        if (token.Type is LPAREN or LBRACE or LBRACK) _openBrackets++;
-        else if (token.Type is RPAREN or RBRACE or RBRACK) _openBrackets = Math.Max(_openBrackets - 1, 0);
+        foreach (var listener in ErrorListeners)
+            listener.SyntaxError(ErrorOutput, this, 0, TokenStartLine, TokenStartColumn, $"unexpected character '{UnexpectedCharacter}'", exception);
+    }
 
-        if (_openBrackets > DeepStack.MaxOpenBrackets) throw new NestingException(TextSpan.Of(token, null));
-        base.Emit(token);
+    /// <summary>Goes on behind the character no token starts with.</summary>
+    public override void Recover(LexerNoViableAltException exception)
+    {
+        for (var unit = UnexpectedCharacter.Length; unit > 1; unit--) Interpreter.Consume((ICharStream)InputStream);
+        base.Recover(exception);
+    }
+
+    /// <summary>The character at the current position with both of its UTF-16 units.</summary>
+    public string UnexpectedCharacter
+    {
+        get
+        {
+            var length = Position + 1 < Source.Length && char.IsSurrogatePair(Source, Position) ? 2 : 1;
+            return Position < Source.Length ? Source.Substring(Position, length) : "";
+        }
     }
 
     private void ReadString(char quote)

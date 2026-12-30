@@ -85,6 +85,9 @@ public sealed class ImportGraph
     /// <summary>The key <see cref="ResolveImportsPass"/> stores the module of an import under.</summary>
     public static string ResolutionKey(PreparsedFile file, ImportStmt import) => $"import_resolved:{file.Filename}:{import.Module.Name}";
 
+    /// <summary>The graph a build left in its <paramref name="cache"/>, or null when it did not get that far.</summary>
+    public static ImportGraph? In(IReadOnlyDictionary<string, object> cache) => cache.GetValueOrDefault(CacheKey) as ImportGraph;
+
     /// <summary>The graph of the build, put together on first use once every import is resolved.</summary>
     public static ImportGraph Of(PassContext context)
     {

@@ -39,6 +39,38 @@ public sealed class ImplementationTests
     }
 
     [Fact]
+    public async Task AGenericTypeListsTheClassesGivingItAnyType()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", """
+            interface {|boxed|}Boxed<T>
+                function {|get|}get(): T
+            end
+            class {|base|}Base<T> implements Boxed<T>
+                value: T
+                constructor(value: T)
+                    self.value = value
+                end
+                function {|baseGet|}get(): T
+                    return self.value
+                end
+            end
+            class {|numbers|}Numbers extends Base<number>
+                override function {|numbersGet|}get(): number
+                    return 1
+                end
+            end
+            local {|value|}value: Boxed<number> = new Numbers(1)
+            print(value:get())
+            """));
+        await session.OpenAsync("src/main.neb");
+
+        Assert.Equal([session.Location("base"), session.Location("numbers")], await session.ImplementationAsync("boxed"));
+        Assert.Equal([session.Location("base"), session.Location("numbers")], await session.ImplementationAsync("value"));
+        Assert.Equal([session.Location("numbers")], await session.ImplementationAsync("base"));
+        Assert.Equal([session.Location("baseGet"), session.Location("numbersGet")], await session.ImplementationAsync("get"));
+    }
+
+    [Fact]
     public async Task AClassListsItsSubclasses()
     {
         await using var session = await StartProject();

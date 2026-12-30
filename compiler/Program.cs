@@ -50,7 +50,7 @@ internal static class Program
             "build" => await RunBuildAsync(arguments),
             "watch" => await RunWatchAsync(arguments),
             "run" => await RunExecuteAsync(arguments),
-            "lps" => await RunLpsAsync(),
+            "lps" => await NebraLanguageServer.RunAsync(),
             "init" => RunInit(),
             "migrate" => Migrator.Run(arguments),
             "create" => await RunCreateAsync(arguments),
@@ -482,22 +482,93 @@ internal static class Program
             return 1;
         }
 
-        var outDir = Path.Combine(Environment.CurrentDirectory, config.Output);
-        if (await ReportErrorsAsync(AssetCopier.Problems(config, Environment.CurrentDirectory, outDir)))
+        if (await ReportErrorsAsync(await WriteBuiltFilesAsync(compiler, sources.Files, config, sources.ConfigPath != null)))
         {
             await Console.Error.WriteLineAsync("Build FAILED.");
             return 1;
         }
 
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, outDir, config, declarations: sources.ConfigPath == null);
 
+=======
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
         Console.WriteLine($"Build SUCCESS — {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
         return 0;
     }
 
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
     /// <summary>The directory of the project given files belong to, or <c>null</c> for files outside of one.</summary>
     private static string? ProjectOf(SourceArguments sources) => sources.ConfigPath == null ? null : Environment.CurrentDirectory;
+=======
+    /// <summary>
+    /// Writes what a successful build of single <paramref name="files"/> made to the output directory
+    /// of <paramref name="config"/>. Writes nothing and returns the reasons when an asset cannot be copied.
+    /// </summary>
+    internal static async Task<IReadOnlyList<string>> WriteBuiltFilesAsync(NebraCompiler compiler, IReadOnlyList<string> files, Config config, bool inProject)
+    {
+        var outDir = Path.Combine(config.ProjectRoot, config.Output);
+        var problems = AssetCopier.Problems(config, config.ProjectRoot, outDir);
+        if (problems.Count > 0) return problems;
+
+        Directory.CreateDirectory(outDir);
+        await WriteOutputFilesAsync(compiler, BaseDirectoryOf(compiler, files, config, inProject), outDir, config, declarations: !inProject);
+        return [];
+    }
+
+    /// <summary>
+    /// Where a build of the single <paramref name="file"/> writes its Lua, or <c>null</c> when it has
+    /// none, as a declaration file.
+    /// </summary>
+    internal static string? OutputPathOf(NebraCompiler compiler, string file, Config config, bool inProject)
+    {
+        var compiled = compiler.AllPackages.SelectMany(package => package.Files).FirstOrDefault(candidate => candidate.Filename == file);
+        if (compiled == null) return null;
+
+        var baseDir = BaseDirectoryOf(compiler, [file], config, inProject);
+        return OutputPathOf(compiled, baseDir, Path.GetFullPath(baseDir), Path.Combine(config.ProjectRoot, config.Output));
+    }
+
+    /// <summary>
+    /// The directory whose layout the output of a build of single files mirrors: the source
+    /// directory when all of them lie in it, as in a build of the project, and otherwise the
+    /// deepest one they share with the files they import.
+    /// </summary>
+    private static string BaseDirectoryOf(NebraCompiler compiler, IReadOnlyList<string> files, Config config, bool inProject)
+    {
+        var sourceDirectory = Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Source));
+        if (inProject && files.All(file => IsUnderDirectory(file, sourceDirectory))) return sourceDirectory;
+
+        var project = inProject ? config.ProjectRoot : null;
+        var imported = compiler.AllPackages.SelectMany(package => package.Files)
+            .Where(file => file is { GeneratedLua: not null, IsDeclarationFile: false } && !string.IsNullOrEmpty(file.Filename))
+            .Select(file => Path.GetFullPath(file.Filename!))
+            .Where(file => !IsInstalled(file) && (project == null || IsUnderDirectory(file, project)));
+        return FindCommonParent([.. files, .. imported]);
+    }
+
+    private static bool IsInstalled(string file)
+    {
+        return file.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(InstalledPackages.ModulesDirName);
+    }
+
+    /// <summary>
+    /// Where the Lua of <paramref name="file"/> is written; <c>null</c> for a file that is not.
+    /// Files pulled in from outside <paramref name="baseDir"/> - a dependency's sources under
+    /// <c>nebra_modules/</c>, a path from <c>[code] libs</c> - are compiled into the type universe
+    /// but never written: their relative path would escape <paramref name="outDir"/> and land back
+    /// in the dependency, overwriting the output that dependency built under its own configuration.
+    /// </summary>
+    private static string? OutputPathOf(Nebra.IR.PreparsedFile file, string baseDir, string fullBaseDir, string outDir)
+    {
+        if (file.GeneratedLua == null || file.IsDeclarationFile) return null;
+        if (file.Filename != null && !IsUnderDirectory(file.Filename, fullBaseDir)) return null;
+        if (file.Filename != null && IsInstalled(Path.GetRelativePath(baseDir, file.Filename))) return null;
+
+        return GeneratedPathOf(file.Filename ?? "output.lua", baseDir, outDir);
+    }
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
 
     /// <summary>The positions of the files written to <paramref name="outDir"/>, named relative to the working directory.</summary>
     private static SourceLocations SourceLocationsOf(NebraCompiler compiler, string outDir)
@@ -546,12 +617,12 @@ internal static class Program
             await File.WriteAllTextAsync(declPath, declContent);
         }
 
-        foreach (var problem in AssetCopier.Problems(config, Environment.CurrentDirectory, outDir))
+        foreach (var problem in AssetCopier.Problems(config, config.ProjectRoot, outDir))
         {
             await Console.Error.WriteLineAsync($"warning: {problem}");
         }
 
-        AssetCopier.Copy(config, Environment.CurrentDirectory, outDir);
+        AssetCopier.Copy(config, config.ProjectRoot, outDir);
     }
 
     private static async Task<int> RunExecuteAsync(string[] fileArgs)
@@ -600,6 +671,13 @@ internal static class Program
             return 1;
         }
 
+<<<<<<< cccf99610313a770d5389dcd96bb8d8e7c636f8e
+=======
+        var baseDir = projectMode
+            ? Path.Combine(Environment.CurrentDirectory, config.Source)
+            : BaseDirectoryOf(compiler, sources.Files, config, sources.ConfigPath != null);
+
+>>>>>>> f85c6a617652288fc016773a44c2d6b60b009841
         using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
         var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
 
@@ -657,12 +735,6 @@ internal static class Program
     private static string? ResolveDefaultEntry(string outDir)
     {
         return new[] { "main.lua", "index.lua", "init.lua" }.Select(candidate => Path.Combine(outDir, candidate)).FirstOrDefault(File.Exists);
-    }
-
-    private static async Task<int> RunLpsAsync()
-    {
-        await NebraLanguageServer.RunAsync();
-        return 0;
     }
 
     private static int RunInit()

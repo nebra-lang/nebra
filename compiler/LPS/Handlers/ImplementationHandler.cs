@@ -80,33 +80,15 @@ public sealed class ImplementationHandler(NebraWorkspace workspace) : Implementa
         return members != null && members.TryGetValue(memberName, out var declared) && ReferenceEquals(declared, declaration);
     }
 
-    /// <summary>The classes implementing <paramref name="type"/> when it is an interface, or extending it when it is a class.</summary>
+    /// <summary>
+    /// The classes implementing <paramref name="type"/> when it is an interface, or extending it when
+    /// it is a class, whatever types they give to a generic one.
+    /// </summary>
     private static IEnumerable<ClassType> Implementors(List<Type> types, Type type)
     {
-        foreach (var candidate in types.OfType<ClassType>())
-        {
-            if (ReferenceEquals(candidate, type)) continue;
-
-            var implements = type switch
-            {
-                InterfaceType interfaceType => Type.ImplementedInterfaces(candidate).Contains(interfaceType),
-                ClassType classType => Extends(candidate, classType),
-                _ => false
-            };
-
-            if (implements) yield return candidate;
-        }
-    }
-
-    private static bool Extends(ClassType candidate, ClassType baseClass)
-    {
-        var visited = new HashSet<ClassType>();
-        for (var current = candidate.BaseClass; current != null && visited.Add(current); current = current.BaseClass)
-        {
-            if (ReferenceEquals(current, baseClass)) return true;
-        }
-
-        return false;
+        var definition = NameResolver.Definition(type);
+        return types.OfType<ClassType>().Where(candidate => candidate.GenericDefinition == null
+            && !ReferenceEquals(candidate, definition) && NameResolver.Lineage(candidate).Contains(definition));
     }
 
     protected override ImplementationRegistrationOptions CreateRegistrationOptions(

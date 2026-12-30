@@ -212,7 +212,11 @@ public sealed partial class TypeTable
             case StructType structType:
             {
                 var fields = structType.Fields.Select(field => new StructType.Field(field.Name, Substitute(field.Type, subst), field.IsMeta)).ToList();
-                return fields.Zip(structType.Fields).All(pair => ReferenceEquals(pair.First.Type, pair.Second.Type)) ? t : DeclareType(new StructType(fields));
+                if (fields.Zip(structType.Fields).All(pair => ReferenceEquals(pair.First.Type, pair.Second.Type))) return t;
+
+                var substituted = DeclareType(new StructType(fields));
+                NoteSharedShape(substituted, structType);
+                return substituted;
             }
             default:
                 return null;

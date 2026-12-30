@@ -1,60 +1,47 @@
 using Nebra.IR;
-using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 namespace Nebra.LPS.Handlers;
 
+/// <summary>
+/// Lists every place of the project that names what the name under the cursor stands for: a
+/// variable, function, type or member, in every file and under every name an import gives it.
+/// </summary>
 public sealed class ReferencesHandler(NebraWorkspace workspace) : ReferencesHandlerBase
 {
     public override async Task<LocationContainer?> Handle(ReferenceParams request, CancellationToken ct)
     {
-        var result = await workspace.GetWorkspaceResultAsync(request.TextDocument.Uri.ToString(), ct);
+        var uri = request.TextDocument.Uri.ToString();
+        var result = await workspace.GetWorkspaceResultAsync(uri, ct) ?? await workspace.GetResultAsync(uri, ct);
         if (result == null) return null;
 
-        var line = request.Position.Line + 1;
-        var col = request.Position.Character + 1;
+        var snapshot = result.Snapshot;
+        var occurrence = snapshot.Occurrences.At(result, request.Position.Line + 1, request.Position.Character + 1);
+        if (occurrence == null || occurrence.Targets.All(target => target is UnknownMemberTarget)) return null;
 
-        var nameRef = NodeFinder.FindNameRef(result.Hir, line, col);
-        if (nameRef == null || nameRef.Sym == SymID.Invalid)
-            return null;
+        var occurrences = snapshot.Occurrences.MeaningTheSame(occurrence);
+        var locations = occurrences
+            .Where(found => request.Context.IncludeDeclaration || !found.IsDeclaration)
+            .Select(NameLocations.Of);
 
-        var usages = workspace.FindUsages(nameRef.Sym, result);
-        var declaration = FindDeclaration(result.Snapshot, nameRef.Sym);
-
-        var locations = usages
-            .Where(location => declaration == null || !SameLocation(location, declaration))
-            .ToList();
-
-        if (request.Context.IncludeDeclaration && declaration != null)
-            locations.Insert(0, declaration);
-
-        return new LocationContainer(locations);
+        return new LocationContainer(request.Context.IncludeDeclaration
+            ? OutsideDeclarations(snapshot, occurrences).Concat(locations)
+            : locations);
     }
 
-    /// <summary>
-    /// The location of the name that declares the symbol <paramref name="symId"/> stands for,
-    /// following an import back to the declaring file.
-    /// </summary>
-    private static Location? FindDeclaration(WorkspaceSnapshot snapshot, SymID symId)
+    /// <summary>The declarations written in a package, whose files are no part of the project and its occurrences.</summary>
+    private static IEnumerable<Location> OutsideDeclarations(WorkspaceSnapshot snapshot, IEnumerable<Occurrence> occurrences)
     {
-        if (!snapshot.TryGetSymbol(snapshot.Origin(symId), out var origin) || origin.DeclaringNode == NodeID.Invalid)
-            return null;
-
-        if (!snapshot.TryGetNode(origin.DeclaringNode, out var node, out var file))
-            return null;
-
-        return new Location
-        {
-            Uri = DocumentUri.Parse(snapshot.GetResult(file)?.Uri ?? DocumentUri.FromFileSystemPath(file).ToString()),
-            Range = NebraWorkspace.SpanToRange(NodeFinder.DeclaredNameSpan(node, origin.Name))
-        };
-    }
-
-    private static bool SameLocation(Location left, Location right)
-    {
-        return left.Uri == right.Uri && left.Range.Start == right.Range.Start;
+        return occurrences
+            .SelectMany(occurrence => occurrence.Targets)
+            .Distinct()
+            .SelectMany(snapshot.Names.DeclarationsOf)
+            .Distinct<NameRef>(ReferenceEqualityComparer.Instance)
+            .Where(snapshot.IsOutside)
+            .Select(declaration => NameLocations.Of(snapshot, declaration))
+            .OfType<Location>();
     }
 
     protected override ReferenceRegistrationOptions CreateRegistrationOptions(

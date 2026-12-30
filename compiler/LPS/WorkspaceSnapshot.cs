@@ -30,6 +30,8 @@ public sealed class WorkspaceSnapshot
     private readonly Dictionary<string, List<Diagnostic>> _diagnostics;
     private readonly HashSet<string> _staleFiles;
     private readonly ConcurrentDictionary<string, AnalysisResult?> _results = new(PathComparer);
+    private NameResolver? _names;
+    private OccurrenceIndex? _occurrences;
 
     /// <summary>The workspace version this snapshot was built for.</summary>
     public long Version { get; }
@@ -76,12 +78,36 @@ public sealed class WorkspaceSnapshot
     /// Compiles <paramref name="documents"/> with <paramref name="config"/>. A document whose text
     /// does not parse into a program is compiled from <paramref name="lastParsed"/> instead when
     /// that holds a version of it, so its importers keep resolving while it is being edited; only
-    /// its syntax errors are reported then. Cancelling <paramref name="cancellationToken"/> stops
-    /// the build between two passes with an <see cref="OperationCanceledException"/>.
+    /// its syntax errors are reported then. When the compiler itself fails, every document that
+    /// changed since is compiled from there, and the failure is reported in it. Cancelling
+    /// <paramref name="cancellationToken"/> stops the build between two passes with an
+    /// <see cref="OperationCanceledException"/>.
     /// </summary>
     public static WorkspaceSnapshot Build(long version, Config config, IReadOnlyCollection<SourceDocument> documents,
         IReadOnlyDictionary<string, string> lastParsed, bool isWorkspace = true,
         CancellationToken cancellationToken = default, Action<string, int, int>? passStarting = null)
+    {
+        return DeepStack.Run(() =>
+        {
+            var snapshot = Compile(version, config, documents, lastParsed, isWorkspace, null, cancellationToken, passStarting);
+            return snapshot.Failure != null && documents.Any(document => HasChanged(document, lastParsed))
+                ? Compile(version, config, documents, lastParsed, isWorkspace, snapshot.Failure, cancellationToken, passStarting)
+                : snapshot;
+        });
+    }
+
+    private static bool HasChanged(SourceDocument document, IReadOnlyDictionary<string, string> lastParsed)
+    {
+        return lastParsed.TryGetValue(Path.GetFullPath(document.Path), out var previous) && previous != document.Text;
+    }
+
+    /// <summary>
+    /// Compiles the documents once. After <paramref name="failed"/>, the exception the compiler
+    /// threw for them, those that changed are compiled from <paramref name="lastParsed"/>.
+    /// </summary>
+    private static WorkspaceSnapshot Compile(long version, Config config, IReadOnlyCollection<SourceDocument> documents,
+        IReadOnlyDictionary<string, string> lastParsed, bool isWorkspace, Exception? failed,
+        CancellationToken cancellationToken, Action<string, int, int>? passStarting)
     {
         var timings = new List<(string, TimeSpan)>();
         var compiler = new NebraCompiler
@@ -99,6 +125,14 @@ public sealed class WorkspaceSnapshot
         {
             var path = Path.GetFullPath(document.Path);
             byPath[path] = document with { Path = path };
+            if (failed != null && HasChanged(document, lastParsed))
+            {
+                compiler.Diagnostics.Report(new TextSpan(path, 1, 1, 1, 1), DiagnosticCode.ErrCompilerFailed, failed.Message);
+                compiler.AddSource(path, lastParsed[path]);
+                staleFiles.Add(path);
+                continue;
+            }
+
             compiler.AddSource(path, document.Text);
 
             if (compiler.Packages.ContainsKey(path) || !lastParsed.TryGetValue(path, out var previous))
@@ -115,7 +149,7 @@ public sealed class WorkspaceSnapshot
 
         timings.Add(("Parse", System.Diagnostics.Stopwatch.GetElapsedTime(started)));
 
-        Exception? failure = null;
+        var failure = failed;
         try
         {
             compiler.Check();
@@ -128,9 +162,9 @@ public sealed class WorkspaceSnapshot
         started = System.Diagnostics.Stopwatch.GetTimestamp();
         var files = CollectFiles(compiler);
         var (nodes, nodeFiles) = IndexNodes(files.Values.Select(entry => entry.File));
-        var builtins = compiler.Library.Files
-            .Where(file => !Path.IsPathRooted(file.Filename))
-            .SelectMany(file => NodeFinder.BuildNodeRegistry(file.Hir))
+        var builtinPrograms = compiler.Library.Files.Where(file => !Path.IsPathRooted(file.Filename)).Select(file => file.Hir).ToList();
+        var builtins = builtinPrograms
+            .SelectMany(NodeFinder.BuildNodeRegistry)
             .ToDictionary(entry => entry.Key, entry => entry.Value);
         var symbols = IndexSymbols(compiler);
         var diagnostics = GroupDiagnostics(compiler.Diagnostics, staleFiles);
@@ -141,6 +175,7 @@ public sealed class WorkspaceSnapshot
         {
             Timings = timings,
             BuiltinDeclarations = builtins,
+            BuiltinPrograms = builtinPrograms,
             Annotations = compiler.Cache.TryGetValue(AnnotationRegistry.CacheKey, out var registry) && registry is AnnotationRegistry annotations
                 ? annotations
                 : new AnnotationRegistry(),
@@ -152,8 +187,81 @@ public sealed class WorkspaceSnapshot
                 : [],
             IsWorkspace = isWorkspace,
             Types = compiler.TypeUniverse,
-            Config = config
+            Config = config,
+            Imports = ImportGraph.In(compiler.Cache)?.Imports.DistinctBy(import => import.Import.ID).ToDictionary(import => import.Import.ID) ?? []
         };
+    }
+
+    /// <summary>What every name of this snapshot stands for.</summary>
+    public NameResolver Names => LazyInitializer.EnsureInitialized(ref _names, () => new NameResolver(this))!;
+
+    /// <summary>Every place a name is written at in the project's files, grouped by what it stands for.</summary>
+    public OccurrenceIndex Occurrences => LazyInitializer.EnsureInitialized(ref _occurrences, () => new OccurrenceIndex(this))!;
+
+    /// <summary>Every symbol of the compilation, those of libraries included.</summary>
+    public IEnumerable<Symbol> Symbols => _symbols.Values.Select(entry => entry.Symbol);
+
+    /// <summary>Every node of the compilation, those of built-in libraries included.</summary>
+    public IEnumerable<Node> Nodes => _nodes.Values.Concat(BuiltinDeclarations.Values);
+
+    /// <summary>The module <paramref name="import"/> names, or null when it did not resolve.</summary>
+    public ResolvedImport? Resolved(ImportStmt import) => Imports.GetValueOrDefault(import.ID);
+
+    /// <summary>The package <paramref name="file"/> was compiled in, or null when it has no path of its own.</summary>
+    public PackageContext? PackageOf(PreparsedFile file)
+    {
+        return !string.IsNullOrEmpty(file.Filename) && _files.TryGetValue(Path.GetFullPath(file.Filename), out var entry) ? entry.Package : null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="path"/> belongs to the project itself: not to an installed package,
+    /// to a project of its own further down, or to the compiler.
+    /// </summary>
+    public bool IsProjectFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return false;
+
+        var full = Path.GetFullPath(path);
+        if (_documents.ContainsKey(full)) return true;
+
+        var root = Path.GetFullPath(Config.ProjectRoot).TrimEnd(Path.DirectorySeparatorChar);
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
+
+        for (var directory = Path.GetDirectoryName(full); directory != null && !PathComparer.Equals(directory, root); directory = Path.GetDirectoryName(directory))
+        {
+            if (Path.GetFileName(directory) == ProjectFiles.ModulesDirectory || File.Exists(Path.Combine(directory, ProjectDirectory.ConfigFileName))) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="declaration"/> is written outside the project, in an installed
+    /// package or a library of the compiler.
+    /// </summary>
+    public bool IsOutside(NameRef declaration) => !IsProjectFile(declaration.Span.File);
+
+    /// <summary>The place of <paramref name="span"/> for a message, such as <c>src/main.neb:12</c>.</summary>
+    public string Describe(TextSpan span)
+    {
+        if (string.IsNullOrEmpty(span.File)) return $"line {span.StartLn}";
+        var path = Path.GetRelativePath(Config.ProjectRoot, span.File).Replace(Path.DirectorySeparatorChar, '/');
+        return $"{path}:{span.StartLn}";
+    }
+
+    /// <summary>The source files compiled into this snapshot with the texts they were compiled from.</summary>
+    public IReadOnlyCollection<SourceDocument> Documents => _documents.Values;
+
+    /// <summary>The views of the project's own files: its sources and the declaration files compiled with them.</summary>
+    public IEnumerable<AnalysisResult> ProjectResults()
+    {
+        return _files.Keys.Where(IsProjectFile).Select(GetResult).OfType<AnalysisResult>();
+    }
+
+    /// <summary>The programs compiled along with the project: its packages and the built-in libraries.</summary>
+    public IEnumerable<IRScript> LibraryPrograms()
+    {
+        return _files.Where(entry => !IsProjectFile(entry.Key)).Select(entry => entry.Value.File.Hir).Concat(BuiltinPrograms);
     }
 
     /// <summary>
@@ -203,6 +311,12 @@ public sealed class WorkspaceSnapshot
         return false;
     }
 
+    /// <summary>The path of the file declaring the symbol <paramref name="id"/>, or null for one of a built-in library.</summary>
+    public string? FileDeclaring(SymID id)
+    {
+        return TryGetSymbol(id, out var symbol) ? _nodeFiles.GetValueOrDefault(symbol.DeclaringNode) : null;
+    }
+
     /// <summary>Finds a node by ID together with the file it was parsed from.</summary>
     public bool TryGetNode(NodeID id, out Node node, out string file)
     {
@@ -234,8 +348,13 @@ public sealed class WorkspaceSnapshot
     /// <summary>What every annotation applied in the build expanded to.</summary>
     public IReadOnlyList<AnnotationExpansion> Expansions { get; private init; } = [];
 
+    /// <summary>The modules imports resolved to, by the key the compiler caches them under.</summary>
+    private Dictionary<NodeID, ResolvedImport> Imports { get; init; } = [];
+
     /// <summary>The declarations of built-in libraries, which have no file and so no place in the node index.</summary>
     private IReadOnlyDictionary<NodeID, Node> BuiltinDeclarations { get; init; } = new Dictionary<NodeID, Node>();
+
+    private IReadOnlyList<IRScript> BuiltinPrograms { get; init; } = [];
 
     /// <summary>
     /// Returns the symbol <paramref name="id"/> ultimately stands for: the exported symbol it was
@@ -378,7 +497,7 @@ public sealed class WorkspaceSnapshot
             }
 
             var path = Path.GetFullPath(file);
-            if (staleFiles.Contains(path) && diagnostic.Category != DiagnosticCategory.Syntax)
+            if (staleFiles.Contains(path) && diagnostic.Category != DiagnosticCategory.Syntax && diagnostic.Code != DiagnosticCode.ErrCompilerFailed)
             {
                 continue;
             }

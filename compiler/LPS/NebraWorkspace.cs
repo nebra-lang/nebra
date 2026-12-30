@@ -113,6 +113,9 @@ public sealed class NebraWorkspace
     public Task<AnalysisResult?> GetResultAsync(string uri, CancellationToken cancellationToken = default)
         => ProjectFor(uri).GetResultAsync(uri, cancellationToken);
 
+    public Task<AnalysisResult?> AnalyzeAsync(string uri, IEnumerable<CompletedSource> texts, CancellationToken cancellationToken = default)
+        => ProjectFor(uri).AnalyzeAsync(uri, texts, cancellationToken);
+
     public Task<AnalysisResult?> GetWorkspaceResultAsync(string uri, CancellationToken cancellationToken = default)
         => ProjectFor(uri).GetWorkspaceResultAsync(uri, cancellationToken);
 
@@ -129,21 +132,33 @@ public sealed class NebraWorkspace
 
     /// <summary>
     /// Hands files changed outside the editor to their projects, after re-discovering the projects
-    /// when a <c>nebra.toml</c> appeared or disappeared.
+    /// when a <c>nebra.toml</c> appeared or disappeared. A configuration file goes to every project
+    /// that extends it as well.
     /// </summary>
     public void OnFilesChanged(IEnumerable<(string Uri, bool Exists)> changes)
     {
         var changed = changes.ToList();
-        var configs = changed.Where(change => Path.GetFileName(ToPath(change.Uri) ?? "").Equals("nebra.toml", StringComparison.OrdinalIgnoreCase));
+        var configs = changed.Where(change => Path.GetFileName(ToPath(change.Uri) ?? "").Equals(ProjectDirectory.ConfigFileName, StringComparison.OrdinalIgnoreCase));
         if (configs.Any(change => change.Exists != IsKnownRoot(Path.GetDirectoryName(ToPath(change.Uri))!)))
         {
             Rediscover();
         }
 
-        foreach (var group in changed.GroupBy(change => ProjectFor(change.Uri)))
+        foreach (var group in changed.SelectMany(change => AffectedBy(change.Uri).Select(project => (Project: project, change.Uri))).GroupBy(entry => entry.Project))
         {
-            group.Key.OnFilesChanged(group.Select(change => change.Uri));
+            group.Key.OnFilesChanged(group.Select(entry => entry.Uri));
         }
+    }
+
+    private IEnumerable<NebraProject> AffectedBy(string uri)
+    {
+        var path = ToPath(uri);
+        if (path == null) return [];
+
+        var configured = AllProjects().Where(project => project.IsConfiguredBy(path));
+        var isOtherConfig = path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(path).Equals(ProjectDirectory.ConfigFileName, StringComparison.OrdinalIgnoreCase);
+        return isOtherConfig ? configured : configured.Append(ProjectFor(uri)).Distinct();
     }
 
     public string FormatType(TypeTable types, TypID typId) => NebraProject.FormatType(types, typId);
@@ -159,16 +174,10 @@ public sealed class NebraWorkspace
     public NebraProject.TypeDeclLocation? FindTypeDeclLocation(AnalysisResult result, string typeName)
         => ProjectFor(result.FilePath).FindTypeDeclLocation(result, typeName);
 
-    public List<Location> FindUsages(SymID targetSym, AnalysisResult originResult)
-        => ProjectFor(originResult.FilePath).FindUsages(targetSym, originResult);
-
     public Dictionary<string, NebraProject.ExportInfo>? CollectExportsFromModule(AnalysisResult result, string moduleName)
         => ProjectFor(result.FilePath).CollectExportsFromModule(result, moduleName);
 
-    public bool CompileFile(string filePath, out string message) => ProjectFor(filePath).CompileFile(filePath, out message);
-
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId)
-        => ProjectFor(result.FilePath).CollectVisibleSymbols(result, scopeId);
+    public Task<(bool Succeeded, string Message)> CompileFileAsync(string path) => ProjectFor(path).CompileFileAsync(path);
 
     public void ShowMessage(MessageType type, string message)
     {
@@ -179,9 +188,6 @@ public sealed class NebraWorkspace
 
     public static Dictionary<string, NebraProject.ExportInfo> CollectExports(AnalysisResult result, string? targetModuleName = null)
         => NebraProject.CollectExports(result, targetModuleName);
-
-    public static List<AnalysisResult> FilesMentioning(AnalysisResult origin, string symbolName)
-        => NebraProject.FilesMentioning(origin, symbolName);
 
     /// <summary>
     /// Finds the project roots - every folder, and every directory beneath one holding a
@@ -252,7 +258,7 @@ public sealed class NebraWorkspace
     private static IEnumerable<string> FindNestedRoots(string folder)
     {
         return ProjectFiles.Directories(folder)
-            .Where(directory => !PathComparer.Equals(directory, folder) && File.Exists(Path.Combine(directory, "nebra.toml")))
+            .Where(directory => !PathComparer.Equals(directory, folder) && File.Exists(Path.Combine(directory, ProjectDirectory.ConfigFileName)))
             .Select(Path.GetFullPath);
     }
 

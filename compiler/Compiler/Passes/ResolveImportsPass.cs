@@ -323,7 +323,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         }
     }
 
-    private static ModuleExports? ExportsOf(ResolvedImport import)
+    /// <summary>What the module of <paramref name="import"/> gives to the file it is written in, or null for a module that was not bound.</summary>
+    internal static ModuleExports? ExportsOf(ResolvedImport import)
     {
         var package = import.SourcePackage;
         var file = import.Module.File!;

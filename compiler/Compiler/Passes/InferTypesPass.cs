@@ -2587,13 +2587,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var assigned = i < valueTypes.Count ? FirstValue(pc, valueTypes[i]) : pc.Types.PrimNil.ID;
             if (narrowedPath != null && !KeepsNarrowing(pc, narrowedPath, assigned)) _narrowed.Remove(narrowedPath);
 
-            CheckAssignableTarget(pc, target);
             ReportClassReplacement(pc, target);
-            if (target is IndexAccessExpr indexTarget && TryNewIndexOperator(pc, indexTarget, assigned)) continue;
-
-            _assignmentTarget = target;
-            var targetType = SynthesizeExpr(pc, target);
-            _assignmentTarget = null;
+            if (!TrySynthesizeTarget(pc, target, assigned, out var targetType)) continue;
+            CheckAssignableTarget(pc, target);
             if (i < stmt.Values.Count && stmt.Values[i] is FunctionDefExpr literal && _pendingLiterals.Contains(literal))
                 valueTypes[i] = SynthesizeWithSignature(pc, literal, ExpectedSignature(pc, Evaluate(pc, targetType)));
             if (i < stmt.Values.Count && stmt.Values[i] is TableConstructorExpr table && _pendingTables.Contains(table))
@@ -2617,13 +2613,37 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
+    /// Types what an assignment writes to. False when <c>operator []=</c> takes the value instead,
+    /// which leaves nothing to check it against.
+    /// </summary>
+    private bool TrySynthesizeTarget(PassContext pc, Expr target, TypID assigned, out TypID targetType)
+    {
+        if (target is not IndexAccessExpr indexed)
+        {
+            _assignmentTarget = target;
+            targetType = SynthesizeExpr(pc, target);
+            _assignmentTarget = null;
+            return true;
+        }
+
+        var container = SynthesizeExpr(pc, indexed.Object);
+        var key = SynthesizeExpr(pc, indexed.Index);
+        targetType = TypID.Invalid;
+        if (TryNewIndexOperator(pc, indexed, container, key, assigned)) return false;
+
+        indexed.Type = Evaluate(pc, InferIndexAccess(pc, indexed, container, key));
+        targetType = indexed.Type;
+        return true;
+    }
+
+    /// <summary>
     /// Whether an assignment removes an entry of a map, as <c>set[key] = nil</c> does in Lua. A map
     /// holds its values, not <c>nil</c>, so its value type does not have to allow it.
     /// </summary>
     private bool DeletesMapEntry(PassContext pc, Expr target, TypID value)
     {
         if (value != pc.Types.PrimNil.ID || target is not IndexAccessExpr index) return false;
-        return pc.Pkg!.Types.GetByID(StripNil(pc, SynthesizeExpr(pc, index.Object)), out var container) && container is TableMapType;
+        return pc.Pkg!.Types.GetByID(StripNil(pc, index.Object.Type), out var container) && container is TableMapType;
     }
 
     private bool KeepsNarrowing(PassContext pc, AccessPath path, TypID assigned)
@@ -2643,9 +2663,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (target is not DotAccessExpr dot) return;
 
-        var objTyp = SynthesizeExpr(pc, dot.Object);
-        if (!pc.Pkg!.Types.GetByID(objTyp, out var objType)) return;
-        if (objType is not ClassType classType) return;
+        if (!pc.Pkg!.Types.GetByID(dot.Object.Type, out var objType) || objType is not ClassType classType) return;
 
         var name = dot.FieldName.Name;
         for (var cur = classType; cur != null; cur = cur.BaseClass)
@@ -2942,10 +2960,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = InferFunctionDef(pc, fde);
                 break;
             case DotAccessExpr dot:
-                result = InferDotAccess(pc, dot);
+                result = InferDotAccess(pc, dot, SynthesizeExpr(pc, dot.Object));
                 break;
             case IndexAccessExpr idx:
-                result = InferIndexAccess(pc, idx);
+                result = InferIndexAccess(pc, idx, SynthesizeExpr(pc, idx.Object), SynthesizeExpr(pc, idx.Index));
                 break;
             case FunctionCallExpr call:
                 result = InferFunctionCall(pc, call);
@@ -3498,10 +3516,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return typeParameter.ExtendsBound ?? (typeParameter.ImplementsBounds.Count > 0 ? typeParameter.ImplementsBounds[0] : type);
     }
 
-    private TypID InferDotAccess(PassContext pc, DotAccessExpr dot)
+    /// <summary>
+    /// Types what a call calls. The receiver of a member arrives typed as <paramref name="receiver"/>:
+    /// typing it again would repeat its diagnostics, and in a chain of calls the work of all links
+    /// before it with every link.
+    /// </summary>
+    private TypID SynthesizeCallee(PassContext pc, Expr callee, TypID receiver)
     {
-        var baseTyp = SynthesizeExpr(pc, dot.Object);
+        if (callee is not DotAccessExpr member) return SynthesizeExpr(pc, callee);
 
+        member.Type = Evaluate(pc, InferDotAccess(pc, member, receiver));
+        return member.Type;
+    }
+
+    private TypID InferDotAccess(PassContext pc, DotAccessExpr dot, TypID baseTyp)
+    {
         if (!dot.IsOptional)
         {
             var path = GetAccessPath(dot);
@@ -3720,10 +3749,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return false;
     }
 
-    private TypID InferIndexAccess(PassContext pc, IndexAccessExpr idx)
+    private TypID InferIndexAccess(PassContext pc, IndexAccessExpr idx, TypID baseTyp, TypID indexTyp)
     {
-        var baseTyp = SynthesizeExpr(pc, idx.Object);
-        var indexTyp = SynthesizeExpr(pc, idx.Index);
         EnsureNotNil(pc, idx.Object.Span, baseTyp);
         if (IsNullable(pc, baseTyp))
         {
@@ -3777,9 +3804,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// receiver typed as a union, such as a nilable value or <c>a ?? b</c>, needs ':' as soon as
     /// one of its members does.
     /// </summary>
-    private bool ReportsMissingColon(PassContext pc, DotAccessExpr callee)
+    private bool ReportsMissingColon(PassContext pc, DotAccessExpr callee, TypID receiver)
     {
-        if (!pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, callee.Object), out var receiverType)) return false;
+        if (!pc.Pkg!.Types.GetByID(receiver, out var receiverType)) return false;
 
         var isClassReference = callee.Object is NameExpr className
             && pc.Pkg.Syms.GetByID(className.Name.Sym, out var classSymbol)
@@ -3815,7 +3842,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call)
     {
-        if (call.Callee is DotAccessExpr dotCallee && ReportsMissingColon(pc, dotCallee))
+        var receiver = call.Callee is DotAccessExpr member ? SynthesizeExpr(pc, member.Object) : TypID.Invalid;
+        if (call.Callee is DotAccessExpr dotCallee && ReportsMissingColon(pc, dotCallee, receiver))
         {
             foreach (var arg in call.Arguments) SynthesizeExpr(pc, arg);
             return call.IsOptional ? MakeNullable(pc, pc.Types.PrimAny.ID) : pc.Types.PrimAny.ID;
@@ -3833,7 +3861,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         // the side-appropriate overload at the call site instead of always
         // picking whichever was inserted last in the method table.
         if (call.Callee is DotAccessExpr dotForOverload
-            && pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, dotForOverload.Object), out var receiverTyp))
+            && pc.Pkg!.Types.GetByID(receiver, out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
             var isClassRef = dotForOverload.Object is NameExpr cre
@@ -3879,7 +3907,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return call.IsOptional ? MakeNullable(pc, pc.Types.PrimAny.ID) : pc.Types.PrimAny.ID;
         }
 
-        var calleeTyp = SynthesizeExpr(pc, call.Callee);
+        var calleeTyp = SynthesizeCallee(pc, call.Callee, receiver);
 
         if (call.IsOptional)
         {
@@ -5230,6 +5258,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 && IsTypeAssignable(pc, dstMap.KeyType.ID, tt.PrimString.ID)
                 && srcStruct.Fields.Where(field => !field.IsMeta).All(field => IsTypeAssignable(pc, dstMap.ValueType.ID, field.Type.ID)))
             {
+                tt.NoteSharedShape(srcStruct, dstMap);
                 return true;
             }
 
@@ -5243,12 +5272,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (dstTypeNode is StructType dstShape && srcTypeNode is StructType srcShape
                 && dstShape.Fields.Where(field => !field.IsMeta).All(field => HasFittingField(pc, srcShape, field.Name.Name, field.Type)))
             {
+                tt.NoteSharedShape(srcShape, dstShape);
                 return true;
             }
 
             if (dstTypeNode is InterfaceType dstContract && srcTypeNode is StructType srcTable
                 && TableFitsInterface(pc, srcTable, dstContract))
             {
+                tt.NoteSharedShape(srcTable, dstContract);
                 return true;
             }
         }

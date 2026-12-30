@@ -23,6 +23,44 @@ public sealed class SymbolTests
     }
 
     [Fact]
+    public async Task ATypeDeclaredInABlockIsListedBelowItsFunction()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", """
+            local function build(): nil
+                if true then
+                    class Part
+                        size: number = 1
+                    end
+                    print(new Part())
+                end
+            end
+            class Holder
+                function fill(): nil
+                    enum Level
+                        Low
+                    end
+                    print(Level.Low)
+                end
+            end
+            do
+                interface Loose
+                    name: string
+                end
+            end
+            build()
+            """));
+
+        await session.OpenAsync("src/main.neb");
+        var symbols = await session.DocumentSymbolsAsync("src/main.neb");
+
+        var part = Assert.Single(Assert.Single(symbols, symbol => symbol.Name == "build").Children!);
+        Assert.Equal("Part", part.Name);
+        Assert.Equal("size", Assert.Single(part.Children!).Name);
+        Assert.Equal("Level", Assert.Single(Assert.Single(symbols, symbol => symbol.Name == "Holder").Children!.Single().Children!).Name);
+        Assert.Contains(symbols, symbol => symbol.Name == "Loose");
+    }
+
+    [Fact]
     public async Task DocumentSymbolsCoverEnumsInterfacesAndExtensions()
     {
         await using var session = await LspSession.StartAsync(
