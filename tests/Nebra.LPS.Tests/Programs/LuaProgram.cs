@@ -54,15 +54,20 @@ internal sealed partial class LuaProgram
     /// each and returns what is different from what the program says, or nothing. Diagnostics with the
     /// code <paramref name="ignored"/> may be reported without being announced.
     /// </summary>
-    public string Check(string target, string? ignored = null)
+    public string Check(string target, string? ignored = null) => Check(["plain", "mangled", "minified"], target, target, ignored);
+
+    /// <summary>The same for the program compiled as written for <paramref name="target"/> and run by the Lua version <paramref name="interpreter"/>.</summary>
+    public string CheckOn(string interpreter, string target) => Check(["plain"], target, interpreter, null);
+
+    private string Check(IEnumerable<string> variants, string target, string interpreter, string? ignored)
     {
         var problems = new List<string>();
-        foreach (var variant in new[] { "plain", "mangled", "minified" })
+        foreach (var variant in variants)
         {
             var root = Directory.CreateTempSubdirectory("nebra-program").FullName;
             try
             {
-                CheckVariant(target, variant, root, ignored, problem => problems.Add($"{variant}: {problem}"));
+                CheckVariant(target, interpreter, variant, root, ignored, problem => problems.Add($"{variant}: {problem}"));
             }
             finally
             {
@@ -73,7 +78,7 @@ internal sealed partial class LuaProgram
         return string.Join("\n", problems);
     }
 
-    private void CheckVariant(string target, string variant, string root, string? ignored, Action<string> report)
+    private void CheckVariant(string target, string interpreter, string variant, string root, string? ignored, Action<string> report)
     {
         var compiler = Compile(target, variant, root);
         var reported = compiler.Diagnostics.Diagnostics.Select(Describe).Where(actual => ignored == null || !actual.StartsWith(ignored, StringComparison.Ordinal)).ToList();
@@ -82,7 +87,7 @@ internal sealed partial class LuaProgram
         foreach (var unexpected in reported) report($"unexpected {unexpected}");
         if (compiler.Diagnostics.HasErrors) return;
 
-        if (LuaInterpreter.Run(ParseTarget(target), root) is not { } output) return;
+        if (LuaInterpreter.Run(ParseTarget(interpreter), root) is not { } output) return;
 
         var expectedLines = ExpectedOutput().ToList();
         var actualLines = output.TrimEnd('\n').Split('\n').Select(line => line.TrimEnd()).ToList();

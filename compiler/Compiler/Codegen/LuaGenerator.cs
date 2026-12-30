@@ -727,7 +727,8 @@ public sealed class LuaGenerator(Config config)
     /// <summary>Whether the program puts something in the place of unpack, which the helpers do not go through.</summary>
     public bool KeepsUnpack { get; set; }
 
-    private string UnpackFunction => KeepsUnpack ? GetUnpackHelper() : Features.HasTableUnpack ? "table.unpack" : "unpack";
+    /// <summary>How helpers call unpack. Lua for a version without <c>table.unpack</c> also runs on those that have only that.</summary>
+    private string UnpackFunction => KeepsUnpack || !Features.HasTableUnpack ? GetUnpackHelper() : "table.unpack";
 
     #endregion
 
