@@ -1,0 +1,39 @@
+local Account = {}
+Account.__index = Account
+function Account.new(balance)
+    return setmetatable({ balance = balance }, Account)
+end
+function Account:deposit(value)
+    self.balance = self.balance + value
+end
+function Account:show(prefix, suffix)
+    print((prefix or "") .. self.balance .. (suffix or ""))
+end
+local a = Account.new(1)
+a:deposit(2)
+a:show()    --> 3
+a:show("x")    --> x3
+print(a.balance)    --> 3
+local util = {}
+function util:twice(x) return x * 2 end
+print(util:twice(3))    --> 6
+local other = { count = 0 }
+function other:add(n) self.count = self.count + n end
+other:add(2)
+print(other.count)    --> 2
+other.extra = 5
+print(other.extra)    --> 5
+local Shape = { sides = 0 }
+Shape.__index = Shape
+function Shape:new(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+local Square = Shape:new({ sides = 4 })
+function Square:area() return self.sides end
+local s = Square:new()
+print(s:area(), s.sides)    --> 4	4
+local proxy = setmetatable({ a = 1 }, { __index = function(_, key) return key end })
+print(proxy.anything)    --> anything

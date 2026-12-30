@@ -748,8 +748,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 TypeMethodSelf(pc, fd);
                 if (fd.IsAsync) _asyncDepth++;
                 using (FixTypeParams(fd.TypeParams))
-                    ResolveFunctionLike(pc, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
+                {
+                    var function = ResolveFunctionLike(pc, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
                         fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync, ExpectedSignatureOfField(pc, fd));
+                    TypeAddedField(pc, FieldOf(fd), null, (fd.MethodName != null ? WithSelfParam(pc, pc.Types.PrimAny, function) : function).ID);
+                }
+
                 if (fd.IsAsync) _asyncDepth--;
                 if (fd.NamePath.Count == 1 && fd.MethodName == null) ReportIndistinguishableFunction(pc, fd.NamePath[0]);
                 break;
@@ -2161,7 +2165,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return new TypePredicate(pname, target);
     }
 
-    private void ResolveFunctionLike(PassContext pc, List<Parameter> parameters, TypeRef? returnTypeRef,
+    private FunctionType ResolveFunctionLike(PassContext pc, List<Parameter> parameters, TypeRef? returnTypeRef,
         List<Stmt> body, ReturnStmt? returnStmt, NameRef? funcName, bool isAsync = false, FunctionType? expected = null)
     {
         var types = TypeParameters(pc, parameters, expected);
@@ -2191,11 +2195,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             returnType = InferReturnType(pc, collected);
         }
 
-        var funcTyp = types.Returning(pc, returnType, isAsync, BuildPredicate(pc, returnTypeRef, parameters)).ID;
+        var function = types.Returning(pc, returnType, isAsync, BuildPredicate(pc, returnTypeRef, parameters));
         if (funcName is { Sym: { } funcSym } && funcSym != SymID.Invalid)
         {
-            pc.Pkg!.Syms.SetType(funcSym, funcTyp);
+            pc.Pkg!.Syms.SetType(funcSym, function.ID);
         }
+
+        return function;
     }
 
     private void ResolveLocalDecl(PassContext pc, LocalDecl ld)
@@ -2232,6 +2238,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (variable.Name.Sym != SymID.Invalid)
             {
+                if (annotated == TypID.Invalid && i < ld.Values.Count) finalType = WithAssignedFields(pc, new SymPath(variable.Name.Sym), ld.Values[i], finalType);
                 pc.Pkg!.Syms.SetType(variable.Name.Sym, finalType);
             }
         }
@@ -2281,6 +2288,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             _assignmentTarget = null;
             if (i < stmt.Values.Count && _waiting.Contains(stmt.Values[i]))
                 assigned = FirstValue(pc, SynthesizeFor(pc, stmt.Values[i], targetType));
+            TypeAddedField(pc, place, i < stmt.Values.Count ? stmt.Values[i] : null, assigned);
             if (place != null) NoteAssignment(pc, place, assigned);
             if (i >= valueTypes.Count || targetType == TypID.Invalid || targetType == pc.Types.PrimAny.ID) continue;
             if (!IsTypeAssignable(pc, targetType, assigned) && !DeletesMapEntry(pc, target, assigned))
@@ -3639,7 +3647,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (objType is UnionType union && MethodsOfEveryMember(pc, union, mc.MethodName.Name) is { } memberMethods)
                 return CallMemberMethods(pc, memberMethods, arguments);
 
-            if (objType.Kind != TypeKind.PrimitiveAny)
+            if (objType.Kind != TypeKind.PrimitiveAny && MemberOf(pc, objType, mc.MethodName.Name)?.Kind != TypeKind.PrimitiveAny)
             {
                 var isStatic = objType is ClassType owner && Type.ClassChainOf(owner).Any(current => current.StaticMethods.ContainsKey(mc.MethodName.Name));
                 pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod,

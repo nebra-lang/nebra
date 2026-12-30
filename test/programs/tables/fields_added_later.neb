@@ -1,0 +1,33 @@
+local config = { debug = false, paths = { source = "src" } }
+
+function config.load(path: string): number
+    config.reset()
+    return #path
+end
+
+function config.reset()
+    config.size = 0
+end
+
+function config:describe(prefix)
+    self.described = true
+    return (prefix or "") .. self.paths.source .. "/" .. self.paths.output
+end
+
+config.name = "demo"
+config.paths.output = "out"
+config["version"] = 2
+
+local size: number = config.load("abc")
+local name: string = config.name
+print(size, name:upper(), config.size, config.version + 1)    --> 3	DEMO	0	3
+print(config:describe(), config:describe("> "), config.described)    --> src/out	> src/out	true
+
+local function takes(options: { debug: boolean, name: string }): string return options.name end
+print(takes(config))    --> demo
+
+local state = { current = 1 }
+state.callback = nil
+if state.callback == nil then print("none") end    --> none
+state.callback = function(x) return x + state.current end
+print(state.callback(2))    --> 3
