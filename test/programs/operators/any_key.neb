@@ -1,0 +1,8 @@
+local t: any = { name = "x", other = "y" }
+local mut n = 0
+for k, v in pairs(t) do
+    if t[k] == v then n = n + 1 end
+end
+print(n) --> 2
+local key: any = "name"
+print(t[key]) --> x

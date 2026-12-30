@@ -1,0 +1,8 @@
+local function f(): number
+    return Color.Green
+end
+enum Color
+    Red
+    Green
+end
+print(f()) --> 1

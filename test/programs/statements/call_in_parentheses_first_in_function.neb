@@ -1,0 +1,4 @@
+local function f()
+    (print)("in f")    --> in f
+end
+f()

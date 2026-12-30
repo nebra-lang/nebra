@@ -1,0 +1,2 @@
+local a, b = 1, 2
+print(`a{a b}c`)    --!! E0002

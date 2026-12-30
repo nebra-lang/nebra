@@ -1,0 +1,16 @@
+class S end
+class T extends S end
+class O
+    k: string
+    constructor(s: S) self.k = "S" end
+    constructor(t: T) self.k = "T" end
+    constructor(a: number[]) self.k = "arr" end
+    constructor(f: () -> nil) self.k = "fn" end
+    constructor(b: boolean) self.k = "b" end
+    constructor(x: number, ...: number) self.k = "va" .. select("#", ...) end
+end
+local s: S = new T()
+print((new O(new S())).k, (new O(new T())).k, (new O(s)).k)    --> S	T	S
+local x: any = s
+print((new O(x)).k)    --> T
+print((new O({ 1 })).k, (new O(function() end)).k, (new O(true)).k, (new O(1)).k, (new O(1, 2, 3)).k)    --> arr	fn	b	va0	va2

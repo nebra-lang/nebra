@@ -1,0 +1,6 @@
+enum Level
+    Low = -1
+    High = 5
+end
+local function f(l: Level): number return l as number end
+print(f(High), f(Low))    --> 5	-1

@@ -1,0 +1,4 @@
+local function f(...: any): any
+    return (...) ?? 5
+end
+print(f(nil), f(3))    --> 5	3

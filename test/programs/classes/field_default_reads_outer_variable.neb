@@ -1,0 +1,10 @@
+local name = "outer"
+class A
+    label: string = name
+    other: string
+    constructor(name: string)
+        self.other = name
+    end
+end
+local a = new A("param")
+print(a.label, a.other) --> outer	param

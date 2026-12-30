@@ -1,0 +1,11 @@
+class A
+    n: string
+    constructor(x: number, y: number = 5, ...rest: any)
+        self.n = x .. ":" .. y .. ":" .. select("#", ...)
+    end
+end
+class B extends A end
+class C extends B
+    z: number = 9
+end
+print((new A(1)).n, (new A(1, 2)).n, (new B(1, 2, 3, nil)).n, (new C(1, nil, 3)).n)    --> 1:5:0	1:2:0	1:2:2	1:5:1

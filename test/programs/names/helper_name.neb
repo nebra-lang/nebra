@@ -1,0 +1,2 @@
+local __nebra_floordiv = 3
+print(7 // __nebra_floordiv, __nebra_floordiv)    --> 2	3

@@ -1,0 +1,41 @@
+contract C
+    @range(min = 0)
+    a: number
+    @range(max = 10)
+    b: number
+    @length(3)
+    c: string
+    @length(min = 1)
+    d: string
+    @length(max = 2)
+    e: number[]
+    @nonEmpty
+    f: string
+    @nonEmpty
+    g: string[]
+    @length(1, 2)
+    h: string[]?
+end
+local ok = { a = 5, b = -100, c = "abc", d = "x", e = {}, f = "f", g = { "g" } }
+local function with(key: string, value: any): nil
+    local copy: any = {}
+    for k, v in pairs(ok) do copy[k] = v end
+    copy[key] = value
+    print(key, copy is C)
+end
+with("a", 0)    --> a	true
+with("a", -1)    --> a	false
+with("b", 11)    --> b	false
+with("b", 10)    --> b	true
+with("c", "ab")    --> c	false
+with("c", "abcd")    --> c	false
+with("d", "")    --> d	false
+with("e", { 1, 2 })    --> e	true
+with("e", { 1, 2, 3 })    --> e	false
+with("e", "ab")    --> e	false
+with("f", "")    --> f	false
+with("g", {})    --> g	false
+with("h", { "a" })    --> h	true
+with("h", {})    --> h	false
+with("h", { "a", "b", "c" })    --> h	false
+with("a", math.huge)    --> a	true

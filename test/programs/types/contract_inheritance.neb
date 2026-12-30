@@ -1,0 +1,36 @@
+contract Named
+    @nonEmpty
+    name: string
+end
+interface Aged
+    age: number
+end
+contract Employee extends Named, Aged
+    @range(min = 0)
+    salary: number
+end
+contract Boss extends Employee
+    crew: Employee[]
+end
+local function t(v: any): nil print(v is Named, v is Employee, v is Boss) end
+t({ name = "Ann", salary = 1, age = 3 })    --> false	true	false
+t({ name = "Ann" })    --> true	false	false
+t({ name = "", salary = 1, age = 3 })    --> false	false	false
+t({ name = "a", salary = 1, age = 3, crew = {} })    --> false	false	true
+t({ name = "a", salary = 1, crew = {} })    --> false	false	false
+local q: any = { name = "Ann", salary = 1, age = 3 }
+if q is Employee then
+    print(q.name .. q.age .. "," .. q.salary)    --> Ann3,1
+end
+if not (q is Named) then print("no") end    --> no
+print(match q
+    case b: Boss then "boss"
+    case e: Employee when e.salary > 5 then "rich"
+    case e: Employee then "emp " .. e.name
+    case _ then "none"
+end)    --> emp Ann
+match q
+    case n: Named then print("named")
+    case e: Employee then print("emp", e.age)    --> emp	3
+    case _ then print("none")
+end

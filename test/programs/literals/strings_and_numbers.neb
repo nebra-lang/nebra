@@ -1,0 +1,21 @@
+local a = 1 --[[ hidden ]] + 2
+print(a) --> 3
+--[[ x ]] print("after") --> after
+local s = [==[ a ]] b ]=] c ]==]
+print(s) -->  a ]] b ]=] c 
+print(#"\xff", string.byte("\200", 1, -1)) --> 1	200
+print(#"\u{D800}", #"\u{7FFFFFFF}") --> 3	6
+print(`x{"}"}y`) --> x}y
+print(`x{ --[[ } ]] 5 }y`) --> x5y
+print(`x{`n{1 + 2}m`}y`) --> xn3my
+print(string.byte(`\a\b\f\v`, 1, -1)) --> 7	8	12	11
+print(`\x41\65\u{41}\{\}`) --> AAA{}
+print(`a\z
+       b`) --> ab
+print("a\z
+       b") --> ab
+print("a\
+b" == "a\nb") --> true
+print(5.e2 == 500, 3. == 3, 5. + 1 == 6) --> true	true	true
+print(#[[
+x]]) --> 1

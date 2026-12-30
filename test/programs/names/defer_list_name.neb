@@ -1,0 +1,6 @@
+local function f()
+    local __defers = "d"
+    defer print("deferred")
+    print(__defers)    --> d
+end    --> deferred
+f()

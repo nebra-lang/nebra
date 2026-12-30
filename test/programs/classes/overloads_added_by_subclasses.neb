@@ -1,0 +1,19 @@
+class A
+    function f(x: number): string return "n" end
+end
+class B extends A
+    function f(x: string): string return "s" end
+end
+class C extends B
+    function f(x: boolean): string return "b" end
+    override function f(x: number): string return "C" .. super:f(x) end
+end
+class D extends C end
+local c = new D()
+print(c:f(1), c:f("x"), c:f(true))    --> Cn	s	b
+local x: any = c
+print(x:f(1), x:f("x"), x:f(true))    --> Cn	s	b
+local a: A = c
+print(a:f(1))    --> Cn
+local b: B = c
+print(b:f("x"), b:f(1))    --> s	Cn

@@ -114,7 +114,8 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerFallback(BinaryExpr binary, Destination? destination)
     {
         var (left, right) = (binary.Left, binary.Right);
-        if (_folder.TryFold(left, out var constant)) return constant.Value == null ? Lower(right, destination) : Lower(left);
+        if (_folder.TryFold(left, out var constant))
+            return constant.Value == null ? CutToOneValue(right, Lower(right, destination)) : Lower(left);
 
         var type = TypeOf(left);
         if (_folder.TryFold(right, out var other))

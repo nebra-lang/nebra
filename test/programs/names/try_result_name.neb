@@ -1,0 +1,9 @@
+local function f(): any
+    local __try, __nebra_try_return = 5, 6
+    try
+        return __try
+    catch
+        return 0
+    end
+end
+print(f())    --> 5

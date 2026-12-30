@@ -1,0 +1,4 @@
+local o: any = { n = { c = 1 } }
+local __t, __k, __v, __old, __o = "n", "n", "c", 5, 6
+print(o[__t][__v]++, ++o[__k][__v], __old, __o)    --> 1	3	5	6
+

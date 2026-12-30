@@ -1,0 +1,5 @@
+class A
+    get x(): number return 1 end
+end
+local a: any = new A()
+print(a[true], a.x) --> nil	1

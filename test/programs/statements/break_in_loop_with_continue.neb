@@ -1,0 +1,7 @@
+local mut seen = 0
+for i = 1, 10 do
+    seen = i
+    if i % 2 == 0 then continue end
+    if i > 4 then break end
+end
+print(seen) --> 5

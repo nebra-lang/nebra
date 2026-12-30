@@ -1,0 +1,7 @@
+enum Key
+    A = "a"
+    B = "b"
+end
+local m: { [Key]: number } = {}
+m[Key.A] = 5
+print(m[Key.A])    --> 5

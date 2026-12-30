@@ -1,0 +1,8 @@
+async function w(coroutine: number): number
+    return coroutine
+end
+async function m(coroutine: number)
+    local r = await w(coroutine)
+    print(r)
+end
+m(4)    --> 4

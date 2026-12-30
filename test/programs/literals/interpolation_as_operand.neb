@@ -1,0 +1,2 @@
+local x = "abc"
+print(#`12{x}`)    --> 5

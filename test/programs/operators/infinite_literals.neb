@@ -1,0 +1,2 @@
+local x = -1e309
+print(x < 0, x == -math.huge)    --> true	true

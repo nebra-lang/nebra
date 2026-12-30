@@ -1,0 +1,3 @@
+local m: any = { a = 1 }
+local function read(key: string | number): any return m[key] end
+print(read("a"))    --> 1

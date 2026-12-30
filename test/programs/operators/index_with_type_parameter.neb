@@ -1,0 +1,5 @@
+local function read<K, V>(m: { [K]: V }, key: K): V?
+    return m[key]
+end
+local m: { [string]: number } = { a = 1 }
+print(read(m, "a"))    --> 1

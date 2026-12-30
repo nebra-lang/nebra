@@ -108,9 +108,14 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private LuaCode LowerParentheses(ParenExpr paren, Destination? destination)
     {
-        var inner = Lower(paren.Inner, destination);
-        var isCut = Unwrap(paren.Inner) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !inner.IsName;
-        return isCut ? LuaCode.Join(Precedence.Prefix, "(", inner, ")") : inner.AtLeast(Precedence.Literal);
+        return CutToOneValue(paren.Inner, Lower(paren.Inner, destination)).AtLeast(Precedence.Literal);
+    }
+
+    /// <summary>Puts the Lua of <paramref name="expression"/> in parentheses if it could have several values.</summary>
+    private static LuaCode CutToOneValue(Expr expression, LuaCode code)
+    {
+        var isOpen = Unwrap(expression) is VarargExpr or FunctionCallExpr or MethodCallExpr or AwaitExpr && !code.IsName;
+        return isOpen ? LuaCode.Join(Precedence.Prefix, "(", code, ")") : code;
     }
 
     #region Access

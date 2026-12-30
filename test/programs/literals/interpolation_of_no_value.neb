@@ -1,0 +1,2 @@
+local function f() end
+print(`v={f()}`)    --> v=nil
