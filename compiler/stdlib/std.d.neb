@@ -1,6 +1,8 @@
 -- Standard Lua library type declarations.
 --
 -- Covers Lua 5.1 .. 5.4 plus the most common LuaJIT additions (bit, jit, ffi).
+-- The declarations are the same for every target; the documentation of a name
+-- says which versions have it when not all of them do. LuaJIT has what Lua 5.1 has.
 -- Everything here lives at the package root and can be disabled per package or
 -- per function via the [stdlib] section in nebra.toml:
 --
@@ -56,9 +58,9 @@ declare function next(t: any, key: any?): any
 --- @return any the selected arguments or their count
 declare function select(n: any, ...: any): any
 --- Raises an error with `message`. Never returns.
---- @param message any the error value, usually a string
+--- @param message any? the error value, usually a string
 --- @param level number? which caller the error position points at: 1 is the caller of `error` (default), 0 adds no position
-declare function error(message: any, level: number?): never
+declare function error(message: any?, level: number?): never
 --- Raises an error when `v` is false or nil; otherwise returns all its arguments.
 --- @param v any the value to check
 --- @param message any? the error message, `"assertion failed!"` when omitted
@@ -95,7 +97,7 @@ declare function rawset(t: any, key: any, v: any): any
 --- Compares two values without invoking the `__eq` metamethod.
 --- @return boolean whether they are primitively equal
 declare function rawequal(a: any, b: any): boolean
---- Returns the length of a table or string without invoking the `__len` metamethod.
+--- Returns the length of a table or string without invoking the `__len` metamethod (Lua 5.2+).
 --- @param t any the table or string
 --- @return number its length
 declare function rawlen(t: any): number
@@ -136,20 +138,40 @@ declare function load(chunk: any, chunkname: string?, mode: string?, env: any?):
 declare function loadstring(s: string, chunkname: string?): any
 --- Controls the garbage collector.
 --- @param opt string? `"collect"` (default) for a full cycle, `"count"` for the memory in use in KB, or `"step"`, `"stop"`, `"restart"`, `"incremental"`, `"generational"`, `"isrunning"`
---- @param arg any? an argument for the chosen option
+--- @param ... any the arguments of the chosen option, such as the step size, or the pause, step multiplier and step size of `"incremental"`
 --- @return any what the option reports
-declare function collectgarbage(opt: string?, arg: any?): any
+declare function collectgarbage(opt: string?, ...: any): any
+--- Writes a warning to standard error, joined from its arguments (Lua 5.4). `warn("@on")` and `warn("@off")` turn warnings on and off.
+--- @param message string the warning
+--- @param ... string further parts of it
+declare function warn(message: string, ...: string): nil
+--- Returns the environment of a function, which its global names are looked up in (Lua 5.1; `_ENV` since 5.2).
+--- @param f any? the function, or a stack level; the caller, which is level 1, when omitted
+--- @return any the environment
+declare function getfenv(f: any?): any
+--- Sets the environment of a function (Lua 5.1; `_ENV` since 5.2).
+--- @param f any the function, or a stack level; 0 for the environment of the running thread
+--- @param env any the new environment
+--- @return any the function
+declare function setfenv(f: any, env: any): any
+--- Creates an empty userdata, whose metatable can have a `__gc` or `__len` metamethod (Lua 5.1).
+--- @param mt any? `true` for a new metatable, or a proxy to share the one of
+--- @return any the userdata
+declare function newproxy(mt: any?): any
+--- Returns the memory in use in KB (Lua 5.1; `collectgarbage("count")` works everywhere).
+--- @return number the memory in KB
+declare function gcinfo(): number
 
 -- --- string ----------------------------------------------------------------
 
---- String manipulation: searching, formatting, substitution and binary packing. Strings use these as methods too, so `s:upper()` is `string.upper(s)`.
+--- String manipulation: searching, formatting, substitution and binary packing. The string is always an argument, as in `string.upper(s)`.
 declare interface StringLib
-    --- Returns the numeric codes of the characters from `i` to `j`.
+    --- Returns the numeric codes of the characters from `i` to `j`. A position outside of the string has none, so its code is nil.
     --- @param s string the string
     --- @param i number? the first position, 1 when omitted
     --- @param j number? the last position, `i` when omitted
-    --- @return number the character codes
-    function byte(s: string, i: number?, j: number?): number
+    --- @return ...number the character codes
+    function byte(s: string, i: number?, j: number?): ...number
     --- Builds a string from numeric character codes.
     --- @param ... number the character codes
     --- @return string the string
@@ -175,8 +197,14 @@ declare interface StringLib
     --- Iterates over every match of a pattern, yielding the captures or the whole match.
     --- @param s string the string to search
     --- @param pattern string a Lua pattern
+    --- @param init number? where to start searching, negative to count from the end (Lua 5.4)
     --- @return any an iterator over the matches
-    function gmatch(s: string, pattern: string): any
+    function gmatch(s: string, pattern: string, init: number?): any
+    --- The former name of `gmatch` (Lua 5.1, not LuaJIT).
+    --- @param s string the string to search
+    --- @param pattern string a Lua pattern
+    --- @return any an iterator over the matches
+    function gfind(s: string, pattern: string): any
     --- Replaces matches of a pattern and returns the result together with how many were replaced.
     --- @param s string the string to search
     --- @param pattern string a Lua pattern
@@ -202,7 +230,7 @@ declare interface StringLib
     --- Repeats a string `n` times, optionally separated by `sep`.
     --- @param s string the string to repeat
     --- @param n number how many times
-    --- @param sep string? the separator between the copies
+    --- @param sep string? the separator between the copies (Lua 5.2+)
     --- @return string the repeated string
     function rep(s: string, n: number, sep: string?): string
     --- Returns the string reversed.
@@ -274,7 +302,7 @@ declare interface TableLib
     --- @param ... any the values
     --- @return any the list
     function pack(...: any): any
-    --- Copies `a1[f..e]` into `a2` (or `a1`) starting at index `t`, handling overlapping ranges (Lua 5.3+).
+    --- Copies `a1[f..e]` into `a2` (or `a1`) starting at index `t`, handling overlapping ranges (Lua 5.3+ and LuaJIT).
     --- @param a1 any the source list
     --- @param f number the first index to copy
     --- @param e number the last index to copy
@@ -282,14 +310,24 @@ declare interface TableLib
     --- @param a2 any? the destination, `a1` when omitted
     --- @return any the destination
     function move(a1: any, f: number, e: number, t: number, a2: any?): any
-    --- Returns the largest positive numeric key of a table (Lua 5.1).
+    --- Returns the largest positive numeric key of a table (Lua 5.1 and 5.2).
     --- @param list any the table
     --- @return number the largest numeric key, 0 when there is none
     function maxn(list: any): number
-    --- Returns the length of a list (Lua 5.1; the `#` operator since 5.2).
+    --- Returns the length of a list (Lua 5.1; the `#` operator works everywhere).
     --- @param list any the list
     --- @return number its length
     function getn(list: any): number
+    --- Calls a function with every key and value of a table, until it returns something other than nil (Lua 5.1; `pairs` works everywhere).
+    --- @param t any the table
+    --- @param f any called with the key and the value
+    --- @return any what the last call returned
+    function foreach(t: any, f: any): any
+    --- Calls a function with every index and value of a list, until it returns something other than nil (Lua 5.1; `ipairs` works everywhere).
+    --- @param list any the list
+    --- @param f any called with the index and the value
+    --- @return any what the last call returned
+    function foreachi(list: any, f: any): any
 end
 
 --- Functions for lists and tables: inserting, removing, sorting and joining.
@@ -316,15 +354,15 @@ declare interface MathLib
     function asin(x: number): number
     --- Returns the arc tangent of `y / x` in radians, using the signs of both to find the quadrant.
     --- @param y number the y coordinate
-    --- @param x number? the x coordinate, 1 when omitted
+    --- @param x number? the x coordinate, 1 when omitted (Lua 5.3+; `atan2` before)
     function atan(y: number, x: number?): number
-    --- Returns the arc tangent of `y / x` in radians, using the signs of both to find the quadrant (Lua 5.1; `atan` with two arguments since 5.3).
+    --- Returns the arc tangent of `y / x` in radians, using the signs of both to find the quadrant (up to Lua 5.2; `atan` with two arguments since 5.3).
     function atan2(y: number, x: number): number
     --- Returns the smallest integer greater than or equal to `x`.
     function ceil(x: number): number
     --- Returns the cosine of `x`, given in radians.
     function cos(x: number): number
-    --- Returns the hyperbolic cosine of `x`.
+    --- Returns the hyperbolic cosine of `x` (up to Lua 5.2).
     function cosh(x: number): number
     --- Converts an angle from radians to degrees.
     function deg(x: number): number
@@ -334,17 +372,19 @@ declare interface MathLib
     function floor(x: number): number
     --- Returns the remainder of `x / y`, rounding the quotient towards zero.
     function fmod(x: number, y: number): number
-    --- Splits `x` into a mantissa in [0.5, 1) and an exponent, so that `x = m * 2^e`.
+    --- The former name of `fmod` (Lua 5.1, not LuaJIT).
+    function mod(x: number, y: number): number
+    --- Splits `x` into a mantissa in [0.5, 1) and an exponent, so that `x = m * 2^e` (up to Lua 5.2).
     --- @return number the mantissa
     --- @return number the exponent
     function frexp(x: number): (number, number)
-    --- Returns `m * 2^e`.
+    --- Returns `m * 2^e` (up to Lua 5.2; the operators work everywhere).
     function ldexp(m: number, e: number): number
     --- Returns the logarithm of `x`.
     --- @param x number the value
-    --- @param base number? the base, e when omitted
+    --- @param base number? the base, e when omitted (Lua 5.2+)
     function log(x: number, base: number?): number
-    --- Returns the base-10 logarithm of `x`.
+    --- Returns the base-10 logarithm of `x` (up to Lua 5.1; `math.log(x, 10)` since 5.2).
     function log10(x: number): number
     --- Returns the largest of its arguments.
     function max(...: number): number
@@ -354,7 +394,7 @@ declare interface MathLib
     --- @return number the integral part
     --- @return number the fractional part
     function modf(x: number): (number, number)
-    --- Returns `x` raised to the power `y` (Lua 5.1; the `^` operator otherwise).
+    --- Returns `x` raised to the power `y` (up to Lua 5.2; the `^` operator works everywhere).
     function pow(x: number, y: number): number
     --- Converts an angle from degrees to radians.
     function rad(x: number): number
@@ -364,16 +404,18 @@ declare interface MathLib
     function random(m: number?, n: number?): number
     --- Seeds the random number generator, which makes `math.random` repeat the same sequence for the same seed.
     --- @param seed number? the seed; a random one when omitted (Lua 5.4)
-    function randomseed(seed: number?, ...: number): nil
+    --- @param ... number a second part of the seed (Lua 5.4)
+    --- @return any the two parts of the seed in use (Lua 5.4)
+    function randomseed(seed: number?, ...: number): any
     --- Returns the sine of `x`, given in radians.
     function sin(x: number): number
-    --- Returns the hyperbolic sine of `x`.
+    --- Returns the hyperbolic sine of `x` (up to Lua 5.2).
     function sinh(x: number): number
     --- Returns the square root of `x`.
     function sqrt(x: number): number
     --- Returns the tangent of `x`, given in radians.
     function tan(x: number): number
-    --- Returns the hyperbolic tangent of `x`.
+    --- Returns the hyperbolic tangent of `x` (up to Lua 5.2).
     function tanh(x: number): number
     --- Converts `x` to an integer when it has an exact integer value (Lua 5.3+).
     --- @return number? the integer, or nil
@@ -393,9 +435,9 @@ declare math: MathLib
 
 --- An open file, as returned by `io.open`. Call its methods with `:`, such as `file:read("a")`.
 declare interface IoFile
-    --- Closes the file.
-    --- @return boolean whether it closed cleanly
-    method close(): boolean
+    --- Closes the file. For one opened with `io.popen`, how the program ended and its exit status follow (Lua 5.2+).
+    --- @return boolean? true, or nil and an error message
+    method close(): boolean?
     --- Writes any buffered data to the file.
     method flush(): any
     --- Iterates over the file, reading with the given formats each time; line by line when none are given.
@@ -482,16 +524,16 @@ declare interface OsLib
     function execute(command: string?): any
     --- Ends the program. Never returns.
     --- @param code any? `true` or an exit code for success (default), `false` for failure
-    --- @param close boolean? close the Lua state before exiting
+    --- @param close boolean? close the Lua state before exiting (Lua 5.2+)
     function exit(code: any?, close: boolean?): never
     --- Returns the value of an environment variable, or nil when it is not set.
     function getenv(varname: string): string?
     --- Deletes a file or an empty directory.
-    --- @return boolean whether it was removed
-    function remove(filename: string): boolean
+    --- @return boolean? true, or nil, an error message and its number
+    function remove(filename: string): boolean?
     --- Renames or moves a file.
-    --- @return boolean whether it was renamed
-    function rename(oldname: string, newname: string): boolean
+    --- @return boolean? true, or nil, an error message and its number
+    function rename(oldname: string, newname: string): boolean?
     --- Sets or queries the current locale.
     --- @param locale string? the locale, nil to query
     --- @param category string? `"all"` (default), `"collate"`, `"ctype"`, `"monetary"`, `"numeric"` or `"time"`
@@ -527,9 +569,9 @@ declare interface CoroutineLib
     --- Creates a coroutine and returns a function that resumes it each time it is called, raising its errors.
     --- @param f any the body
     function wrap(f: any): function
-    --- Tells whether the running code can yield.
+    --- Tells whether the running code, or the given coroutine (Lua 5.4), can yield (Lua 5.3+ and LuaJIT).
     function isyieldable(co: thread?): boolean
-    --- Returns the running coroutine and whether it is the main one.
+    --- Returns the running coroutine and whether it is the main one; in Lua 5.1 nil in the main one.
     function running(): (thread, boolean)
     --- Closes a suspended or dead coroutine, running its pending to-be-closed variables (Lua 5.4).
     --- @return boolean whether it closed without error
@@ -553,7 +595,12 @@ declare interface DebugLib
     --- @param f any? the function or stack level
     --- @param what string? which fields to fill, such as `"nSl"`
     function getinfo(thread: any, f: any?, what: string?): any
+    --- Returns the environment of a value (Lua 5.1).
+    function getfenv(o: any): any
     --- Returns the name and value of a local variable at a stack level.
+    --- @param thread any the thread, or the stack level or function when no thread is given
+    --- @param level any the stack level or function, or the index of the variable
+    --- @param idx number? the index of the variable when a thread is given
     function getlocal(thread: any, level: any, idx: number?): any
     --- Returns the metatable of a value, ignoring `__metatable`.
     function getmetatable(value: any): any
@@ -561,28 +608,44 @@ declare interface DebugLib
     function getregistry(): any
     --- Returns the name and value of an upvalue of a function.
     function getupvalue(f: any, up: number): any
-    --- Returns the user value attached to a userdata.
+    --- Returns the user value attached to a userdata (Lua 5.2+).
+    --- @param n number? which one, 1 when omitted (Lua 5.4)
     function getuservalue(u: any, n: number?): any
-    --- Sets a function to be called on calls (`"c"`), returns (`"r"`), new lines (`"l"`) or every `count` instructions.
-    function sethook(thread: any, hook: any?, mask: string?, count: number?): nil
+    --- Sets the limit of nested C calls (Lua 5.4, where it does nothing since 5.4.3).
+    --- @return any the old limit, or false
+    function setcstacklimit(limit: number): any
+    --- Sets the environment of a value (Lua 5.1).
+    --- @return any the value
+    function setfenv(o: any, env: any): any
+    --- Sets a function to be called on calls (`"c"`), returns (`"r"`), new lines (`"l"`) or every `count` instructions. Without arguments it removes the hook.
+    --- @param thread any? the thread, or the hook when no thread is given
+    --- @param hook any? the hook, or the mask
+    --- @param mask any? the mask, or the count
+    --- @param count number? the count when a thread is given
+    function sethook(thread: any?, hook: any?, mask: any?, count: number?): nil
     --- Sets the value of a local variable at a stack level.
+    --- @param thread any the thread, or the stack level when no thread is given
+    --- @param level any the stack level, or the index of the variable
+    --- @param idx any the index of the variable, or the value
+    --- @param value any? the value when a thread is given
     --- @return string? the name of the variable, or nil when there is none
-    function setlocal(thread: any, level: any, idx: number, value: any?): string?
+    function setlocal(thread: any, level: any, idx: any, value: any?): string?
     --- Sets the metatable of any value, ignoring `__metatable`.
     function setmetatable(value: any, table: any?): any
     --- Sets the value of an upvalue of a function.
     --- @return string? the name of the upvalue, or nil when there is none
     function setupvalue(f: any, up: number, value: any): string?
-    --- Attaches a user value to a userdata.
+    --- Attaches a user value to a userdata (Lua 5.2+).
+    --- @param n number? which one, 1 when omitted (Lua 5.4)
     function setuservalue(udata: any, value: any, n: number?): any
     --- Returns a stack traceback, optionally prefixed by a message.
     --- @param thread any? the thread, or the message when no thread is given
     --- @param message any? the message to put first
     --- @param level number? the stack level to start at
     function traceback(thread: any?, message: any?, level: number?): string
-    --- Returns a unique identifier of an upvalue, which tells whether two closures share it.
+    --- Returns a unique identifier of an upvalue, which tells whether two closures share it (Lua 5.2+ and LuaJIT).
     function upvalueid(f: any, n: number): any
-    --- Makes upvalue `n1` of `f1` refer to upvalue `n2` of `f2`.
+    --- Makes upvalue `n1` of `f1` refer to upvalue `n2` of `f2` (Lua 5.2+ and LuaJIT).
     function upvaluejoin(f1: any, n1: number, f2: any, n2: number): nil
 end
 
@@ -605,14 +668,14 @@ declare interface PackageLib
     preload: { [string]: any }
     --- The functions `require` tries in order to find a module (Lua 5.2+).
     searchers: any
-    --- The functions `require` tries in order to find a module (Lua 5.1).
+    --- The functions `require` tries in order to find a module (Lua 5.1 and LuaJIT).
     loaders: any
 
     --- Links a C library and returns one of its functions.
     --- @param libname string the library file
     --- @param funcname string the function to look up, or `"*"` to only link the library
     function loadlib(libname: string, funcname: string): any
-    --- Searches a path for a module file.
+    --- Searches a path for a module file (Lua 5.2+ and LuaJIT).
     --- @param name string the module name
     --- @param path string the search path, with `?` standing for the name
     --- @return string? the first file found, or nil
@@ -624,9 +687,83 @@ end
 --- How `require` finds and loads modules.
 declare package: PackageLib
 
--- --- bit32 / bit (LuaJIT, Lua 5.2) -----------------------------------------
+-- --- utf8 (Lua 5.3+) -------------------------------------------------------
 
---- Bitwise operations on 32-bit integers (`bit32` in Lua 5.2, `bit` in LuaJIT).
+--- Functions for text encoded as UTF-8 (Lua 5.3+). Positions are counted in bytes.
+declare interface Utf8Lib
+    --- The pattern that matches one character of a valid UTF-8 string.
+    charpattern: string
+
+    --- Builds a UTF-8 string from code points.
+    --- @param ... number the code points
+    --- @return string the string
+    function char(...: number): string
+    --- Iterates over the characters of a string, yielding the position and the code point of each.
+    --- @param s string the string
+    --- @param lax boolean? accept code points up to 2^31 (Lua 5.4)
+    --- @return any an iterator yielding position and code point
+    function codes(s: string, lax: boolean?): any
+    --- Returns the code points of the characters that start between `i` and `j`.
+    --- @param s string the string
+    --- @param i number? the first position, 1 when omitted
+    --- @param j number? the last position, `i` when omitted
+    --- @param lax boolean? accept code points up to 2^31 (Lua 5.4)
+    --- @return ...number the code points
+    function codepoint(s: string, i: number?, j: number?, lax: boolean?): ...number
+    --- Returns how many characters start between `i` and `j`.
+    --- @param s string the string
+    --- @param i number? the first position, 1 when omitted
+    --- @param j number? the last position, the end of the string when omitted
+    --- @param lax boolean? accept code points up to 2^31 (Lua 5.4)
+    --- @return number? the number of characters, or nil and the position of the first invalid byte
+    function len(s: string, i: number?, j: number?, lax: boolean?): number?
+    --- Returns the position where the `n`-th character counted from position `i` starts.
+    --- @param s string the string
+    --- @param n number which character, negative to count backwards, 0 for the one that contains `i`
+    --- @param i number? the position, 1 when omitted, or the end of the string for a negative `n`
+    --- @return number? the position, or nil when there is no such character
+    function offset(s: string, n: number, i: number?): number?
+end
+
+--- Functions for text encoded as UTF-8 (Lua 5.3+).
+declare utf8: Utf8Lib
+
+-- --- bit32 (Lua 5.2) / bit (LuaJIT) ----------------------------------------
+
+--- Bitwise operations on 32-bit integers (Lua 5.2; the operators since 5.3). Results are never negative.
+declare interface Bit32Lib
+    --- Shifts `x` right by `n` bits, filling with the sign bit.
+    function arshift(x: number, n: number): number
+    --- Returns the bitwise AND of its arguments.
+    function band(...: number): number
+    --- Returns the bitwise NOT of `x`.
+    function bnot(x: number): number
+    --- Returns the bitwise OR of its arguments.
+    function bor(...: number): number
+    --- Tells whether the bitwise AND of its arguments is not zero.
+    function btest(...: number): boolean
+    --- Returns the bitwise XOR of its arguments.
+    function bxor(...: number): number
+    --- Returns the `width` bits of `n` starting at bit `field`.
+    --- @param width number? the number of bits, 1 when omitted
+    function extract(n: number, field: number, width: number?): number
+    --- Rotates `x` left by `n` bits.
+    function lrotate(x: number, n: number): number
+    --- Shifts `x` left by `n` bits.
+    function lshift(x: number, n: number): number
+    --- Returns `n` with the `width` bits starting at bit `field` replaced by `v`.
+    --- @param width number? the number of bits, 1 when omitted
+    function replace(n: number, v: number, field: number, width: number?): number
+    --- Rotates `x` right by `n` bits.
+    function rrotate(x: number, n: number): number
+    --- Shifts `x` right by `n` bits, filling with zeros.
+    function rshift(x: number, n: number): number
+end
+
+--- Bitwise operations on 32-bit integers (Lua 5.2; the operators since 5.3).
+declare bit32: Bit32Lib
+
+--- Bitwise operations on 32-bit integers (LuaJIT). Results are signed.
 declare interface BitLib
     --- Shifts `x` right by `n` bits, filling with the sign bit.
     function arshift(x: number, n: number): number
@@ -636,37 +773,41 @@ declare interface BitLib
     function bnot(x: number): number
     --- Returns the bitwise OR of its arguments.
     function bor(...: number): number
+    --- Reverses the order of the four bytes of `x`.
+    function bswap(x: number): number
     --- Returns the bitwise XOR of its arguments.
     function bxor(...: number): number
-    --- Tells whether the bitwise AND of its arguments is not zero.
-    function btest(...: number): boolean
-    --- Returns the `width` bits of `n` starting at bit `field`.
-    function extract(n: number, field: number, width: number?): number
-    --- Returns `n` with the `width` bits starting at bit `field` replaced by `v`.
-    function replace(n: number, v: number, field: number, width: number?): number
-    --- Rotates `x` left by `n` bits.
-    function lrotate(x: number, n: number): number
-    --- Rotates `x` right by `n` bits.
-    function rrotate(x: number, n: number): number
     --- Shifts `x` left by `n` bits.
     function lshift(x: number, n: number): number
+    --- Rotates `x` left by `n` bits.
+    function rol(x: number, n: number): number
+    --- Rotates `x` right by `n` bits.
+    function ror(x: number, n: number): number
     --- Shifts `x` right by `n` bits, filling with zeros.
     function rshift(x: number, n: number): number
-    --- Normalizes a number to the 32-bit integer range (LuaJIT).
+    --- Normalizes a number to the 32-bit integer range.
     function tobit(x: number): number
-    --- Formats `x` as a hexadecimal string of `n` digits, uppercase when `n` is negative (LuaJIT).
+    --- Formats `x` as a hexadecimal string.
+    --- @param n number? the number of digits, 8 when omitted; uppercase when negative
     function tohex(x: number, n: number?): string
 end
 
 --- Bitwise operations on 32-bit integers (LuaJIT).
 declare bit: BitLib
---- Bitwise operations on 32-bit integers (Lua 5.2).
-declare bit32: BitLib
 
 -- --- jit / ffi (LuaJIT) ----------------------------------------------------
 
+--- The optimizations of LuaJIT's just-in-time compiler.
+declare interface JitOptLib
+    --- Sets the optimization level, turns single optimizations on or off, or changes parameters.
+    --- @param ... any such as `3`, `"-loop"` or `"hotloop=10"`
+    function start(...: any): nil
+end
+
 --- Control over LuaJIT's just-in-time compiler.
 declare interface JitLib
+    --- The optimizations of the compiler.
+    opt: JitOptLib
     --- The LuaJIT version string.
     version: string
     --- The LuaJIT version as a number, such as `20100`.
@@ -701,7 +842,9 @@ declare interface FfiLib
     os: string
 
     --- Declares C types and functions from C declaration syntax.
-    function cdef(def: string): nil
+    --- @param def string the declarations
+    --- @param ... any the types, names or numbers for each `$` and `?` in them
+    function cdef(def: string, ...: any): nil
     --- Loads a shared library and returns its namespace.
     --- @param name string the library name or path
     --- @param global boolean? also make its symbols available through `ffi.C`
@@ -738,5 +881,5 @@ declare interface FfiLib
     function abi(param: string): boolean
 end
 
---- LuaJIT's foreign function interface: declares C types and functions and calls them directly.
+--- LuaJIT's foreign function interface: declares C types and functions and calls them directly. It is a module, so assign it before its first use: `ffi = require("ffi")`.
 declare ffi: FfiLib
