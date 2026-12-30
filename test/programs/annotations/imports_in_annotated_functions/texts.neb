@@ -1,0 +1,4 @@
+export extend string
+    function shout(): string return self .. "!" end
+end
+export function shout(): nil end

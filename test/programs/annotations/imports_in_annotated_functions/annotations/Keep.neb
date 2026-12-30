@@ -1,0 +1,7 @@
+export local annotation = {
+    targets = { "function", "class" }
+}
+
+export function apply(target, args)
+    return target
+end

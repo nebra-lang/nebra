@@ -1,0 +1,31 @@
+--! annotations = ["annotations"]
+@Keep
+function f()
+    import { add, Box } from "lib"
+    return new Box().size + add(1, 2)
+end
+@Keep
+function g()
+    import * as lib from "lib"
+    return lib.add(1, 2)
+end
+@Keep
+function h()
+    if true then
+        import "models/*"
+    end
+    return "h"
+end
+@Keep
+class Holder
+    function make(): number
+        import { Box } from "lib"
+        import { shout } from "texts"
+        return new Box().size + #("a"):shout()
+    end
+end
+print(f(), g(), h(), new Holder():make())
+
+--> model a
+--> model b
+--> 6	3	h	5

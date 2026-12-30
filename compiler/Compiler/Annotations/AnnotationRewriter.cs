@@ -1,3 +1,4 @@
+using Nebra.Compiler.Codegen;
 using Nebra.Compiler.Passes;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -15,6 +16,27 @@ internal sealed class AnnotationRewriter(PassContext context, AnnotationRegistry
     {
         RewriteStatements(script.Body);
         if (script.Return != null) RewriteInside(script.Return);
+        CollectNestedImports(script);
+    }
+
+    /// <summary>Notes the imports inside of blocks anew: a declaration an annotation returned has statements of its own.</summary>
+    private static void CollectNestedImports(IRScript script)
+    {
+        var written = script.NestedImports.ToList();
+        script.NestedImports.Clear();
+        foreach (var statement in script.Body.Concat<Node?>([script.Return]).OfType<Node>()) CollectIn(statement, script.Span, isDeferred: false);
+
+        void CollectIn(Node node, TextSpan reach, bool isDeferred)
+        {
+            if (!node.Span.IsEmpty) reach = node.Span;
+            isDeferred |= VariableUsage.IsFunction(node);
+            foreach (var child in NodeTree.Children(node)) CollectIn(child, reach, isDeferred);
+            foreach (var block in BlocksOf(node))
+            {
+                foreach (var import in block.OfType<ImportStmt>().Where(import => !import.IsReExport))
+                    script.NestedImports.Add(new NestedImport(import, block, written.Find(nested => nested.Import.Span == import.Span)?.Reach ?? reach, isDeferred));
+            }
+        }
     }
 
     private void RewriteStatements(List<Stmt> statements)
