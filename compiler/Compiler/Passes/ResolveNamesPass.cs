@@ -8,7 +8,7 @@ namespace Nebra.Compiler.Passes;
 /// transformed and resolved through symbol IDs for later simple renaming/mangling. It also handles scope resolution
 /// for symbols and checks if the usages are valid. The names of declarations already have their symbols.
 /// </summary>
-public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
+public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
 {
     public const string PassName = "ResolveNames";
 
@@ -81,6 +81,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         }
 
         foreach (var child in NodeTree.Children(node)) Resolve(child);
+        foreach (var function in NodeTree.FunctionsOf(node)) CheckDefaultValues(function);
     }
 
     private void ResolveClass(ClassDecl declaration)
@@ -89,6 +90,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         foreach (var implemented in declaration.Interfaces) ResolveName(implemented, declaration.ID);
 
         ResolveMembers(declaration, "a static function", declaration.Methods.Where(method => method.IsStatic).Select(method => (method.Body, method.ReturnStmt)));
+        foreach (var constructor in declaration.Constructors) CheckUsesOfSelf(constructor);
     }
 
     /// <summary>
@@ -108,6 +110,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         }
 
         _selfUnavailableIn = enclosing;
+        foreach (var function in NodeTree.FunctionsOf(declaration)) CheckDefaultValues(function);
     }
 
     /// <summary>

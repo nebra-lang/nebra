@@ -60,6 +60,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         var declared = _usage.Declared.Select(EmittedName).ToHashSet(StringComparer.Ordinal);
         identifiers.UnionWith(declared);
         _gen.ReserveUserNames(identifiers, declared);
+        RenameHidingVariables();
 
         var body = file.Hir.Body;
         var exports = file.Hir.Return == null ? ExportedNames(body) : [];
@@ -296,8 +297,14 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             case ExprStmt { Expression: SuperCallExpr call }:
                 EmitSuperCall(call);
                 break;
+            case ExprStmt check when _loopConditions.TryGetValue(check, out var variable):
+                EmitLoopCondition(check.Expression, variable);
+                break;
             case ExprStmt expression:
                 EmitExpressionStatement(expression.Expression);
+                break;
+            case DoBlockStmt block when _continuedParts.TryGetValue(block, out var condition):
+                EmitContinuedPart(block.Body, condition);
                 break;
             case DoBlockStmt block:
                 _gen.BeginBlock("do");
@@ -393,7 +400,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     }
 
     /// <summary>Lua source for the value of an enum member.</summary>
-    private string ConstantText(object? value) => _folder.Literal(new ConstantFolder.Constant(value))?.ToString() ?? "nil";
+    private string ConstantText(object? value) => _folder.Write(value).ToString();
 
     #endregion
 

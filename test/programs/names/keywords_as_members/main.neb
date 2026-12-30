@@ -1,0 +1,58 @@
+--! globals = ["src/shapes.d.neb"]
+package.preload["keyword.shapes"] = function()
+    return { match = "matched", new = 3, import = function(name) return "import " .. name end }
+end
+import { Word } from "words"
+import { match as matched, new as created, import as load } from "keyword.shapes"
+import { match as passed, override as replaced } from "passed"
+
+class Token
+    match: string = "m"
+    static async: number = 1
+    local when = 3
+    super = 4
+    plain
+    protected static await: number? = nil
+
+    constructor()
+        self.plain = self.when + self.super
+    end
+
+    get case(): string
+        return self.match .. "!"
+    end
+
+    set case(value: string)
+        self.match = value
+    end
+
+    function override(): number return self.plain + (Token.await ?? 0) end
+end
+
+class Special extends Token
+    override get case(): string return "special" end
+    override function override(): number return 1 end
+end
+
+extend string
+    get new(): string return "new " .. self end
+    function import(): string return "import " .. self end
+end
+
+interface Holder
+    match: string
+end
+
+class Held implements Holder
+    match: string = "held"
+end
+
+local t = { function match(): number return 1 end, function defer(name: string): string return name end, new = 3 }
+local token = new Token()
+token.case = "x"
+print(token.match, Token.async, token.case, token:override(), token.super)    --> x	1	x!	7	4
+print(new Special().case, new Special():override(), new Held().match)    --> special	1	held
+print(Word.new, Word.old, Word.match, Word.of)    --> 0	1	7	8
+print(("a").new, ("a"):import())    --> new a	import a
+print(t.match(), t.defer("d"), t.new)    --> 1	d	3
+print(matched, created, load("x"), passed, replaced)    --> matched	3	import x	matched	3

@@ -302,6 +302,10 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public void Place(OutputBuffer statements, int deeper = 0)
     {
+        var start = 0;
+        while (start < statements.Length && char.IsWhiteSpace(statements[start])) start++;
+        if (start < statements.Length && statements[start] == '(' && !IsAtBlockStart()) statements.Insert(start, 0, ";");
+
         if (deeper > 0 && !Minify) Current.Append(new string('\t', deeper));
         Current.Append(Indented(statements, deeper));
         Current.MarkSourceLine(_sourceLine);

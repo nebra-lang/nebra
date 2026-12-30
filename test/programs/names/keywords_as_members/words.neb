@@ -1,0 +1,7 @@
+export enum Word
+    new
+    old
+    match = 7
+    of
+end
+export local plain = 5

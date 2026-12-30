@@ -1,0 +1,38 @@
+local function old(x: any): string return `old {x}` end
+local function other(x: any): string return `new {x}` end
+local mut t: { f: (any) -> string, n: number } = { f = old, n = 0 }
+local mut list: ((any) -> string)[] = { old }
+local mut at = 0
+local function change(): number
+    t.f = other
+    list[0] = other
+    at = 5
+    return 1
+end
+local function restore()
+    t.f = old
+    list[0] = old
+    at = 0
+end
+print(t.f(match change() case 1 then "a" case _ then "b" end))    --> old a
+restore()
+print(list[at](match change() case 1 then "a" case _ then "b" end))    --> old a
+restore()
+print(list[at](t.n ?? change()))    --> old 0
+local open: any = { name = "open" }
+open.greet = function(self: any, x: any): string return `{self.name} old {x}` end
+local function replace(): number
+    open.greet = function(self: any, x: any): string return `{self.name} new {x}` end
+    return 1
+end
+print(open:greet(match replace() case 1 then "a" case _ then "b" end))    --> open old a
+print(open:greet(match replace() case 1 then "a" case _ then "b" end))    --> open new a
+class Counter
+    count: number = 0
+    static function make(x: any): string return `made {x}` end
+    function add(by: number): number self.count = self.count + by return self.count end
+end
+local counter = new Counter()
+print(counter:add(match change() case 1 then 5 case _ then 6 end))    --> 5
+print(Counter.make(match change() case 1 then "a" case _ then "b" end))    --> made a
+print(string.format("%s", match change() case 1 then "a" case _ then "b" end))    --> a

@@ -1,0 +1,16 @@
+local mut count = 1
+++count
+class First end
+local other = count
+~~count
+sealed class Second end
+local third = other
+++count
+abstract class Third end
+local text = `{count}`
+++count
+enum Kind Only end
+print(count, other, third, text)    --> 3	2	2	2
+count
+++
+print(count)    --> 4

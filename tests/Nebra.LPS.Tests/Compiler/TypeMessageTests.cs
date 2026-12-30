@@ -16,6 +16,23 @@ public sealed class TypeMessageTests
     [InlineData("await 5\n", DiagnosticCode.ErrAwaitNonCallable)]
     public void AMistakeIsReportedOnce(string source, DiagnosticCode code) => Assert.Equal(code, Only(source).Code);
 
+    [Theory]
+    [InlineData("print(#5)\n", "expected 'string' or 'table', but got 'number'", "`#` gives the length of a string or a table")]
+    [InlineData("print(\"a\" .. true)\n", "expected 'number' or 'string', but got 'boolean'", "only strings and numbers can be joined; turn the value into text with `tostring(...)`")]
+    [InlineData("local a: number | string = 1\nprint(a < 2)\n", "expected 'number' or 'string', but got 'number | string'", "`<`, `>`, `<=` and `>=` compare two numbers or two strings; find out first which one the value is")]
+    [InlineData("contract Rules\n    @range(1, 5)\n    x: string\nend\n", "@range cannot be used on a field of type 'string'", null)]
+    [InlineData("local s: { x: number, x: number } = { x = 1 }\nprint(s)\n", "'x' is already a member of this type", null)]
+    [InlineData("interface Twice\n    x: number\n    x: number\nend\n", "'x' is already a member of 'Twice'", null)]
+    [InlineData("print(math.round(1.5))\n", "'MathLib' has no member 'round'", "check the name for a typo; what the declarations leave out is added with `declare interface MathLib ... end`")]
+    [InlineData("interface Named\n    name: string\nend\nlocal n: Named = { name = \"a\" }\nprint(n.nam)\n", "'Named' has no member 'nam'", "check the name for a typo")]
+    public void AMessageNamesTheTypesAsTheyAreWritten(string source, string message, string? help)
+    {
+        var error = Only(source);
+
+        Assert.Equal(message, error.Message);
+        Assert.Equal(help, error.Help);
+    }
+
     [Fact]
     public void InstanceofNamesTheTypeItCannotTest()
     {

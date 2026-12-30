@@ -257,7 +257,7 @@ public sealed class NameWalkerTests
     {
         var name = context switch
         {
-            NebraParser.NamedAnnotationArgContext argument => argument.NAME().Symbol,
+            NebraParser.NamedAnnotationArgContext argument => argument.memberName()?.Start,
             NebraParser.FunctionTypeParamContext parameter => parameter.memberName()?.Start,
             _ => null
         };

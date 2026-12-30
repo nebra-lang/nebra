@@ -39,13 +39,15 @@ internal partial class IRVisitor
 
     /// <summary>
     /// The name of a class method, which may be one of Nebra's keywords like a member name of an
-    /// interface. <c>new</c> is reported: it is the name of the class's constructor in Lua.
+    /// interface.
     /// </summary>
-    private NameRef MethodName(NebraParser.MemberNameContext? member)
+    private NameRef MethodName(NebraParser.MemberNameContext? member) => NameInClass(NameRefFromMember(member), "method");
+
+    /// <summary>Reports a member called <c>new</c>, which is the name of the class's constructor in Lua.</summary>
+    private NameRef NameInClass(NameRef name, string kind)
     {
-        var name = NameRefFromMember(member);
         if (name.Name == "new")
-            diag.Report(name.Span, Diagnostics.DiagnosticCode.ErrUnexpectedToken, "a method cannot be named `new`: that is the name of the class's constructor");
+            diag.Report(name.Span, Diagnostics.DiagnosticCode.ErrUnexpectedToken, $"a {kind} cannot be named `new`: that is the name of the class's constructor");
         return name;
     }
 
@@ -285,7 +287,7 @@ internal partial class IRVisitor
         var members = new List<EnumMember>();
         foreach (var memberCtx in context.enumMember())
         {
-            var memberName = NameRefFromTerm(memberCtx.NAME());
+            var memberName = NameRefFromMember(memberCtx.nameAfterValue());
             Expr? value = memberCtx.expr() != null ? ExpressionOf(memberCtx.expr()) : null;
             var member = new EnumMember(memberName, value, null, SpanFromCtx(memberCtx));
             member.Annotations = VisitAnnotationListContent(memberCtx.annotationList());
@@ -719,11 +721,10 @@ internal partial class IRVisitor
                     var isLocal = field.LOCAL() != null;
                     var isStatic = field.STATIC() != null;
                     var isProtected = field.PROTECTED() != null;
-                    var fieldName = NameRefFromTerm(field.NAME());
-                    TypeRef? typeAnn = field.typeAnnotation() != null
-                        ? TypeOf(field.typeAnnotation()?.typeExpr())
-                        : null;
-                    Expr? defaultValue = field.expr() != null ? ExpressionOf(field.expr()) : null;
+                    var declared = field.classField();
+                    var fieldName = declared.nameAfterValue() is { } fieldMember ? NameInClass(NameRefFromMember(fieldMember), "field") : NameRefFromTerm(declared.NAME());
+                    var typeAnn = VisitTypeAnnotationOpt(declared.typeAnnotation());
+                    var defaultValue = declared.expr() != null ? ExpressionOf(declared.expr()) : null;
                     var fieldNode = new ClassFieldNode(fieldName, typeAnn, defaultValue, isLocal, isStatic, isProtected, SpanFromCtx(field));
                     fieldNode.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(fieldNode);
@@ -770,10 +771,10 @@ internal partial class IRVisitor
                 case NebraParser.ClassAccessorMemberContext accessor:
                 {
                     var isOverride = accessor.OVERRIDE() != null;
-                    var kindName = accessor.NAME(0).GetText();
-                    var propName = NameRefFromTerm(accessor.NAME(1));
+                    var kindName = accessor.NAME().GetText();
+                    var propName = NameRefFromMember(accessor.memberName());
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(accessor.funcBody());
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0), parameters);
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(), parameters);
                     var rejected = RejectTypeParams(accessor.funcBody().typeParamList(), "a getter or setter");
                     var accNode = new ClassAccessorNode(kind, propName, parameters, returnType, body, ret, isOverride, SpanFromCtx(accessor)) { TypeParams = rejected };
                     accNode.Annotations = VisitAnnotationListContent(accessor.annotationList());
@@ -826,9 +827,9 @@ internal partial class IRVisitor
             var node = member switch
             {
                 NebraParser.ExtendFunctionMemberContext function => ExtensionFunction(function.annotationList(),
-                    function.ASYNC() != null, function.NAME(), VisitFuncBodyContent(function.funcBody()), function.funcBody().typeParamList(), function),
+                    function.ASYNC() != null, function.memberName(), VisitFuncBodyContent(function.funcBody()), function.funcBody().typeParamList(), function),
                 NebraParser.ExtendGetterMemberContext getter => ExtensionGetter(getter.annotationList(),
-                    getter.NAME(0), getter.NAME(1), VisitFuncBodyContent(getter.funcBody()), getter.funcBody().typeParamList(), getter),
+                    getter.NAME(), getter.memberName(), VisitFuncBodyContent(getter.funcBody()), getter.funcBody().typeParamList(), getter),
                 NebraParser.ExtendOperatorMemberContext op => ExtensionOperator(op.annotationList(),
                     op.operatorKeyword(), op.operatorSymbol(), VisitFuncBodyContent(op.funcBody()), op.funcBody().typeParamList(), op),
                 _ => null,
@@ -851,9 +852,9 @@ internal partial class IRVisitor
             var node = member switch
             {
                 NebraParser.DeclareExtendFunctionMemberContext function => ExtensionFunction(function.annotationList(),
-                    function.ASYNC() != null, function.NAME(), Signature(function.funcSignature()), function.funcSignature().typeParamList(), function),
+                    function.ASYNC() != null, function.memberName(), Signature(function.funcSignature()), function.funcSignature().typeParamList(), function),
                 NebraParser.DeclareExtendGetterMemberContext getter => ExtensionGetter(getter.annotationList(),
-                    getter.NAME(0), getter.NAME(1), Signature(getter.funcSignature()), getter.funcSignature().typeParamList(), getter),
+                    getter.NAME(), getter.memberName(), Signature(getter.funcSignature()), getter.funcSignature().typeParamList(), getter),
                 NebraParser.DeclareExtendOperatorMemberContext op => ExtensionOperator(op.annotationList(),
                     op.operatorKeyword(), op.operatorSymbol(), Signature(op.funcSignature()), op.funcSignature().typeParamList(), op),
                 _ => null,
@@ -874,10 +875,10 @@ internal partial class IRVisitor
     }
 
     private ExtensionMethodNode ExtensionFunction(NebraParser.AnnotationListContext annotations, bool isAsync,
-        Antlr4.Runtime.Tree.ITerminalNode name, (List<Parameter> Parameters, TypeRef? ReturnType, List<Stmt> Body, ReturnStmt? Return) function,
+        NebraParser.MemberNameContext name, (List<Parameter> Parameters, TypeRef? ReturnType, List<Stmt> Body, ReturnStmt? Return) function,
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
-        return new ExtensionMethodNode(NameRefFromTerm(name), function.Parameters, function.ReturnType, function.Body,
+        return new ExtensionMethodNode(NameRefFromMember(name), function.Parameters, function.ReturnType, function.Body,
             function.Return, isAsync, SpanFromCtx(context))
         {
             TypeParams = VisitTypeParamListContent(typeParams),
@@ -886,7 +887,7 @@ internal partial class IRVisitor
     }
 
     private ExtensionMethodNode? ExtensionGetter(NebraParser.AnnotationListContext annotations,
-        Antlr4.Runtime.Tree.ITerminalNode kind, Antlr4.Runtime.Tree.ITerminalNode name,
+        Antlr4.Runtime.Tree.ITerminalNode kind, NebraParser.MemberNameContext name,
         (List<Parameter> Parameters, TypeRef? ReturnType, List<Stmt> Body, ReturnStmt? Return) getter,
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
@@ -897,7 +898,7 @@ internal partial class IRVisitor
             return null;
         }
 
-        return new ExtensionMethodNode(NameRefFromTerm(name), getter.Parameters, getter.ReturnType, getter.Body,
+        return new ExtensionMethodNode(NameRefFromMember(name), getter.Parameters, getter.ReturnType, getter.Body,
             getter.Return, false, SpanFromCtx(context))
         {
             TypeParams = rejected,

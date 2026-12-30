@@ -61,6 +61,15 @@ internal partial class IRVisitor
     public override Node VisitHexFloatLit(NebraParser.HexFloatLitContext context)
         => new NumberLiteralExpr(NewNodeID, SpanFromCtx(context), context.GetText(), NumberKind.HexFloat);
 
+    public override Node VisitLuaJitNumberLiteral(NebraParser.LuaJitNumberLiteralContext context)
+        => new NumberLiteralExpr(NewNodeID, SpanFromCtx(context), context.GetText(), NumberKind.LuaJit);
+
+    public override Node VisitMalformedLit(NebraParser.MalformedLitContext context)
+    {
+        diag.Report(SpanFromCtx(context), DiagnosticCode.ErrUnexpectedToken, $"malformed number `{context.GetText()}`");
+        return new NumberLiteralExpr(NewNodeID, SpanFromCtx(context), "0", NumberKind.Int);
+    }
+
     #endregion
 
     #region String Literals
@@ -408,7 +417,7 @@ internal partial class IRVisitor
             NebraParser.NameFieldContext nf => new TableField(
                 TableFieldKind.Named, null, NameRefFromMember(nf.memberName()), ExpressionOf(nf.expr()), SpanFromCtx(nf)),
             NebraParser.FunctionFieldContext ff => new TableField(
-                TableFieldKind.Named, null, NameRefFromTerm(ff.NAME()), BuildFieldFunction(ff), SpanFromCtx(ff)),
+                TableFieldKind.Named, null, NameRefFromMember(ff.memberName()), BuildFieldFunction(ff), SpanFromCtx(ff)),
             NebraParser.ValueFieldContext vf => new TableField(
                 TableFieldKind.Positional, null, null, ExpressionOf(vf.expr()), SpanFromCtx(vf)),
             _ => throw new InvalidOperationException($"Unknown field type: {ctx.GetType().Name}")

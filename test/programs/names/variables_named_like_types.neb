@@ -1,0 +1,76 @@
+class Foo
+    v: number = 1
+end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+end
+enum Kind
+    A
+    B
+end
+local o: any = new Foo()
+local boxed: any = new Box(5)
+
+local function check(Foo: number, Kind: string): boolean
+    return o is Foo and Foo == 1 and not (o is Kind) and Kind == "k"
+end
+print(check(1, "k"))    --> true
+
+local function pattern(Foo: number, Box: number): string
+    return match o
+        case b: Box<number> then "box"
+        case f: Foo | string then "foo" .. (f as Foo).v .. Foo .. Box
+        case _ then "other"
+    end
+end
+print(pattern(1, 2))    --> foo112
+
+local function nullable(): boolean
+    local Foo = nil
+    local Box = 3
+    return (o is Foo?) and boxed is Box<number> and Foo == nil and Box == 3
+end
+print(nullable())    --> true
+
+do
+    local Foo = match 1 case 1 then o is Foo case _ then false end
+    print(Foo)    --> true
+end
+do
+    local Foo = match 1 case 1 then new Foo() case _ then nil end
+    print(Foo.v)    --> 1
+end
+do
+    local v: any = nil
+    local Foo = v ?? new Foo()
+    print(Foo.v)    --> 1
+end
+do
+    local Foo = (match 1 case 1 then new Foo() case _ then new Foo() end) instanceof Foo
+    print(Foo)    --> true
+end
+
+local function helper(): string return "outer" end
+interface Greets
+    method greet(): string
+        local own = helper()
+        return own .. tostring(self.count)
+    end
+    count: number
+end
+do
+    local function helper(): string return "inner" end
+    local tostring = helper
+    class C implements Greets
+        count: number = 3
+    end
+    print(new C():greet(), helper(), tostring())    --> outer3	inner	inner
+end
+local function local_class(helper: number): string
+    class D implements Greets
+        count: number = helper
+    end
+    return new D():greet()
+end
+print(local_class(7))    --> outer7

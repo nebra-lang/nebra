@@ -436,7 +436,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var member in declaration.Members)
         {
             var name = member.Name.Name;
-            if (!names.Add(name)) _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateMember, name, declaration.Name.Name);
+            if (!names.Add(name)) _ctx.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateMember, name, $"'{declaration.Name.Name}'");
 
             object? value = null;
             if (member.Value != null || !declaration.IsDeclare)

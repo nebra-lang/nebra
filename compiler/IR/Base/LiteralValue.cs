@@ -35,8 +35,8 @@ public sealed record LiteralValue(LiteralKind Kind, string Text, string? StringV
         {
             StringLiteralExpr text => Of(text.Value),
             BoolLiteralExpr boolean => Of(boolean.Value),
-            NumberLiteralExpr number => Of(number),
-            UnaryExpr { Op: UnaryOp.Negate, Operand: NumberLiteralExpr number } => Of(number, true),
+            NumberLiteralExpr { Kind: not NumberKind.LuaJit } number => Of(number),
+            UnaryExpr { Op: UnaryOp.Negate, Operand: NumberLiteralExpr { Kind: not NumberKind.LuaJit } number } => Of(number, true),
             _ => null,
         };
     }

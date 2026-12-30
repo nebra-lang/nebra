@@ -392,8 +392,29 @@ internal sealed partial class ModuleEmitter
 
     #region Variables
 
+    /// <summary>
+    /// Writes a declaration whose variables are declared in front of the body of a loop already,
+    /// where a <c>&lt;close&gt;</c> variable would be closed at the wrong time. It gets one of its own.
+    /// </summary>
+    private void EmitClosedCopy(LocalDecl declaration)
+    {
+        var variables = declaration.Variables.Select(variable => variable.Name).ToList();
+        var outer = variables.Select(ResolveName).ToList();
+        _declaredByLoop.ExceptWith(variables.Select(name => name.Sym));
+        for (var i = 0; i < variables.Count; i++) _renamed[variables[i].Sym] = _gen.FreshTemp(outer[i] + "_");
+        EmitLocal(declaration);
+        _gen.WriteStatement($"{string.Join(", ", outer)} = {string.Join(", ", variables.Select(EmittedName))}");
+        for (var i = 0; i < variables.Count; i++) _renamed[variables[i].Sym] = outer[i];
+    }
+
     private void EmitLocal(LocalDecl declaration)
     {
+        if (_gen.Features.HasCloseLocal && declaration.Variables.Any(variable => variable.IsClosed && _declaredByLoop.Contains(variable.Name.Sym)))
+        {
+            EmitClosedCopy(declaration);
+            return;
+        }
+
         var names = declaration.Variables.Select(variable => ResolveName(variable.Name)).ToList();
         var isDeclared = declaration.Variables.Any(variable => _declaredByLoop.Contains(variable.Name.Sym) || _table.Contains(variable.Name));
         var targets = string.Join(", ", names);

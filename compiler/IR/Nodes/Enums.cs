@@ -25,5 +25,8 @@ public enum TableFieldKind
 
 public enum NumberKind
 {
-    Int, Hex, Float, HexFloat
+    Int, Hex, Float, HexFloat,
+
+    /// <summary>A 64-bit integer or imaginary number of LuaJIT, which is no <c>number</c>.</summary>
+    LuaJit
 }

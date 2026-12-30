@@ -1,10 +1,11 @@
 using Nebra.Diagnostics;
 using Nebra.IR;
+using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Passes;
 
 /// <summary>
-/// Reports the parameters and function results that <see cref="InferTypesPass"/> knows nothing more
+/// Reports the parameters, class fields and function results that <see cref="InferTypesPass"/> knows nothing more
 /// about than <c>any</c> in a project that sets <c>allow_any = false</c>, where they have to be
 /// written out. What a function is passed as <c>...</c> may be anything.
 /// </summary>
@@ -35,6 +36,8 @@ public sealed class RequireTypesPass() : Pass(PassName, PassScope.PerFile, noErr
                 CheckResult(context, function.Name, TypeOf(context, function.Name));
                 break;
             case ClassDecl declaration when context.Types.GetByID(TypeOf(context, declaration.Name), out var type) && type is ClassType classType:
+                foreach (var field in declaration.Fields.Where(field => field.TypeAnnotation == null && Type.FieldTypeOf(classType, field.Name.Name) is { } known && IsAny(context, known.ID)))
+                    Report(context, field.Name, field.Name.Name, $"write its type, as in '{field.Name.Name}: string', or set [rules] allow_any = true");
                 foreach (var method in declaration.Methods.Where(method => method is { ReturnType: null, IsAbstract: false })) CheckMethod(context, classType, declaration, method);
                 break;
         }

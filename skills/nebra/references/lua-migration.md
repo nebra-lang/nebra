@@ -55,7 +55,7 @@ These compile. Search for each one.
 
 - Both `..` and `+` depend on the static types. Between untyped values they behave as in Lua, so adding annotations to working code can change its result. Check them again after typing.
 - Arithmetic does not make its result a number the compiler knows when an operand has no type: `(x * 2) .. y` still concatenates after 0.5.25. Up to 0.5.25 `x * 2 .. y * 2` in a function without annotations builds a range.
-- `a .. "," .. b` works. `"x" .. a .. b` with numbers `a` and `b` is an error, because `..` is right-associative and `a .. b` becomes a range first. Convert numbers that stand next to each other.
+- `a .. "," .. b` works. `"x" .. a .. b` with numbers `a` and `b` is an error up to 0.5.25, because `a .. b` became a range first; later versions join them.
 - Do not migrate to `index_base = 0` as part of the conversion. Library functions stay 1-based, so `t[#t]` and `for i = 1, #t` would all need rewriting.
 
 ## 3. Constructs that fail to compile
@@ -63,7 +63,7 @@ These compile. Search for each one.
 | Lua | Problem | Nebra |
 |---|---|---|
 | `local match = ...`, also `new class is as type case export import module static super try continue` | reserved word or built-in | rename the variable; members such as `t.new` stay |
-| `goto continue` with `::continue::` | `continue` is a keyword; reported as `missing a name` | the `continue` statement |
+| `goto continue` with `::continue::` | `continue` is a keyword | the `continue` statement |
 | `s:upper()`, `("%d"):format(x)` | no string methods on `string` up to 0.5.25 | `string.upper(s)`, `string.format("%d", x)` |
 | `f(1)` for `function f(a, b)` | missing argument, up to 0.5.25 also where `b` has no type | `b: T?` or a default |
 | `return true` for `(boolean, string?)` | missing return value | `return true, nil` |
@@ -76,7 +76,7 @@ These compile. Search for each one.
 | `local t = { a = 1 }`, later `t.b = 2` | field not declared, up to 0.5.25 or through another variable | annotate, or build the table in one step |
 | `t[key]` on a table with named fields | struct without dynamic keys, up to 0.5.25 | `{ [string]: T }` |
 | `name = name or "x"`, then use | still nullable, up to 0.5.25 | default parameter, or a new local |
-| `"text\z"` over several lines | not in the lexer | concatenate, or `[[...]]` |
+| `"text\z"` over several lines | not read up to 0.5.25 | concatenate, or `[[...]]` |
 | `~~x` as double bitwise not | decrement operator | `~ ~x` |
 | `& \| ~ << >>` on target 5.1 | not available | a library or arithmetic |
 

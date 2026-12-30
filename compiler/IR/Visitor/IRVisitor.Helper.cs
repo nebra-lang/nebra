@@ -269,7 +269,7 @@ internal partial class IRVisitor
                     {
                         case NebraParser.NamedAnnotationArgContext named:
                             args.Add(new AnnotationArg(
-                                named.NAME().GetText(),
+                                named.memberName().GetText(),
                                 ExpressionOf(named.expr()),
                                 SpanFromCtx(named)));
                             break;
@@ -373,7 +373,7 @@ internal partial class IRVisitor
         return node == null ? new NameRef("", TextSpan.Empty) : new NameRef(node.GetText(), SpanFromTerm(node));
     }
     
-    private NameRef NameRefFromMember(NebraParser.MemberNameContext? member)
+    private NameRef NameRefFromMember(ParserRuleContext? member)
     {
         return member == null ? new NameRef("", TextSpan.Empty) : new NameRef(member.GetText(), SpanFromCtx(member));
     }

@@ -15,7 +15,9 @@ public sealed class Effects
     public bool RunsCode { get; private set; }
 
     private bool ReadsTables { get; set; }
-    private bool WritesTables { get; set; }
+    /// <summary>Whether a field or element of a table is changed.</summary>
+    public bool WritesTables { get; private set; }
+
     private bool UsesSharedVariables { get; set; }
 
     public static Effects Of(IEnumerable<Expr> expressions, VariableUsage usage, TypeTable types)

@@ -1,0 +1,115 @@
+class Handle
+    open: boolean = true
+    name: string
+    constructor(name: string) self.name = name end
+    function __close(): nil
+        self.open = false
+        print("close", self.name)
+    end
+end
+
+local mut i = 0
+repeat
+    i++
+    local h <close> = new Handle("a" .. i)
+until h.open or i > 3
+--> close	a1
+print(i)    --> 1
+
+i = 0
+repeat
+    i++
+    local h <close> = new Handle("b" .. i)
+    if i == 1 then continue end
+    local last = i
+    print("body", i)
+until not h.open or last == 2
+--> close	b1
+--> body	2
+--> close	b2
+
+i = 0
+repeat
+    i++
+    if i == 1 then continue end
+    local h <close>, other = new Handle("c" .. i), i
+    print("body", i)
+until h != nil and other == i
+--> body	2
+--> close	c2
+
+i = 0
+repeat
+    i++
+    local h <close> = new Handle("d" .. i)
+    if i == 2 then break end
+    for j = 1, 3 do
+        if j == 2 then continue end
+        if j == 3 then break end
+        print("inner", j)
+    end
+until (match i case 5 then true case _ then false end)
+--> inner	1
+--> close	d1
+--> close	d2
+
+i = 0
+repeat
+    i++
+    enum E
+        A = 3
+        B = 5
+    end
+    class Counter
+        value: number = i
+    end
+    if i == 2 then continue end
+    print("i", i, new Counter().value)
+until i == E.A or new Counter().value > 9
+--> i	1	1
+--> i	3	3
+
+i = 0
+repeat
+    i++
+    local E = i
+    local function twice(value: number): number return value * 2 end
+    enum Local
+        X = 4
+    end
+    if i == 1 then continue end
+    print(E, Local.X)
+until twice(i) == Local.X
+--> 2	4
+
+local function firstOpen(...: number): number
+    local mut position = 0
+    repeat
+        position++
+        local h <close> = new Handle("e" .. position)
+        if position == 2 then return position * 10 end
+    until select("#", ...) == position
+    return 0
+end
+print(firstOpen(1, 2, 3))
+--> close	e1
+--> close	e2
+--> 20
+print(firstOpen(7))
+--> close	e1
+--> 0
+
+local readers: (() -> number)[] = {}
+i = 0
+repeat
+    i++
+    local h <close> = new Handle("f" .. i)
+    local copy = i
+    if i == 2 then continue end
+    table.insert(readers, function(): number return copy end)
+until copy == 3
+print(readers[0](), readers[1]())
+--> close	f1
+--> close	f2
+--> close	f3
+--> 1	3

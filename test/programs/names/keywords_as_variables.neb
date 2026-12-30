@@ -1,0 +1,8 @@
+import { match } from "string"    --!! E0002 E3001
+import { format as new } from "string"    --!! E0002 E3001
+class Named
+    new: number = 1    --!! E0002
+end
+class Other
+    function new() end    --!! E0002
+end

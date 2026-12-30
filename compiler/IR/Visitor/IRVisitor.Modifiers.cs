@@ -22,7 +22,7 @@ internal partial class IRVisitor
     /// it would declare a field called <c>private</c>.
     /// </summary>
     private bool IsModifierOfOtherLanguage(NebraParser.ClassFieldMemberContext field, NebraParser.ClassDeclContext declaration) =>
-        field.typeAnnotation() == null && field.expr() == null && IsModifierOfOtherLanguage(field.NAME(), field, declaration.classMember());
+        field.classField().NAME() is { } name && IsModifierOfOtherLanguage(name, field, declaration.classMember());
 
     private bool IsModifierOfOtherLanguage(NebraParser.DeclareClassFieldMemberContext field, NebraParser.DeclareClassMemberContext[] members) =>
         field.declareFieldName().NAME() is { } name && IsModifierOfOtherLanguage(name, field, members);

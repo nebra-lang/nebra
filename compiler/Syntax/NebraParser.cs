@@ -44,6 +44,12 @@ public partial class NebraParser
         return context is not GuardStatContext { Parent.Parent.Parent: IfStatContext or ElseIfClauseContext };
     }
 
+    /// <summary>
+    /// Whether the <c>++</c> or <c>~~</c> that comes next belongs to the value in front of it. On a
+    /// line of its own it starts the next statement.
+    /// </summary>
+    private bool IsOnSameLine() => CurrentToken.Line == TokenStream.LT(-1)?.Line;
+
     private void Descend()
     {
         if (_depth == 0) CheckBrackets();

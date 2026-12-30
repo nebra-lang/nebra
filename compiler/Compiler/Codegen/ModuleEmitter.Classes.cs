@@ -112,26 +112,6 @@ internal sealed partial class ModuleEmitter
         (_class, _superClassName) = enclosing;
     }
 
-    /// <summary>
-    /// Renames the parameters and variables inside of a class that are named like the class or its
-    /// base class, which the code generated for its constructors and <c>super</c> calls refers to.
-    /// </summary>
-    private void RenameNamesHidingClass(EmittedClass current)
-    {
-        _declaredByName ??= _usage.Declared.ToLookup(EmittedName, StringComparer.Ordinal);
-        var written = new[] { (current.Name, current.Declaration.Name.Sym), (current.BaseName, current.Declaration.BaseClass?.Sym ?? SymID.Invalid) };
-        var hiding = written.Where(entry => entry.Item1 != null)
-            .SelectMany(entry => _declaredByName[entry.Item1!].Where(name => name.Sym != entry.Item2))
-            .Select(name => name.Sym)
-            .ToHashSet();
-        if (hiding.Count == 0) return;
-
-        foreach (var name in NodeTree.Index(current.Declaration).Values.SelectMany(VariableUsage.NamesBoundBy).Where(name => hiding.Contains(name.Sym)))
-            _renamed.TryAdd(name.Sym, _gen.FreshTemp(EmittedName(name) + "_"));
-    }
-
-    private ILookup<string, NameRef>? _declaredByName;
-
     private string ClassTable(EmittedClass current)
     {
         if (current.IsCreatedByHost)

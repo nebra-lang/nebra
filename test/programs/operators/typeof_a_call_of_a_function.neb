@@ -1,0 +1,8 @@
+local mut calls = 0
+local function count(): number calls++ return calls end
+count()
+local name = typeof (function(): number calls++ return calls end)()
+if name == "number" then
+    print(name)    --> number
+    print(typeof (function(): string calls++ return "" end)(), calls)    --> string	3
+end

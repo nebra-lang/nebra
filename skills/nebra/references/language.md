@@ -28,7 +28,7 @@ In addition to Lua's keywords, these cannot name a variable, function or paramet
 
 `abstract as async await case catch class constructor continue declare defer enum export extend extends finally guard implements import instanceof interface is keyof match meta module mut new override protected static super try typeof when`
 
-They are allowed as member names after `.` or `:` and as table keys: `t.new()`, `{ class = 1 }`.
+They are allowed as member names after `.` or `:`, as table keys and as names of methods: `t.new()`, `{ class = 1 }`. After 0.5.25 also as class fields with a type or value and as enum members, except for `as`, `is` and `instanceof`, and in `import { match as other }`. No field or method of a class can be called `new`.
 
 Contextual, usable as names: `contract from get method operator sealed set`, after 0.5.25 also `meta`.
 
@@ -126,7 +126,7 @@ local quotient, remainder = divide(7, 2)
 print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 ```
 
-- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 parameters without a type may be left out (not with `allow_any = false`).
+- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 parameters without a type may be left out (not with `allow_any = false`), and a default value may only read the parameters in front of it.
 - A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
@@ -241,7 +241,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 ```
 
 - Fields are declared as `name: type` without `local`. A `local` member is private, `protected` reaches subclasses.
-- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version. `super` is no value, so accessors and fields are read through `self`, and a static function calls `Base.f()`.
+- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version. `super` is no value, so accessors and fields are read through `self`, and a static function calls `Base.f()`. There is no `self` in the arguments of `super(...)` or in the defaults of constructor parameters.
 - One name per class stands for one kind of member, private and inherited ones included; after 0.5.25 anything else is an error. A method the base constructor calls is the overridden one, and runs before the fields of the subclass are set.
 - `override` is required to avoid a warning, and an error if the base has no method of that name. Up to 0.5.24 the types are not compared (verified): other parameter types add an overload next to the base method, and another return type breaks callers at runtime. Later versions report both, and `async` on only one of the two. If a subclass needs another signature, use another method name or composition.
 - Constructors may be overloaded. `sealed class` cannot be extended. `local constructor` allows creation only inside the class.
@@ -456,7 +456,7 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | `source_maps`, `minify`, `types_only` | `false` | |
 | `[code] index_base` | `0` | set 1 for Lua semantics |
 | `[code] import_statement`, `import_extension`, `import_path` | `require(%s)`, empty, `root` | host loaders; `import_path = "package"` for a library of several modules, with `name` set to its installed name (versions up to 0.5.25: default `relative`, which breaks imports below the source root under plain `require`) |
-| `[rules] allow_any` | `true` | `false` has no effect up to 0.5.24. After 0.5.25 it also covers parameters and results of functions |
+| `[rules] allow_any` | `true` | `false` has no effect up to 0.5.24. After 0.5.25 it also covers parameters, class fields and results of functions |
 | `[rules] strict_nil`, `immutable_default`, `deep_freeze` | `false` | |
 | `[rules] exhaustive_match` | `none` | `relaxed`, `explicit` |
 | `[stdlib] disabled` | `[]` | such as `["io", "string.dump"]` |
@@ -531,6 +531,9 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E1001 | name declared twice in a scope, or a built-in redeclared | rename, or assign to the first |
 | E1002 | undeclared name or global | import it, or declare it in a `.d.neb` |
 | E1017 (warning) | a line starting with `(` calls what the line above ends with | end the line above with `;` |
+| E1020 | `1LL` or `2i` on another target than `jit` | a plain number |
+| E1021 | a default value reads its own or a later parameter | put that parameter in front |
+| E1022 | `self` before `super(...)` created the object | a static function, or set the field after `super(...)` |
 | E1009 | bitwise operator on 5.1 | arithmetic, a library, or another target |
 | E2001 | type mismatch, often `T \| nil` | narrow through a local, correct the annotation |
 | E2001 mentioning `number[]` | `..` between two numbers built a range | `tostring` or interpolation |

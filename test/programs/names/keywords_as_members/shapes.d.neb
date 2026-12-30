@@ -1,0 +1,5 @@
+declare module "keyword.shapes"
+    match: string
+    new: number
+    function import(name: string): string
+end

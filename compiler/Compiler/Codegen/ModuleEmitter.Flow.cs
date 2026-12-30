@@ -141,6 +141,9 @@ internal sealed partial class ModuleEmitter
 
     private Branch ArmBranch(MatchPattern pattern, Expr? guard, LuaCode subject, Action writeBody, TextSpan span)
     {
+        if (pattern.Binding is { Sym: var symbol } && symbol != SymID.Invalid && guard != null && IsCaptured(guard, symbol))
+            return CapturedArmBranch(pattern, guard, symbol, subject, writeBody, span);
+
         Func<LuaCode>? condition = pattern.Kind switch
         {
             MatchPatternKind.Wildcard when guard == null => null,
@@ -154,6 +157,30 @@ internal sealed partial class ModuleEmitter
                 _gen.WriteStatement($"local {ResolveName(binding)} = {subject}");
             writeBody();
         }, span);
+    }
+
+    /// <summary>
+    /// An arm whose guard makes a function that uses the name the pattern binds. The function keeps
+    /// the variable, so one is declared in front of the condition for the guard and the arm.
+    /// </summary>
+    private Branch CapturedArmBranch(MatchPattern pattern, Expr guard, SymID symbol, LuaCode subject, Action writeBody, TextSpan span)
+    {
+        return new Branch(() =>
+        {
+            var variable = Spill(subject);
+            _renamed[symbol] = variable.ToString();
+            return LowerShortCircuit(() => LowerPattern(pattern, variable), () => Lower(guard), isOr: false, null, []);
+        }, () =>
+        {
+            writeBody();
+            _renamed.Remove(symbol);
+        }, span);
+    }
+
+    private static bool IsCaptured(Expr guard, SymID symbol)
+    {
+        return NodeTree.Index(guard).Values.OfType<FunctionDefExpr>()
+            .Any(function => NodeTree.Index(function).Values.Any(node => node is NameExpr name && name.Name.Sym == symbol));
     }
 
     /// <summary>
@@ -207,6 +234,9 @@ internal sealed partial class ModuleEmitter
         public int BodyDepth { get; set; }
 
         public bool NeedsBreakLabel { get; set; }
+
+        /// <summary>Whether this is a part of the body of a loop that <c>continue</c> ends, while <c>break</c> leaves the loop around it.</summary>
+        public bool IsPartOfBody { get; init; }
     }
 
     private Loop NewLoop(List<Stmt> body)
@@ -305,21 +335,17 @@ internal sealed partial class ModuleEmitter
     private void EmitRepeat(RepeatStmt statement)
     {
         var loop = NewLoop(statement.Body);
-        _gen.BeginBlock("repeat");
-        if (loop.HasContinue || statement.Body.Any(ClosesByHand))
+        var closed = statement.Body.FindLastIndex(nested => ClosedVariable(nested) != null) + 1;
+        if (closed > 0 && (loop.HasContinue || !_gen.Features.HasCloseLocal) && !OwnJumps(statement.Body[..closed]).Any(jump => jump is ContinueStmt))
         {
-            var read = NodeTree.Index(statement.Condition).Values.OfType<NameExpr>().Select(name => name.Name.Sym).ToHashSet();
-            var used = statement.Body.SelectMany(nested => NodeTree.Index(nested).Values).OfType<NameExpr>().Select(name => name.Name).ToList();
-            var declared = statement.Body
-                .Select(DeclaredNames)
-                .Where(names => names.Any(name => read.Contains(name.Sym)))
-                .SelectMany(names => names)
-                .ToList();
-            foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
-                _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
-            if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
-            _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
+            EmitClosingRepeat(statement, closed, loop.HasContinue);
+            return;
+        }
 
+        _gen.BeginBlock("repeat");
+        if (loop.HasContinue)
+        {
+            DeclareForCondition(statement.Body, statement.Condition);
             if (loop.ContinueLabel != null) _gen.BeginBlock("do");
             EmitLoopBody(loop, statement.Body);
             if (loop.ContinueLabel != null) _gen.EndBlock();
@@ -339,12 +365,73 @@ internal sealed partial class ModuleEmitter
         if (loop.NeedsBreakLabel) _gen.WriteStatement($"::{loop.BreakLabel}::");
     }
 
-    private static List<NameRef> DeclaredNames(Stmt statement) => statement switch
+    /// <summary>
+    /// Writes a <c>repeat</c> loop whose body declares <c>&lt;close&gt;</c> variables, the last of
+    /// them in front of <paramref name="closed"/>. They are closed after the condition is
+    /// evaluated, so that becomes the last statement of the body. A <c>continue</c> goes there.
+    /// </summary>
+    private void EmitClosingRepeat(RepeatStmt statement, int closed, bool hasContinue)
     {
-        LocalDecl local => local.Variables.Select(variable => variable.Name).ToList(),
-        LocalFunctionDecl function => [function.Name],
-        _ => [],
-    };
+        var isDone = _gen.FreshTemp("_done");
+        var check = new ExprStmt(ctx.NodeAlloc.Next(), statement.Condition.Span, statement.Condition);
+        _loopConditions[check] = isDone;
+        var body = statement.Body;
+        if (hasContinue)
+        {
+            var remaining = new DoBlockStmt(ctx.NodeAlloc.Next(), body[closed].Span, body[closed..]);
+            _continuedParts[remaining] = statement.Condition;
+            body = [.. body[..closed], remaining];
+        }
+
+        var loop = NewLoop([]);
+        _gen.BeginBlock("repeat");
+        _gen.WriteStatement("local " + isDone);
+        EmitLoopBody(loop, [.. body, check]);
+        _gen.EndBlock("until " + isDone);
+        if (loop.NeedsBreakLabel) _gen.WriteStatement($"::{loop.BreakLabel}::");
+    }
+
+    /// <summary>The variables that conditions of <c>repeat</c> loops written as a statement are stored in.</summary>
+    private readonly Dictionary<Stmt, string> _loopConditions = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The parts of loop bodies that a <c>continue</c> ends, with the condition evaluated behind them.</summary>
+    private readonly Dictionary<Stmt, Expr> _continuedParts = new(ReferenceEqualityComparer.Instance);
+
+    private void EmitLoopCondition(Expr condition, string variable)
+    {
+        _gen.Statement(() =>
+        {
+            var destination = Destination.Variable(variable);
+            var value = Lower(condition, destination);
+            if (!destination.IsUsed) _gen.Write(destination.Store(value));
+        });
+    }
+
+    private void EmitContinuedPart(List<Stmt> body, Expr condition)
+    {
+        var usesGoto = _gen.Features.HasGoto;
+        DeclareForCondition(body, condition);
+        if (usesGoto) _gen.BeginBlock("do");
+        EmitLoopBody(new Loop { IsPartOfBody = true, HasContinue = true, ContinueLabel = usesGoto ? _gen.FreshTemp("__continue_") : null, BreakLabel = "" }, body);
+        if (usesGoto) _gen.EndBlock();
+    }
+
+    /// <summary>Declares what <paramref name="condition"/> may read of a loop body in front of it, since the body gets a block of its own.</summary>
+    private void DeclareForCondition(List<Stmt> body, Expr condition)
+    {
+        var read = NodeTree.Index(condition).Values.SelectMany(VariableUsage.NamesUsedBy).Select(name => name.Sym).ToHashSet();
+        var used = body.SelectMany(nested => NodeTree.Index(nested).Values).SelectMany(VariableUsage.NamesUsedBy).ToList();
+        var declared = body
+            .Where(statement => statement is LocalDecl or LocalFunctionDecl or EnumDecl or ClassDecl)
+            .Select(statement => (Statement: statement, Names: VariableUsage.NamesBoundBy(statement).ToList()))
+            .Where(entry => entry.Statement is EnumDecl or ClassDecl || entry.Names.Any(name => read.Contains(name.Sym)))
+            .SelectMany(entry => entry.Names)
+            .ToList();
+        foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
+            _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+        if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
+        _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
+    }
 
     private void EmitNumericFor(NameRef variable, Expr start, Expr limit, Expr? step, List<Stmt> body)
     {
@@ -416,7 +503,7 @@ internal sealed partial class ModuleEmitter
 
     private void EmitBreak(BreakStmt statement)
     {
-        var loops = _function.Loops.ToArray();
+        var loops = _function.Loops.Where(loop => !loop.IsPartOfBody).ToArray();
         if (statement.Depth > loops.Length && _function.Jumps is { } jumps)
         {
             EmitOuterJump(jumps, new BreakStmt(statement.ID, statement.Span, statement.Depth - loops.Length));

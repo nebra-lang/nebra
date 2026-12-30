@@ -36,6 +36,14 @@ public sealed class AllowAnyTests
     }
 
     [Fact]
+    public void AClassFieldWithoutATypeIsRejected()
+    {
+        Assert.Equal([DiagnosticCode.ErrInferredAnyNotAllowed, DiagnosticCode.ErrInferredAnyNotAllowed], Errors("class Box\n    value\n    static shared\nend\n"));
+        Assert.Empty(Errors("class Box\n    value: string?\n    count = 1\n    names: string[] = {}\nend\n"));
+        Assert.Empty(ProjectBuild.Run(null, ("src/main.neb", "class Box\n    value\nend\n")).Errors);
+    }
+
+    [Fact]
     public void DeclarationFilesMayUseAny()
     {
         Assert.Empty(Errors("import { decode } from \"./json\"\n\nlocal text: string = decode(\"x\")\nprint(text)\n",

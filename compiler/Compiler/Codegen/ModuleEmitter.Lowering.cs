@@ -94,8 +94,8 @@ internal sealed partial class ModuleEmitter
     {
         return expressions
             .SelectMany(expression => NodeTree.Index(expression).Values)
-            .OfType<NameExpr>()
-            .Any(name => names.Contains(EmittedName(name.Name), StringComparer.Ordinal));
+            .SelectMany(VariableUsage.NamesUsedBy)
+            .Any(name => names.Contains(EmittedName(name), StringComparer.Ordinal));
     }
 
     /// <summary>Declares the variables of <paramref name="destination"/> where they are new, for branches that store the value.</summary>
@@ -179,11 +179,16 @@ internal sealed partial class ModuleEmitter
     /// of them needs run before the whole expression, so every operand before it whose value could
     /// come out differently after them is stored in a variable first.
     /// </summary>
-    private LuaCode[] LowerInOrder(params Operand[] operands)
+    private LuaCode[] LowerInOrder(params Operand[] operands) => LowerInOrder(operands, out _);
+
+    /// <inheritdoc cref="LowerInOrder(Operand[])"/>
+    /// <param name="operands">The operands.</param>
+    /// <param name="last">The index of the last operand that needs statements, or -1.</param>
+    private LuaCode[] LowerInOrder(Operand[] operands, out int last)
     {
         var codes = new LuaCode[operands.Length];
         var prerequisites = new OutputBuffer?[operands.Length];
-        var last = -1;
+        last = -1;
         for (var i = 0; i < operands.Length; i++)
         {
             var operand = operands[i];

@@ -1,0 +1,5 @@
+local wide: any = 0x10ULL    --!!5.1,5.2,5.3,5.4: E1020
+local signed: any = 1LL + 2    --!!5.1,5.2,5.3,5.4: E1020
+local negative: any = -5ll    --!!5.1,5.2,5.3,5.4: E1020
+local imaginary: any = 2.5i    --!!5.1,5.2,5.3,5.4: E1020
+print(tostring(wide), tostring(signed), tostring(negative), tostring(imaginary))    --> 16ULL	3LL	-5LL	0+2.5i

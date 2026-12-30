@@ -1,0 +1,5 @@
+declare module "keyword.lib"
+    match: string
+    new: number
+    function import(name: string): string
+end

@@ -1,0 +1,30 @@
+class Shape
+    size: number
+    label: string = ""
+    constructor(size: number) self.size = size end
+    function area(): number return self.size end
+end
+class Square extends Shape
+    constructor() super(self:area()) end    --!! E1022
+end
+class Named extends Shape
+    constructor(name: string = self.label) super(1) self.label = name end    --!! E1022
+end
+class Late extends Shape
+    constructor() super((function(): number return self.size end)()) end    --!! E1022
+end
+class Inherited extends Shape
+    constructor() super(super:area()) end    --!! E1022
+end
+class Fine extends Shape
+    constructor(size: number = 2, twice: number = size * 2)
+        super((function(self: number): number return self end)(twice))
+    end
+    function grow(by: number = self.size): number return self.size + by end
+end
+local y = 10
+local function early(x: number = y, y: number = 1): number return x + y end    --!! E1021
+local function own(x: number = x): number return x end    --!! E1021
+local function later(x: () -> number = function(): number return y end, y: number = 1): number return x() + y end
+local function given(x: number = y, y: number): number return x + y end
+local anonymous = function(a: number = b + 1, b: number = 2): number return a + b end    --!! E1021

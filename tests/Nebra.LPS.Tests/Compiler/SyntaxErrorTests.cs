@@ -53,6 +53,19 @@ public sealed class SyntaxErrorTests
     [InlineData("local t = {\n    a = true\n    b = 2\n}\n", 3, "unexpected `b`", "the `{` in line 1 is not closed, or a `,` is missing")]
     [InlineData("print(\n    1\n    2)\n", 3, "unexpected `2`", "the `(` in line 1 is not closed, or a `,` is missing")]
     [InlineData("local x = 1\nx += 1\n", 2, "unexpected `+`", "there is no `+=`; write `x = x + y`")]
+    [InlineData("local x = 1\nx %= 2\nlocal y = 3\n", 2, "unexpected `%`", "there is no `%=`; write `x = x % y`")]
+    [InlineData("local x = 1\nx ??= 2\nlocal y = 3\n", 2, "unexpected `??`", "there is no `??=`; write `x = x ?? y`")]
+    [InlineData("local x = 1\nx == 2\nlocal y = 3\n", 2, "unexpected `==`", "`==` compares two values; write `=` to assign")]
+    [InlineData("local x = 1\nx ? 1 : 2\nlocal y = 3\n", 2, "unexpected `1`", null)]
+    [InlineData("local function f(): number return 1 end\nf()++\nlocal y = 3\n", 2, "`++` needs a variable, a field or an element", "the value of a call belongs to none; store it in a variable first")]
+    [InlineData("local function f(): number return 1 end\n~~f()\nlocal y = 3\n", 2, "`~~` needs a variable, a field or an element", "the value of a call belongs to none; store it in a variable first")]
+    [InlineData("local x = 0x\nlocal y = 3\n", 1, "malformed number `0x`", null)]
+    [InlineData("local x = 1e\nlocal y = 3\n", 1, "malformed number `1e`", null)]
+    [InlineData("print(\n    12px)\n", 2, "malformed number `12px`", null)]
+    [InlineData("print(0xFG)\n", 1, "malformed number `0xFG`", null)]
+    [InlineData("print(1.5x)\n", 1, "malformed number `1.5x`", null)]
+    [InlineData("class A\n    x = 1\n    is: boolean = true\nend\n", 3, "unexpected `:`", "expected a type here")]
+    [InlineData("enum A\n    x\n    as\nend\n", 3, "unexpected `as`", "`as` is a keyword and cannot be used as a name here")]
     [InlineData("const x = 1\n", 1, "unexpected `const`", "a constant is declared with `local name <const> = value`")]
     [InlineData("// text\nprint(1)\n", 1, "unexpected `//`", "a comment starts with `--`")]
     [InlineData("function f(a?: number) end\n", 1, "unexpected `?`", "the `?` belongs to the type: `name: type?`")]
@@ -99,6 +112,18 @@ public sealed class SyntaxErrorTests
         var error = Error(source);
 
         Assert.Equal((DiagnosticCode.ErrUnexpectedToken, line, message, help), (error.Code, error.Span.StartLn, error.Message, error.Help));
+    }
+
+    [Fact]
+    public void AnImportedNameThatIsAKeywordNeedsAnother()
+    {
+        var error = Assert.Single(ProjectBuild.Run(null,
+            ("src/main.neb", "import { match } from \"names\"\n"),
+            ("src/names.neb", "export { value as match } from \"values\"\n"),
+            ("src/values.neb", "export local value = 1\n")).Errors);
+
+        Assert.Equal("unexpected `match`", error.Message);
+        Assert.Equal("`match` is a keyword and cannot be the name of a variable; import it under another one: `match as other`", error.Help);
     }
 
     [Theory]

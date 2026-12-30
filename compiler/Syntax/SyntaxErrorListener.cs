@@ -38,7 +38,7 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
     {
         Count++;
         var import = SyntaxMistake.ImportAround(((Parser)recognizer).Context);
-        if (IsConsequence(offendingSymbol) || (import != null && import == _lastImport)) return;
+        if (IsConsequence((Parser)recognizer, offendingSymbol) || (import != null && import == _lastImport)) return;
 
         _lastImport = import;
         _lastLine = line;
@@ -64,16 +64,23 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
 
     /// <summary>
     /// Whether the parser stumbles at <paramref name="token"/> because of the error before: in the
-    /// same line, at a closing keyword or bracket whose opening it gave up, or at the first token
-    /// after an unclosed string, which took the code up to there along. An import has at most one
-    /// error, as the parser looks for the rest of a broken one in the lines below.
+    /// same line, at the token right behind it that starts the next one, at a closing keyword or
+    /// bracket whose opening it gave up, or at the first token after an unclosed string, which took
+    /// the code up to there along. An import has at most one error, as the parser looks for the rest
+    /// of a broken one in the lines below.
     /// </summary>
-    private bool IsConsequence(IToken token)
+    private bool IsConsequence(Parser parser, IToken token)
     {
         if (_lastLine == 0 || token.Line < _lastLine) return false;
 
         var isAfterUnclosed = _isInsideUnclosed;
         _isInsideUnclosed = false;
+        if (SyntaxMistake.PreviousToken(parser, token)?.Line == _lastLine)
+        {
+            _lastLine = token.Line;
+            return true;
+        }
+
         return isAfterUnclosed || token.Line == _lastLine
             || token.Type is TokenConstants.EOF or NebraParser.END or NebraParser.ELSE or NebraParser.ELSEIF or NebraParser.UNTIL
                 or NebraParser.RPAREN or NebraParser.RBRACE or NebraParser.RBRACK;

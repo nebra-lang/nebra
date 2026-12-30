@@ -23,6 +23,12 @@ public sealed class VariableUsage
     /// <summary>The names the file binds to something, whatever scope they are bound in.</summary>
     public List<NameRef> Declared { get; } = [];
 
+    /// <summary>The classes the file writes the Lua of, also those inside of functions.</summary>
+    public List<ClassDecl> Classes { get; } = [];
+
+    /// <summary>The classes and enums whose tables a type test compares with while running.</summary>
+    public List<NameRef> TestedTypes { get; } = [];
+
     /// <summary>Whether an expression of the file refers to the variable.</summary>
     public bool IsUsed(NameRef name) => name.Sym == SymID.Invalid || _functions.ContainsKey(name.Sym);
 
@@ -61,6 +67,21 @@ public sealed class VariableUsage
         Declared.AddRange(NamesBoundBy(node));
         switch (node)
         {
+            case ClassDecl { IsDeclare: false } declaration:
+                Classes.Add(declaration);
+                break;
+            case TypeCheckExpr check:
+                AddTestedTypes(check.TargetType);
+                break;
+            case InstanceOfExpr test:
+                AddTestedTypes(test.TargetType);
+                break;
+            case MatchStmt match:
+                foreach (var arm in match.Arms) AddTestedTypes(arm.Pattern.TypeRef);
+                break;
+            case MatchExpr match:
+                foreach (var arm in match.Arms) AddTestedTypes(arm.Pattern.TypeRef);
+                break;
             case NameExpr name:
                 NoteUse(name.Name, function);
                 break;
@@ -80,6 +101,25 @@ public sealed class VariableUsage
 
         var owner = IsFunction(node) ? node : function;
         foreach (var child in NodeTree.Children(node)) Visit(child, owner);
+    }
+
+    private void AddTestedTypes(TypeRef? tested)
+    {
+        switch (tested)
+        {
+            case NamedTypeRef named:
+                TestedTypes.Add(named.Name);
+                break;
+            case GenericTypeRef generic:
+                TestedTypes.Add(generic.Name);
+                break;
+            case NullableTypeRef nullable:
+                AddTestedTypes(nullable.InnerType);
+                break;
+            case UnionTypeRef union:
+                foreach (var member in union.Types) AddTestedTypes(member);
+                break;
+        }
     }
 
     private void NoteUse(NameRef name, Node function)

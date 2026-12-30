@@ -281,6 +281,22 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
     };
 
     /// <summary>
+    /// Lua source for a constant that is known by its value only, such as that of an enum member:
+    /// its literal, or an expression for the numbers without one.
+    /// </summary>
+    public LuaCode Write(object? value)
+    {
+        return Literal(new Constant(value)) ?? value switch
+        {
+            long => new LuaCode("-9223372036854775807 - 1", Precedence.Additive),
+            double.PositiveInfinity => new LuaCode("1e999", Precedence.Literal),
+            double.NegativeInfinity => new LuaCode("-1e999", Precedence.Unary),
+            double real when double.IsNaN(real) => new LuaCode("0/0", Precedence.Multiplicative),
+            _ => new LuaCode("-0.0", Precedence.Unary),
+        };
+    }
+
+    /// <summary>
     /// Lua source for <paramref name="constant"/>, or <c>null</c> when it cannot be written as a
     /// literal. A float keeps a decimal point on targets with an integer subtype so it stays a
     /// float. The smallest integer has no literal, as Lua reads its digits as a float.

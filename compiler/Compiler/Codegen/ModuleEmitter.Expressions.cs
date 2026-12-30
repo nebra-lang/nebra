@@ -64,7 +64,7 @@ internal sealed partial class ModuleEmitter
             case InterpolatedStringExpr text:
                 return LowerInterpolation(text);
             case IncDecExpr step:
-                return LowerStep(step);
+                return LowerStep(step, destination);
             case TypeCheckExpr check:
                 return LowerTypeCheck(check);
             case TypeOfExpr typeOf:
@@ -88,7 +88,7 @@ internal sealed partial class ModuleEmitter
         {
             return enumeration.IsDeclared || member.Value == null
                 ? $"{enumeration.Name}.{member.Name}"
-                : _folder.Literal(new ConstantFolder.Constant(member.Value)) ?? "nil";
+                : _folder.Write(member.Value);
         }
 
         if (name.CallsResolvedOverload && _overloadVariants.TryGetValue(name.Name.Sym, out var variant))
@@ -279,9 +279,30 @@ internal sealed partial class ModuleEmitter
             return Call(_gen.GetPairsHelper(), LowerInOrder(new Operand(iterated)));
 
         var callee = CalleeOf(call.Callee);
-        var codes = LowerInOrder([.. callee.Operands, .. OpenList(call.Arguments)]);
-        var receivers = callee.Operands.Length;
-        return Call(callee.Write(codes[..receivers]).AtLeast(Precedence.Prefix), codes[receivers..]);
+        var receivers = _gen.Isolate(() => LowerInOrder(callee.Operands), out var before);
+        var arguments = LowerArguments(call.Arguments, out var statements, out var early);
+        if (before != null) _gen.Prerequisite(before);
+
+        var function = callee.Write(receivers).AtLeast(Precedence.Prefix);
+        if (statements == null) return Call(function, arguments);
+
+        var isFixed = Unwrap(call.Callee) is DotAccessExpr access && TypeOf(access.Object) is ClassType;
+        var lookup = EffectsOf(isFixed ? callee.Operands.Select(operand => operand.Expression) : [call.Callee]);
+        if (lookup.ConflictsWith(early)) function = Spill(function);
+        _gen.Prerequisite(statements);
+        return Call(function, arguments);
+    }
+
+    /// <summary>
+    /// Lowers the arguments of a call, which Lua evaluates after it looked the function up. The
+    /// <paramref name="statements"/> they need, if any, have the <paramref name="early"/> effects.
+    /// </summary>
+    private LuaCode[] LowerArguments(List<Expr> arguments, out OutputBuffer? statements, out Effects early)
+    {
+        var last = -1;
+        var codes = _gen.Isolate(() => LowerInOrder(OpenList(arguments), out last), out statements);
+        early = EffectsOf(arguments.Take(last + 1));
+        return codes;
     }
 
     /// <summary>Calls a function that may be missing. Its arguments are only evaluated when it is not.</summary>
@@ -336,12 +357,37 @@ internal sealed partial class ModuleEmitter
 
     private LuaCode LowerMethodCall(MethodCallExpr call)
     {
+        if (call.Extension == null && !call.IsSuper && TypeOf(call.Object) is not (ClassType or { Kind: TypeKind.PrimitiveString })) return LowerCallOfField(call);
+
         var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. OpenList(call.Arguments)]);
         if (call.Extension != null) return Call(ResolveExtension(call.Extension), codes);
         if (call.IsSuper && !CallsHostMethod(call)) return Call($"{_superClassName}.{CalledMethod(call)}", codes);
 
         var receiver = call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0];
         return Call(LuaCode.Join(Precedence.Prefix, receiver, ":", CalledMethod(call)), codes[1..]);
+    }
+
+    /// <summary>
+    /// Calls a method of a table or an object of unknown type, which may be replaced at any time.
+    /// If the statements its arguments need could do that, it is looked up in front of them.
+    /// </summary>
+    private LuaCode LowerCallOfField(MethodCallExpr call)
+    {
+        var receiver = Lower(call.Object).AtLeast(Precedence.Prefix);
+        var arguments = LowerArguments(call.Arguments, out var statements, out var early);
+        if (statements == null) return Call(LuaCode.Join(Precedence.Prefix, receiver, ":", CalledMethod(call)), arguments);
+
+        if (!early.RunsCode && !early.WritesTables)
+        {
+            if (EffectsOf([call.Object]).ConflictsWith(early)) receiver = Spill(receiver);
+            _gen.Prerequisite(statements);
+            return Call(LuaCode.Join(Precedence.Prefix, receiver, ":", CalledMethod(call)), arguments);
+        }
+
+        if (!receiver.IsName || EffectsOf([call.Object]).ConflictsWith(early)) receiver = Spill(receiver);
+        var function = Spill(LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)));
+        _gen.Prerequisite(statements);
+        return Call(function, [receiver, .. arguments]);
     }
 
     /// <summary>The method a call reaches: the overload it picked at compile time, or the method's plain name.</summary>
@@ -401,13 +447,15 @@ internal sealed partial class ModuleEmitter
     /// <summary>
     /// The value of <c>x++</c> or <c>++x</c>, with the assignment written before the statement. The
     /// old value of the first is kept in a variable, as is the new one when a call could change it.
+    /// That is the <paramref name="destination"/> if it can take the value early.
     /// </summary>
-    private LuaCode LowerStep(IncDecExpr step)
+    private LuaCode LowerStep(IncDecExpr step, Destination? destination)
     {
+        var isStoredEarly = CanStoreFirst(destination, step.Target);
         var place = RepeatablePlace(step.Target);
         if (!step.IsPre)
         {
-            var previous = Spill(place);
+            var previous = Keep(place);
             _gen.Prerequisite(() => WriteStep(place, previous, step));
             return previous;
         }
@@ -415,16 +463,23 @@ internal sealed partial class ModuleEmitter
         if (place.IsName)
         {
             _gen.Prerequisite(() => WriteStep(place, place, step));
-            return Unwrap(step.Target) is NameExpr name && !_usage.IsShared(name.Name) ? place : Spill(place);
+            return Unwrap(step.Target) is NameExpr name && !_usage.IsShared(name.Name) ? place : Keep(place);
         }
 
-        var result = Spill(LuaCode.Join(Precedence.Additive, place, step.IsIncrement ? " + 1" : " - 1"));
+        var result = Keep(LuaCode.Join(Precedence.Additive, place, step.IsIncrement ? " + 1" : " - 1"));
         _gen.Prerequisite(() =>
         {
             _gen.Write(LuaCode.Join(Precedence.Or, place, " = ", result));
             _gen.EndStatement();
         });
         return result;
+
+        LuaCode Keep(LuaCode value)
+        {
+            if (!isStoredEarly) return Spill(value);
+            StoreBefore(destination!, value);
+            return destination!.Result;
+        }
     }
 
     #endregion

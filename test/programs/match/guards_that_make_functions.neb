@@ -1,0 +1,21 @@
+local mut kept: (() -> number)[] = {}
+local function keep(read: () -> number, result: boolean): boolean
+    kept[#kept] = read
+    return result
+end
+local mut x: any = 1
+match x
+    case n: number when keep(function(): number return n end, false) then print("never")
+    case n: number when keep(function(): number return n + 1 end, true) then
+        x = 50
+        print(n)    --> 1
+        n = 7
+    case _ then print("no")
+end
+print(kept[0]!(), kept[1]!(), x)    --> 1	8	50
+local text = match x
+    case n: number when keep(function(): number return n end, true) then `number {n}`
+    case _ then "other"
+end
+x = "changed"
+print(text, kept[2]!())    --> number 50	50

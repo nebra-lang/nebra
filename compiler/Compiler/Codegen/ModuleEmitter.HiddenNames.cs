@@ -1,0 +1,59 @@
+using Nebra.IR;
+
+namespace Nebra.Compiler.Codegen;
+
+internal sealed partial class ModuleEmitter
+{
+    private ILookup<string, NameRef>? _declaredByName;
+
+    /// <summary>The variables of the file by the names they carry in the generated code.</summary>
+    private ILookup<string, NameRef> DeclaredByName => _declaredByName ??= _usage.Declared.ToLookup(EmittedName, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Renames the variables that hide what the generated code refers to where the source does not:
+    /// the class or enum a type test names, which no variable hides in the source, and what the
+    /// default method of an interface uses, which is copied to where a class implementing it stands.
+    /// </summary>
+    private void RenameHidingVariables()
+    {
+        var needed = _usage.TestedTypes.Concat(_usage.Classes.SelectMany(NamesOfDefaults)).ToLookup(EmittedName, name => name.Sym, StringComparer.Ordinal);
+        foreach (var hiding in needed.SelectMany(names => DeclaredByName[names.Key].Where(name => !names.Contains(name.Sym))).ToList()) RenameVariable(hiding);
+        _declaredByName = null;
+    }
+
+    /// <summary>
+    /// Renames the parameters and variables inside of a class that are named like the class or its
+    /// base class, which the code generated for its constructors and <c>super</c> calls refers to.
+    /// </summary>
+    private void RenameNamesHidingClass(EmittedClass current)
+    {
+        var hiding = DeclaredByName[current.Name].Where(name => name.Sym != current.Declaration.Name.Sym)
+            .Concat(current.BaseName == null ? [] : DeclaredByName[current.BaseName].Where(name => name.Sym != current.Declaration.BaseClass!.Sym))
+            .Select(name => name.Sym)
+            .ToHashSet();
+        if (hiding.Count == 0) return;
+
+        foreach (var name in NodeTree.Index(current.Declaration).Values.SelectMany(VariableUsage.NamesBoundBy).Where(name => hiding.Contains(name.Sym))) RenameVariable(name);
+    }
+
+    private void RenameVariable(NameRef name)
+    {
+        var isGlobal = pkg.Syms.GetByID(name.Sym, out var symbol) && (symbol.Flags & (SymbolFlags.Global | SymbolFlags.External)) != 0;
+        if (!isGlobal && !_renamed.ContainsKey(name.Sym)) _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+    }
+
+    /// <summary>The names the default methods <paramref name="declaration"/> takes over from its interfaces refer to, without the variables of their own.</summary>
+    private IEnumerable<NameRef> NamesOfDefaults(ClassDecl declaration)
+    {
+        if (!TryResolveType<ClassType>(declaration.Name, out var type)) return [];
+
+        return type.InheritedDefaults.Where(inherited => ExportedDefaultOf(inherited) == null).SelectMany(inherited =>
+        {
+            var method = inherited.Method;
+            var body = method.ReturnStmt == null ? method.Body ?? [] : [.. method.Body ?? [], method.ReturnStmt];
+            var nodes = body.SelectMany(statement => NodeTree.Index(statement).Values).ToList();
+            var own = method.Parameters.Select(parameter => parameter.Name).Concat(nodes.SelectMany(VariableUsage.NamesBoundBy)).Select(name => name.Sym).ToHashSet();
+            return nodes.SelectMany(VariableUsage.NamesUsedBy).Where(name => !own.Contains(name.Sym) && name.Name != "self");
+        });
+    }
+}

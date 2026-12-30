@@ -46,7 +46,7 @@ public sealed partial class InferTypesPass
         {
             if (!IsMissingOperator(pc, receiverType, argumentType, metamethod, out var classType)) return false;
 
-            var expected = IsOrder(binary.Op) ? "number or string" : binary.Op == BinaryOp.Concat ? "string or number" : "number";
+            var expected = IsOrder(binary.Op) || binary.Op == BinaryOp.Concat ? NumberOrString : "number";
             var spelling = isSwapped ? $", which 'a {OperatorSymbol(metamethod).Replace('<', '>')} b' calls as 'b {OperatorSymbol(metamethod)} a'" : "";
             pc.Diag.ReportWithHelp(receiver.Span, DiagnosticCode.ErrTypeMismatch,
                 $"'{classType.Name}' has no 'operator {OperatorSymbol(metamethod)}'{spelling}", null, expected, TypeName(pc, receiverType));

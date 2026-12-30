@@ -241,7 +241,7 @@ annotationArgList
     ;
 
 annotationArg
-    : NAME ASSIGN expr                                           # NamedAnnotationArg
+    : memberName ASSIGN expr                                     # NamedAnnotationArg
     | expr                                                        # PositionalAnnotationArg
     ;
 
@@ -276,7 +276,7 @@ importBody
     ;
 
 importName
-    : NAME (AS NAME)?
+    : memberName (AS memberName)?
     ;
 
 // -----------------------------------------------------------------------------
@@ -298,7 +298,7 @@ enumDecl
     ;
 
 enumMember
-    : annotationList NAME (ASSIGN expr)?
+    : annotationList nameAfterValue (ASSIGN expr)?
     ;
 
 // -----------------------------------------------------------------------------
@@ -317,12 +317,20 @@ classModifier
     ;
 
 classMember
-    : annotationList (LOCAL | PROTECTED)? STATIC? NAME typeAnnotation? (ASSIGN expr)?     # ClassFieldMember
+    : annotationList (LOCAL | PROTECTED)? STATIC? classField                               # ClassFieldMember
     | annotationList (LOCAL | PROTECTED)? STATIC? OVERRIDE? ASYNC? FUNCTION memberName funcBody # ClassMethodMember
     | annotationList PROTECTED? ABSTRACT ASYNC? FUNCTION memberName funcSignature         # ClassAbstractMethodMember
     | annotationList LOCAL? CONSTRUCTOR funcBody                                           # ClassConstructorMember
     | annotationList operatorKeyword operatorSymbol funcBody                               # ClassOperatorMember
-    | annotationList OVERRIDE? NAME NAME funcBody                                          # ClassAccessorMember
+    | annotationList OVERRIDE? NAME memberName funcBody                                    # ClassAccessorMember
+    ;
+
+// A field named like one of Nebra's keywords needs a type or a value, to tell the name from a
+// modifier: `override` alone belongs to the member after it.
+classField
+    : nameAfterValue typeAnnotation (ASSIGN expr)?
+    | nameAfterValue ASSIGN expr
+    | NAME
     ;
 
 // --- Overloadable Operators ---
@@ -423,8 +431,8 @@ extendDecl
     ;
 
 extendMethod
-    : annotationList ASYNC? FUNCTION NAME funcBody                                   # ExtendFunctionMember
-    | annotationList NAME NAME funcBody                                              # ExtendGetterMember
+    : annotationList ASYNC? FUNCTION memberName funcBody                             # ExtendFunctionMember
+    | annotationList NAME memberName funcBody                                        # ExtendGetterMember
     | annotationList operatorKeyword operatorSymbol funcBody                         # ExtendOperatorMember
     ;
 
@@ -614,8 +622,8 @@ declareFuncName
 
 // An extension block in a declaration file: signatures without bodies.
 declareExtendMethod
-    : annotationList ASYNC? FUNCTION NAME funcSignature                              # DeclareExtendFunctionMember
-    | annotationList NAME NAME funcSignature                                         # DeclareExtendGetterMember
+    : annotationList ASYNC? FUNCTION memberName funcSignature                        # DeclareExtendFunctionMember
+    | annotationList NAME memberName funcSignature                                   # DeclareExtendGetterMember
     | annotationList operatorKeyword operatorSymbol funcSignature                    # DeclareExtendOperatorMember
     ;
 
@@ -848,6 +856,7 @@ expr
     | TRUE                                                      # TrueLiteral
     | FALSE                                                     # FalseLiteral
     | number                                                    # NumberLiteral
+    | LUAJIT_NUMBER                                             # LuaJitNumberLiteral
     | str                                                       # StringLiteral
     | ELLIPSIS                                                  # VarargExpr
     | functionDef                                               # FunctionDefExpr
@@ -872,8 +881,8 @@ expr
     // --- Postfix ---
 
     | expr BANG                                                 # NonNilAssertExpr
-    | expr INC                                                  # PostIncExpr
-    | expr DEC                                                  # PostDecExpr
+    | expr {IsOnSameLine()}? INC                                # PostIncExpr
+    | expr {IsOnSameLine()}? DEC                                # PostDecExpr
 
     // --- Binary Operators (high → low precedence) ---
 
@@ -987,6 +996,17 @@ memberName
     | CONTINUE
     ;
 
+// A member name that follows the value of another member without anything in between, as in a class
+// or an enum. `as`, `is` and `instanceof` would continue that value.
+nameAfterValue
+    : NAME
+    | DECLARE | ENUM | EXPORT | IMPORT | CASE | MATCH | MODULE | MUT | WHEN
+    | ASYNC | AWAIT | ABSTRACT | CLASS | INTERFACE | EXTENDS | EXTEND | IMPLEMENTS | CONSTRUCTOR
+    | STATIC | NEW | SUPER | OVERRIDE | PROTECTED | TYPEOF | KEYOF | DEFER | GUARD
+    | TRY | CATCH | FINALLY
+    | CONTINUE
+    ;
+
 // --- Variables (assignment targets) ---
 
 var
@@ -1047,7 +1067,7 @@ fieldList
 field
     : LBRACK expr RBRACK ASSIGN expr                            # BracketField
     | memberName ASSIGN expr                                    # NameField
-    | ASYNC? FUNCTION NAME funcBody                             # FunctionField
+    | ASYNC? FUNCTION memberName funcBody                       # FunctionField
     | expr                                                      # ValueField
     ;
 
@@ -1065,6 +1085,7 @@ number
     | HEX                                                       # HexLit
     | FLOAT                                                     # FloatLit
     | HEX_FLOAT                                                 # HexFloatLit
+    | MALFORMED_NUMBER                                          # MalformedLit
     ;
 
 str
@@ -1247,6 +1268,18 @@ HEX_FLOAT
     : '0' [xX] HexDigit+ '.' HexDigit* HexExponentPart?
     | '0' [xX] '.' HexDigit+ HexExponentPart?
     | '0' [xX] HexDigit+ HexExponentPart
+    ;
+
+// The 64-bit integers and imaginary numbers of LuaJIT, such as `1LL`, `0x10ULL` and `2.5i`.
+LUAJIT_NUMBER
+    : (Digit+ | '0' [xX] HexDigit+) [uU]? [lL] [lL]
+    | (INT | HEX | Digit+ '.' Digit+ ExponentPart? | Digit+ ExponentPart | HEX_FLOAT) [iI]
+    ;
+
+// Digits that run into letters, such as `0x`, `1e` or `12px`. The rules above win where they read
+// as much.
+MALFORMED_NUMBER
+    : Digit+ ('.' Digit+)? [a-zA-Z_] [a-zA-Z_0-9]*
     ;
 
 // -----------------------------------------------------------------------------

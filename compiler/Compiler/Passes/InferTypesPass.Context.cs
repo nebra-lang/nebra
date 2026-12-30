@@ -185,7 +185,7 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>Records the rules written on a field of a contract, reporting those that are malformed or do not fit the field's type.</summary>
-    private static void ReadContractRules(PassContext pc, InterfaceType contract, InterfaceFieldNode field, Type fieldType)
+    private void ReadContractRules(PassContext pc, InterfaceType contract, InterfaceFieldNode field, Type fieldType)
     {
         var rules = new List<ContractRule>();
         foreach (var annotation in field.Annotations.Where(annotation => !BuiltinAnnotations.IsBuiltin(annotation.Name.Name)))
@@ -199,7 +199,7 @@ public sealed partial class InferTypesPass
 
             if (!RuleFits(rule, fieldType))
             {
-                pc.Diag.Report(annotation.Span, DiagnosticCode.ErrContractRuleType, annotation.Name.Name, fieldType.ToString() ?? "");
+                pc.Diag.Report(annotation.Span, DiagnosticCode.ErrContractRuleType, annotation.Name.Name, TypeName(pc, fieldType.ID));
                 continue;
             }
 
@@ -307,7 +307,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types the implicit <c>self</c> of <c>function a.b:method(...)</c> as what <c>a.b</c> is,
-    /// the table the method is called on.
+    /// the table the method is called on. A method added to the <c>string</c> library is called on
+    /// a string.
     /// </summary>
     private void TypeMethodSelf(PassContext pc, FunctionDecl declaration)
     {
@@ -315,6 +316,7 @@ public sealed partial class InferTypesPass
         if (!pc.Pkg!.Scopes.EnclosingScope(declaration.ID, out var scope) || !pc.Pkg.Scopes.LookupOnlyCurrent(scope, "self", out var self)) return;
 
         var owner = TypeOfPath(pc, declaration.NamePath);
+        if (owner != null && owner == pc.Types.PrimString.MethodLibrary) owner = pc.Types.PrimString;
         pc.Pkg.Syms.SetType(self, owner != null ? StripNil(pc, owner.ID) : pc.Types.PrimAny.ID);
     }
 

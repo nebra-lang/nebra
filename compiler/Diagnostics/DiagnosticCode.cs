@@ -224,6 +224,24 @@ public enum DiagnosticCode
     WrnUnclosedInterpolation = 0x1018,
 
     [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the number '{0}' is not available on the '{1}' target")]
+    [Help("only LuaJIT has 64-bit integers and imaginary numbers of this kind; write the number without its suffix, or set the target to 'jit'")]
+    ErrNumberOfLuaJit = 0x1020,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the parameter '{0}' has no value yet where the default value of '{1}' is evaluated")]
+    [Help("default values are filled in from left to right; use only the parameters in front of '{1}'")]
+    ErrParameterWithoutValue = 0x1021,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'self' is not available in {0}: the object does not exist yet")]
+    [Help("compute the value with a static function, or set it in the constructor after 'super(...)'")]
+    ErrSelfBeforeInstance = 0x1022,
+
+    [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]
     ErrAltBooleanOperatorsDisabled = 0x0006,
@@ -644,7 +662,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("'{0}' is already a member of '{1}'")]
+    [Format("'{0}' is already a member of {1}")]
     ErrDuplicateMember = 0x4052,
 
     [Level(DiagnosticLevel.Error)]

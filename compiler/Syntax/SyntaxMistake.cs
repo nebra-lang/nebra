@@ -107,7 +107,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
+            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
+            ?? IncrementOfValue(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -270,6 +271,37 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (context is not NebraParser.ExtendDeclContext && context?.Parent is not NebraParser.ExtendDeclContext) return null;
 
         return Unexpected("an extension cannot add a field", $"it adds methods, getters and operators, such as `get {previous.Text}(): type`") with { Token = previous };
+    }
+
+    /// <summary>
+    /// A <c>++</c> or <c>~~</c> beside a call. Behind one it reads as the start of the next statement,
+    /// so the error shows further down.
+    /// </summary>
+    private static SyntaxMistake? IncrementOfValue(Parser parser, IToken token)
+    {
+        var symbol = IncrementAround(parser.Context) ?? IncrementBehindCall(parser, token);
+        return symbol == null || symbol == PreviousToken(parser, token) && token.Type == TokenConstants.EOF && PreviousToken(parser, symbol)?.Line != symbol.Line ? null : Unexpected($"`{symbol.Text}` needs a variable, a field or an element", "the value of a call belongs to none; store it in a variable first") with { Token = symbol };
+    }
+
+    private static IToken? IncrementAround(ParserRuleContext? context)
+    {
+        while (context is not (null or NebraParser.IncDecStatContext or NebraParser.ArgsContext or NebraParser.BlockContext)) context = context.Parent as ParserRuleContext;
+        return context is NebraParser.IncDecStatContext { Start: { Type: NebraParser.INC or NebraParser.DEC } symbol } ? symbol : null;
+    }
+
+    private static IToken? IncrementBehindCall(Parser parser, IToken token)
+    {
+        var (current, line, lines) = (token, token.Line, 1);
+        while (PreviousToken(parser, current) is { } previous)
+        {
+            if (previous.Line != line) (line, lines) = (previous.Line, lines + 1);
+            if (lines > 2) return null;
+            if (previous.Type is NebraParser.INC or NebraParser.DEC && current.Line > previous.Line
+                && PreviousToken(parser, previous) is { Type: NebraParser.RPAREN } call && call.Line == previous.Line) return previous;
+            current = previous;
+        }
+
+        return null;
     }
 
     /// <summary>Type arguments written behind the class of a <c>new</c>, as in other languages.</summary>
@@ -449,12 +481,13 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (WordsOfOtherLanguages.TryGetValue(token.Text, out var hint)) return hint;
         if (previous != null && WordsOfOtherLanguages.TryGetValue(previous.Text, out hint)) return hint;
         if (token.Type == NebraParser.END) return "there is no open block it could close";
+        if (token.Type == NebraParser.EQ) return "`==` compares two values; write `=` to assign";
         if (startsLine && token.Type is NebraParser.DSLASH or NebraParser.HASH) return "a comment starts with `--`";
 
         var next = TextBehind(token);
         if (token.Type == NebraParser.ASSIGN && next.StartsWith('>')) return "an anonymous function is written `function(x) ... end`";
-        if (token.Type is NebraParser.PLUS or NebraParser.MINUS or NebraParser.STAR or NebraParser.SLASH or NebraParser.CONCAT
-            && next.StartsWith('='))
+        if (token.Type is NebraParser.PLUS or NebraParser.MINUS or NebraParser.STAR or NebraParser.SLASH or NebraParser.DSLASH or NebraParser.PERCENT
+                or NebraParser.CARET or NebraParser.CONCAT or NebraParser.QQ && next.StartsWith('='))
             return $"there is no `{token.Text}=`; write `x = x {token.Text} y`";
         return token.Type == NebraParser.QMARK && next.StartsWith(':') ? "the `?` belongs to the type: `name: type?`" : null;
     }
@@ -473,7 +506,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         return parser.TokenStream.Get(index);
     }
 
-    private static IToken? PreviousToken(Parser parser, IToken token)
+    /// <summary>The token of the code in front of <paramref name="token"/>, comments left out.</summary>
+    public static IToken? PreviousToken(Parser parser, IToken token)
     {
         for (var index = token.TokenIndex - 1; index >= 0; index--)
         {

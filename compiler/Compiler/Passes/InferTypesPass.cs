@@ -2003,6 +2003,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case BoolLiteralExpr:
                 result = LiteralTypeOf(pc, expr, tt.PrimBool);
                 break;
+            case NumberLiteralExpr { Kind: NumberKind.LuaJit } number:
+                if (pc.Config.Target != LuaVersion.LuaJIT)
+                    pc.Diag.Report(number.Span, DiagnosticCode.ErrNumberOfLuaJit, number.Raw, TargetName(pc));
+                result = tt.PrimAny.ID;
+                break;
             case NumberLiteralExpr:
                 result = LiteralTypeOf(pc, expr, tt.PrimNumber);
                 break;
@@ -2319,7 +2324,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 t = StripNil(pc, t);
                 if (!OperandsOf(pc, t).All(operand => IsStringLike(pc, operand.ID) || IsTableLike(pc, operand.ID)))
                 {
-                    pc.Diag.Report(un.Operand.Span, DiagnosticCode.ErrTypeMismatch, "string or table", TypeName(pc, t));
+                    ReportOperand(pc, un.Operand.Span, "string' or 'table", t, "`#` gives the length of a string or a table");
                 }
 
                 return tt.PrimNumber.ID;
@@ -2575,7 +2580,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 if (InterfaceMember(ift, dot.FieldName.Name) is not { } member)
                 {
-                    pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, ift.Name, dot.FieldName.Name);
+                    var help = ift.Origin == null ? $"check the name for a typo; what the declarations leave out is added with `declare interface {ift.Name} ... end`" : null;
+                    pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, help, null, ift.Name, dot.FieldName.Name);
                     return pc.Types.PrimAny.ID;
                 }
 
@@ -3879,7 +3885,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         EnsureNotNil(pc, span, t);
         if (OperandsOf(pc, t).All(operand => operand.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveString or TypeKind.PrimitiveNumber)) return;
-        pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, "string or number", TypeName(pc, t));
+        ReportOperand(pc, span, NumberOrString, t, "only strings and numbers can be joined; turn the value into text with `tostring(...)`");
     }
 
     private bool IsText(PassContext pc, TypID t) =>

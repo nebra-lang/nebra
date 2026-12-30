@@ -63,12 +63,12 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
     /// <summary>Reports a field an interface declares twice, and a method it declares twice with the same parameters.</summary>
     private void ValidateMembers(InterfaceDecl declaration)
     {
-        ReportRepeated(declaration.Fields.Select(field => field.Name), field => field.Name, declaration.Name.Name);
+        ReportRepeated(declaration.Fields.Select(field => field.Name), field => field.Name, $"'{declaration.Name.Name}'");
 
         var signatures = declaration.Methods.ToDictionary(method => method.Name, method =>
             $"{method.Name.Name}({string.Join(", ", method.Parameters.Select(ParameterKey))}) @{Annotations.BuiltinAnnotations.ExtractSide(method.Annotations)}",
             ReferenceEqualityComparer.Instance);
-        ReportRepeated(declaration.Methods.Select(method => method.Name), method => signatures[method], declaration.Name.Name);
+        ReportRepeated(declaration.Methods.Select(method => method.Name), method => signatures[method], $"'{declaration.Name.Name}'");
 
         static string ParameterKey(Parameter parameter) => $"{(parameter.IsVararg ? "..." : "")}{parameter.TypeAnnotation?.ResolvedType.ToString() ?? "any"}";
     }

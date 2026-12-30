@@ -308,15 +308,10 @@ internal partial class IRVisitor
             NebraParser.NamedImportContext named => new ImportStmt(NewNodeID, SpanFromCtx(context), ImportKind.Named,
                 module)
             {
-                Specifiers = named.importName().Select(n =>
+                Specifiers = named.importName().Select(name =>
                 {
-                    var names = n.NAME();
-                    return new ImportSpecifier(
-                        NewNodeID,
-                        NameRefFromTerm(names[0]),
-                        names.Length > 1 ? NameRefFromTerm(names[1]) : null,
-                        SpanFromCtx(n)
-                    );
+                    RejectKeywordAsVariable(name);
+                    return Specifier(name);
                 }).ToList()
             },
             NebraParser.DefaultImportContext def => new ImportStmt(NewNodeID, SpanFromCtx(context),
@@ -409,13 +404,24 @@ internal partial class IRVisitor
         return new ImportStmt(NewNodeID, SpanFromCtx(context), ImportKind.Named, NameRefFromString(context.str()))
         {
             IsReExport = true,
-            Specifiers = context.importName().Select(name =>
-            {
-                var names = name.NAME();
-                return new ImportSpecifier(NewNodeID, NameRefFromTerm(names[0]),
-                    names.Length > 1 ? NameRefFromTerm(names[1]) : null, SpanFromCtx(name));
-            }).ToList()
+            Specifiers = context.importName().Select(Specifier).ToList()
         };
+    }
+
+    private ImportSpecifier Specifier(NebraParser.ImportNameContext name)
+    {
+        var alias = name.memberName(1);
+        return new ImportSpecifier(NewNodeID, NameRefFromMember(name.memberName(0)), alias != null ? NameRefFromMember(alias) : null, SpanFromCtx(name));
+    }
+
+    /// <summary>Reports an import that would declare a variable named like a keyword, which a member of a module may be.</summary>
+    private void RejectKeywordAsVariable(NebraParser.ImportNameContext name)
+    {
+        if (name.memberName().LastOrDefault() is not { } variable || variable.NAME() != null || variable.exception != null) return;
+
+        var keyword = variable.GetText();
+        diag.ReportWithHelp(SpanFromCtx(variable), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
+            $"`{keyword}` is a keyword and cannot be the name of a variable; import it under another one: `{name.memberName(0).GetText()} as other`", null, $"unexpected `{keyword}`");
     }
 
     public override Node VisitExportLocal(NebraParser.ExportLocalContext context)

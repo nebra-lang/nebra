@@ -85,10 +85,16 @@ public sealed partial class InferTypesPass
             var operands = OperandsOf(pc, type);
             var isOrdered = operands.All(operand => operand.Kind is TypeKind.PrimitiveNumber or TypeKind.PrimitiveAny)
                 || operands.All(operand => operand.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveAny);
-            if (!isOrdered) pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch, "number or string", TypeName(pc, type));
+            if (!isOrdered) ReportOperand(pc, span, NumberOrString, type, "`<`, `>`, `<=` and `>=` compare two numbers or two strings; find out first which one the value is");
             return isOrdered;
         }
     }
+
+    private const string NumberOrString = "number' or 'string";
+
+    /// <summary>Reports an operand of the type <paramref name="actual"/> where an operator takes one of several types.</summary>
+    private void ReportOperand(PassContext pc, TextSpan span, string expected, TypID actual, string help) =>
+        pc.Diag.ReportWithHelp(span, DiagnosticCode.ErrTypeMismatch, help, null, expected, TypeName(pc, actual));
 
     /// <summary>
     /// Warns about <c>==</c> between values that are never equal: a literal the other side cannot be,

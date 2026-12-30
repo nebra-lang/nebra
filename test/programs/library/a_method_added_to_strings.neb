@@ -1,0 +1,8 @@
+function string:trim(): string return (self:gsub("^%s+", "")) end
+function string:twice(): string return self .. self .. #self end
+local lib: any = string
+print(lib.trim("  a"), lib.twice("ab"))    --> a	abab2
+extend string
+    function shout(): string return self:upper() .. "!" end
+end
+print(("a"):shout())    --> A!
