@@ -43,4 +43,4 @@ print(check(new Amount(4)), check(new Amount(5)), check(nil))    --> four	anothe
 print(maybe == 4 and "and" or "or", not (maybe == 4))    --> and	false
 local overridden: Amount = new Doubled(2)
 print(overridden == 4)    --> true
-print(4 == maybe, 4 == new Amount(4))    --> false	false
+print(4 == maybe, 4 == new Amount(4))    --!! W2030 W2030 --> false	false

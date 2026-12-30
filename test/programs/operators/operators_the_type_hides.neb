@@ -15,7 +15,7 @@ class W extends B
 end
 local b: B = new W()
 local v: any = new V()
-print(b == 4, v == 4, v ~= 4)    --> false	false	true
+print(b == 4, v == 4, v ~= 4)    --!! W2030 --> false	false	true
 class Circle
     radius: number = 2
     operator *(factor: number): number return self.radius * factor end

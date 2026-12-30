@@ -161,12 +161,12 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Warns about <c>==</c> between values that are never equal: a literal the other side cannot be,
-    /// such as a misspelled member of a union, or members of two enums. Two values that may both be
-    /// <c>nil</c> are equal then, whatever their types are.
+    /// such as a misspelled member of a union, members of two enums, or a table and a number. Two values
+    /// that may both be <c>nil</c> are equal then, whatever their types are.
     /// </summary>
     private void CheckComparable(PassContext pc, BinaryExpr bin)
     {
-        if (LiteralValue.Of(Unparen(bin.Left)) != null && LiteralValue.Of(Unparen(bin.Right)) != null) return;
+        if (LiteralValue.Of(Unparen(bin.Left)) is { } first && LiteralValue.Of(Unparen(bin.Right)) is { } second && first.Kind == second.Kind) return;
 
         var (left, right) = (ComparedTypes(pc, bin.Left), ComparedTypes(pc, bin.Right));
         if (left == null || right == null) return;
@@ -190,6 +190,8 @@ public sealed partial class InferTypesPass
     {
         (EnumType enumeration, LiteralType literal) => HasValue(enumeration, literal.Value),
         (LiteralType literal, EnumType enumeration) => HasValue(enumeration, literal.Value),
+        (ClassType { IsCompiledFromSource: true }, ClassType { IsCompiledFromSource: true }) => IsTypeAssignable(pc, one.ID, other.ID) || IsTypeAssignable(pc, other.ID, one.ID),
+        _ when !IsPlainValue(one) || !IsPlainValue(other) => LuaTypeNames(one).Intersect(LuaTypeNames(other)).Any(),
         _ => IsTypeAssignable(pc, one.ID, other.ID) || IsTypeAssignable(pc, other.ID, one.ID),
     };
 
@@ -205,8 +207,7 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// The types an operand of <c>==</c> is declared with, regardless of what conditions told about
-    /// it since; <c>null</c> when one of them is no plain value such as a literal, so equal values
-    /// cannot be ruled out.
+    /// it since; <c>null</c> when nothing is known about one of them, so equal values cannot be ruled out.
     /// </summary>
     private List<Type>? ComparedTypes(PassContext pc, Expr operand)
     {
@@ -214,11 +215,11 @@ public sealed partial class InferTypesPass
         if (LiteralValue.Of(operand) is { } literal) return [pc.Types.LiteralOf(literal)];
 
         var members = MembersOf(pc, Evaluate(pc, DeclaredTypeOf(pc, operand))).Where(member => member.Kind != TypeKind.PrimitiveNil).ToList();
-        return members.Count > 0 && members.All(IsPlain) ? members : null;
-
-        static bool IsPlain(Type member) => member is LiteralType or EnumType
-            || member.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool;
+        return members.Count > 0 && members.TrueForAll(member => LuaTypeNames(member).Length < AllLuaTypeNames.Length) ? members : null;
     }
+
+    private static bool IsPlainValue(Type type) => type is LiteralType or EnumType
+        || type.Kind is TypeKind.PrimitiveString or TypeKind.PrimitiveNumber or TypeKind.PrimitiveBool;
 
     /// <summary>The type a typed <paramref name="value"/> is declared with, regardless of what conditions told about it since.</summary>
     private TypID DeclaredTypeOf(PassContext pc, Expr value) =>

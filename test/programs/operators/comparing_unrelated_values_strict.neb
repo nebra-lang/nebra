@@ -1,0 +1,25 @@
+--! [rules]
+--! strict_nil = true
+class A end
+class B extends A end
+class C end
+interface Named
+    name: string
+end
+print(new A() == 5)    --!! W2030 --> false
+print({} == 5)    --!! W2030 --> false
+print(1 == "a")    --!! W2030 --> false
+print(true == 5, 1 == 2, "a" == "a")    --!! W2030 --> false	false	true
+print({ 1 } == "a", print == 5, new A() ~= new C())    --!! W2030 W2030 W2030 --> false	false	true
+print(new A() == new B(), {} == {}, new A() == {})    --> false	false	false
+local a: number = 1
+local t: { [string]: number } = {}
+local f = function() end
+local other: any = nil
+print(a == t, a == f, f == other, t == other)    --!! W2030 W2030 --> false	false	false	false
+local n: Named = { name = "x" }
+print(new A() == n, coroutine.running() == a, io.stdout == t)    --!! W2030 --> false	false	false
+print(type(a) == 5, #t == t, (a > 1) == t)    --!! W2030 W2030 W2030 --> false	false	false
+local function id<T>(x: T, y: T): boolean return x == y end
+local function mixed<T extends A>(x: T): boolean return x == 5 end
+print(id(1, 1), mixed(new A()))    --> true	false
