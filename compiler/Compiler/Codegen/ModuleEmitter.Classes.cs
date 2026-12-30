@@ -408,6 +408,9 @@ internal sealed partial class ModuleEmitter
     /// <summary>Writes the creation of an instance that starts with <paramref name="fields"/>.</summary>
     private void EmitInstance(string start, EmittedClass current, List<(string Name, Expr Value)> fields)
     {
+        var values = fields.Select(field => field.Value).ToList();
+        if ((values.Find(value => EffectsOf([value]).RunsCode) ?? values.FirstOrDefault()) is { } first) _gen.MarkSourceLine(first.Span.StartLn);
+
         _gen.Statement(() =>
         {
             var entries = fields

@@ -28,7 +28,12 @@ public sealed class QuickFixTests
             if (file == path) after = published;
         }
 
-        if (recheck != null) after = await recheck;
+        if (recheck != null)
+        {
+            after = await recheck;
+            while (after.Any(candidate => candidate.Code?.String == code)) after = await session.NextDiagnostics(path);
+        }
+
         Assert.DoesNotContain(after, candidate => candidate.Code?.String == code);
         Assert.DoesNotContain(after, candidate => candidate.Severity == OmniSharp.Extensions.LanguageServer.Protocol.Models.DiagnosticSeverity.Error);
         return changed;

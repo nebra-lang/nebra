@@ -184,7 +184,10 @@ internal sealed partial class ModuleEmitter
         for (var i = 0; i < operands.Length; i++)
         {
             var operand = operands[i];
-            codes[i] = _gen.Isolate(() => operand.Write?.Invoke() ?? Lower(operand.Expression, isOpen: operand.IsOpen), out prerequisites[i]);
+            var statements = (OutputBuffer?)null;
+            codes[i] = _gen.AtSourceLine(operand.Expression.Span.StartLn, () =>
+                _gen.Isolate(() => operand.Write?.Invoke() ?? Lower(operand.Expression, isOpen: operand.IsOpen), out statements));
+            prerequisites[i] = statements;
             if (prerequisites[i] != null) last = i;
         }
 
@@ -202,7 +205,7 @@ internal sealed partial class ModuleEmitter
         for (var i = 0; i < operands.Length; i++)
         {
             if (prerequisites[i] is { } statements) _gen.Prerequisite(statements);
-            if (isStored[i]) codes[i] = Spill(codes[i]);
+            if (isStored[i]) codes[i] = _gen.AtSourceLine(operands[i].Expression.Span.StartLn, () => Spill(codes[i]));
             codes[i] = codes[i].AtLeast(operands[i].Minimum);
         }
 

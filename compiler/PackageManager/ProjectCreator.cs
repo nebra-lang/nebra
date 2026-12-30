@@ -1,6 +1,7 @@
 ﻿using System.Net.Http;
 using Nebra.Compiler;
 using Nebra.Configuration;
+using Nebra.Diagnostics;
 using Nebra.Runtime;
 
 namespace Nebra.PackageManager;
@@ -290,43 +291,35 @@ public sealed class ProjectCreator
         {
             Environment.CurrentDirectory = projectDir;
 
-            string luaPath;
-            string? tempCompileDir = null;
+            var luaPath = setupPath;
+            var locations = new SourceLocations();
+            using var temporary = new TemporaryDirectory("nebra-setup");
 
             if (setupPath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
             {
-                tempCompileDir = Path.Combine(Path.GetTempPath(), "nebra-setup-" + Guid.NewGuid().ToString("N")[..8]);
-                Directory.CreateDirectory(tempCompileDir);
-
                 var compiler = new NebraCompiler { Config = new Config() };
                 compiler.AddSource(setupPath);
                 var ok = compiler.Compile();
+                foreach (var diagnostic in compiler.Diagnostics.Diagnostics)
+                    await Console.Error.WriteLineAsync(DiagnosticRenderer.Render(diagnostic) + "\n");
                 if (!ok)
                 {
-                    foreach (var diag in compiler.Diagnostics.Diagnostics)
-                        await Console.Error.WriteLineAsync(diag.ToString());
                     await Console.Error.WriteLineAsync("error: failed to compile setup.neb.");
                     return 1;
                 }
 
-                luaPath = Path.Combine(tempCompileDir, "setup.lua");
-                await WriteCompiledLuaAsync(compiler, setupPath, luaPath);
-            }
-            else
-            {
-                luaPath = setupPath;
+                luaPath = Path.Combine(temporary.Path, "setup.lua");
+                var script = compiler.Packages.Values.SelectMany(package => package.Files)
+                    .First(file => string.Equals(file.Filename, setupPath, StringComparison.OrdinalIgnoreCase));
+                await File.WriteAllTextAsync(luaPath, script.GeneratedLua);
+                locations.Add(luaPath, Path.GetFileName(setupPath), script.GeneratedLineSources ?? []);
             }
 
-            using var runtime = new NebraRuntime();
+            using var runtime = new NebraRuntime { Command = "nebra create", ErrorTranslator = locations.Translate };
             runtime.AddPackagePath(projectDir);
-            var success = runtime.RunFile(luaPath);
-
-            if (tempCompileDir != null)
-            {
-                try { Directory.Delete(tempCompileDir, recursive: true); } catch { }
-            }
-
-            if (!success) return 1;
+            runtime.SetArguments([]);
+            runtime.BeforeExit(temporary.Delete);
+            if (!runtime.RunFile(luaPath)) return 1;
 
             Console.WriteLine();
             Console.WriteLine($"\x1b[32m✓\x1b[0m Project created at {projectDir}");
@@ -336,32 +329,6 @@ public sealed class ProjectCreator
         {
             Environment.CurrentDirectory = originalCwd;
         }
-    }
-
-    private static async Task WriteCompiledLuaAsync(NebraCompiler compiler, string setupPath, string luaPath)
-    {
-        foreach (var pkg in compiler.Packages.Values)
-        {
-            foreach (var file in pkg.Files)
-            {
-                if (string.IsNullOrEmpty(file.GeneratedLua)) continue;
-                if (!string.Equals(file.Filename, setupPath, StringComparison.OrdinalIgnoreCase)) continue;
-                await File.WriteAllTextAsync(luaPath, file.GeneratedLua);
-                return;
-            }
-        }
-
-        foreach (var pkg in compiler.Packages.Values)
-        {
-            foreach (var file in pkg.Files)
-            {
-                if (string.IsNullOrEmpty(file.GeneratedLua)) continue;
-                await File.WriteAllTextAsync(luaPath, file.GeneratedLua);
-                return;
-            }
-        }
-
-        throw new InvalidOperationException("setup.neb compiled to no output");
     }
 
     private async Task<string> ResolveGitRefAsync(string barePath, PackageSpec spec)

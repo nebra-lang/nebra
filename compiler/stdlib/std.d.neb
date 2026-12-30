@@ -18,6 +18,8 @@ declare _G: { [string]: any }
 declare _ENV: { [string]: any }
 --- The running Lua version, such as `"Lua 5.4"`.
 declare _VERSION: string
+--- The arguments the program was started with: what follows `--` of `nebra run`, or the arguments of the `lua` command. Empty without any; hosts that embed Lua usually do not set it.
+declare arg: string[]
 
 -- --- Built-in Functions ----------------------------------------------------
 

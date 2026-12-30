@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using KeraLua;
 using Nebra.Runtime.Bindings;
 using Nebra.Runtime.Library;
@@ -8,10 +9,55 @@ namespace Nebra.Runtime;
 /// <summary>
 /// Thin wrapper around an embedded Lua 5.4 interpreter (KeraLua) used to execute
 /// Nebra-transpiled Lua code directly from the <c>nebra run</c> command. Instances of
-/// this class own a native Lua state — dispose them to free it.
+/// this class own a native Lua state - dispose them to free it.
 /// </summary>
 public sealed class NebraRuntime : IDisposable
 {
+    /// <summary>
+    /// Returns the text of any error value. An object with a <c>message</c>, such as an instance of an
+    /// error class, is shown by it, as the address Lua prints for a table tells nothing.
+    /// </summary>
+    private const string ErrorTextSource = """
+        local type, tostring, pcall, getmetatable = type, tostring, pcall, getmetatable
+        local function textOf(value)
+            local text = tostring(value)
+            if type(value) ~= "table" then return text end
+            local metatable = getmetatable(value)
+            if type(metatable) == "table" and metatable.__tostring ~= nil then return text end
+            local message = value.message
+            if type(message) ~= "string" then return text end
+            local name = type(metatable) == "table" and metatable.__name
+            return type(name) == "string" and name .. ": " .. message or message
+        end
+        return function(value)
+            local succeeded, text = pcall(textOf, value)
+            return succeeded and text or "an error of type " .. type(value) .. " whose text cannot be read"
+        end
+        """;
+
+    /// <summary>Returns a function that writes out what <c>io.write</c> holds back in its buffer.</summary>
+    private const string FlushOutputSource = """
+        local pcall, output, flush = pcall, io.stdout, io.stdout.flush
+        return function() pcall(flush, output) end
+        """;
+
+    private const string TranslatedErrorTextSource = """
+        local errorText, translate = ...
+        return function(value) return translate(errorText(value)) end
+        """;
+
+    private const string BeforeExitSource = """
+        local before, exit = ..., os.exit
+        os.exit = function(...)
+            before()
+            return exit(...)
+        end
+        """;
+
+    private const string HelperName = "=[nebra]";
+
+    private readonly int _errorText;
+    private readonly int? _flushOutput;
     private bool _disposed;
 
     /// <summary>
@@ -27,6 +73,9 @@ public sealed class NebraRuntime : IDisposable
     /// </summary>
     internal readonly List<LuaFunction> PinnedDelegates = [];
 
+    /// <summary>The CLR instances scripts hold a userdata of, by the address of the userdata.</summary>
+    internal readonly Dictionary<nint, object> Instances = [];
+
     /// <summary>
     /// Maps a CLR <see cref="Type"/> to the <see cref="Bindings.NebraClass"/> that was
     /// registered for it. Used by the marshaller to push a CLR instance back into Lua
@@ -37,14 +86,94 @@ public sealed class NebraRuntime : IDisposable
     /// <summary>Rewrites an error before it is printed, such as to point at the original source.</summary>
     public Func<string, string>? ErrorTranslator { get; set; }
 
+    /// <summary>The command errors are reported under.</summary>
+    public string Command { get; init; } = "nebra run";
+
     public NebraRuntime() : this(sandboxed: false) { }
 
     private NebraRuntime(bool sandboxed)
     {
-        State = new Lua();
+        State = new Lua { Encoding = Encoding.UTF8 };
         State.OpenLibs();
-        if (sandboxed) ApplySandbox();
-        else LoadNebraLibrary();
+        _errorText = LoadHelper(ErrorTextSource);
+        if (sandboxed)
+        {
+            ApplySandbox();
+            return;
+        }
+
+        _flushOutput = LoadHelper(FlushOutputSource);
+        LoadNebraLibrary();
+    }
+
+    /// <summary>Runs a chunk that returns a function and returns the reference the function is kept under.</summary>
+    private int LoadHelper(string source)
+    {
+        if (State.LoadString(source, HelperName) != LuaStatus.OK || State.PCall(0, 1, 0) != LuaStatus.OK)
+            throw new InvalidOperationException(State.ToString(-1, false));
+        return State.Ref(LuaRegistry.Index);
+    }
+
+    /// <summary>Pushes the function that writes out what <c>io.write</c> holds back, nil in a sandbox.</summary>
+    internal void PushFlushOutput(Lua state)
+    {
+        if (_flushOutput is { } reference) state.RawGetInteger(LuaRegistry.Index, reference);
+        else state.PushNil();
+    }
+
+    /// <summary>
+    /// Writes out what the script wrote with <c>io.write</c>, which Lua holds back in a buffer of
+    /// its own, so that it appears before what the host writes next.
+    /// </summary>
+    public void FlushOutput()
+    {
+        if (_flushOutput == null) return;
+        PushFlushOutput(State);
+        if (State.PCall(0, 0, 0) != LuaStatus.OK) State.Pop(1);
+    }
+
+    /// <summary>Hands the script its command line as the global list <c>arg</c>, empty without arguments.</summary>
+    public void SetArguments(IEnumerable<string> arguments) => this.SetGlobal("arg", arguments.ToList());
+
+    /// <summary>Runs <paramref name="action"/> when the script ends the process with <c>os.exit</c>.</summary>
+    public void BeforeExit(Action action)
+    {
+        if (State.LoadString(BeforeExitSource, HelperName) != LuaStatus.OK) throw new InvalidOperationException(PopError());
+        NebraMarshal.Push(this, State, action);
+        if (State.PCall(1, 0, 0) != LuaStatus.OK) throw new InvalidOperationException(PopError());
+    }
+
+    /// <summary>
+    /// Sets the global <paramref name="name"/> to a function that returns the text an error value
+    /// would be reported with, including the positions <see cref="ErrorTranslator"/> finds.
+    /// </summary>
+    public void ExposeErrorText(string name)
+    {
+        if (State.LoadString(TranslatedErrorTextSource, HelperName) != LuaStatus.OK) throw new InvalidOperationException(PopError());
+        State.RawGetInteger(LuaRegistry.Index, _errorText);
+        NebraMarshal.Push(this, State, (Func<string, string>)Translated);
+        if (State.PCall(2, 1, 0) != LuaStatus.OK) throw new InvalidOperationException(PopError());
+        State.SetGlobal(name);
+    }
+
+    private string Translated(string error) => ErrorTranslator?.Invoke(error) ?? error;
+
+    /// <summary>Takes the error value from the top of the stack and returns its text.</summary>
+    private string PopError()
+    {
+        State.RawGetInteger(LuaRegistry.Index, _errorText);
+        State.Insert(-2);
+        var error = State.PCall(1, 1, 0) == LuaStatus.OK ? State.ToString(-1, false) : null;
+        State.Pop(1);
+        return error ?? "unknown error";
+    }
+
+    /// <summary>Reports the error value on top of the stack, below what the script has written so far.</summary>
+    private void ReportError(string kind)
+    {
+        var error = Translated(PopError());
+        FlushOutput();
+        Console.Error.WriteLine($"{Command}: {kind}: {error}");
     }
 
     /// <summary>
@@ -110,7 +239,7 @@ public sealed class NebraRuntime : IDisposable
 
             State.GetGlobal("package");
             State.GetField(-1, "path");
-            var existing = State.ToString(-1) ?? "";
+            var existing = State.ToString(-1, false) ?? "";
             State.Pop(1);
 
             State.PushString(entry + ";" + existing);
@@ -131,9 +260,7 @@ public sealed class NebraRuntime : IDisposable
         var loadStatus = State.LoadString(luaSource, name);
         if (loadStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown load error";
-            Console.Error.WriteLine($"nebra: failed to load module '{name}': {err}");
-            State.Pop(1);
+            ReportError($"failed to load module '{name}'");
             return false;
         }
 
@@ -190,18 +317,14 @@ public sealed class NebraRuntime : IDisposable
         var loadStatus = State.LoadString(luaSource, chunkName);
         if (loadStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown load error";
-            Console.Error.WriteLine($"nebra run: load error: {err}");
-            State.Pop(1);
+            ReportError("load error");
             return false;
         }
 
         var callStatus = State.PCall(0, 0, 0);
         if (callStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown runtime error";
-            Console.Error.WriteLine($"nebra run: runtime error: {ErrorTranslator?.Invoke(err) ?? err}");
-            State.Pop(1);
+            ReportError("runtime error");
             return false;
         }
 
@@ -218,18 +341,14 @@ public sealed class NebraRuntime : IDisposable
         var loadStatus = State.LoadFile(path);
         if (loadStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown load error";
-            Console.Error.WriteLine($"nebra run: load error: {err}");
-            State.Pop(1);
+            ReportError("load error");
             return false;
         }
 
         var callStatus = State.PCall(0, 0, 0);
         if (callStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown runtime error";
-            Console.Error.WriteLine($"nebra run: runtime error: {ErrorTranslator?.Invoke(err) ?? err}");
-            State.Pop(1);
+            ReportError("runtime error");
             return false;
         }
 
@@ -252,9 +371,9 @@ public sealed class NebraRuntime : IDisposable
             var loadStatus = State.LoadString("return function(require) " + source + "\nend", Path.GetFileNameWithoutExtension(file));
             if (loadStatus != LuaStatus.OK || State.PCall(0, 1, 0) != LuaStatus.OK)
             {
-                var err = State.ToString(-1) ?? "unknown load error";
-                State.Pop(2);
-                return err;
+                var error = PopError();
+                State.Pop(1);
+                return error;
             }
 
             State.SetField(-2, file);
@@ -295,17 +414,13 @@ public sealed class NebraRuntime : IDisposable
         var loadStatus = State.LoadString(luaSource, chunkName);
         if (loadStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown load error";
-            State.Pop(1);
-            return err;
+            return PopError();
         }
 
         var callStatus = State.PCall(0, 0, 0);
         if (callStatus != LuaStatus.OK)
         {
-            var err = State.ToString(-1) ?? "unknown runtime error";
-            State.Pop(1);
-            return err;
+            return PopError();
         }
 
         return null;
@@ -322,7 +437,7 @@ public sealed class NebraRuntime : IDisposable
         var top = State.GetTop();
         if (State.LoadString(luaSource, chunkName) != LuaStatus.OK || State.PCall(0, 1, 0) != LuaStatus.OK)
         {
-            var error = State.ToString(-1) ?? "unknown error";
+            var error = PopError();
             State.SetTop(top);
             return error;
         }
@@ -338,7 +453,7 @@ public sealed class NebraRuntime : IDisposable
     }
 
     /// <summary>
-    /// Calls a global function by name with the given arguments (serialized C# object trees —
+    /// Calls a global function by name with the given arguments (serialized C# object trees -
     /// <see cref="Dictionary{TKey,TValue}"/> / <see cref="List{T}"/> / primitives). Returns the
     /// first return value converted back to the same shape, or sets <paramref name="error"/>
     /// if the call failed.
@@ -357,18 +472,17 @@ public sealed class NebraRuntime : IDisposable
                 return null;
             }
 
-            foreach (var arg in args) PushValue(arg);
+            foreach (var arg in args) NebraMarshal.Push(this, State, arg);
 
             var status = State.PCall(args.Length, 1, 0);
             if (status != LuaStatus.OK)
             {
-                var err = State.ToString(-1) ?? "unknown error";
+                error = PopError();
                 State.SetTop(top);
-                error = err;
                 return null;
             }
 
-            var result = ReadValue(-1);
+            var result = NebraMarshal.ReadAny(this, State, -1);
             State.SetTop(top);
             return result;
         }
@@ -378,156 +492,6 @@ public sealed class NebraRuntime : IDisposable
             error = ex.Message;
             return null;
         }
-    }
-
-    /// <summary>
-    /// Pushes a C# object tree (Dictionary / List / primitives) onto the Lua stack as a nested
-    /// table. Dictionaries use string keys; Lists become 1-indexed arrays. Unsupported types
-    /// are pushed as <c>nil</c>.
-    /// </summary>
-    private void PushValue(object? value)
-    {
-        ReserveStack(2);
-        switch (value)
-        {
-            case null:
-                State.PushNil();
-                break;
-            case string s:
-                State.PushString(s);
-                break;
-            case bool b:
-                State.PushBoolean(b);
-                break;
-            case int i:
-                State.PushInteger(i);
-                break;
-            case long l:
-                State.PushInteger(l);
-                break;
-            case ulong ul:
-                State.PushInteger((long)ul);
-                break;
-            case double d:
-                State.PushNumber(d);
-                break;
-            case float f:
-                State.PushNumber(f);
-                break;
-            case IDictionary<string, object?> dict:
-                State.NewTable();
-                foreach (var kv in dict)
-                {
-                    PushValue(kv.Value);
-                    State.SetField(-2, kv.Key);
-                }
-                break;
-            case System.Collections.IList list:
-                State.NewTable();
-                for (var idx = 0; idx < list.Count; idx++)
-                {
-                    PushValue(list[idx]);
-                    State.RawSetInteger(-2, idx + 1);
-                }
-                break;
-            default:
-                State.PushNil();
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Reads a Lua value at the given stack index and converts it to a C# object tree
-    /// (<see cref="Dictionary{TKey,TValue}"/> for tables with string keys, <see cref="List{T}"/>
-    /// for sequences, plus primitives). Does not mutate the stack.
-    /// </summary>
-    private object? ReadValue(int index)
-    {
-        var abs = State.AbsIndex(index);
-        var t = State.Type(abs);
-        switch (t)
-        {
-            case LuaType.Nil: return null;
-            case LuaType.Boolean: return State.ToBoolean(abs);
-            case LuaType.Number:
-                if (State.IsInteger(abs)) return State.ToInteger(abs);
-                return State.ToNumber(abs);
-            case LuaType.String: return State.ToString(abs);
-            case LuaType.Table: return ReadTable(abs);
-            case LuaType.None:
-            case LuaType.LightUserData:
-            case LuaType.Function:
-            case LuaType.UserData:
-            case LuaType.Thread:
-            default: return null;
-        }
-    }
-
-    private object? ReadTable(int absIndex)
-    {
-        ReserveStack(3);
-        var hasStringKey = false;
-        var maxIntKey = 0;
-        var intKeyCount = 0;
-
-        State.PushNil();
-        while (State.Next(absIndex))
-        {
-            var keyType = State.Type(-2);
-            if (keyType == LuaType.String)
-            {
-                hasStringKey = true;
-            }
-            else if (keyType == LuaType.Number && State.IsInteger(-2))
-            {
-                var k = (int)State.ToInteger(-2);
-                if (k > maxIntKey) maxIntKey = k;
-                intKeyCount++;
-            }
-            State.Pop(1);
-        }
-
-        if (!hasStringKey && intKeyCount > 0 && maxIntKey == intKeyCount)
-        {
-            var list = new List<object?>(intKeyCount);
-            for (var i = 1; i <= intKeyCount; i++)
-            {
-                State.RawGetInteger(absIndex, i);
-                list.Add(ReadValue(-1));
-                State.Pop(1);
-            }
-            return list;
-        }
-
-        var dict = new Dictionary<string, object?>();
-        State.PushNil();
-        while (State.Next(absIndex))
-        {
-            // key at -2, value at -1
-            if (State.Type(-2) == LuaType.String)
-            {
-                var key = State.ToString(-2) ?? "";
-                dict[key] = ReadValue(-1);
-            }
-            else if (State.Type(-2) == LuaType.Number && State.IsInteger(-2))
-            {
-                var key = State.ToInteger(-2).ToString();
-                dict[key] = ReadValue(-1);
-            }
-            State.Pop(1);
-        }
-        return dict;
-    }
-
-    /// <summary>
-    /// Makes room on the Lua stack before a nested table is pushed or read. Lua guarantees only a
-    /// few free slots and does not check them, so a deep tree would otherwise be written past the
-    /// end of the stack, into memory that is not Lua's.
-    /// </summary>
-    private void ReserveStack(int slots)
-    {
-        if (!State.CheckStack(slots))
-            throw new InvalidOperationException("the value is nested too deeply for the Lua stack");
     }
 
     public void Dispose()

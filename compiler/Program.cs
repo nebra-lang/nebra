@@ -15,6 +15,19 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        try
+        {
+            return await RunCommandAsync(args);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            await Console.Error.WriteLineAsync($"error: {exception.Message}");
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunCommandAsync(string[] args)
+    {
 #if DEBUG
         if (args.Length > 0 && args[0] == "--test")
         {
@@ -118,7 +131,7 @@ internal static class Program
         }
     }
 
-    private static async Task<int> CompileProjectAsync(Config config, bool runScripts, bool cleanOutput = false)
+    private static async Task<int> CompileProjectAsync(Config config, bool runScripts, bool cleanOutput = false, IEnumerable<string>? removedSources = null)
     {
         var buildStart = DateTime.UtcNow;
 
@@ -171,6 +184,7 @@ internal static class Program
         }
 
         if (cleanOutput) await CleanOutputAsync(config, buildStart);
+        OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir);
 
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, srcDir, outDir, config);
@@ -263,8 +277,9 @@ internal static class Program
             return 1;
         }
 
-        // A rebuild reloads nebra.toml so config edits (e.g. output path) are picked up,
-        // and uses a fresh compiler each time since the compiler accumulates state.
+        var snapshot = new SourceSnapshot(srcDir);
+        var removedSources = new HashSet<string>();
+
         async Task RebuildAsync(string reason)
         {
             var stamp = DateTime.Now.ToString("HH:mm:ss");
@@ -272,7 +287,7 @@ internal static class Program
             try
             {
                 if (TryLoadProjectConfig(configPath, out var config))
-                    await CompileProjectAsync(config, runScripts: false);
+                    await CompileProjectAsync(config, runScripts: false, removedSources: removedSources.Where(path => !File.Exists(Path.Combine(srcDir, path))));
             }
             catch (Exception ex)
             {
@@ -281,30 +296,38 @@ internal static class Program
             Console.WriteLine("Watching for changes… (Ctrl+C to stop)");
         }
 
+        async Task RebuildWhenChangedAsync()
+        {
+            var current = new SourceSnapshot(srcDir);
+            if (current.ChangesSince(snapshot) is not { } changes) return;
+
+            removedSources.UnionWith(current.RemovedSince(snapshot));
+            snapshot = current;
+            await RebuildAsync(changes);
+        }
+
         Console.WriteLine($"nebra watch — watching '{initialConfig.Source}/' for *.neb changes.");
         await RebuildAsync("initial build");
 
-        using var debouncer = new Debouncer(TimeSpan.FromMilliseconds(debounceMs), RebuildAsync);
+        using var debouncer = new Debouncer(TimeSpan.FromMilliseconds(debounceMs), RebuildWhenChangedAsync);
         using var watcher = new FileSystemWatcher(srcDir)
         {
             IncludeSubdirectories = true,
-            Filter = "*.neb",
             NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName |
                            NotifyFilters.DirectoryName | NotifyFilters.Size,
         };
 
-        void OnChanged(object? _, FileSystemEventArgs e) =>
-            debouncer.Trigger($"{Path.GetFileName(e.Name ?? e.FullPath)} {e.ChangeType.ToString().ToLowerInvariant()}");
-        void OnRenamed(object? _, RenamedEventArgs e) =>
-            debouncer.Trigger($"{Path.GetFileName(e.Name ?? e.FullPath)} renamed");
-
-        watcher.Changed += OnChanged;
-        watcher.Created += OnChanged;
-        watcher.Deleted += OnChanged;
-        watcher.Renamed += OnRenamed;
+        watcher.Changed += (_, _) => debouncer.Trigger();
+        watcher.Created += (_, _) => debouncer.Trigger();
+        watcher.Deleted += (_, _) => debouncer.Trigger();
+        watcher.Renamed += (_, _) => debouncer.Trigger();
         watcher.Error += (_, e) =>
+        {
             Console.Error.WriteLine($"watch error: {e.GetException().Message}");
+            debouncer.Trigger();
+        };
         watcher.EnableRaisingEvents = true;
+        debouncer.Trigger();
 
         // RunContinuationsAsynchronously: TrySetResult is invoked from a POSIX signal
         // handler thread, and we must not run the (disposing) continuation inline there.
@@ -351,19 +374,17 @@ internal static class Program
     /// stream goes quiet for <c>delay</c>. Re-entrancy safe: events that arrive while the
     /// action is running schedule exactly one more run afterwards.
     /// </summary>
-    private sealed class Debouncer(TimeSpan delay, Func<string, Task> action) : IDisposable
+    private sealed class Debouncer(TimeSpan delay, Func<Task> action) : IDisposable
     {
         private readonly Lock _gate = new();
         private Timer? _timer;
         private bool _running;
-        private string? _pendingReason;
-        private string? _lastReason;
+        private bool _isPending;
 
-        public void Trigger(string reason)
+        public void Trigger()
         {
             lock (_gate)
             {
-                _lastReason = reason;
                 _timer?.Dispose();
                 _timer = new Timer(_ => Fire(), null, delay, Timeout.InfiniteTimeSpan);
             }
@@ -371,37 +392,31 @@ internal static class Program
 
         private async void Fire()
         {
-            string reason;
             lock (_gate)
             {
-                if (_running)
-                {
-                    _pendingReason = _lastReason;
-                    return;
-                }
+                _isPending = _running;
+                if (_running) return;
                 _running = true;
-                reason = _lastReason ?? "change detected";
             }
 
             try
             {
-                await action(reason);
+                await action();
             }
-            catch
+            catch (Exception exception)
             {
-                // action is expected to handle its own errors; swallow to keep the
-                // timer thread alive across a failed rebuild.
+                await Console.Error.WriteLineAsync($"watch error: {exception.Message}");
             }
             finally
             {
-                string? again;
+                bool again;
                 lock (_gate)
                 {
                     _running = false;
-                    again = _pendingReason;
-                    _pendingReason = null;
+                    again = _isPending;
+                    _isPending = false;
                 }
-                if (again != null) Trigger(again);
+                if (again) Trigger();
             }
         }
 
@@ -624,7 +639,7 @@ internal static class Program
         var common = dirs[0];
         foreach (var dir in dirs.Skip(1))
         {
-            while (!dir.StartsWith(common, StringComparison.OrdinalIgnoreCase) && common.Length > 0)
+            while (common.Length > 0 && !IsUnderDirectory(dir, common))
             {
                 common = Path.GetDirectoryName(common) ?? "";
             }
@@ -720,9 +735,8 @@ internal static class Program
             ? Path.Combine(Environment.CurrentDirectory, config.Source)
             : (nebraFiles.Count == 1 ? Path.GetDirectoryName(nebraFiles[0])! : FindCommonParent(nebraFiles));
 
-        var outDir = projectMode
-            ? Path.Combine(Environment.CurrentDirectory, config.Output)
-            : Path.Combine(Path.GetTempPath(), "nebra-run-" + Guid.NewGuid().ToString("N")[..8]);
+        using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
+        var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
 
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
@@ -764,17 +778,10 @@ internal static class Program
         if (Directory.Exists(modulesDir))
             runtime.AddPackagePath(modulesDir);
 
-        PushCommandLineArgs(runtime, passThroughArgs);
+        runtime.SetArguments(passThroughArgs);
+        if (temporary != null) runtime.BeforeExit(temporary.Delete);
 
-        var ok = runtime.RunFile(entryPath);
-
-        if (!projectMode)
-        {
-            try { Directory.Delete(outDir, recursive: true); }
-            catch { /* best-effort cleanup */ }
-        }
-
-        return ok ? 0 : 1;
+        return runtime.RunFile(entryPath) ? 0 : 1;
     }
 
     private static string? ResolveDefaultEntry(string outDir, string baseDir, List<string> nebraFiles)
@@ -793,13 +800,6 @@ internal static class Program
         }
 
         return null;
-    }
-
-    private static void PushCommandLineArgs(NebraRuntime runtime, List<string> args)
-    {
-        if (args.Count == 0) return;
-        var escaped = string.Join(", ", args.Select(a => "\"" + a.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""));
-        runtime.RunChunk($"arg = {{ {escaped} }}", "<nebra-run-args>");
     }
 
     private static async Task<int> RunLpsAsync()
@@ -998,7 +998,7 @@ internal static class Program
                     quiet = true;
                     break;
                 default:
-                    if (a.StartsWith("--"))
+                    if (a.StartsWith('-') && a.Length > 1 && !a.Contains(' '))
                     {
                         await Console.Error.WriteLineAsync($"error: unknown flag '{a}'");
                         return 1;
@@ -1062,8 +1062,8 @@ internal static class Program
             return 1;
         }
 
-        var outDir = Path.Combine(Path.GetTempPath(), "nebra-test-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(outDir);
+        using var temporary = new TemporaryDirectory("nebra-test");
+        var outDir = temporary.Path;
         var baseDir = FindCommonParent([.. allNebraFiles]);
         await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
 
@@ -1072,36 +1072,47 @@ internal static class Program
         {
             var rel = Path.GetRelativePath(baseDir, nebraPath);
             var luaPath = Path.Combine(outDir, Path.ChangeExtension(rel, ".lua"));
-            if (File.Exists(luaPath)) compiledPaths.Add((luaPath, Path.GetRelativePath(Environment.CurrentDirectory, nebraPath).Replace('\\', '/')));
-            else await Console.Error.WriteLineAsync($"nebra test: compiled output missing for {nebraPath}");
+            if (!File.Exists(luaPath))
+            {
+                await Console.Error.WriteLineAsync($"nebra test: compiled output missing for {nebraPath}");
+                return 1;
+            }
+
+            compiledPaths.Add((luaPath, Path.GetRelativePath(Environment.CurrentDirectory, nebraPath).Replace('\\', '/')));
         }
 
-        if (compiledPaths.Count == 0)
-        {
-            await Console.Error.WriteLineAsync("nebra test: no compiled test files to execute.");
-            try { Directory.Delete(outDir, recursive: true); } catch { }
-            return 1;
-        }
-
-        var locations = SourceLocationsOf(compiler, baseDir, outDir);
-        using var runtime = new NebraRuntime { ErrorTranslator = locations.Translate };
-        runtime.AddPackagePath(outDir);
+        using var runtime = new NebraRuntime { Command = "nebra test", ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
+        runtime.AddPackagePath(TestPackageRoots(config, baseDir, outDir));
         var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
         if (Directory.Exists(modulesDir)) runtime.AddPackagePath(modulesDir);
-        Nebra.Runtime.Bindings.NebraBindings.SetGlobal(runtime, "__nebra_locate", new Func<string, string>(locations.Translate));
+        runtime.SetArguments([]);
 
         if (!runtime.RegisterEmbeddedModule("nebra:test", typeof(Program).Assembly, "test_runtime.lua"))
         {
             await Console.Error.WriteLineAsync("nebra test: failed to register nebra:test runtime module.");
-            try { Directory.Delete(outDir, recursive: true); } catch { }
             return 1;
         }
 
-        var runnerScript = BuildTestRunnerScript(compiledPaths, filter, quiet);
-        var ok = runtime.RunChunk(runnerScript, "<nebra-test-runner>");
+        var succeeded = false;
+        Nebra.Runtime.Bindings.NebraBindings.SetGlobal(runtime, "__nebra_finish", new Action<bool>(result => succeeded = result));
+        runtime.ExposeErrorText("__nebra_error_text");
+        return runtime.RunChunk(BuildTestRunnerScript(compiledPaths, filter, quiet), "<nebra-test-runner>") && succeeded ? 0 : 1;
+    }
 
-        try { Directory.Delete(outDir, recursive: true); } catch { }
-        return ok ? 0 : 1;
+    /// <summary>
+    /// Where the compiled modules a test imports are looked up: beneath the source directory, as in
+    /// the project itself, beneath the directory everything was compiled to, and beneath the
+    /// directories of the tests.
+    /// </summary>
+    private static string[] TestPackageRoots(Config config, string baseDir, string outDir)
+    {
+        return new[] { config.Source }.Concat(config.Test.Dirs)
+            .Select(directory => Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, directory)))
+            .Where(directory => IsUnderDirectory(directory, Path.GetFullPath(baseDir)))
+            .Select(directory => Path.GetFullPath(Path.Combine(outDir, Path.GetRelativePath(baseDir, directory))))
+            .Append(outDir)
+            .Distinct()
+            .ToArray();
     }
 
     internal static List<string> DiscoverTestFiles(Config config, IEnumerable<string> sourceFiles)
@@ -1157,20 +1168,16 @@ internal static class Program
     private static string BuildTestRunnerScript(List<(string Lua, string Source)> compiledFiles, string? filter, bool quiet)
     {
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("local _T = require(\"nebra:test\")");
-        sb.AppendLine("_T.__set_locate(__nebra_locate)");
-        if (quiet) sb.AppendLine("_T.__set_quiet(true)");
-        if (!string.IsNullOrEmpty(filter))
-            sb.AppendLine($"_T.__set_filter({EscapeLuaString(filter)})");
+        sb.AppendLine("local _T, _finish = require(\"nebra:test\"), __nebra_finish");
+        sb.AppendLine($"_T.__start({{ errorText = __nebra_error_text, quiet = {(quiet ? "true" : "false")}, filter = {EscapeLuaString(filter ?? "")} }})");
+        sb.AppendLine("__nebra_finish, __nebra_error_text = nil, nil");
 
         foreach (var (lua, source) in compiledFiles)
         {
-            sb.AppendLine($"_T.__begin_file({EscapeLuaString(source)})");
-            sb.AppendLine($"dofile({EscapeLuaString(lua)})");
+            sb.AppendLine($"_T.__run_file({EscapeLuaString(lua)}, {EscapeLuaString(source)})");
         }
 
-        sb.AppendLine("_T.__summary()");
-        sb.AppendLine("if _T.__results().failed > 0 then os.exit(1) end");
+        sb.AppendLine("_finish(_T.__summary())");
         return sb.ToString();
     }
 

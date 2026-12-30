@@ -10,7 +10,7 @@ namespace Nebra.Runtime.Library;
 /// select, multiselect, spinner, progress bar). Non-interactive streams fall back
 /// to defaults and print a warning; prompts without defaults error out.
 /// </summary>
-[NebraExport("console")]
+[NebraExport("console", WritesOutput = true)]
 public sealed class ConsoleLib
 {
     private const string Reset = "\x1b[0m";
@@ -146,7 +146,7 @@ public sealed class ConsoleLib
     [NebraExport("select")]
     public static string Select(string prompt, IList<object?> options, long defaultIndex = 1)
     {
-        var opts = options.Select(o => o?.ToString() ?? "").ToList();
+        var opts = options.Select(ValueText.Of).ToList();
         if (opts.Count == 0) throw new ArgumentException("select: options must not be empty");
 
         var current = Math.Clamp((int)defaultIndex - 1, 0, opts.Count - 1);
@@ -195,7 +195,7 @@ public sealed class ConsoleLib
     [NebraExport("multiselect")]
     public static List<object?> MultiSelect(string prompt, IList<object?> options, IList<object?>? defaults = null)
     {
-        var opts = options.Select(o => o?.ToString() ?? "").ToList();
+        var opts = options.Select(ValueText.Of).ToList();
         if (opts.Count == 0) throw new ArgumentException("multiselect: options must not be empty");
 
         var selected = new HashSet<int>();
@@ -203,8 +203,7 @@ public sealed class ConsoleLib
         {
             foreach (var d in defaults)
             {
-                var s = d?.ToString();
-                var idx = opts.IndexOf(s ?? "");
+                var idx = opts.IndexOf(ValueText.Of(d));
                 if (idx >= 0) selected.Add(idx);
             }
         }
@@ -310,6 +309,7 @@ public sealed class ConsoleLib
 /// Drives a background animation thread until <see cref="Stop"/> or
 /// <see cref="Finish"/> finalizes the line.
 /// </summary>
+[NebraExport("Spinner", WritesOutput = true)]
 public sealed class Spinner
 {
     private static readonly string[] Frames =
@@ -385,6 +385,7 @@ public sealed class Spinner
 /// Progress bar handle returned by <see cref="ConsoleLib.StartProgress"/>.
 /// Renders a bar of width 30 with percentage and optional message.
 /// </summary>
+[NebraExport("ProgressBar", WritesOutput = true)]
 public sealed class ProgressBar
 {
     private readonly long _total;
