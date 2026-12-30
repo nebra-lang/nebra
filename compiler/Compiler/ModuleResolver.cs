@@ -89,6 +89,25 @@ public sealed class ModuleResolver(Config config)
         return resolved;
     }
 
+    /// <summary>
+    /// The Lua file the runtime loads <paramref name="moduleName"/> from, when the module is Nebra
+    /// source of an installed package and the package ships without that file. <c>null</c> when
+    /// there is nothing to miss, and for the package's own imports, which its author has to answer for.
+    /// </summary>
+    public string? MissingLuaFile(string moduleName, ResolvedModule resolved, string importerPath)
+    {
+        if (resolved is not { Kind: ModuleKind.NebraSource, RuntimeGlobal: null, FilePath: { } file }) return null;
+
+        var modules = Path.GetFullPath(Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName));
+        if (!IsInside(Path.GetFullPath(file), modules) || IsInside(Path.GetFullPath(importerPath), modules)) return null;
+
+        var single = Path.Combine(modules, moduleName + ".lua");
+        var directory = Path.Combine(modules, moduleName, "init.lua");
+        if (File.Exists(single) || File.Exists(directory)) return null;
+
+        return Path.GetRelativePath(config.ProjectRoot, Path.GetFileName(file) == "init.neb" ? directory : single);
+    }
+
     private static bool IsInside(string path, string root)
     {
         var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;

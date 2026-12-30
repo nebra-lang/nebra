@@ -245,6 +245,9 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
                 ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrRuntimeGlobalSubpath,
                     import.Module.Name, resolved.RuntimePackage ?? "", resolved.RuntimeGlobal);
 
+            if (!import.IsTypeImport && !import.IsTypeOnly && _resolver.MissingLuaFile(import.Module.Name, resolved, file.Filename) is { } missing)
+                ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.WrnPackageModuleWithoutLua, import.Module.Name, missing);
+
             if (resolved is { Kind: ModuleKind.NebraSource or ModuleKind.Declaration, File: not null })
             {
                 if (!newFiles.Contains(resolved.File))
