@@ -22,8 +22,9 @@ public sealed class TypeOfOutputTests
     public void AValueThatMayBeNilIsAskedAtRuntime(string source, string expected) => Assert.Contains(expected, Lua(source));
 
     [Theory]
-    [InlineData("print(typeof text)", "print(\"string\")")]
-    [InlineData("print(typeof color)", "print(\"Color\")")]
+    [InlineData("print(typeof text)", "print(type(text))")]
+    [InlineData("print(typeof color)", "print(color == nil and \"nil\" or \"Color\")")]
     [InlineData("print(typeof items[0])", "print(type(items[1]))")]
-    public void WithStrictNilTheTypeTells(string source, string expected) => Assert.Contains(expected, Lua(source, strictNil: true));
+    [InlineData("print(typeof Color.Red)", "print(\"Color\")")]
+    public void WithStrictNilAValueMayStillBeAMissingEntry(string source, string expected) => Assert.Contains(expected, Lua(source, strictNil: true));
 }

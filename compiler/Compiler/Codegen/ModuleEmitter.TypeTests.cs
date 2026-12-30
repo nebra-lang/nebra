@@ -158,7 +158,7 @@ internal sealed partial class ModuleEmitter
         };
         if (name == null) return Call(_gen.GetTypeOfHelper(), Lower(typeOf.Inner));
 
-        if (type!.Kind != TypeKind.PrimitiveNil && !Presence.IsNeverNil(ctx.Types, typeOf.Inner, ctx.Config.Rules.StrictNil))
+        if (type!.Kind != TypeKind.PrimitiveNil && !Presence.IsNeverNil(ctx.Types, typeOf.Inner, strictNil: false))
         {
             return declaredName == null
                 ? Call(_gen.Global("type"), AsOneValue(typeOf.Inner, Lower(typeOf.Inner)))

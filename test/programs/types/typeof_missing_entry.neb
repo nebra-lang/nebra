@@ -1,0 +1,15 @@
+--! [rules]
+--! strict_nil = true
+enum Color
+    Red
+    Green
+end
+local ages: { [string]: number } = { ann = 36 }
+local bob = ages["bob"]
+print(bob, typeof bob, typeof ages["bob"], typeof ages["ann"])    --> nil	nil	nil	number
+local colors: { [string]: Color } = { ann = Color.Green }
+local missing, known = colors["bob"], colors["ann"]
+print(typeof missing, typeof known)    --> nil	Color
+local lists: string[] = {}
+local first = lists[0]
+print(typeof first, typeof "a", typeof (1 + 2))    --> nil	string	number
