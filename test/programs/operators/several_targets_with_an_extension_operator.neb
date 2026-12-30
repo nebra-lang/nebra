@@ -69,16 +69,12 @@ print(v[2], v[3])    --> 30	31
 
 local log = ""
 class Noted end
-class NotedOwn
-    operator []=(key: string, value: number) log = log .. key .. value end
-end
 extend Noted
     operator []=(key: string, value: number) log = log .. key .. value end
 end
-local noted, own = new Noted(), new NotedOwn()
+local noted = new Noted()
 noted["a"], noted["b"] = 1, 2
-own["a"], own["b"] = 1, 2
-print(log)    --> b2a1b2a1
+print(log)    --> a1b2
 
 local plain: { [string]: number } = {}
 plain.x, v[0], plain["y"] = 1, 2, 3

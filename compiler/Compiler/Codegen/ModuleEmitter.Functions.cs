@@ -540,7 +540,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>
     /// Emits an assignment with a target written through an extension's <c>operator []=</c>, which is a call and
     /// so a statement of its own. What finds the targets and the values are taken first, in the order they are
-    /// written. The targets then receive their values from the last to the first, as those of Lua do.
+    /// written. The targets then receive their values one after the other.
     /// </summary>
     private void EmitAssignmentThroughExtensions(AssignStmt assignment)
     {
@@ -563,11 +563,11 @@ internal sealed partial class ModuleEmitter
                 if (!KeepsValue(operands[i].Expression, assigned)) codes[i] = Spill(codes[i]);
 
             var stored = StoreValues(assignment, assigned, codes[operands.Length..]);
-            var end = operands.Length;
-            for (var i = targets.Count - 1; i >= 0; i--)
+            var start = 0;
+            for (var i = 0; i < targets.Count; i++)
             {
-                var found = codes[(end - places[i].Operands.Length)..end];
-                end -= found.Length;
+                var found = codes[start..(start + places[i].Operands.Length)];
+                start += found.Length;
                 _gen.Prerequisite(() => _gen.WriteStatement(StoreIn(targets[i], places[i], found, stored[i])));
             }
         }, _isLast);
