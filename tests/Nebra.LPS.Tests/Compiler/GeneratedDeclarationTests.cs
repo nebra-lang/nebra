@@ -71,6 +71,40 @@ public sealed class GeneratedDeclarationTests
             "end"), declarations);
     }
 
+    /// <summary>
+    /// A subclass in another project cannot see the body of the base constructor, so the declaration
+    /// says whether that constructor shows its instance and is there as an initializer.
+    /// </summary>
+    [Theory]
+    [InlineData("self:setup()", "Base.__nebra_init(self)")]
+    [InlineData("print(1)", "setmetatable(Base.new(), Derived)")]
+    public void ASubclassOfALibraryClassKnowsHowToCreateIt(string body, string creation)
+    {
+        var declarations = Generate("lib", ("src/init.neb", $"export class Base\n    constructor()\n        {body}\n    end\n    function setup(): nil\n    end\nend\n"));
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/lib.d.neb", declarations),
+            ("src/main.neb", "import { Base } from \"lib\"\nclass Derived extends Base\n    size: number = 5\nend\nprint(new Derived())\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Contains(creation, build.Lua("src/main.neb"));
+    }
+
+    [Fact]
+    public void AClassSharingItsNameIsTestedByTheIdentityOfItsModule()
+    {
+        var declarations = Generate("lib",
+            ("src/a.neb", "export class Item\nend\n"),
+            ("src/b.neb", "export class Item\nend\n"));
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/lib.d.neb", declarations),
+            ("src/main.neb", "import type { Item } from \"lib/a\"\nimport type { Item as Other } from \"lib/b\"\nlocal value: any = {}\nprint(value is Item, value is Other)\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Contains("@compiled(\"a\", \"qualified\")", declarations);
+        Assert.Contains("\"Item\", \"a::Item\"", build.Lua("src/main.neb"));
+        Assert.Contains("\"Item\", \"b::Item\"", build.Lua("src/main.neb"));
+    }
+
     [Fact]
     public void ReExportsAreKept()
     {
