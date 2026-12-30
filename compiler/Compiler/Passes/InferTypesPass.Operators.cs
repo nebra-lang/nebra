@@ -15,6 +15,30 @@ public sealed partial class InferTypesPass
     private static bool HoldsConcat(BinaryExpr concat) =>
         concat.Left is BinaryExpr { Op: BinaryOp.Concat } || concat.Right is BinaryExpr { Op: BinaryOp.Concat };
 
+    /// <summary>The <c>..</c> expressions a <c>for</c> loops over, as in <c>for i in 1..count do</c>.</summary>
+    private readonly HashSet<Expr> _loopedConcats = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Whether <paramref name="bin"/> is a range: it stands between two numbers. A loop cannot run
+    /// over text, so there each of them may also be nilable, an enum or a value of unknown type.
+    /// </summary>
+    private bool IsRange(PassContext pc, BinaryExpr bin, TypID left, TypID right)
+    {
+        if (bin.Op != BinaryOp.Concat || _chainedConcats.Contains(bin) || HoldsConcat(bin)) return false;
+        return IsBound(left) && IsBound(right);
+
+        bool IsBound(TypID type) => _loopedConcats.Contains(bin)
+            ? OperandsOf(pc, type).All(operand => operand.Kind is TypeKind.PrimitiveNumber or TypeKind.PrimitiveAny)
+            : WithoutLiterals(pc, type) == pc.Types.PrimNumber.ID;
+    }
+
+    /// <summary>
+    /// Whether arithmetic on a value of <paramref name="type"/> may give anything: it is unknown and
+    /// may define the operators itself, as the vectors of many hosts do. Where every type has to be
+    /// spelled out, it counts as a number.
+    /// </summary>
+    private static bool MayDefineOperators(PassContext pc, TypID type) => type == pc.Types.PrimAny.ID && pc.Config.Rules.AllowAny;
+
     /// <summary>The types an operand of <paramref name="type"/> has, with literals and enums as what they are made of, type parameters as their bound, and without <c>nil</c>.</summary>
     private List<Type> OperandsOf(PassContext pc, TypID type)
     {
@@ -41,7 +65,7 @@ public sealed partial class InferTypesPass
 
         EnsureAssignable(pc, bin.Left.Span, number, left);
         EnsureAssignable(pc, bin.Right.Span, number, right);
-        return number;
+        return MayDefineOperators(pc, left) || MayDefineOperators(pc, right) ? any : number;
     }
 
     /// <summary>Checks the operands of <c>&lt;</c> and the like: two numbers or two strings, which Lua cannot compare with each other.</summary>

@@ -660,6 +660,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case GenericForStmt gf:
             {
                 var iterTypes = new List<TypID>();
+                if (gf.Iterators is [BinaryExpr { Op: BinaryOp.Concat } looped]) _loopedConcats.Add(looped);
                 foreach (var iter in gf.Iterators)
                 {
                     iterTypes.Add(SynthesizeExpr(pc, iter));
@@ -2693,7 +2694,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         AdoptComparedEnumMember(pc, bin, l, r);
         l = bin.Left.Type != TypID.Invalid ? FirstValue(pc, bin.Left.Type) : l;
         r = bin.Right.Type != TypID.Invalid ? FirstValue(pc, bin.Right.Type) : r;
-        if (bin.Op == BinaryOp.Concat && !_chainedConcats.Contains(bin) && !HoldsConcat(bin) && l == tt.PrimNumber.ID && r == tt.PrimNumber.ID)
+        if (IsRange(pc, bin, l, r))
         {
             bin.IsRange = true;
             return tt.ArrayOf(tt.PrimNumber);
@@ -2855,7 +2856,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             case UnaryOp.Negate:
                 EnsureAssignable(pc, un.Operand.Span, tt.PrimNumber.ID, t);
-                return tt.PrimNumber.ID;
+                return MayDefineOperators(pc, t) ? tt.PrimAny.ID : tt.PrimNumber.ID;
             case UnaryOp.LogicalNot:
                 return tt.PrimBool.ID;
             case UnaryOp.Length:
@@ -2869,7 +2870,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 return tt.PrimNumber.ID;
             case UnaryOp.BitwiseNot:
                 EnsureAssignable(pc, un.Operand.Span, tt.PrimNumber.ID, t);
-                return tt.PrimNumber.ID;
+                return MayDefineOperators(pc, t) ? tt.PrimAny.ID : tt.PrimNumber.ID;
             default:
                 return tt.PrimAny.ID;
         }
