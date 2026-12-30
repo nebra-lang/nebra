@@ -143,15 +143,15 @@
       "patterns": [
         {
           "name": "constant.numeric.hex.nebra",
-          "match": "(?<!\\w)0[xX](?:[0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?|\\.[0-9A-Fa-f]+)(?:[pP][+-]?\\d+)?"
+          "match": "(?<!\\w)0[xX](?:[0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?|\\.[0-9A-Fa-f]+)(?:[pP][+-]?\\d+)?(?:(?:[uU]?[lL][lL]|[iI])\\b)?"
         },
         {
           "name": "constant.numeric.float.nebra",
-          "match": "(?<!\\w)(?:\\d+(?:\\.(?:\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+|(?![.\\w]))|[eE][+-]?\\d+)|(?<!\\.)\\.\\d+(?:[eE][+-]?\\d+)?)"
+          "match": "(?<!\\w)(?:\\d+(?:\\.(?:\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+|(?![.\\w]))|[eE][+-]?\\d+)|(?<!\\.)\\.\\d+(?:[eE][+-]?\\d+)?)(?:[iI]\\b)?"
         },
         {
           "name": "constant.numeric.integer.nebra",
-          "match": "(?<!\\w)\\d+"
+          "match": "(?<!\\w)\\d+(?:(?:[uU]?[lL][lL]|[iI])\\b)?"
         }
       ]
     },
