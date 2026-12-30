@@ -1,0 +1,19 @@
+import { Box } from "shapes"
+import { Named } from "model/entity"
+import { Player } from "model/player"
+
+export function fill(box: Box<? super Player>): Box<? super Player>
+    box.value = new Player("filled", 1)
+    return box
+end
+
+export function content(box: Box<? super Player>)
+    return box.value
+end
+
+export function each<T>(boxes: Box<? super T>[], value: T): nil
+    for _, box in ipairs(boxes) do box.value = value end
+end
+
+local named: Box<Named> = new Box({ name = "widest" })
+export local widest: Box<? super Player> = named

@@ -5,6 +5,7 @@ import { Actor, Final, Locked } from "toolbox/model/player"
 import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, waiter, tasks, handlers, mode, handle } from "toolbox/util/functions"
 import { Shape, Round, Circle, Settings, measure } from "toolbox/util/contracts"
 import { Box, Numbers } from "toolbox/shapes"
+import { fill, content, each as eachBox, widest } from "toolbox/shapes/wildcards"
 import { Item, Base, Level } from "toolbox/same"
 import { Repeat } from "toolbox/same/first"
 import { shape, rest, instance, list, first as one, second as two, total, localFunction, node } from "toolbox/same/second"
@@ -99,6 +100,11 @@ print(tally:add().count, tally is Counter, new Counter().count)
 print(tokens.read("a", 1, "b").text, tokens.limit + 1)
 local options: Options = { scale = 3 }
 print(scaled(2, options), new Direction(1, 2).x, new Vector(1, 1) is Direction)
+local crate = new Box(new Entity("empty"))
+fill(crate).value = new Player("again", 1)
+print(crate.value.name, content(crate).name, widest.value.name)
+eachBox({ crate }, new Player("each", 1))
+print(crate.value.name)
 local joinedText: string = join(1)
 local joinedLength: number = join("ab", "c")
 print(joinedText, joinedLength, sameJoin(2), sameJoin("a", "b"), passed(1), passed("a"))

@@ -626,6 +626,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         TupleType tuple => tuple.Fields.SelectMany(field => TypeParametersIn(field.Type)),
         StructType { ElementType: null } table => table.Fields.SelectMany(field => TypeParametersIn(field.Type)),
         VariadicType variadic => TypeParametersIn(variadic.ElementType),
+        SupertypeOf wildcard => TypeParametersIn(wildcard.Bound),
         KeyOfType keyOf => TypeParametersIn(keyOf.Target),
         IndexedAccessType indexed => TypeParametersIn(indexed.Target).Concat(TypeParametersIn(indexed.Index)),
         UtilityType utility => new[] { utility.Target, utility.Keys }.OfType<Type>().SelectMany(TypeParametersIn),
@@ -664,8 +665,8 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             VariadicType variadic => "..." + Type.Grouped(variadic.ElementType, Format(variadic.ElementType)),
             TypeParameterType parameter => parameter.Name,
             LiteralType or KeyOfType or IndexedAccessType or UtilityType => Type.FormatComputed(type, Format)!,
-            ClassType declared => Type.WithTypeArguments(NameOf(declared, declared.Name), declared.ShownArguments, Format),
-            InterfaceType declared => Type.WithTypeArguments(NameOf(declared, declared.Name), declared.ShownArguments, Format),
+            ClassType declared => Type.WithTypeArguments(NameOf(declared, declared.Name), declared.ShownArguments, FormatArgument),
+            InterfaceType declared => Type.WithTypeArguments(NameOf(declared, declared.Name), declared.ShownArguments, FormatArgument),
             EnumType declared => NameOf(declared, declared.Name),
             _ => type.Kind switch
             {
@@ -681,6 +682,9 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
             },
         };
     }
+
+    /// <summary>A type argument, the only place <c>? super T</c> can be written in. A value read through it is <c>any</c> elsewhere.</summary>
+    private string FormatArgument(Type argument) => argument is SupertypeOf ? Type.FormatComputed(argument, Format)! : Format(argument);
 
     /// <summary>
     /// A function type. It has no place for defaults, so a parameter with one becomes one that may

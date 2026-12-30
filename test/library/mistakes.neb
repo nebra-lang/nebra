@@ -5,6 +5,7 @@ import { Actor, Final, Locked } from "toolbox/model/player"
 import { isText, pick, first, nameOf, several, noType, each, double, isNumber, wait, handlers, mode, handle, onServer } from "toolbox/util/functions"
 import { Shape, Round, Circle, Settings, Sized } from "toolbox/util/contracts"
 import { Box, Numbers } from "toolbox/shapes"
+import { fill, widest } from "toolbox/shapes/wildcards"
 import { Item, Base, Level } from "toolbox/same"
 import { node, handleOf, keyed, shape, maps, optional, bounded, empty, rest, unions, instance, list, callbacks, nothing, total } from "toolbox/same/second"
 import { Repeat } from "toolbox/same/first"
@@ -160,6 +161,9 @@ Counter.missing()
 tokens.read(1)
 local wrongToken: number = tokens.read("a", 1)
 scaled(1, { scale = "a" })
+fill(new Box("text"))
+fill(new Box(new Player("filled", 1))).value = 5
+widest.value = "text"
 join("a")
 local wrongJoin: number = join(1)
 passed(true)
