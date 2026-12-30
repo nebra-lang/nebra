@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Nebra.Compiler;
+using Nebra.Configuration;
 using Nebra.Runtime;
 
 namespace Nebra.LPS.Tests.Compiler;
@@ -213,5 +214,56 @@ public sealed class SourceMapTests
     public void AnythingElseIsLeftAlone(string text)
     {
         Assert.Equal(text, Locations().Translate(text));
+    }
+
+    [Theory]
+    [InlineData(LuaVersion.Lua51)]
+    [InlineData(LuaVersion.Lua53)]
+    [InlineData(LuaVersion.Lua54)]
+    [InlineData(LuaVersion.LuaJIT)]
+    public void TheCodeBehindAVariableThatIsClosedIsMapped(LuaVersion target)
+    {
+        var build = ProjectBuild.Run(config => (config.SourceMaps, config.Target) = (true, target),
+            ("src/main.neb", "local held <close> = setmetatable({}, { __close = function() end })\nprint(\"two\")\n\nerror(\"four\")\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Equal(2, SourceLineOf(build, "print(\"two\")"));
+        Assert.Equal(4, SourceLineOf(build, "error(\"four\")"));
+    }
+
+    [Fact]
+    public void ValuesInLinesOfTheirOwnAreMapped()
+    {
+        var build = Build("""
+            local function name(value: number): string
+                local text = match value
+                    case 1 when tostring(value) == "x" then "first"
+                    case 2 then
+                        "second"
+                    case _ then "other"
+                end
+                return text
+            end
+            local function join(
+                first: string = "a",
+                second: string = tostring("b")
+            ): string
+                return first .. second
+            end
+            local function guarded(value: number?): string
+                guard value else
+                    tostring("none")
+                return "some"
+            end
+            print(name(1), join(), guarded(nil))
+
+            """);
+
+        Assert.Empty(build.Errors);
+        Assert.Equal(3, SourceLineOf(build, "tostring(value) == \"x\""));
+        Assert.Equal(5, SourceLineOf(build, "\"second\""));
+        Assert.Equal(6, SourceLineOf(build, "\"other\""));
+        Assert.Equal(12, SourceLineOf(build, "tostring(\"b\")"));
+        Assert.Equal(18, SourceLineOf(build, "tostring(\"none\")"));
     }
 }

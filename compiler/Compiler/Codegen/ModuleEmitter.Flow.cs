@@ -41,7 +41,7 @@ internal sealed partial class ModuleEmitter
                 break;
             }
 
-            if (i > 0) _gen.MarkSourceLine(span.StartLn);
+            _gen.MarkSourceLine(span.StartLn);
             var code = _gen.Isolate(condition, out var prerequisites);
             if (i == 0)
             {
@@ -75,6 +75,7 @@ internal sealed partial class ModuleEmitter
             new Branch(() => Negated(Lower(statement.Condition)), () =>
             {
                 _isLast = _endsBlock = true;
+                if (statement.ElseExpr != null) _gen.MarkSourceLine(statement.ElseExpr.Span.StartLn);
                 EmitReturn(values);
             }, statement.Span),
         ]);
@@ -111,7 +112,11 @@ internal sealed partial class ModuleEmitter
         {
             _isLast = true;
             var branches = match.Arms
-                .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () => EmitStore(destination, arm.Value), arm.Span, destination.Variables))
+                .Select(arm => ArmBranch(arm.Pattern, arm.Guard, subject, () =>
+                {
+                    _gen.MarkSourceLine(arm.Value.Span.StartLn);
+                    EmitStore(destination, arm.Value);
+                }, arm.Span, destination.Variables))
                 .ToList();
             if (!isExhaustive && destination is { IsReturn: false, HoldsNil: false })
                 branches.Add(new Branch(null, () => WriteStore(destination, "nil"), match.Span));

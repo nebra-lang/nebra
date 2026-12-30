@@ -127,6 +127,7 @@ internal sealed partial class ModuleEmitter
     {
         foreach (var parameter in parameters)
         {
+            if (parameter.DefaultValue != null) _gen.MarkSourceLine(parameter.DefaultValue.Span.StartLn);
             if (parameter.IsVararg)
             {
                 if (parameter.Name.Name != "..." && _usage.IsUsed(parameter.Name))
@@ -348,6 +349,8 @@ internal sealed partial class ModuleEmitter
         var endsLoopBody = enclosing.Loops.TryPeek(out var loop) ? loop.BodyDepth == _blockDepth : enclosing.DepthAtLoopEnd == _blockDepth;
 
         int? depthAtLoopEnd = endsLoopBody ? _blockDepth + 1 : null;
+        var topDepth = _topDepth;
+        if (_blockDepth == topDepth) _topDepth++;
 
         var call = _gen.Capture(() =>
         {
@@ -371,7 +374,9 @@ internal sealed partial class ModuleEmitter
             _gen.Write(varargs.Length > 0 ? ", ...)" : ")");
         });
 
-        _gen.WriteStatement((returns || jumps.Count > 0 ? $"local {result} = " : "") + call);
+        _topDepth = topDepth;
+
+        _gen.WriteStatement(LuaCode.Join(Precedence.Prefix, returns || jumps.Count > 0 ? $"local {result} = " : "", new LuaCode(call, Precedence.Prefix)));
         for (var i = 0; i < jumps.Count; i++)
         {
             _gen.BeginBlock($"if {result} == {i + 1} then");

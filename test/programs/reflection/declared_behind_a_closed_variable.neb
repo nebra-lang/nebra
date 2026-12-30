@@ -1,0 +1,17 @@
+--! [reflection]
+--! mode = "all"
+local held <close> = setmetatable({}, { __close = function() print("closed") end })
+function helper(): number return 1 end
+local kept = 5
+class Kept
+    size: number = 1
+end
+print(reflect.get("main::helper")?.name, reflect.get("main::kept")?.name)    --> helper	kept
+print(reflect.Of(Kept).name, #reflect.Of(Kept).fields)    --> Kept	1
+do
+    local inner <close> = setmetatable({}, { __close = function() print("inner") end })
+    local hidden = 1
+    print(hidden)    --> 1
+end
+--> inner
+--> closed

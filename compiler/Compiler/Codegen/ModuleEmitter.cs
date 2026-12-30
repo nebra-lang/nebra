@@ -60,6 +60,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private readonly Dictionary<ExtensionMethodNode, string> _extensionNames = [];
     private FunctionContext _function = new();
     private int _blockDepth;
+
+    /// <summary>The depth of the statements of the file itself, some of which may stand in a function behind a <c>&lt;close&gt;</c> variable.</summary>
+    private int _topDepth = 1;
     private bool _isLast;
     private bool _endsBlock;
 
@@ -284,7 +287,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
             if (_overloadGroups.TryGetValue(statement, out var overload)) EmitOverload(statement, overload);
             else EmitStatement(statement);
-            if (_blockDepth == 1 || IsRecordedInBlock(statement)) EmitReflectionFor(statement);
+            if (_blockDepth == _topDepth || IsRecordedInBlock(statement)) EmitReflectionFor(statement);
 
             if (!ClosesByHand(statement)) continue;
             EmitClosing((LocalDecl)statement, statements[(i + 1)..], returnStatement);
