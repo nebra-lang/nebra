@@ -30,15 +30,14 @@ public sealed partial class InferTypesPass
     }
 
     /// <summary>
-    /// Types the assignment of <paramref name="value"/> to <c>object[key]</c> through
-    /// <c>operator []=</c>, declared by the object's class or by an extension of its type.
+    /// Types the assignment of <paramref name="value"/> to <c>container[key]</c> through
+    /// <c>operator []=</c>, declared by the container's class or by an extension of its type.
     /// </summary>
-    private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID value)
+    private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID container, TypID key, TypID value)
     {
-        var objectType = StripNil(pc, SynthesizeExpr(pc, target.Object));
+        var objectType = StripNil(pc, container);
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
-        var key = SynthesizeExpr(pc, target.Index);
         if (TryClassOperator(pc, type, NewIndexOperator, [key, value], target.Span, out _))
         {
             target.UsesIndexOperator = true;
