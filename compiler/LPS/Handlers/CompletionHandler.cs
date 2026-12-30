@@ -452,10 +452,25 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     /// resolves the receiver chain to a type, and returns its struct fields as completion items.
     /// Returns null if this is not a member-completion context.
     /// </summary>
+    /// <summary>The extension methods visible on <paramref name="type"/> whose names are not taken yet.</summary>
+    private IEnumerable<CompletionItem> ExtensionMethodItems(Nebra.IR.Type type, AnalysisResult result, HashSet<string> seen)
+    {
+        foreach (var method in TypeExtensions.Of(type, result.Types).Where(member => member.Kind == ExtensionMemberKind.Method))
+        {
+            if (method.Signature == null || !seen.Add(method.Name.Name)) continue;
+            yield return new CompletionItem
+            {
+                Label = method.Name.Name,
+                Kind = CompletionItemKind.Method,
+                Detail = "(extension) " + workspace.FormatType(result.Types, method.Signature.ID)
+            };
+        }
+    }
+
     /// <summary>The extension getters visible on <paramref name="type"/> whose names are not taken yet.</summary>
     private IEnumerable<CompletionItem> ExtensionGetterItems(Nebra.IR.Type type, AnalysisResult result, HashSet<string> seen)
     {
-        foreach (var getter in Nebra.IR.Type.EnumerateExtensionGetters(type, result.Types.PrimFunction))
+        foreach (var getter in TypeExtensions.Of(type, result.Types).Where(member => member.Kind == ExtensionMemberKind.Getter))
         {
             if (getter.Signature == null || !seen.Add(getter.Name.Name)) continue;
             yield return new CompletionItem
@@ -621,20 +636,11 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
                         Detail = workspace.FormatType(result.Types, method.ID)
                     });
                 }
-                foreach (var (name, method) in it.ExtensionMethods)
-                {
-                    if (name.StartsWith("__")) continue;
-                    if (!seen.Add(name)) continue;
-                    ifaceItems.Add(new CompletionItem
-                    {
-                        Label = name,
-                        Kind = CompletionItemKind.Method,
-                        Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                    });
-                }
                 foreach (var bi in it.BaseInterfaces) Walk(bi);
             }
             Walk(ifaceType);
+            ifaceItems.AddRange(ExtensionMethodItems(ifaceType, result, seen));
+            ifaceItems.AddRange(ExtensionGetterItems(ifaceType, result, seen));
             return ifaceItems;
         }
 
@@ -716,18 +722,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
                 }
             }
 
-            foreach (var (name, method) in Nebra.IR.Type.EnumerateExtensions(classType, result.Types.PrimFunction))
-            {
-                if (name.StartsWith("__")) continue;
-                if (!seen.Add(name)) continue;
-                classItems.Add(new CompletionItem
-                {
-                    Label = name,
-                    Kind = CompletionItemKind.Method,
-                    Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                });
-            }
-
+            classItems.AddRange(ExtensionMethodItems(classType, result, seen));
             classItems.AddRange(ExtensionGetterItems(classType, result, seen));
 
             if (classType.ConstructorType != null)
@@ -749,17 +744,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
             // declared on it via `extend number` / `extend string`.
             var extItems = new List<CompletionItem>();
             var extSeen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (name, method) in Nebra.IR.Type.EnumerateExtensions(finalType, result.Types.PrimFunction))
-            {
-                if (name.StartsWith("__")) continue;
-                if (!extSeen.Add(name)) continue;
-                extItems.Add(new CompletionItem
-                {
-                    Label = name,
-                    Kind = CompletionItemKind.Method,
-                    Detail = "(extension) " + workspace.FormatType(result.Types, method.ID)
-                });
-            }
+            extItems.AddRange(ExtensionMethodItems(finalType, result, extSeen));
             extItems.AddRange(ExtensionGetterItems(finalType, result, extSeen));
             return extItems;
         }

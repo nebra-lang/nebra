@@ -211,6 +211,9 @@ public sealed class ExtensionMethodNode(
     /// <summary>The member's signature with the receiver as its first parameter, set by type inference.</summary>
     public FunctionType? Signature { get; set; }
 
+    /// <summary>The type the <c>extend</c> block names, set by type inference.</summary>
+    public Type? Target { get; set; }
+
     /// <summary>The file declaring this member, set by type inference.</summary>
     public string? DeclaringFile { get; set; }
 

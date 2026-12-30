@@ -328,7 +328,7 @@ internal sealed partial class ModuleEmitter
             {
                 var codes = LowerInOrder([new Operand(call.Object, Precedence.Prefix), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
                 var arguments = codes[1..];
-                if (call.ExtensionTargetType != null) return Call(helper, [ExtensionFunction(call), codes[0], .. arguments]);
+                if (call.Extension != null) return Call(helper, [ResolveExtension(call.Extension), codes[0], .. arguments]);
                 if (call.IsSuper && !CallsHostMethod(call)) return Call(helper, [$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
 
                 var receiver = Repeatable(call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0]);

@@ -74,27 +74,10 @@ public class Type(TypeKind kind)
     public TypeKind Kind { get; } = kind;
 
     /// <summary>
-    /// Extension methods registered on this type via an <c>extend Type</c> block (name →
-    /// signature, self-prefixed). Consulted when a <c>receiver:method(...)</c> call finds no
-    /// real member; the call then lowers to a plain function invocation at codegen.
+    /// The members <c>extend</c> blocks naming this type add to it, in the order they are declared.
+    /// <see cref="TypeExtensions"/> finds those that apply to a value.
     /// </summary>
-    public Dictionary<string, FunctionType> ExtensionMethods { get; } = new();
-
-    /// <summary>The declaring AST node for each extension method (for go-to-definition / hover).</summary>
-    public Dictionary<string, ExtensionMethodNode> ExtensionMethodNodes { get; } = new();
-
-    /// <summary>
-    /// Extension getters registered on this type, by property name. Reading such a property lowers
-    /// to a call of the getter with the receiver as <c>self</c>.
-    /// </summary>
-    public Dictionary<string, ExtensionMethodNode> ExtensionGetters { get; } = new();
-
-    /// <summary>
-    /// Extension operators registered on this type, by metamethod name, each with every overload
-    /// declared for it. Applying the operator to a value of this type lowers to a call of the one
-    /// whose operand fits.
-    /// </summary>
-    public Dictionary<string, List<ExtensionMethodNode>> ExtensionOperators { get; } = new();
+    public List<ExtensionMethodNode> Extensions { get; } = [];
 
     /// <summary>
     /// The stable reflection id (<c>package::Name</c>) for a named type (class/interface/enum),
@@ -159,135 +142,6 @@ public class Type(TypeKind kind)
 
     public static string Grouped(Type type, string text) =>
         type is UnionType or FunctionType ? $"({text})" : text;
-
-    /// <summary>
-    /// Resolves an extension method named <paramref name="name"/> visible on
-    /// <paramref name="objType"/> — checking the type itself, its base classes, and its
-    /// implemented/extended interfaces. Returns the self-prefixed signature and the type the
-    /// extension was declared on. Shared by type inference and the language server.
-    /// </summary>
-    public static (FunctionType? Fn, Type? Target) ResolveExtension(Type objType, string name, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionMethods.TryGetValue(name, out var function)) return (function, target);
-        }
-
-        return (null, null);
-    }
-
-    /// <summary>
-    /// The extension getter <paramref name="name"/> visible on <paramref name="objType"/>, looked up
-    /// the way <see cref="ResolveExtension"/> looks up methods.
-    /// </summary>
-    public static ExtensionMethodNode? ResolveExtensionGetter(Type objType, string name, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionGetters.TryGetValue(name, out var getter)) return getter;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Every extension getter visible on <paramref name="objType"/>, nearest first; a name may
-    /// appear more than once. Used by editor completion.
-    /// </summary>
-    public static IEnumerable<ExtensionMethodNode> EnumerateExtensionGetters(Type objType, Type? functionCategory = null) =>
-        ExtensionTargets(objType, functionCategory).SelectMany(target => target.ExtensionGetters.Values);
-
-    /// <summary>
-    /// The overloads of the extension operator <paramref name="metamethod"/> visible on
-    /// <paramref name="objType"/>: those of the nearest type declaring any.
-    /// </summary>
-    public static List<ExtensionMethodNode> ResolveExtensionOperators(Type objType, string metamethod, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionOperators.TryGetValue(metamethod, out var overloads)) return overloads;
-        }
-
-        return [];
-    }
-
-    /// <summary>
-    /// The types whose extensions apply to <paramref name="objType"/>, nearest first: the type
-    /// itself, the <c>function</c> category for a function signature, its base classes and the
-    /// interfaces it implements or extends.
-    /// </summary>
-    private static IEnumerable<Type> ExtensionTargets(Type objType, Type? functionCategory)
-    {
-        yield return objType;
-
-        if (objType is FunctionType && functionCategory != null)
-            yield return functionCategory;
-
-        switch (objType)
-        {
-            case ClassType ct:
-                if (ct.GenericDefinition != null) yield return ct.GenericDefinition;
-                for (var cur = ct.BaseClass; cur != null; cur = cur.BaseClass)
-                {
-                    yield return cur;
-                    if (cur.GenericDefinition != null) yield return cur.GenericDefinition;
-                }
-
-                foreach (var iface in ImplementedInterfaces(ct))
-                {
-                    yield return iface;
-                    if (iface.GenericDefinition != null) yield return iface.GenericDefinition;
-                }
-                break;
-            case InterfaceType it:
-                if (it.GenericDefinition != null) yield return it.GenericDefinition;
-                foreach (var b in BaseInterfacesOf(it))
-                {
-                    yield return b;
-                    if (b.GenericDefinition != null) yield return b.GenericDefinition;
-                }
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Enumerates every extension method visible on <paramref name="objType"/> — its own, plus
-    /// those on base classes and implemented/extended interfaces. Used by editor completion.
-    /// May yield the same name more than once (nearest-first); callers dedupe.
-    /// </summary>
-    public static IEnumerable<KeyValuePair<string, FunctionType>> EnumerateExtensions(Type objType, Type? functionCategory = null)
-    {
-        foreach (var kv in objType.ExtensionMethods) yield return kv;
-
-        if (objType is FunctionType && functionCategory != null)
-            foreach (var kv in functionCategory.ExtensionMethods) yield return kv;
-
-        switch (objType)
-        {
-            case ClassType ct:
-                for (var cur = ct.BaseClass; cur != null; cur = cur.BaseClass)
-                {
-                    foreach (var kv in cur.ExtensionMethods)
-                    {
-                        yield return kv;
-                    }
-                }
-
-                foreach (var iface in ImplementedInterfaces(ct))
-                {
-                    foreach (var kv in iface.ExtensionMethods)
-                    {
-                        yield return kv;
-                    }
-                }
-
-                break;
-            case InterfaceType it:
-                foreach (var b in BaseInterfacesOf(it))
-                    foreach (var kv in b.ExtensionMethods) yield return kv;
-                break;
-        }
-    }
 
     /// <summary>
     /// Enumerates every interface visible on <paramref name="classType"/>: the ones it
@@ -1219,6 +1073,10 @@ public sealed partial class TypeTable
     /// The ID of the primitive any.
     /// </summary>
     public Type PrimAny { get; }
+
+    /// <summary>Every type an <c>extend</c> block of the build names, in the order they are first extended.</summary>
+    public List<Type> ExtendedTypes { get; } = [];
+
     
     /// <summary>
     /// The ID of the primitive number.

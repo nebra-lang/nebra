@@ -119,8 +119,7 @@ public sealed partial class InferTypesPass
     private TypID ResolveUndeclaredMember(PassContext pc, ClassType classType, DotAccessExpr dot)
     {
         var name = dot.FieldName.Name;
-        var (extension, _) = Type.ResolveExtension(classType, name, pc.Types.PrimFunction);
-        if (extension != null) return extension.ID;
+        if (FindExtension(pc, classType, ExtensionMemberKind.Method, name) is { Signature: { } extension }) return extension.ID;
 
         pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, classType.Name, name);
         return pc.Types.PrimAny.ID;

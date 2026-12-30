@@ -613,23 +613,11 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitExtend(ExtendDecl extend)
     {
-        if (extend.TargetType == null || extend.TargetType.ResolvedType == TypID.Invalid || extend.TargetType.ResolvedType == ctx.Types.PrimAny.ID) return;
-
         foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
         {
             _gen.MarkSourceLine(member.Span.StartLn);
             EmitFunction(Binding(member, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
         }
-    }
-
-    /// <summary>The function holding the extension method a call reaches.</summary>
-    private string ExtensionFunction(MethodCallExpr call)
-    {
-        if (call.Extension != null) return ResolveExtension(call.Extension);
-
-        var target = call.ExtensionTargetType!.Value;
-        var key = ctx.Types.GetByID(target, out var type) ? type.PortableKey : target.ToString();
-        return $"__ext_{new string(key.Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray())}_{call.MethodName.Name}";
     }
 
     /// <summary>
@@ -646,7 +634,7 @@ internal sealed partial class ModuleEmitter
             .Where(member => !member.IsGlobal && member.DeclaringFile != null
                 && !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal)
                 && Passes.InferTypesPass.ExtensionComesFrom(member, import, resolved)
-                && _boundExtensions.Add(member.LuaName))
+                && _boundExtensions.Add(member))
             .OrderBy(member => member.LuaName, StringComparer.Ordinal)
             .ToList();
     }

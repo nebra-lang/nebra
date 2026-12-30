@@ -159,7 +159,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             foreach (var file in pkg.Files)
             {
                 var registerCtx = MakeFileContext(context, pkg, file);
-                foreach (var (ed, module) in CollectExtendDecls(file.Hir.Body))
+                foreach (var (ed, module) in CollectExtendDecls(file.Hir.Body).OrderByDescending(extend => extend.Decl.IsExported))
                     RegisterExtensionSignatures(registerCtx, ed, module);
             }
         }
@@ -1885,11 +1885,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private Type? ResolveExtendTarget(PassContext pc, ExtendDecl ed)
     {
-        // Null target (parse error) or an unresolved/`any` target is not extendable — skip it
-        // rather than crashing or polluting `any` with methods that would resolve everywhere.
         if (ed.TargetType == null || ed.TargetType.ResolvedType == TypID.Invalid) return null;
-        var target = GetType(pc, ed.TargetType.ResolvedType);
-        return target.ID == pc.Types.PrimAny.ID ? null : target;
+        return GetType(pc, ed.TargetType.ResolvedType);
     }
 
     private void ResolveExtendDecl(PassContext pc, ExtendDecl ed)
@@ -1935,7 +1932,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private static (FunctionType?, Type?) ResolveExtensionMethod(PassContext pc, Type objType, string name)
     {
-        return Type.ResolveExtension(objType, name, pc.Types.PrimFunction);
+        var extension = FindExtension(pc, objType, ExtensionMemberKind.Method, name);
+        return (extension?.Signature, extension?.Target);
     }
 
     /// <summary>
@@ -3070,6 +3068,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             baseTyp = StripNil(pc, baseTyp);
         }
+        else if (FindNullableExtension(pc, baseTyp, ExtensionMemberKind.Getter, dot.FieldName.Name) is { } nullable)
+        {
+            return UseGetter(pc, dot, nullable, GetType(pc, baseTyp));
+        }
         else
         {
             EnsureNotNil(pc, dot.Object.Span, baseTyp);
@@ -3514,6 +3516,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool continuationSupplied = false)
     {
         var objTyp = SynthesizeExpr(pc, mc.Object);
+        if (!mc.IsSuper && FindNullableExtension(pc, objTyp, ExtensionMemberKind.Method, mc.MethodName.Name) is { } nullable)
+            return InferExtensionCall(pc, mc, nullable, objTyp, mc.Arguments.Select(argument => SynthesizeArgument(pc, argument)).ToList(), continuationSupplied);
+
         EnsureNotNil(pc, mc.Object.Span, objTyp);
         if (IsNullable(pc, objTyp))
         {
@@ -3578,19 +3583,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var methodFn = ResolveMethodOnType(pc, objType, mc.MethodName.Name);
         if (methodFn == null)
         {
-            // Fall back to an extension method: it lowers to a plain call `fn(receiver, args)`.
-            var (extFn, extTarget) = ResolveExtensionMethod(pc, objType, mc.MethodName.Name);
-            if (extFn != null)
-            {
-                mc.ExtensionTargetType = extTarget!.ID;
-                mc.Extension = extTarget.ExtensionMethodNodes.GetValueOrDefault(mc.MethodName.Name);
-                if (mc.Extension != null) UseExtension(pc, mc.Extension, mc.MethodName.Span, objType);
-                var extArgs = new List<TypID>(argTypes.Count + 1) { objTyp };
-                extArgs.AddRange(argTypes);
-                AdoptArguments(pc, extFn, mc.Arguments, extArgs, 1);
-                CheckCallArguments(pc, mc.Span, extFn, WithContinuation(extFn, extArgs, continuationSupplied));
-                return SpecializedReturn(pc, extFn, extArgs);
-            }
+            if (FindExtension(pc, objType, ExtensionMemberKind.Method, mc.MethodName.Name) is { } extension)
+                return InferExtensionCall(pc, mc, extension, objTyp, argTypes, continuationSupplied);
 
             if (objType.Kind != TypeKind.PrimitiveAny)
             {

@@ -202,14 +202,7 @@ public sealed class MethodCallExpr(NodeID id, TextSpan span, Expr @object, NameR
     /// </summary>
     public bool IsSuper { get; init; }
 
-    /// <summary>
-    /// Set by type inference when this call resolves to an extension method: the type the
-    /// extension was declared on. Codegen lowers the call to a plain function invocation
-    /// <c>fn(receiver, args...)</c> instead of a Lua <c>:</c> method call.
-    /// </summary>
-    public TypID? ExtensionTargetType { get; set; }
-
-    /// <summary>Set by type inference together with <see cref="ExtensionTargetType"/>: the extension method called.</summary>
+    /// <summary>The extension method called, set by type inference. The call then lowers to a plain call with the receiver first.</summary>
     public ExtensionMethodNode? Extension { get; set; }
 
     /// <summary>

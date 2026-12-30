@@ -311,7 +311,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Extension method '{0}' is already defined on type '{1}'")]
+    [Format("Extension '{0}' is already defined on type '{1}'")]
     ErrDuplicateExtension = 0x200F,
 
     [Level(DiagnosticLevel.Error)]
@@ -635,6 +635,12 @@ public enum DiagnosticCode
     [Format("'{0}' of '{1}' is declared with '{2}' and receives no 'self', so it is called with '.'")]
     [Help("write '{3}.{0}(...)'")]
     ErrFunctionCalledWithColon = 0x4064,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the extension '{0}' of '{1}' is exported by both '{2}' and '{3}', which this file imports")]
+    [Help("import only one of them, or declare '{0}' in an 'extend' block of this file")]
+    ErrAmbiguousExtension = 0x4065,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]

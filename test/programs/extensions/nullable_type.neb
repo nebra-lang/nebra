@@ -1,0 +1,8 @@
+extend string?
+    function orEmpty(): string return self ?? "" end
+    get missing(): boolean return self == nil end
+end
+local s: string? = nil
+print(s:orEmpty() == "", s.missing)    --> true	true
+local t: string = "x"
+print(t:orEmpty(), t.missing)    --> x	false

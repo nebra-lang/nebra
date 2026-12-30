@@ -242,7 +242,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
 - Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
-- A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them.
+- A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 
 ## 7. Interfaces, contracts, enums, match
 

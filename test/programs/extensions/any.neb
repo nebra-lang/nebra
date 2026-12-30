@@ -1,0 +1,5 @@
+extend any
+    function show(): string return "<" .. tostring(self) .. ">" end
+end
+local x: any = true
+print(x:show())

@@ -51,7 +51,7 @@ public static class MemberResolver
                 return interfaceMember;
             }
 
-            if (owner.ExtensionMethodNodes.TryGetValue(memberName, out var extension))
+            if (ExtensionMethodOf(owner, memberName) is { } extension)
             {
                 return extension.Name;
             }
@@ -59,6 +59,9 @@ public static class MemberResolver
 
         return null;
     }
+
+    private static ExtensionMethodNode? ExtensionMethodOf(Type owner, string name) =>
+        owner.Extensions.Find(member => member.Kind == ExtensionMemberKind.Method && member.Name.Name == name);
 
     /// <summary>
     /// Returns the type a use of the member <paramref name="memberName"/> of
@@ -85,7 +88,7 @@ public static class MemberResolver
                     return interfaceMethod.ReturnType;
             }
 
-            if (owner.ExtensionMethods.TryGetValue(memberName, out var extension))
+            if (ExtensionMethodOf(owner, memberName)?.Signature is { } extension)
             {
                 return extension.ReturnType;
             }
@@ -112,7 +115,7 @@ public static class MemberResolver
                     return interfaceMethod;
             }
 
-            if (owner.ExtensionMethods.TryGetValue(memberName, out var extension))
+            if (ExtensionMethodOf(owner, memberName)?.Signature is { } extension)
             {
                 return extension;
             }

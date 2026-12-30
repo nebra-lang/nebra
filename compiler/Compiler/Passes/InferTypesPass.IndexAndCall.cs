@@ -116,8 +116,7 @@ public sealed partial class InferTypesPass
 
         var withSelf = new List<TypID>(arguments.Count + 1) { type.ID };
         withSelf.AddRange(arguments);
-        extension = Type.ResolveExtensionOperators(type, name, pc.Types.PrimFunction)
-            .FirstOrDefault(candidate => ScoreOverload(pc, candidate.Signature!, withSelf) >= 0);
+        extension = FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => ScoreOverload(pc, candidate.Signature!, withSelf) >= 0);
         if (extension == null) return false;
 
         UseExtension(pc, extension, span, type);

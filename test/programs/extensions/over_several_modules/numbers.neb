@@ -1,0 +1,13 @@
+export class Shape
+    name: string = "numbers"
+end
+export extend string
+    function count(): number return #self end
+end
+extend string
+    function secret(): string return "numbers " .. self end
+end
+export extend Shape
+    function title(): string return "numbers " .. self.name end
+end
+export function second(value: string): string return value:secret() end

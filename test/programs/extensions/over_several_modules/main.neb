@@ -1,0 +1,50 @@
+import { Shape, first } from "./text"
+import { Shape as Other, second } from "./numbers"
+extend string
+    function mark(): string return "own " .. self end
+end
+extend Shape
+    function both(): string return "a" end
+end
+extend Other
+    function both(): string return "b" end
+end
+class Special extends Shape
+end
+extend Shape[]
+    function names(): string return table.concat({ self[0].name, tostring(#self) }, " ") end
+end
+extend Shape?
+    function nameOr(other: string): string return self?.name ?? other end
+    get present(): boolean return self ~= nil end
+end
+extend { [string]: any }
+    function has(key: string): boolean return self[key] ~= nil end
+end
+extend any
+    function kind(): string return type(self) end
+    get text(): string return tostring(self) end
+end
+local none: Special? = nil
+local some: Special? = new Special()
+local list: Special[] = { new Special(), new Special() }
+print(first("x"), second("y"), ("z"):mark(), ("four"):count(), ("four").half, "four" // 2)
+print((new Shape()):title(), (new Other()):title(), (new Shape()):both(), (new Other()):both(), (new Special()):title())
+print(list:names(), none:nameOr("none"), some:nameOr("none"), none.present, some.present, new Special().present)
+local map: { [string]: number } = { a = 1 }
+print(map:has("a"), map:has("b"), (5):kind(), ("a"):kind(), (true).text, none:kind(), print:kind())
+local function late(): nil
+    defer ("end"):print()
+    defer some:nameOr("x")
+    print("start")
+end
+extend string
+    function print(): nil print(self) end
+end
+late()
+--> text x1	numbers y	own z	4	2.0	fo
+--> text text	numbers numbers	a	b	text text
+--> text 2	none	text	false	true	true
+--> true	false	number	string	true	nil	function
+--> start
+--> end

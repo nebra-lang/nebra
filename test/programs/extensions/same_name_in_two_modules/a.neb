@@ -1,0 +1,8 @@
+extend string
+    function tag(): string
+        return "a" .. self
+    end
+end
+export function first(): string
+    return ("x"):tag()
+end
