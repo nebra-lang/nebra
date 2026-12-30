@@ -221,13 +221,16 @@ public sealed class ConstantFolder(LuaFeatureSet features, BinaryOp? concatOpera
             BinaryOp.Div => x / y,
             BinaryOp.FloorDiv => Math.Floor(x / y),
             BinaryOp.Mod => FloatModulo(x, y),
-            _ => Math.Pow(x, y),
+            _ => Power(x, y),
         };
         if (!double.IsFinite(result)) return false;
 
         constant = new Constant(result);
         return true;
     }
+
+    /// <summary>Lua 5.4 multiplies a number by itself for its square, which may differ in the last digit.</summary>
+    private double Power(double a, double b) => features.HasConstLocal && b == 2 ? a * a : Math.Pow(a, b);
 
     /// <summary>
     /// Lua 5.3 and later take the remainder with <c>fmod</c>, earlier versions compute it from the quotient. Lua 5.3 tells

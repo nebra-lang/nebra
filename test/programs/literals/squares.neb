@@ -1,0 +1,4 @@
+local base = 123456789
+print(string.format("%.0f", 123456789 ^ 2) == string.format("%.0f", base ^ 2))    --> true
+local third = tonumber("0.1") as number
+print(0.1 ^ 2 == third ^ 2, 0.1 ^ 3 == third ^ 3)    --> true	true
