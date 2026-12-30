@@ -108,7 +108,7 @@ public sealed class UnfinishedCallTests
     [InlineData("shape:put({|cursor|}", "put(value: number) -> nil", 0)]
     [InlineData("shape:put(\"a\", {|cursor|}", "put(value: string, times: number) -> nil", 1)]
     [InlineData("new Base({|cursor|}", "Base(width: number) -> Base", 0)]
-    [InlineData("new Plain(\"a\", {|cursor|})", "Plain(name: string, width: number) -> Base", 1)]
+    [InlineData("new Plain(\"a\", {|cursor|})", "Plain(name: string, width: number) -> Plain", 1)]
     [InlineData("drawn?.draw({|cursor|})", "draw(depth: number) -> nil", 0)]
     [InlineData("drawn!:draw(1, {|cursor|}", "draw(depth: number, tint: string) -> nil", 1)]
     public async Task EveryOverloadIsShownAndTheFittingOneIsActive(string code, string expected, int parameter)

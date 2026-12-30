@@ -1041,9 +1041,9 @@ public sealed class LuaGenerator(Config config)
     {
         return RequireHelper("base_of", name =>
             $"local function {name}(c) local index = rawget(c, \"__index\") " +
-            $"if type(index) == \"table\" and not rawequal(index, c) then return index end " +
-            $"local mt = getmetatable(c) index = type(mt) == \"table\" and rawget(mt, \"__index\") " +
-            $"if type(index) == \"table\" and not rawequal(index, c) then return index end end");
+            $"if rawequal(index, c) or type(index) ~= \"table\" then " +
+            $"local mt = getmetatable(c) if mt == nil then return nil end index = type(mt) == \"table\" and rawget(mt, \"__index\") " +
+            $"if type(index) ~= \"table\" or rawequal(index, c) then return nil end end return index end");
     }
 
     private string RequireClassWalk(string key, string parameters, string check, string otherwise)
