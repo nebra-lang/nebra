@@ -123,6 +123,12 @@ public sealed class GitFetcher
         return File.Exists(recorded) ? File.ReadAllText(recorded).Trim() : ComputeIntegrity(storePath);
     }
 
+    /// <summary>
+    /// The integrity of no files at all, which Nebra 0.5.25 and earlier recorded for every package
+    /// that writes its output next to its sources.
+    /// </summary>
+    public const string IntegrityOfNothing = "sha256-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
     private static string IntegrityPath(string storePath) => storePath + ".integrity";
 
     /// <summary>
@@ -290,14 +296,17 @@ public sealed class GitFetcher
     /// Computes a deterministic SHA-256 over the package contents: relative paths in sorted order
     /// followed by file bytes. Prefixed with <c>sha256-</c>. The package's own installed packages,
     /// its build output and <c>.git</c> are not its contents, and linked directories are not
-    /// followed: a local package that holds a project depending on it links back to itself.
+    /// followed: a local package that holds a project depending on it links back to itself. Output
+    /// written next to the sources cannot be told apart from them and counts.
     /// </summary>
     public static string ComputeIntegrity(string root)
     {
         using var sha = SHA256.Create();
         var output = PackageManifest.Load(root)?.Output;
+        var contents = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
         var skipped = new[] { ".git", string.IsNullOrWhiteSpace(output) ? "out" : output }
-            .Select(directory => Path.GetFullPath(Path.Combine(root, directory)) + Path.DirectorySeparatorChar)
+            .Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, directory))) + Path.DirectorySeparatorChar)
+            .Where(directory => directory != contents && directory.StartsWith(contents, StringComparison.Ordinal))
             .ToList();
         var files = InstalledPackages.EnumerateFilesSafely(root, "*")
             .Where(file => !skipped.Any(directory => Path.GetFullPath(file).StartsWith(directory, StringComparison.Ordinal)))

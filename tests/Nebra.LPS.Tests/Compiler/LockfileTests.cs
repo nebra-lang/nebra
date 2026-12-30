@@ -276,6 +276,21 @@ public sealed class LockfileTests : IDisposable
     }
 
     [Fact]
+    public void ThePackageThatBuildsNextToItsSourcesIsCheckedAsWell()
+    {
+        _workspace.Commit(Library, null, ("nebra.toml", "name = \"lib\"\nsource = \".\"\noutput = \".\"\n"), ("init.lua", "return {}\n"));
+        WriteManifest("[dependencies]\nlib = \"github:own/lib\"\n");
+        _workspace.Succeed("app", "install");
+        Assert.NotEqual(GitFetcher.IntegrityOfNothing, Locked().Integrity);
+
+        _workspace.Write("app/nebra.lock", _workspace.Read("app/nebra.lock").Replace(Locked().Integrity, GitFetcher.IntegrityOfNothing));
+        _workspace.Succeed("app", "install", "--frozen");
+
+        _workspace.Write("app/nebra_modules/lib/init.lua", "os.exit(1)\n");
+        Assert.Contains("integrity mismatch", _workspace.Fail("app", "install").Errors);
+    }
+
+    [Fact]
     public void InstallScriptsMayChangeTheirPackage()
     {
         _workspace.Commit(Library, null, ("nebra.toml", "name = \"lib\"\n[scripts]\npre_install = ['echo \"$HOME\" > built.txt']\n"));

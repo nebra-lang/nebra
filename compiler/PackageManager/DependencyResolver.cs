@@ -308,10 +308,11 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     private static string VerifiedIntegrity(PackageSpec repository, string commit, string directory, Config? manifest, LockedPackage? entry)
     {
         var fetched = GitFetcher.FetchedIntegrity(directory);
-        if (!string.IsNullOrEmpty(entry?.Integrity) && entry.Integrity != fetched && !WasExtractedBelowItsSubdir(repository, commit))
+        var locked = entry?.Integrity is null or "" or GitFetcher.IntegrityOfNothing ? fetched : entry.Integrity;
+        if (locked != fetched && !WasExtractedBelowItsSubdir(repository, commit))
         {
             throw new PackageManagerException(
-                $"integrity mismatch at commit {commit[..8]}: {Lockfile.FileName} has {entry.Integrity}, the store {fetched}. {PruneHint(repository)}");
+                $"integrity mismatch at commit {commit[..8]}: {Lockfile.FileName} has {locked}, the store {fetched}. {PruneHint(repository)}");
         }
 
         if (!PackageManifest.HasInstallScripts(manifest) && GitFetcher.ComputeIntegrity(directory) != fetched)
