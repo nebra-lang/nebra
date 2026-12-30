@@ -27,7 +27,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         if (result != null && !result.Snapshot.IsStale(result.FilePath))
         {
             CollectImportFixes(result, await workspace.ProjectFor(result.FilePath).GetSnapshotAsync(ct), request, actions);
-            CollectImplementMembersFixes(result, request, actions);
+            CollectMissingMembers(result, request, actions);
             CollectOrganizeImports(result, actions);
             CollectRefactorings(result, request, actions);
 
@@ -66,6 +66,11 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         ];
 
         actions.AddRange(refactorings.OfType<CodeAction>().Select(action => new CommandOrCodeAction(action)));
+    }
+
+    private static void CollectMissingMembers(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
+    {
+        if (MissingMembers.Offer(RefactoringContext.Of(result), request.Range.Start) is { } action) actions.Add(new CommandOrCodeAction(action));
     }
 
     private static void CollectOrganizeImports(AnalysisResult result, List<CommandOrCodeAction> actions)
@@ -142,141 +147,6 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         }
     }
 
-    /// <summary>
-    /// Computes the missing interface and abstract members for a class containing
-    /// the cursor and emits a single quick fix that appends stub method/field
-    /// declarations before the closing <c>end</c>.
-    /// </summary>
-    private void CollectImplementMembersFixes(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
-    {
-        var line = request.Range.Start.Line + 1;
-        var col = request.Range.Start.Character + 1;
-        var classDecl = FindContainingClass(result.Hir, line, col);
-        if (classDecl == null) return;
-        if (classDecl.IsDeclare) return;
-        if (classDecl.Name.Sym == SymID.Invalid) return;
-        if (!result.Syms.GetByID(classDecl.Name.Sym, out var classSym)) return;
-        if (!result.Types.GetByID(classSym.Type, out var rawType) || rawType is not ClassType classType) return;
-
-        var existingNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var f in classDecl.Fields) existingNames.Add(f.Name.Name);
-        foreach (var m in classDecl.Methods) existingNames.Add(m.Name.Name);
-        foreach (var a in classDecl.Accessors) existingNames.Add(a.Name.Name);
-
-        var stubs = new List<string>();
-
-        foreach (var iface in classType.Interfaces)
-            CollectMissingFromInterface(result, iface, existingNames, stubs);
-
-        if (classType.BaseClass != null)
-            CollectMissingAbstract(result, classType.BaseClass, existingNames, stubs);
-
-        if (stubs.Count == 0) return;
-
-        var indent = DetectIndent(result.SourceText, classDecl);
-        var insertText = string.Join("\n", stubs.Select(s => indent + s)) + "\n";
-        var insertRange = ComputeInsertBeforeEndRange(result.SourceText, classDecl);
-
-        var edit = new WorkspaceEdit
-        {
-            Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
-            {
-                [DocumentUri.Parse(result.Uri)] =
-                [
-                    new TextEdit { Range = insertRange, NewText = insertText }
-                ]
-            }
-        };
-
-        actions.Add(new CommandOrCodeAction(new CodeAction
-        {
-            Title = $"Implement missing members on '{classType.Name}'",
-            Kind = CodeActionKind.QuickFix,
-            Edit = edit,
-            IsPreferred = true
-        }));
-    }
-
-    private void CollectMissingFromInterface(AnalysisResult result, InterfaceType iface, HashSet<string> existing, List<string> stubs)
-    {
-        foreach (var (name, field) in iface.Fields)
-        {
-            if (!existing.Add(name)) continue;
-            stubs.Add($"{name}: {workspace.FormatType(result.Types, field.Type.ID)}");
-        }
-        foreach (var (name, method) in iface.Methods)
-        {
-            if (!existing.Add(name)) continue;
-            // Default methods carry an implementation; they are inherited, not required.
-            if (iface.DefaultMethods.Contains(name)) continue;
-            stubs.Add(BuildMethodStub(name, method, result));
-        }
-        foreach (var b in iface.BaseInterfaces)
-            CollectMissingFromInterface(result, b, existing, stubs);
-    }
-
-    private void CollectMissingAbstract(AnalysisResult result, ClassType baseClass, HashSet<string> existing, List<string> stubs)
-    {
-        foreach (var name in baseClass.AbstractMethods)
-        {
-            if (!existing.Add(name)) continue;
-            if (!baseClass.Methods.TryGetValue(name, out var method)) continue;
-            stubs.Add("override " + BuildMethodStub(name, method, result));
-        }
-        if (baseClass.BaseClass != null)
-            CollectMissingAbstract(result, baseClass.BaseClass, existing, stubs);
-    }
-
-    private string BuildMethodStub(string name, FunctionType method, AnalysisResult result)
-    {
-        var paramText = string.Join(", ",
-            method.ParamTypes.Zip(method.ParamNames, (t, n) => $"{n}: {workspace.FormatType(result.Types, t.ID)}"));
-        var ret = workspace.FormatType(result.Types, method.ReturnType.ID);
-        var returnsNil = string.Equals(ret, "nil", StringComparison.Ordinal);
-        var retSuffix = returnsNil ? "" : $": {ret}";
-
-        // A stub that declares a return type has to produce one, or applying the fix trades the
-        // missing-member error for a missing-return error. `error` is declared `never`, so it
-        // satisfies any return type while still making an unimplemented member obvious at runtime.
-        var body = returnsNil
-            ? "    -- TODO: implement"
-            : $"    error(\"{name} is not implemented\")";
-
-        return $"function {name}({paramText}){retSuffix}\n{body}\nend";
-    }
-
-    private static OmniSharp.Extensions.LanguageServer.Protocol.Models.Range ComputeInsertBeforeEndRange(string source, ClassDecl cd)
-    {
-        var lines = source.Split('\n');
-        var endLine = Math.Max(0, cd.Span.EndLn - 1);
-        if (endLine >= lines.Length) endLine = lines.Length - 1;
-
-        for (var i = endLine; i >= 0; i--)
-        {
-            var trimmed = lines[i].TrimStart();
-            if (trimmed.StartsWith("end"))
-            {
-                return new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(
-                    new Position(i, 0), new Position(i, 0));
-            }
-        }
-        return new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(
-            new Position(endLine, 0), new Position(endLine, 0));
-    }
-
-    private static string DetectIndent(string source, ClassDecl cd)
-    {
-        var lines = source.Split('\n');
-        for (var i = cd.Span.StartLn; i < lines.Length && i < cd.Span.EndLn; i++)
-        {
-            var line = lines[i];
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var lead = line.Length - line.TrimStart().Length;
-            if (lead > 0) return new string(' ', lead);
-        }
-        return "    ";
-    }
-
     private static string? ExtractQuotedName(string message)
     {
         if (string.IsNullOrEmpty(message)) return null;
@@ -285,24 +155,6 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         var end = message.IndexOf('\'', start + 1);
         if (end <= start) return null;
         return message.Substring(start + 1, end - start - 1);
-    }
-
-    private static ClassDecl? FindContainingClass(IRScript hir, int line, int col)
-    {
-        foreach (var stmt in hir.Body)
-        {
-            ClassDecl? cd = stmt switch
-            {
-                ClassDecl c => c,
-                ExportStmt e when e.Declaration is ClassDecl ce => ce,
-                _ => null
-            };
-            if (cd == null) continue;
-            var afterStart = cd.Span.StartLn < line || (cd.Span.StartLn == line && cd.Span.StartCol <= col);
-            var beforeEnd = cd.Span.EndLn > line || (cd.Span.EndLn == line && cd.Span.EndCol >= col);
-            if (afterStart && beforeEnd) return cd;
-        }
-        return null;
     }
 
     protected override CodeActionRegistrationOptions CreateRegistrationOptions(CodeActionCapability capability,

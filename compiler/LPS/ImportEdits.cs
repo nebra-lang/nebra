@@ -84,6 +84,34 @@ public static class ImportEdits
         return AddImport(result, existing, export.Name, export.Module, export.TypeOnly);
     }
 
+    /// <summary>
+    /// Adds imports of the types in <paramref name="types"/>, each given with the file declaring it,
+    /// unless the file can name them already. Only the names are needed, so a module the file does
+    /// not import yet is not loaded for them.
+    /// </summary>
+    public static void AddTypes(SourceEdit edit, AnalysisResult result, IEnumerable<(string Name, string Origin)> types)
+    {
+        var sourceRoot = SourceRoot(result);
+        var imports = WrittenIn(result).Where(import => import is { Kind: ImportKind.Named, IsReExport: false }).ToList();
+        var known = imports.SelectMany(import => import.Specifiers).Select(specifier => (specifier.Alias ?? specifier.Name).Name).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var module in types.Where(type => !known.Contains(type.Name)).GroupBy(type => ModuleOf(result, type.Name, type.Origin, sourceRoot)))
+        {
+            var target = Resolve(result.FilePath, module.Key, sourceRoot);
+            var existing = imports.FirstOrDefault(import => import.Module.Name == module.Key
+                || target != null && string.Equals(Resolve(result.FilePath, import.Module.Name, sourceRoot), target, StringComparison.OrdinalIgnoreCase));
+
+            if (existing == null) AddStatement(edit, result, $"import type {{ {string.Join(", ", module.Select(type => type.Name))} }} from \"{module.Key}\"");
+            else foreach (var type in module) AddName(edit, result, existing, type.Name);
+        }
+    }
+
+    /// <summary>The module to import <paramref name="name"/> from, which <paramref name="origin"/> declares.</summary>
+    private static string ModuleOf(AnalysisResult result, string name, string origin, string sourceRoot)
+    {
+        return DependencyExports.Find(result.Snapshot.Config, name, origin)?.Module ?? ModuleSpecifier(result.FilePath, Path.GetFullPath(origin), sourceRoot);
+    }
+
     private static bool IsMergeable(ImportStmt import, bool typeOnly)
     {
         return import is { Kind: ImportKind.Named, IsReExport: false } && import.IsTypeImport == typeOnly;
