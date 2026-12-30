@@ -1,0 +1,15 @@
+--! [rules]
+--! deep_freeze = true
+local data = { a = 1, nested = { b = 2 } }
+local extended, message: any = pcall(function() (data as any).c = 3 end)
+print(extended, string.match(message, "attempt to modify frozen table"))    --> false	attempt to modify frozen table
+data.a = 2
+data.nested.b = 3
+print(data.a, data.nested.b)    --> 2	3
+
+local mut open = { a = 1 }
+print((pcall(function() (open as any).c = 3 end)))    --> true
+
+local entries = 0
+for _ in pairs(data) do entries++ end
+print(entries)    --> 2

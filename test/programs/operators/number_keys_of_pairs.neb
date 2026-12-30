@@ -1,0 +1,9 @@
+local ages: { [number]: string } = {}
+ages[5] = "five"
+
+for key, value in pairs(ages) do
+    print(key, value, ages[key - 1])    --> 6	five	five
+end
+local arr = {10, 20, 30}
+print(arr[#arr - 1], next(arr))    --> 30	1	10
+for i, v in ipairs(arr) do if i == 0 then print(arr[i] == v) end end    --> true
