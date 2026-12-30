@@ -35,6 +35,13 @@ public sealed class CodeAtCursor
         NebraLexer.TILDE, NebraLexer.PIPE, NebraLexer.LT, NebraLexer.GT, NebraLexer.ASSIGN, NebraLexer.BANG, NebraLexer.LBRACK, NebraLexer.SEMI
     ];
 
+    /// <summary>The tokens a type is written with, besides its brackets.</summary>
+    private static readonly HashSet<int> TypeParts =
+    [
+        NebraLexer.NAME, NebraLexer.DOT, NebraLexer.COMMA, NebraLexer.COLON, NebraLexer.QMARK, NebraLexer.PIPE, NebraLexer.AMP, NebraLexer.ARROW,
+        NebraLexer.LT, NebraLexer.GT, NebraLexer.NIL
+    ];
+
     private static readonly HashSet<int> Strings =
         [NebraLexer.NORMAL_STRING, NebraLexer.CHAR_STRING, NebraLexer.LONG_STRING, NebraLexer.INTERP_STRING];
 
@@ -294,7 +301,7 @@ public sealed class CodeAtCursor
                     index++;
                     break;
                 case NebraLexer.LPAREN when CalleeStart(i) is >= 0 and var callee:
-                    return new ArgumentAtCursor(this, _before[callee].Start, start < 0 ? _before[i].End : start, index, nesting);
+                    return new ArgumentAtCursor(this, _before[callee].Start, start < 0 ? _before[i].End : start, index, nesting) { MissingSeparator = MissingSeparator(callee, i) };
                 case NebraLexer.LPAREN when i > 0 && !StartsGroup(i):
                     return null;
                 case NebraLexer.LPAREN or NebraLexer.LBRACE or NebraLexer.LBRACK:
@@ -302,6 +309,23 @@ public sealed class CodeAtCursor
                     nesting++;
                     break;
             }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The end of the line above a value in parentheses that is to be called at <paramref name="open"/> and calls that
+    /// line instead, or null when there is none after the token <paramref name="callee"/>.
+    /// </summary>
+    private int? MissingSeparator(int callee, int open)
+    {
+        for (var i = open - 1; i > callee; i--)
+        {
+            if (_before[i].Type is not (NebraLexer.RPAREN or NebraLexer.RBRACK or NebraLexer.RBRACE)) continue;
+
+            i = Opening(i);
+            if (i > callee && _before[i].Type == NebraLexer.LPAREN && _before[i - 1].Line < _before[i].Line) return _before[i - 1].End;
         }
 
         return null;
@@ -395,7 +419,7 @@ public sealed class CodeAtCursor
             if (open < 0) return -1;
 
             var before = open > 0 && _before[open - 1].Type == NebraLexer.QMARK ? open - 2 : open - 1;
-            if (before >= 0 && EndsValue(before))
+            if (before >= 0 && EndsValue(before) && !EndsFunctionHead(before, _before[open].Line))
             {
                 index = before;
                 continue;
@@ -454,6 +478,41 @@ public sealed class CodeAtCursor
 
         var start = ReceiverStart(last);
         return start > 0 && !IsValueStart(start);
+    }
+
+    /// <summary>
+    /// Whether the token at <paramref name="index"/> is the last one of the parameters or the return type of a function
+    /// whose body begins on the line <paramref name="line"/>. A parenthesis there starts a value and calls nothing.
+    /// </summary>
+    private bool EndsFunctionHead(int index, int line)
+    {
+        if (_before[index].Line >= line) return false;
+
+        for (var i = index; i > 0; i--)
+        {
+            if (_before[i].Type is NebraLexer.RPAREN or NebraLexer.RBRACK or NebraLexer.RBRACE)
+            {
+                var close = i;
+                i = Opening(close);
+                if (i <= 0) return false;
+                if (_before[i].Type == NebraLexer.LPAREN && FollowsFunctionName(i)) return close == index || _before[close + 1].Type == NebraLexer.COLON;
+            }
+            else if (!TypeParts.Contains(_before[i].Type))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <c>function</c> with or without a name, or <c>constructor</c>, stands before the parenthesis at <paramref name="open"/>.</summary>
+    private bool FollowsFunctionName(int open)
+    {
+        var last = BeforeTypeParameters(open);
+        while (last > 1 && IsMemberName(last)) last -= 2;
+        if (last > 0 && _before[last].Type == NebraLexer.NAME) last--;
+        return last >= 0 && _before[last].Type is NebraLexer.FUNCTION or NebraLexer.CONSTRUCTOR;
     }
 
     /// <summary>The token before the parenthesis at <paramref name="open"/>, looking past type parameters such as <c>&lt;Item extends Shape&gt;</c>.</summary>
@@ -660,4 +719,10 @@ public sealed record ArgumentAtCursor(CodeAtCursor Code, int CalleeStart, int St
 {
     /// <summary>The texts in which the call is complete, with <see cref="CodeAtCursor.Placeholder"/> as this argument.</summary>
     public IEnumerable<CompletedSource> Texts => Code.WithArgument(this);
+
+    /// <summary>
+    /// The offset of a <c>;</c> that makes the line the call is written on a statement of its own. A line that starts
+    /// with <c>(</c> calls the value the line above ends with, which is seldom meant. Null for every other call.
+    /// </summary>
+    public int? MissingSeparator { get; init; }
 }

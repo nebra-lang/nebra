@@ -13,11 +13,21 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
         var written = await workspace.GetResultAsync(uri, ct);
         if (written == null) return null;
 
-        var code = CodeAtCursor.Read(written.SourceText, SourceText.Offset(written.SourceText, request.Position.Line + 1, request.Position.Character + 1));
+        var text = written.SourceText;
+        var offset = SourceText.Offset(text, request.Position.Line + 1, request.Position.Character + 1);
+        var code = CodeAtCursor.Read(text, offset);
         if (code.Place == CursorPlace.Comment) return null;
         if (TryAnnotationSignatureHelp(written, request.Position) is { } annotationHelp) return annotationHelp;
         if (code.Argument() is not { } argument) return null;
+        if (await HelpAsync(uri, argument, ct) is { } help) return help;
 
+        return argument.MissingSeparator is { } separator && CodeAtCursor.Read(text.Insert(separator, ";"), offset + 1).Argument() is { } separated
+            ? await HelpAsync(uri, separated, ct)
+            : null;
+    }
+
+    private async Task<SignatureHelp?> HelpAsync(string uri, ArgumentAtCursor argument, CancellationToken ct)
+    {
         var result = await workspace.AnalyzeAsync(uri, argument.Texts, ct);
         if (result?.Placeholder is not { } placeholder || CallSignatures.CallAround(result, placeholder) is not { } call) return null;
 
