@@ -1,0 +1,54 @@
+export function log(format: string, ...): string
+    return format:format(...)
+end
+export function mixed(...)
+    return select("#", ...)
+end
+export function mixed(first: boolean, second: boolean, ...)
+    return first and second
+end
+export async function gather(first: number, ...): number
+    return first + select("#", ...)
+end
+export function collect<T>(first: T, ...): T
+    return first
+end
+export local counted = function(...) return select("#", ...) end
+export local typed = function(...: number): number return select("#", ...) end
+export local anything = function(...: any): number return select("#", ...) end
+export local group = { count = function(...) return select("#", ...) end }
+
+export interface Sink
+    function open(...)
+    method write(level: number, ...)
+        return level + select("#", ...)
+    end
+end
+
+export class Logger implements Sink
+    parts: number
+    constructor(name: string, ...)
+        self.parts = select("#", ...)
+    end
+    static function make(...): Logger
+        return new Logger("made", ...)
+    end
+    static function open(...)
+        return select("#", ...)
+    end
+    function add(...): number
+        return self.parts + select("#", ...)
+    end
+    async function flush(...): number
+        return select("#", ...)
+    end
+    operator ()(...): number
+        return select("#", ...)
+    end
+end
+
+export extend string
+    function fill(...): string
+        return self:format(...)
+    end
+end

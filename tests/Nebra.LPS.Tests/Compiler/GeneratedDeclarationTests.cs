@@ -256,6 +256,128 @@ public sealed class GeneratedDeclarationTests
         Assert.Equal([(DiagnosticCode.ErrTypeMismatch, 4)], build.Errors.Select(error => (error.Code, error.Span.StartLn)));
     }
 
+    [Fact]
+    public void ParametersWithoutATypeTakeAnything()
+    {
+        var declarations = Generate("lib", ("src/init.neb",
+            "export function log(text: string, ...): nil\n    print(text, ...)\nend\nexport interface Sink\n    method write(...)\nend\nexport class Log\n    constructor(...)\n    end\n    async function flush(...): nil\n    end\nend\nexport local count = function(...) return select(\"#\", ...) end\nexport extend string\n    function fill(...): string\n        return self:format(...)\n    end\nend\n"));
+
+        Assert.Equal(Lines(
+            "declare module \"lib\"",
+            "    function log(text: string, ...: any): nil",
+            "    @compiled(\"init\")",
+            "    interface Sink",
+            "        method write(...: any): nil",
+            "    end",
+            "    @compiled(\"init\")",
+            "    class Log",
+            "        constructor(...: any)",
+            "        async function flush(...: any): nil",
+            "    end",
+            "    function count(...: any): number",
+            "    extend string",
+            "        function fill(...: any): string",
+            "    end",
+            "end"), declarations);
+    }
+
+    [Fact]
+    public void AnAliasOfAnOverloadedFunctionHasAllOverloads()
+    {
+        var declarations = Generate("lib", ("src/init.neb", "function convert(x: number): string return tostring(x) end\nfunction convert(x: string): number return #x end\nexport local alias = convert\n"));
+
+        Assert.Equal(Lines("declare module \"lib\"", "    function alias(x: number): string", "    function alias(x: string): number", "end"), declarations);
+    }
+
+    private const string Base = "export class Shape\n    size: number = 1\nend\nclass Secret extends Shape\n    s: number = 4\nend\nexport function secret(): Secret\n    return new Secret()\nend\nexport function weigh(value: Secret): number\n    return value.s\nend\n";
+
+    /// <summary>A type another package does not export, in all four ways the two packages can be installed.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ATypeAnotherPackageKeepsToItselfIsWrittenAlong(bool isBaseDeclared, bool isMiddleDeclared)
+    {
+        const string middle = "import { secret } from \"base\"\nexport local hold = secret()\nexport local all = { secret() }\n";
+        (string, string) From(string package, bool isDeclared, string source, params (string, string)[] installed) => isDeclared
+            ? ($"nebra_modules/{package}/{package}.d.neb", Generate(package, [.. installed, ("src/init.neb", source)]))
+            : ($"nebra_modules/{package}/init.neb", source);
+
+        var first = From("base", isBaseDeclared, Base);
+        var second = From("middle", isMiddleDeclared, middle, first, ("nebra_modules/base/init.lua", ""));
+        if (isMiddleDeclared)
+        {
+            Assert.Equal(Lines("declare module \"middle\"", "    import type { Shape } from \"base\"", "    hold: Secret", "    all: Secret[]",
+                "    @compiled(\"init\", origin = \"base\")", "    local class Secret extends Shape", "        s: number", "    end", "end"), second.Item2);
+        }
+
+        var build = ProjectBuild.Run(null, first, ("nebra_modules/base/init.lua", ""), ("nebra_modules/middle/init.lua", ""), second,
+            ("src/main.neb", "import { hold, all } from \"middle\"\nimport { Shape, secret, weigh } from \"base\"\nlocal mut own = secret()\nown = hold\nprint(hold is Shape, weigh(hold), weigh(all[0]), own.s)\nlocal wrong: string = hold.s\n"));
+
+        Assert.Equal([(DiagnosticCode.ErrTypeMismatch, 6)], build.Errors.Select(error => (error.Code, error.Span.StartLn)));
+    }
+
+    [Fact]
+    public void ATypeOfAnotherPackageIsPassedOnWithTheModuleItIsFrom()
+    {
+        var first = ("nebra_modules/base/base.d.neb", Generate("base", ("src/init.neb", Base)));
+        var second = ("nebra_modules/middle/middle.d.neb", Generate("middle", first, ("src/init.neb", "import { secret } from \"base\"\nexport local hold = secret()\n")));
+        var third = Generate("top", first, second, ("src/init.neb", "import { hold } from \"middle\"\nexport function get() return hold end\n"));
+
+        Assert.Contains("@compiled(\"init\", origin = \"base\")\n    local class Secret extends Shape", third);
+        Assert.Contains("import type { Shape } from \"base\"", third);
+        Assert.Empty(ProjectBuild.Run(null, first, second, ("nebra_modules/top/top.d.neb", third),
+            ("src/main.neb", "import { hold } from \"middle\"\nimport { get } from \"top\"\nimport { weigh } from \"base\"\nlocal mut value = hold\nvalue = get()\nprint(weigh(value), weigh(get()))\n")).Errors);
+    }
+
+    [Theory]
+    [InlineData("class Box\n    v: number = 1\nend\nreturn Box\n", "Box", "local class Box", "print(new Value().v, Value.w)", 1)]
+    [InlineData("local function twice(x: number): number\n    return x * 2\nend\nreturn twice\n", "twice", "function twice(x: number): number", "Value(\"a\")", 1)]
+    [InlineData("return function(x: number): number return x end\n", "value", "function value(x: number): number", "Value(\"a\")", 1)]
+    [InlineData("return { size = 1, name = \"a\" }\n", "value", "value: { size: number, name: string }", "local a: string = Value.size", 1)]
+    [InlineData("enum Color\n    Red\nend\nreturn Color\n", "Color", "local enum Color", "local a: string = Value.Red", 1)]
+    [InlineData("local count: number = 3\nreturn count\n", "count", "count: number", "local a: string = Value", 1)]
+    [InlineData("local M = {}\nfunction M.run(): nil\nend\nreturn M\n", "M", "M: table", "Value.run()\nValue.other()", 0)]
+    public void AModuleThatReturnsAValueKeepsItsType(string source, string member, string declared, string use, int errors)
+    {
+        var declarations = Generate("lib", ("src/init.neb", source));
+        Assert.StartsWith($"@compiled(returns = \"{member}\")\ndeclare module \"lib\"\n", declarations);
+        Assert.Contains("    " + declared, declarations);
+
+        foreach (var kind in (string[])["Value", "* as Value"])
+        {
+            var main = ("src/main.neb", $"import {kind} from \"lib\"\n{use}\n");
+            var fromSources = ProjectBuild.Run(null, ("nebra_modules/lib/init.neb", source), ("nebra_modules/lib/init.lua", ""), main);
+            var fromDeclarations = ProjectBuild.Run(null, ("nebra_modules/lib/lib.d.neb", declarations), main);
+
+            Assert.Equal(errors, fromSources.Errors.Count);
+            Assert.Equal(fromSources.Errors.Select(error => error.Message), fromDeclarations.Errors.Select(error => error.Message));
+            Assert.Equal(fromSources.Lua("src/main.neb"), fromDeclarations.Lua("src/main.neb"));
+        }
+
+        var named = ProjectBuild.Run(null, ("nebra_modules/lib/lib.d.neb", declarations), ("src/main.neb", $"import {{ {member} }} from \"lib\"\nprint({member})\n"));
+        Assert.Equal(DiagnosticCode.ErrSymbolNotExported, Assert.Single(named.Errors).Code);
+    }
+
+    /// <summary>A default import of a declared module knows its members, without taking them for everything there is.</summary>
+    [Theory]
+    [InlineData("local size: string = lib.size", DiagnosticCode.ErrTypeMismatch)]
+    [InlineData("lib.scale(\"a\")", DiagnosticCode.ErrTypeMismatch)]
+    [InlineData("lib.scale(1).size()", null)]
+    [InlineData("local box = lib.Box.new(1)\nlocal text: string = box.width", DiagnosticCode.ErrTypeMismatch)]
+    [InlineData("lib(1)\nprint(lib.other, lib.other.more, #lib)\nlocal own: string = lib", null)]
+    [InlineData("local held = lib\nprint(held.other)", null)]
+    public void ADefaultImportOfADeclaredModuleKnowsItsMembers(string use, DiagnosticCode? code)
+    {
+        const string library = "declare module \"lib\"\n    size: number\n    function scale(by: number): any\n    class Box\n        width: number\n        constructor(width: number)\n    end\nend\n";
+        var build = ProjectBuild.Run(null, ("nebra_modules/lib/lib.d.neb", library), ("src/main.neb", $"import lib from \"lib\"\n{use}\n"));
+
+        Assert.Equal(code is { } expected ? [expected] : Array.Empty<DiagnosticCode>(), build.Errors.Select(error => error.Code));
+        Assert.Equal(DiagnosticCode.ErrSymbolNotFound,
+            Assert.Single(ProjectBuild.Run(null, ("nebra_modules/lib/lib.d.neb", library), ("src/main.neb", "import * as lib from \"lib\"\nprint(lib.other)\n")).Errors).Code);
+    }
+
     [Theory]
     [InlineData("out", "nebra_modules/lib/out/lib.d.neb")]
     [InlineData(".", "nebra_modules/lib/lib.d.neb")]

@@ -1,0 +1,7 @@
+export local size = 1
+
+export extend string
+    function shout(): string
+        return self:upper()
+    end
+end

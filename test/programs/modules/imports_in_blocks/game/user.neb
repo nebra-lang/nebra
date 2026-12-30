@@ -1,0 +1,40 @@
+export function run(): number
+    import { count } from "./shapes"
+    return count
+end
+
+export function area(): number
+    import type { Shape } from "./shapes"
+    local shape: Shape = { size = 4 }
+    return shape.size
+end
+
+export function made(): number
+    import { Circle as Round } from "game/shapes"
+    return new Round(2):next().size
+end
+
+export function loud(): string
+    import "./shapes"
+    return ("a"):shout()
+end
+
+export function both(): number
+    import { again } from "./back"
+    return again()
+end
+
+export function whole(): number
+    import settings from "./settings"
+    return settings.width
+end
+
+export function wide(): number
+    import * as shapes from "./shapes"
+    local circle = shapes.Circle.new(5)
+    return circle:next().size
+end
+
+export function effects()
+    import "./parts/*"
+end

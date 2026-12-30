@@ -1,0 +1,9 @@
+import { size, count as total } from "./one"
+import type { Box } from "./one"
+
+print(new Box().width)          --!! E403A
+export { size } from "./two"    --!! E1001
+export { size as total } from "./one" --!! E1001
+export { Box } from "./one"
+local size = 4                  --!! E1001
+print(size, total)

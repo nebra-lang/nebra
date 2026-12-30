@@ -200,7 +200,7 @@ internal static class Program
             return 1;
         }
 
-        if (runScripts && await ReportErrorsAsync(AssetCopier.Problems(config, Environment.CurrentDirectory, outDir)))
+        if (runScripts && await ReportErrorsAsync(AssetsOf(compiler, outDir, config, isEmpty: cleanOutput).Problems))
         {
             await Console.Error.WriteLineAsync("Build FAILED.");
             return 1;
@@ -209,18 +209,34 @@ internal static class Program
         if (cleanOutput) await CleanOutputAsync(config, buildStart);
         OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir);
 
-        Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, outDir, config);
+        var assets = AssetsOf(compiler, outDir, config);
+        if (runScripts && await ReportErrorsAsync(assets.Problems))
+        {
+            await Console.Error.WriteLineAsync("Build FAILED.");
+            return 1;
+        }
 
-        Console.WriteLine($"Build SUCCESS: {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
+        Directory.CreateDirectory(outDir);
+        await WriteOutputFilesAsync(compiler, outDir, config, assets);
+
+        Console.WriteLine($"Build SUCCESS: {sourceFiles.Length} file(s) compiled to '{ShownOutput(config)}'.");
 
         if (runScripts && !await WriteConfiguredDocsAsync(config)) return 1;
 
         if (runScripts && !RunScripts(config.Scripts.PostBuild, "post-build"))
             return 1;
 
+        if (runScripts && OutputLayout.EntryOf(config) is { } entry && !File.Exists(Path.Combine(outDir, entry)))
+        {
+            var place = ConfigPlaces.Of(config, "entry");
+            await Console.Error.WriteLineAsync($"warning: {Path.GetRelativePath(config.ProjectRoot, place.File)}({place.StartLn},{place.StartCol}): the entry '{config.Entry}' does not exist in '{config.Source}'");
+        }
+
         return 0;
     }
+
+    /// <summary>The output directory as messages name it.</summary>
+    private static string ShownOutput(Config config) => (config.Output.Length == 0 ? "." : config.Output.TrimEnd('/', '\\')) + "/";
 
     /// <summary>
     /// Type-checks a types-only package. Such a package emits no Lua, but its declarations still
@@ -488,7 +504,7 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine($"Build SUCCESS: {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
+        Console.WriteLine($"Build SUCCESS: {nebraFiles.Count} file(s) compiled to '{ShownOutput(config)}'.");
         return 0;
     }
 
@@ -499,11 +515,11 @@ internal static class Program
     internal static async Task<IReadOnlyList<string>> WriteBuiltFilesAsync(NebraCompiler compiler, Config config, bool inProject)
     {
         var outDir = Path.Combine(config.ProjectRoot, config.Output);
-        var problems = AssetCopier.Problems(config, config.ProjectRoot, outDir);
-        if (problems.Count > 0) return problems;
+        var assets = AssetsOf(compiler, outDir, config, declarations: !inProject);
+        if (assets.Problems.Count > 0) return assets.Problems;
 
         Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, outDir, config, declarations: !inProject);
+        await WriteOutputFilesAsync(compiler, outDir, config, assets, declarations: !inProject);
         return [];
     }
 
@@ -525,12 +541,27 @@ internal static class Program
         return locations;
     }
 
+    /// <summary>The assets of the project beside what <see cref="WriteOutputFilesAsync"/> writes.</summary>
+    private static AssetPlan AssetsOf(NebraCompiler compiler, string outDir, Config config, bool isEmpty = false, bool declarations = true)
+    {
+        var written = compiler.AllPackages.SelectMany(package => package.Files)
+            .Select(file => (Path: compiler.Layout.OutputPathOf(file, outDir), HasMap: config.SourceMaps && file.GeneratedLineSources != null && file.Filename != null))
+            .Where(file => file.Path != null)
+            .SelectMany(file => file.HasMap ? new[] { file.Path!, file.Path + ".map" } : [file.Path!]);
+        if (declarations && compiler.Cache.ContainsKey("GeneratedDeclarations"))
+            written = written.Append(Path.GetFullPath(Path.Combine(outDir, DeclGenPass.FileNameOf(config))));
+
+        return AssetPlan.Of(config, config.ProjectRoot, outDir, written, isEmpty);
+    }
+
     /// <summary>
     /// Writes the generated Lua of the project's files, the modules they import included, its
-    /// declarations unless <paramref name="declarations"/> is <c>false</c>, and its assets.
+    /// declarations unless <paramref name="declarations"/> is <c>false</c>, and its
+    /// <paramref name="assets"/>.
     /// </summary>
-    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string outDir, Config config, bool declarations = true)
+    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string outDir, Config config, AssetPlan? assets = null, bool declarations = true)
     {
+        assets ??= AssetsOf(compiler, outDir, config, declarations: declarations);
         foreach (var pkg in compiler.AllPackages)
         {
             foreach (var file in pkg.Files)
@@ -557,12 +588,8 @@ internal static class Program
             await File.WriteAllTextAsync(declPath, declContent);
         }
 
-        foreach (var problem in AssetCopier.Problems(config, config.ProjectRoot, outDir))
-        {
-            await Console.Error.WriteLineAsync($"warning: {problem}");
-        }
-
-        AssetCopier.Copy(config, config.ProjectRoot, outDir);
+        foreach (var problem in assets.Problems) await Console.Error.WriteLineAsync($"warning: {problem}");
+        assets.Copy();
     }
 
     private static async Task<int> RunExecuteAsync(string[] fileArgs)
@@ -599,7 +626,7 @@ internal static class Program
             }
         }
 
-        var compiler = new NebraCompiler { Config = config, Layout = projectMode ? OutputLayout.OfProject(config) : OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources)) };
+        var compiler = new NebraCompiler { Config = config, Layout = (projectMode ? OutputLayout.OfProject(config) : OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources))).RunHere() };
         foreach (var file in nebraFiles)
             compiler.AddSource(file);
 
@@ -622,16 +649,9 @@ internal static class Program
         {
             entryPath = compiler.Layout.OutputPathOf(sources.Files[0], outDir);
         }
-        else if (projectMode && !string.IsNullOrEmpty(config.Entry))
+        else if (projectMode && OutputLayout.EntryOf(config) is { } entry)
         {
-            string rel;
-            if (config.Entry.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
-                rel = config.Entry;
-            else if (config.Entry.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
-                rel = config.Entry[..^4] + ".lua";
-            else
-                rel = config.Entry + ".lua";
-            var candidate = Path.Combine(outDir, rel);
+            var candidate = Path.Combine(outDir, entry);
             if (File.Exists(candidate)) entryPath = candidate;
             else
             {
@@ -868,7 +888,7 @@ internal static class Program
         foreach (var f in sourceFiles) allNebraFiles.Add(f);
         foreach (var f in testFiles) allNebraFiles.Add(f);
 
-        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfProjectWith(config, allNebraFiles) };
+        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfProjectWith(config, allNebraFiles).RunHere() };
         foreach (var file in allNebraFiles) compiler.AddSource(file);
 
         var success = compiler.Compile();

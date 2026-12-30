@@ -450,6 +450,23 @@ public enum DiagnosticCode
     [Help("move the file below the source directory, or use 'import type' for types")]
     ErrModuleOutsideSource = 0x3004,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' cannot be imported: require(\"{0}\") returns the library of Lua that has this name")]
+    ErrModuleHiddenByLibrary = 0x3005,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the runtime_global '{0}' is never set: {1}")]
+    [Help("export what the package offers from the 'init.neb' of its source directory")]
+    WrnRuntimeGlobalUnset = 0x3006,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("this file exports '{0}', which is lost when the file returns a value of its own")]
+    [Help("export everything and drop the 'return', or return a table with all of it and drop 'export'; types can be exported beside a 'return'")]
+    ErrReturnBesideExports = 0x3007,
+
     #endregion
 
     #region Class

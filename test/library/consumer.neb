@@ -8,6 +8,15 @@ import { Box, Numbers } from "toolbox/shapes"
 import { Item, Base, Level } from "toolbox/same"
 import { Repeat } from "toolbox/same/first"
 import { shape, rest, instance, list, first as one, second as two, total, localFunction, node } from "toolbox/same/second"
+import { log, mixed, gather, collect, counted, typed, anything, group, Sink, Logger } from "toolbox/util/variadic"
+import { alias, picked, limit, joined, converters } from "toolbox/util/aliases"
+import Counter from "toolbox/returned/class"
+import tokens from "toolbox/returned/table"
+import scaled from "toolbox/returned/function"
+import type { Options } from "toolbox/returned/function"
+import Direction from "toolbox/returned/again"
+import * as functions from "toolbox/util/functions"
+import variadic from "toolbox/util/variadic"
 import "toolbox/util/extensions"
 import "toolbox/util/setup"
 
@@ -74,6 +83,19 @@ local special: Item = new Special()
 print(special.inner.value, special.own.text, special.level == Level.Middle, special:hidden().value, special.kind, special is Base)
 print(Level.Low, Level.Mask, Level.Sum, Level.Quote, instance.text, #list, one, two, total, localFunction(2), node().name)
 print(shape().nested.call(1), shape()["odd key"], rest())
+print(log("%d%s", 1, "a"), mixed(1, "a", nil), mixed(true, false, 1), collect("a", 1, true), counted(1, "a"), typed(1, 2), anything("a", 1), group.count(1, "a"))
+local logger = new Logger("a", 1, "b", true)
+local sink: Sink = logger
+print(logger.parts, Logger.make(1, "a").parts, logger:add("a", 1), logger("a", 1), logger:write(1, "a", 2), sink:write(5), Logger.open(1), ("%d-%s"):fill(1, "a"))
+local aliased: string = alias(5)
+local length: number = alias("abc")
+print(aliased, length, picked(1) + 1, picked("a") .. "b", limit(50), joined("a", "b"), converters.one("c", "d"))
+local tally: Counter = Counter.of(4)
+print(tally:add().count, tally is Counter, new Counter().count)
+print(tokens.read("a", 1, "b").text, tokens.limit + 1)
+local options: Options = { scale = 3 }
+print(scaled(2, options), new Direction(1, 2).x, new Vector(1, 1) is Direction)
+print(functions.clamp(99), functions.pick("z"), variadic.log("%s", "whole"))
 local counter: Repeat = {
     count = 1,
     plain = function(value: number): string return tostring(value) end,
@@ -89,5 +111,6 @@ async function main(): nil
     await tasks.pause()
     print(result, await tasks.pair(5))
     print(await ("ab"):doubled())
+    print(await gather(1, "a", 2), await logger:flush("a", 1))
 end
 main()

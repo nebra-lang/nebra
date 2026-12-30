@@ -2075,7 +2075,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = InferFunctionDef(pc, fde);
                 break;
             case DotAccessExpr dot:
-                result = InferDotAccess(pc, dot, SynthesizeOne(pc, dot.Object));
+                result = InferDotAccess(pc, dot, ReceiverOf(pc, dot));
                 break;
             case IndexAccessExpr idx:
                 result = InferIndexAccess(pc, idx);
@@ -2764,7 +2764,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID InferCallee(PassContext pc, FunctionCallExpr call, bool isAwaited, out CheckedCall? called)
     {
         called = null;
-        var receiver = call.Callee is DotAccessExpr member ? SynthesizeOne(pc, member.Object) : TypID.Invalid;
+        var receiver = call.Callee is DotAccessExpr member ? ReceiverOf(pc, member) : TypID.Invalid;
         if (call.Callee is DotAccessExpr dotCallee && ReportsMissingColon(pc, dotCallee, receiver))
         {
             foreach (var argument in call.Arguments) SynthesizeExpr(pc, argument);

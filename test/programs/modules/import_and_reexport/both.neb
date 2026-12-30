@@ -1,0 +1,7 @@
+import { size, show as describe, Box } from "./parts/base"
+export { size, show as describe } from "parts/base"
+export { Box } from "./parts/base"
+
+export function summary(): string
+    return describe(size) .. "+" .. describe("a") .. "+" .. new Box().width
+end

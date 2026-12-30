@@ -160,7 +160,7 @@ public sealed class CheckSidesPass()
     private static void CheckImport(PassContext ctx, ImportStmt import, Side fileMask)
     {
         if (import.IsTypeImport || import.IsTypeOnly) return;
-        if (!ctx.Cache.TryGetValue($"import_resolved:{ctx.File!.Filename}:{import.Module.Name}", out var cached)) return;
+        if (!ctx.Cache.TryGetValue(ImportGraph.ResolutionKey(ctx.File!, import), out var cached)) return;
         if (cached is not ResolvedModule { FilePath: { } path }) return;
 
         var moduleMask = SidesResolver.ResolveFileSide(ctx.Config.Sides, path, ctx.Config.ProjectRoot);

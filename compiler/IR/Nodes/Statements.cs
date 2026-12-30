@@ -191,6 +191,9 @@ public sealed class ImportStmt(NodeID id, TextSpan span, ImportKind kind, NameRe
     /// </summary>
     public bool IsReExport { get; init; }
 
+    /// <summary>Added by <c>[code] auto_imports</c>: the import is not written in the file, and its path starts at the source directory.</summary>
+    public bool IsAutomatic { get; init; }
+
     /// <summary>The glob this import was expanded from, when it was written as <c>import "models/*.neb"</c>.</summary>
     public string? ExpandedFrom { get; init; }
 }

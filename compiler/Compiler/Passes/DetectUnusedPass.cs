@@ -18,10 +18,12 @@ public sealed class DetectUnusedPass() : Pass(PassName, PassScope.PerBuild)
     {
         if (!context.Config.Code.StripUnused) return true;
 
-        var files = context.Pkgs.SelectMany(package => package.Files.Select(file => (package, file))).ToList();
-        var isInspected = context.Config.Reflection.Mode != ReflectionMode.None
-            && files.Any(entry => entry.file.Content.Contains("reflect", StringComparison.Ordinal));
-        foreach (var (package, file) in files) new Search(package, isInspected).Run(file.Hir);
+        var files = context.Pkgs
+            .SelectMany(package => package.Files.Where(file => !file.IsDeclarationFile).Select(file => (Package: package, Script: file.Hir, Nodes: NodeTree.Index(file.Hir).Values)))
+            .ToList();
+        var isInspected = ReflectionRegistry.IsRecorded(context.Config, [])
+            && files.Any(file => ReflectLibrary.IsUsedBy(file.Nodes, file.Package));
+        foreach (var file in files) new Search(file.Package, isInspected).Run(file.Script, file.Nodes);
         return true;
     }
 
@@ -35,9 +37,9 @@ public sealed class DetectUnusedPass() : Pass(PassName, PassScope.PerBuild)
         private readonly Dictionary<SymID, Stmt> _unreached = [];
         private readonly HashSet<string> _overloaded = new(StringComparer.Ordinal);
 
-        public void Run(IRScript script)
+        public void Run(IRScript script, IEnumerable<Node> nodes)
         {
-            _overloaded.UnionWith(NodeTree.Index(script).Values.OfType<LocalFunctionDecl>()
+            _overloaded.UnionWith(nodes.OfType<LocalFunctionDecl>()
                 .GroupBy(function => function.Name.Name).Where(group => group.Count() > 1).Select(group => group.Key));
 
             foreach (var statement in script.Body) Visit(statement, isTopLevel: true);

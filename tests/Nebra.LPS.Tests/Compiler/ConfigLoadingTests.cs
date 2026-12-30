@@ -73,12 +73,37 @@ public sealed class ConfigLoadingTests : IDisposable
     [Theory]
     [InlineData("preset = \"striict\"", "(1,1): invalid preset 'striict'. Expected: relaxed, strict")]
     [InlineData("[code]\nimport_path = \"absolute\"", "(2,1): invalid import_path 'absolute'. Expected: root, package, relative")]
+    [InlineData("[code]\nindex_base = 2", "(2,1): invalid index_base '2'. Expected: 0, 1")]
+    [InlineData("[code]\nindex_base = -1", "(2,1): invalid index_base '-1'. Expected: 0, 1")]
     [InlineData("[code]\nconcat_operator = \"foo\"", "(2,1): 'foo' cannot join strings. Expected one of: + - * / // % ^ ..")]
     [InlineData("[code]\nconcat_operator = \"&\"", "(2,1): '&' cannot join strings. Expected one of: + - * / // % ^ ..")]
     [InlineData("[sides]\n\"src/**\" = [\"client\", \"cleint\"]", "(2,1): unknown side 'cleint' for \"src/**\". Expected: client, server, shared, all")]
+    [InlineData("[code]\nauto_imports = [\"a/Util\", \"Shared\", \"b/Util/init\"]", "(2,1): 'a/Util' and 'b/Util/init' are both known as 'Util', and a file can only have one of them")]
+    [InlineData("runtime_global = \"My-Orm.x\"", "(1,1): 'My-Orm.x' is no name Lua can read a global by. Expected a name such as \"MyLibrary\", or several joined by dots")]
+    [InlineData("runtime_global = \"My.end\"", "(1,1): 'My.end' is no name Lua can read a global by. Expected a name such as \"MyLibrary\", or several joined by dots")]
+    [InlineData("name = \"a\"\nruntime_export = \"foo(%name)\"", "(2,1): runtime_export needs a '%value' where the exports belong, such as \"Package.Export(%name, %value)\"")]
     public void AValueThatMakesNoSenseIsAnError(string manifest, string error)
     {
         Assert.Equal(error, Failure(manifest + "\n").Message);
+    }
+
+    [Theory]
+    [InlineData("target = \"9\"")]
+    [InlineData("[install]\nlinker = \"magic\"")]
+    [InlineData("[code]\nsemicolons = \"sometimes\"")]
+    [InlineData("[code]\nsemicolons = \"\"")]
+    [InlineData("[code]\nsemicolons = 5")]
+    [InlineData("[rules]\nexhaustive_match = \"maybe\"")]
+    [InlineData("[rules]\nexhaustive_match = true")]
+    [InlineData("[reflection]\nmode = \"some\"")]
+    [InlineData("[reflection]\nmode = [\"all\"]")]
+    public void AWrongValueIsReportedAtItsPlace(string setting)
+    {
+        var lines = setting.Split('\n');
+
+        var message = Failure($"name = \"a\"\n{setting}\nversion = \"1\"\n").Message;
+
+        Assert.StartsWith($"({lines.Length + 1},{lines[^1].IndexOf('=') + 3}): ", message);
     }
 
     [Theory]

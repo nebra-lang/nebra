@@ -117,7 +117,7 @@ public class NebraCompiler
     /// <param name="source">The source code content of the source file.</param>
     public void AddSource(string filename, string source)
     {
-        var file = SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, Config);
+        var file = SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, PackageSettings.Of(Cache, Config).For(filename));
         HasSyntaxErrors |= file is not { HasSyntaxErrors: false };
         if (file == null) return;
 
@@ -168,6 +168,7 @@ public class NebraCompiler
         };
         manager.BuildOrder(pipeline);
         Layout.Use(Cache);
+        Diagnostics.IsLeftOut = PackageSettings.Of(Cache, Config).Conceals;
 
         return DeepStack.Run(() => manager.Run(Diagnostics, AllPackages, TypeUniverse, SymAlloc, ScopeAlloc, NodeAlloc,
             Names, Cache, Config));

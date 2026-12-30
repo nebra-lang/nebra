@@ -11,6 +11,14 @@ import { Repeat } from "toolbox/same/first"
 import { wrap } from "toolbox/wrapper"
 import { raw } from "toolbox/native"
 import { absent } from "toolbox/absent"
+import { log, mixed, gather, collect, counted, typed, group, Logger } from "toolbox/util/variadic"
+import { alias, picked, joined } from "toolbox/util/aliases"
+import Counter from "toolbox/returned/class"
+import tokens from "toolbox/returned/table"
+import scaled from "toolbox/returned/function"
+import { Counter as Named } from "toolbox/returned/class"
+import * as functions from "toolbox/util/functions"
+import variadic from "toolbox/util/variadic"
 import "toolbox/util/extensions"
 
 class Boss extends Actor
@@ -127,3 +135,31 @@ new Counter().plain(1)
 new Counter():over("a")
 bounded(5, 5)
 callbacks["a"](1, 2, 3)
+log(1, 2)
+local wrongLog: number = log("a", 1)
+local wrongMixed: string = mixed(1)
+local wrongGather: string = gather("a")
+local wrongCollect: number = collect("a", 1)
+local wrongCounted: string = counted(1)
+typed("a")
+local wrongGroup: boolean = group.count("a")
+new Logger(1, 2)
+local wrongMake: string = Logger.make(1)
+new Logger("a", 1):add(1):missing()
+new Logger("a", 1):write("a", 1)
+("%d"):fill(1):missing()
+alias(true)
+local wrongAlias: number = alias(1)
+picked({})
+joined("a")
+new Counter():add("a")
+local wrongCounter: string = Counter.of(1)
+Counter.missing()
+tokens.read(1)
+local wrongToken: number = tokens.read("a", 1)
+scaled(1, { scale = "a" })
+functions.clamp("a")
+functions.missing()
+local wrongPick: string = functions.pick(1)
+variadic.log(1)
+print(Named)

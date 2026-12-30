@@ -34,7 +34,12 @@ public sealed record ModuleExports(PackageContext Package, ScopeID Scope, IReadO
 }
 
 /// <summary>A module imported as a whole under the path <paramref name="Name"/>, with the exports that exist at runtime.</summary>
-public sealed record ImportedModule(string Name, ModuleExports Exports, IReadOnlyDictionary<string, Symbol> Members);
+/// <param name="Name">The path as the import writes it.</param>
+/// <param name="Exports">Everything the module gives, types included.</param>
+/// <param name="Members">The exports that exist at runtime.</param>
+/// <param name="Table">The type of a table with these members.</param>
+/// <param name="IsComplete">Whether the module is known to be such a table and nothing more.</param>
+public sealed record ImportedModule(string Name, ModuleExports Exports, IReadOnlyDictionary<string, Symbol> Members, TypID Table, bool IsComplete);
 
 /// <summary>
 /// The imports of a build in the order types have to travel through them: an import follows the
@@ -96,7 +101,8 @@ public sealed class ImportGraph
     public IEnumerable<ResolvedImport> TakenFrom(PackageContext package) => _takenFrom[package];
 
     /// <summary>The key <see cref="ResolveImportsPass"/> stores the module of an import under.</summary>
-    public static string ResolutionKey(PreparsedFile file, ImportStmt import) => $"import_resolved:{file.Filename}:{import.Module.Name}";
+    public static string ResolutionKey(PreparsedFile file, ImportStmt import) =>
+        $"import_resolved:{file.Filename}:{(import.IsAutomatic ? "auto:" : "")}{import.Module.Name}";
 
     /// <summary>The graph a build left in its <paramref name="cache"/>, or null when it did not get that far.</summary>
     public static ImportGraph? In(IReadOnlyDictionary<string, object> cache) => cache.GetValueOrDefault(CacheKey) as ImportGraph;

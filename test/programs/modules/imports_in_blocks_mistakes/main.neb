@@ -1,0 +1,25 @@
+function load()
+    import { missing } from "./other" --!! E3003
+    import { value } from "./nowhere" --!! E3001
+    import { size } from "./other"
+    local text: string = size --!! E2001
+    return text, missing, value
+end
+
+print(size) --!! E1002
+
+do
+    export { size } from "./other" --!! E4055
+    export local own = 1 --!! E4055
+end
+
+function first(): string
+    import "./other"
+    return ("a"):shout()
+end
+
+function second(): string
+    return ("a"):shout() --!! E2020
+end
+
+print(load, first, second)

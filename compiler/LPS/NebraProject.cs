@@ -620,6 +620,8 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
             var configProblems = _loadedConfig.Problems.ToLookup(problem => problem.File, PathComparer);
             paths.UnionWith(configProblems.Select(file => file.Key));
+            var misconfigured = snapshot.Config.Files.Where(file => snapshot.DiagnosticsFor(file).Count > 0).ToHashSet(PathComparer);
+            paths.UnionWith(misconfigured);
 
             foreach (var path in paths)
             {
@@ -629,7 +631,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
                     continue;
                 }
 
-                var inWorkspace = snapshot.SourcePaths.Contains(path, PathComparer) || _openDocuments.ContainsKey(path);
+                var inWorkspace = snapshot.SourcePaths.Contains(path, PathComparer) || _openDocuments.ContainsKey(path) || misconfigured.Contains(path);
                 var hasDiagnostics = inWorkspace || configProblems.Contains(path);
                 var source = inWorkspace && IsAnnotationFile(path)
                     ? await GetDocumentSnapshotAsync(path, snapshot.Version).ConfigureAwait(false)

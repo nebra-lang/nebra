@@ -36,6 +36,7 @@ public sealed class DocsCommandTests
         --- @throws When a is nil
         --- @custom something else
         export function add(a: number, b: number): number return a + b end
+        export function log(text: string, ...): nil print(text, ...) end
         --- @generic T the thing
         export function sub<T>(a: number, x: T): T return x end
         --- Text helpers.
@@ -57,7 +58,7 @@ public sealed class DocsCommandTests
         var page = project.Read("docs/modules/lib/shapes.md");
         foreach (var signature in new[]
                  {
-                     "function area(): number", "function inferred(): string", "static function make(): Point", "get double(): number",
+                     "function log(text: string, ...: any): nil", "function area(): number", "function inferred(): string", "static function make(): Point", "get double(): number",
                      "operator +(other: Point): Point", "class Box<T>", "constructor(v: T)", "method area(): number",
                      "function sub<T>(a: number, x: T): T", "extend string", "function shout(): string",
                  })

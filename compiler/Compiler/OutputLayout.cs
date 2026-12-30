@@ -28,6 +28,16 @@ public sealed class OutputLayout
     /// <summary>The directory whose files are written, at the same path below the output directory.</summary>
     public string BaseDirectory { get; private set; }
 
+    /// <summary>Whether the output is run by the interpreter that comes with Nebra, whatever the target is.</summary>
+    public bool IsRunHere { get; private set; }
+
+    /// <summary>The same layout for a build whose output Nebra runs itself.</summary>
+    public OutputLayout RunHere()
+    {
+        IsRunHere = true;
+        return this;
+    }
+
     /// <summary>The directories modules are named from, the first one a file lies in counts.</summary>
     private IEnumerable<string> Roots => _sourceDirectory != null && SourcePaths.IsInside(_sourceDirectory, BaseDirectory)
         ? [_sourceDirectory, BaseDirectory]
@@ -109,6 +119,15 @@ public sealed class OutputLayout
     /// <summary>Where the Lua of the source at <paramref name="file"/> is written, or <c>null</c> outside of <see cref="BaseDirectory"/>.</summary>
     public string? OutputPathOf(string file, string outputDirectory) =>
         SourcePaths.ModuleBelow(BaseDirectory, file) is { } module ? Path.GetFullPath(Path.Combine(outputDirectory, module + ".lua")) : null;
+
+    /// <summary>The Lua file of the <c>entry</c> of <paramref name="config"/>, relative to the output directory, or <c>null</c> without one.</summary>
+    public static string? EntryOf(Config config) => config.Entry switch
+    {
+        null or "" => null,
+        var entry when entry.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) => Path.ChangeExtension(entry, ".lua"),
+        var entry when entry.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) => entry,
+        var entry => entry + ".lua",
+    };
 
     /// <summary>What became of <paramref name="directories"/> in <paramref name="outputDirectory"/>, for those that are written.</summary>
     public IEnumerable<string> WrittenTo(string outputDirectory, params IEnumerable<string> directories) => directories

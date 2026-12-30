@@ -112,6 +112,10 @@ public sealed class Config
     [Tomlyn.Serialization.TomlIgnore]
     public bool AnnotationFile { get; set; }
 
+    /// <summary>The files the configuration was read from: the <c>nebra.toml</c> and those it extends.</summary>
+    [Tomlyn.Serialization.TomlIgnore]
+    internal IReadOnlyList<string> Files { get; set; } = [];
+
     /// <summary>
     /// Reads the source at <paramref name="path"/>, preferring <see cref="SourceOverrides"/> over
     /// the file on disk.
@@ -262,6 +266,21 @@ public sealed class Config
         clone.PeerDependencies = new Dictionary<string, object>(PeerDependencies);
         clone.Assets = new Dictionary<string, string>(Assets);
         return clone;
+    }
+
+    /// <summary>
+    /// A copy of the settings that reads code the way <paramref name="author"/> does: with the
+    /// target, the options of <c>[code]</c> and the rules its author wrote it for. An annotation
+    /// file and what it imports run in the compiler, whatever target and index base the author has.
+    /// </summary>
+    internal Config WithLanguageOf(Config author)
+    {
+        var config = Clone();
+        config.Rules = author.Rules;
+        config.Code = author.Code.Copy();
+        if (AnnotationFile) config.Code.IndexBase = Code.IndexBase;
+        else config.Target = author.Target;
+        return config;
     }
 
     #endregion

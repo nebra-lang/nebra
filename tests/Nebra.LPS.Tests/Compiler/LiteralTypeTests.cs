@@ -74,7 +74,11 @@ public sealed class LiteralTypeTests
     [Fact]
     public void AKeyTypedByKeyOfIsNoListIndex()
     {
-        var build = ProjectBuild.Run(config => config.Code.IndexBase = 0, ("src/main.neb", Events));
+        var build = ProjectBuild.Run(config =>
+        {
+            config.Code.IndexBase = 0;
+            config.Code.StripUnused = false;
+        }, ("src/main.neb", Events));
 
         Assert.Empty(build.Errors);
         Assert.Contains("handlers[name] = callback", build.Lua("src/main.neb"));

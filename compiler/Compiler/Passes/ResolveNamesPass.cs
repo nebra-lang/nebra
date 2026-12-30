@@ -174,6 +174,13 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
             return;
         }
 
+        if (context.Config.Code.AutoImports.Count > 0 && context.File is { } file && AutomaticImports.Of(context).WithheldFrom(file.Filename, name.Name) is { } module)
+        {
+            context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol,
+                $"a module of auto_imports needs this file, so '{module}' is not imported here; import it inside of the function that uses it", null, name.Name);
+            return;
+        }
+
         context.Diag.Report(name.Span, DiagnosticCode.ErrUndeclaredSymbol, name.Name);
     }
 

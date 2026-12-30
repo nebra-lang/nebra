@@ -28,7 +28,7 @@ internal static class SourceLoader
         if (script == null) return null;
 
         DocBinder.Bind(script, source);
-        return new PreparsedFile(filename, source) { Hir = script, HasSyntaxErrors = hasSyntaxErrors };
+        return new PreparsedFile(filename, source) { Hir = script, HasSyntaxErrors = hasSyntaxErrors, Settings = config };
     }
 
     private static bool IsReported(DiagnosticsBag diagnostics, string? filename)

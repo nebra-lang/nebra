@@ -132,7 +132,7 @@ public static class QuickFixes
 
     private static IEnumerable<CodeAction> ExportDeclaration(AnalysisResult result, WorkspaceSnapshot? workspace, Diagnostic diagnostic)
     {
-        var import = result.Hir.Body.OfType<ImportStmt>().FirstOrDefault(statement => SourceText.Contains(statement.Span, diagnostic.Range.Start));
+        var import = result.Hir.Imports.FirstOrDefault(statement => SourceText.Contains(statement.Span, diagnostic.Range.Start));
         var specifier = import?.Specifiers.FirstOrDefault(candidate => SourceText.Contains(candidate.Span, diagnostic.Range.Start));
         if (import == null || specifier == null || workspace == null) yield break;
 

@@ -1,0 +1,5 @@
+import { run } from "./user"
+
+export function again(): number
+    return run()
+end

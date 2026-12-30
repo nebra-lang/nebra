@@ -55,4 +55,26 @@ public sealed class ReExportTests
         Assert.DoesNotContain("Shape", build.Lua("src/outer.neb"));
         Assert.Contains("Model", build.Lua("src/outer.neb"));
     }
+
+    [Theory]
+    [InlineData("import { Model } from \"model\"\nexport { Model } from \"model\"\n")]
+    [InlineData("export { Model } from \"model\"\nimport { Model } from \"./model\"\n")]
+    [InlineData("import type { Model } from \"model\"\nexport { Model } from \"model\"\n")]
+    public void ANameImportedAndPassedOnIsReadOnce(string imports)
+    {
+        var build = Build(("src/main.neb", imports + "print(new Model())\n"), ("src/model.neb", Model));
+
+        Assert.Empty(build.Errors);
+        Assert.StartsWith("local Model = require(\"model\").Model\nprint(Model.new())\nreturn {", build.Lua("src/main.neb"));
+    }
+
+    [Fact]
+    public void ADeclaredModuleCanImportAndPassOnAName()
+    {
+        const string declared = "declare module \"inner\"\n    class Item\n        size: number\n    end\nend\ndeclare module \"outer\"\n    import type { Item } from \"inner\"\n    export { Item } from \"inner\"\n    function make(): Item\nend\n";
+        var build = ProjectBuild.Run(config => config.Globals = ["types"], ("types/outer.d.neb", declared),
+            ("src/main.neb", "import { make, Item } from \"outer\"\nlocal item: Item = make()\nlocal wrong: string = item.size\nprint(wrong)\n"));
+
+        Assert.Equal([(DiagnosticCode.ErrTypeMismatch, 3)], build.Errors.Select(error => (error.Code, error.Span.StartLn)));
+    }
 }

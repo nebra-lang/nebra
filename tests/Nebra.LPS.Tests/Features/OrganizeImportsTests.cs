@@ -40,4 +40,17 @@ public sealed class OrganizeImportsTests
 
         Assert.DoesNotContain(actions, action => action.Kind == CodeActionKind.SourceOrganizeImports);
     }
+
+    [Fact]
+    public async Task AnImportStaysBesideAReExportOfTheSameName()
+    {
+        await using var session = await LspSession.StartAsync(
+            ("src/lib.neb", Library),
+            ("src/main.neb", "{|start|}import { farewell, greet } from \"lib\"\nexport { greet } from \"lib\"\n\nprint(greet())\n"));
+
+        await session.OpenAsync("src/main.neb");
+        var organize = Assert.Single(await session.CodeActionsAtAsync("start"), action => action.Kind == CodeActionKind.SourceOrganizeImports);
+
+        Assert.Equal("import { greet } from \"lib\"\nexport { greet } from \"lib\"\n\nprint(greet())\n", session.Apply(organize.Edit)["src/main.neb"]);
+    }
 }

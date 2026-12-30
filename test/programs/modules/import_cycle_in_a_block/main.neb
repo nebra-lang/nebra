@@ -1,0 +1,6 @@
+do
+    import { value } from "./other"
+    print(value)
+end
+
+export local size = 1

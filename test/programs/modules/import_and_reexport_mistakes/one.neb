@@ -1,0 +1,6 @@
+export local size = 1
+export local count = 2
+
+export class Box
+    width: number = 1
+end

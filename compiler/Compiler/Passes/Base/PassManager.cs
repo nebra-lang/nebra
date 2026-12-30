@@ -17,10 +17,12 @@ public sealed class PassManager
         ResolveAnnotationsPass.PassName,
         ResolveLibsPass.PassName,
         ApplyAnnotationsPass.PassName,
+        AddAutomaticImportsPass.PassName,
         BindDeclarePass.PassName,
         ResolveImportsPass.PassName,
         ResolveNamesPass.PassName,
         ResolveTypeRefsPass.PassName,
+        CheckModulesPass.PassName,
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
@@ -45,11 +47,13 @@ public sealed class PassManager
         ResolveAnnotationsPass.PassName,
         ResolveLibsPass.PassName,
         ApplyAnnotationsPass.PassName,
+        AddAutomaticImportsPass.PassName,
         CheckAnnotationFilePass.PassName,
         BindDeclarePass.PassName,
         ResolveImportsPass.PassName,
         ResolveNamesPass.PassName,
         ResolveTypeRefsPass.PassName,
+        CheckModulesPass.PassName,
         CheckSidesPass.PassName,
         CheckImmutabilityPass.PassName,
         InferTypesPass.PassName,
@@ -141,9 +145,11 @@ public sealed class PassManager
         Register(new ResolveAnnotationsPass());
         Register(new ApplyAnnotationsPass());
         Register(new ResolveLibsPass());
+        Register(new AddAutomaticImportsPass());
         Register(new CheckAnnotationFilePass());
         Register(new BindDeclarePass());
         Register(new ResolveImportsPass());
+        Register(new CheckModulesPass());
         Register(new ResolveNamesPass());
         Register(new ResolveTypeRefsPass());
         Register(new CheckSidesPass());

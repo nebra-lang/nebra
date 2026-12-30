@@ -125,6 +125,16 @@ public sealed partial class InferTypesPass
         return pc.Types.PrimAny.ID;
     }
 
+    /// <summary>
+    /// The type <paramref name="dot"/> reads its member from. A module that is only declared may be
+    /// more than its members when a default import names it, yet those it has are known.
+    /// </summary>
+    private TypID ReceiverOf(PassContext pc, DotAccessExpr dot)
+    {
+        var receiver = SynthesizeOne(pc, dot.Object);
+        return ClassReference.ModuleOf(pc.Pkg!, dot.Object) is { IsComplete: false } module && module.Members.ContainsKey(dot.FieldName.Name) ? module.Table : receiver;
+    }
+
     /// <summary>Reports reading a name off a whole module that it does not export, as importing that name would.</summary>
     private bool ReportsMissingExport(PassContext pc, DotAccessExpr dot)
     {

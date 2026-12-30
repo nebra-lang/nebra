@@ -37,16 +37,18 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     }
 
     private readonly LuaGenerator _gen = new(ctx.Config);
-    private readonly ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
+    private ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
     private readonly VariableUsage _usage = new(pkg, file.Hir);
+    private readonly ModuleNames _names = new(ctx);
     private readonly ModuleTable _table = new(file.Hir, pkg, LuaFeatureSet.For(ctx.Config.Target));
     private readonly Dictionary<ScopeID, string> _staticMemberTables = [];
     private readonly HashSet<SymID> _mentioned = [];
     private readonly HashSet<ExtensionMethodNode> _mentionedExtensions = [];
     private List<string> _declaredFirst = [];
     private readonly HashSet<SymID> _declaredByLoop = [];
+    private readonly HashSet<SymID> _readByCondition = [];
     private readonly Dictionary<SymID, string> _renamed = [];
-    private readonly HashSet<ExtensionMethodNode> _boundExtensions = [];
+    private readonly HashSet<(ExtensionMethodNode Member, List<Stmt>? Block)> _boundExtensions = [];
     private readonly Dictionary<ExtensionMethodNode, string> _extensionNames = [];
     private FunctionContext _function = new();
     private int _blockDepth;
@@ -126,8 +128,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         _gen.WriteStatement("}");
         if (!setsGlobal) return;
 
-        var template = string.IsNullOrWhiteSpace(ctx.Config.RuntimeExport) ? "_G[%name] = %value" : ctx.Config.RuntimeExport;
-        _gen.WriteStatement(template.Replace("%name", LuaString.Quote(ctx.Config.RuntimeGlobal!)).Replace("%value", table));
+        foreach (var statement in RuntimeGlobal.Export(ctx.Config, table)) _gen.WriteStatement(statement);
         _gen.WriteStatement($"return {marker}{table}");
     }
 
@@ -155,25 +156,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
                 case ExtendDecl { IsExported: true, IsDeclare: false } extend:
                     names.AddRange(extend.Methods.Where(member => member.LuaName.Length > 0).Select(member => new ExportName(member.LuaName, member.LuaName)));
                     break;
-                case ImportStmt { IsReExport: true } reExport:
-                    names.AddRange(reExport.Specifiers
-                        .Where(specifier => !IsCompileTimeOnly(specifier))
-                        .Select(specifier => Exported(specifier.Alias ?? specifier.Name)));
-                    break;
-                case ExportStmt { Declaration: FunctionDecl { NamePath: [var name, ..] } }:
-                    names.Add(Exported(name));
-                    break;
-                case ExportStmt { Declaration: LocalFunctionDecl function }:
-                    names.Add(Exported(function.Name));
-                    break;
-                case ExportStmt { Declaration: LocalDecl local }:
-                    names.AddRange(local.Variables.Select(variable => Exported(variable.Name)));
-                    break;
-                case ExportStmt { Declaration: EnumDecl { IsDeclare: false } enumeration }:
-                    names.Add(Exported(enumeration.Name));
-                    break;
-                case ExportStmt { Declaration: ClassDecl { IsDeclare: false } declaration }:
-                    names.Add(Exported(declaration.Name));
+                default:
+                    names.AddRange(ModuleValues.ExportedBy(statement, pkg).Select(Exported));
                     break;
             }
         }
@@ -421,20 +405,26 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     private List<PlannedImport> _imports = [];
 
+    /// <summary>The names bound by the imports written so far. An import and a re-export of the same thing share one.</summary>
+    private readonly HashSet<SymID> _importedNames = [];
+
     private void PlanImport(ImportStmt import)
     {
         if (import.IsTypeOnly || import.IsTypeImport) return;
 
+        var specifiers = import.Specifiers.Where(specifier => _importedNames.Add((specifier.Alias ?? specifier.Name).Sym)).ToList();
+        if (specifiers.Count == 0 && import.Specifiers.Count > 0) return;
+
         var runtimeGlobal = RuntimeGlobalOf(import);
-        var module = runtimeGlobal ?? _gen.ImportExpression(ModulePathOf(import));
+        var module = runtimeGlobal ?? _gen.ImportExpression(_names.PathOf(import, ResolvedImport(import), file.Filename!));
         var extensions = ImportedExtensions(import).Select(extension => new ImportedName(Binding(extension), extension.LuaName, () => true)).ToList();
         var keepsAll = !ctx.Config.Code.StripUnused || import.IsReExport || _defaultExports.Count > 0;
         var isWhole = import.Kind is ImportKind.Default or ImportKind.Namespace;
         var whole = !isWhole ? null
             : import.Alias == null ? new ImportedName("local " + import.Module.Name, import.Module.Name, () => true)
             : new ImportedName(Binding(import.Alias), EmittedName(import.Alias), () => extensions.Count > 0 || IsUsed(import.Alias));
-        var members = isWhole ? extensions : import.Specifiers
-            .Where(specifier => !IsCompileTimeOnly(specifier))
+        var members = isWhole ? extensions : specifiers
+            .Where(specifier => !ModuleValues.IsCompileTimeOnly(specifier, pkg))
             .Select(specifier => (specifier.Name, Bound: specifier.Alias ?? specifier.Name))
             .Select(specifier => new ImportedName(Binding(specifier.Bound), specifier.Name.Name, () => IsUsed(specifier.Bound)))
             .Concat(extensions)
@@ -444,7 +434,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshTemp("_mod") : null,
         });
 
-        bool IsUsed(NameRef name) => keepsAll || _mentioned.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
+        bool IsUsed(NameRef name) => keepsAll || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
     }
 
     /// <summary>Writes the imports of a block in front of the code that followed them, from the last to the first so each still finds its place.</summary>
@@ -465,7 +455,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
         return members switch
         {
-            [] => [import.IsGlobal ? $"{_gen.Global("assert")}({import.Module})" : import.Module],
+            [] when import.IsGlobal => [$"{_gen.Global("assert")}({import.Module})"],
+            [] => [IsCall(import.Module) ? import.Module : $"local {import.Temporary} = {import.Module}"],
             [var member] when IsCall(import.Module) => [$"{member.Target} = {import.Module}.{member.Member}"],
             _ => [$"local {import.Temporary} = {import.Module}", .. members.Select(member => $"{member.Target} = {import.Temporary}.{member.Member}")],
         };
@@ -513,34 +504,12 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (ResolvedImport(import) is not { RuntimeGlobal: not null, IsPackageRoot: true } resolved) return null;
 
         var message = $"the package '{resolved.RuntimePackage}' is not loaded: the global {resolved.RuntimeGlobal} is missing";
-        return $"{resolved.RuntimeGlobal} or {_gen.Global("error")}({LuaString.Quote(message)}, 0)";
-    }
-
-    /// <summary>The path an import loads its module by: that of the file for the project's own modules, any other as written.</summary>
-    private string ModulePathOf(ImportStmt import)
-    {
-        return ctx.Config.Code.ImportPath != "relative" && ResolvedImport(import) is { DeclareModule: null, FilePath: { } path }
-            ? new ModuleNames(ctx).OwnPathOf(path) ?? import.Module.Name
-            : import.Module.Name;
+        return $"{RuntimeGlobal.Read(resolved.RuntimeGlobal)} or {_gen.Global("error")}({LuaString.Quote(message)}, 0)";
     }
 
     private ResolvedModule? ResolvedImport(ImportStmt import)
     {
-        return ctx.Cache.TryGetValue($"import_resolved:{file.Filename}:{import.Module.Name}", out var entry) ? entry as ResolvedModule : null;
-    }
-
-    /// <summary>
-    /// Reports whether an imported name exists only at compile time. An interface has no runtime
-    /// representation, so binding it would read a field the exporting module never wrote, and in a
-    /// module that exports nothing else <c>require</c> returns <c>true</c> and the read fails
-    /// outright. The module is still loaded, so its side effects are unaffected.
-    /// </summary>
-    private bool IsCompileTimeOnly(ImportSpecifier specifier)
-    {
-        return IsInterface(specifier.Name) || (specifier.Alias != null && IsInterface(specifier.Alias));
-
-        bool IsInterface(NameRef name) =>
-            pkg.Syms.GetByID(name.Sym, out var symbol) && (symbol.ImportedKind ?? symbol.Kind) == SymbolKind.Interface;
+        return ctx.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var entry) ? entry as ResolvedModule : null;
     }
 
     #endregion

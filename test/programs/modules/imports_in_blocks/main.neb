@@ -1,0 +1,58 @@
+import { run, area, made, loud, both, whole, wide, effects } from "game/user"
+
+print("start")
+print(run(), run())
+print(area(), made(), loud(), both(), whole(), wide())
+effects()
+effects()
+
+do
+    import { count, count as again } from "game/shapes"
+    print(count + again)
+end
+
+for index = 1, 2 do
+    import * as shapes from "./game/shapes"
+    print(shapes.describe(index))
+end
+
+if true then
+    import { Circle, Shape } from "game/shapes"
+    local shape: Shape = new Circle(2)
+    print(shape is Circle, shape.size)
+end
+
+local nested = function(): number
+    import { count } from "game/shapes"
+    local inner = function(): number
+        import { Circle } from "game/shapes"
+        return new Circle(count).size
+    end
+    return inner()
+end
+print(nested())
+
+repeat
+    import { count } from "game/shapes"
+until count == 1
+
+--> start
+--> shapes are loaded
+--> 1	1
+--> 4	3	A!	1	9	6
+--> one
+--> two
+--> 2
+--> number 1
+--> number 2
+--> true	2
+--> 1
+
+local rounds = 0
+repeat
+    rounds = rounds + 1
+    import { count, Circle, describe } from "game/shapes"
+    if rounds < 3 then continue end
+    print(rounds, describe(rounds))
+until rounds > count + 1 and new Circle(rounds).size == rounds
+--> 3	number 3

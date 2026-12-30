@@ -1,0 +1,4 @@
+export { size, Box as Crate } from "./parts/base"
+import { size, Box as Crate } from "./parts/base"
+
+export local width: number = size + new Crate().width

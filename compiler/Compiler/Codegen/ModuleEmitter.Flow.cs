@@ -336,6 +336,7 @@ internal sealed partial class ModuleEmitter
     private void EmitRepeat(RepeatStmt statement)
     {
         var loop = NewLoop(statement.Body);
+        _readByCondition.UnionWith(NamesReadBy(statement.Condition));
         var closed = statement.Body.FindLastIndex(nested => ClosedVariable(nested) != null) + 1;
         if (closed > 0 && (loop.HasContinue || !_gen.Features.HasCloseLocal) && !OwnJumps(statement.Body[..closed]).Any(jump => jump is ContinueStmt))
         {
@@ -417,13 +418,16 @@ internal sealed partial class ModuleEmitter
         if (usesGoto) _gen.EndBlock();
     }
 
+    private static HashSet<SymID> NamesReadBy(Expr condition) =>
+        NodeTree.Index(condition).Values.SelectMany(VariableUsage.NamesUsedBy).Select(name => name.Sym).ToHashSet();
+
     /// <summary>Declares what <paramref name="condition"/> may read of a loop body in front of it, since the body gets a block of its own.</summary>
     private void DeclareForCondition(List<Stmt> body, Expr condition)
     {
-        var read = NodeTree.Index(condition).Values.SelectMany(VariableUsage.NamesUsedBy).Select(name => name.Sym).ToHashSet();
+        var read = NamesReadBy(condition);
         var used = body.SelectMany(nested => NodeTree.Index(nested).Values).SelectMany(VariableUsage.NamesUsedBy).ToList();
         var declared = body
-            .Where(statement => statement is LocalDecl or LocalFunctionDecl or EnumDecl or ClassDecl)
+            .Where(statement => statement is LocalDecl or LocalFunctionDecl or EnumDecl or ClassDecl or ImportStmt)
             .Select(statement => (Statement: statement, Names: VariableUsage.NamesBoundBy(statement).ToList()))
             .Where(entry => entry.Statement is EnumDecl or ClassDecl || entry.Names.Any(name => read.Contains(name.Sym)))
             .SelectMany(entry => entry.Names)

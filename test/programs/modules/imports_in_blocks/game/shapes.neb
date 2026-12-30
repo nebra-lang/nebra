@@ -1,0 +1,29 @@
+print("shapes are loaded")
+
+export local count = 1
+
+export interface Shape
+    size: number
+end
+
+export class Circle implements Shape
+    size: number
+
+    constructor(size: number)
+        self.size = size
+    end
+
+    function next(): Circle
+        return new Circle(self.size + 1)
+    end
+end
+
+export function describe(value: number): string
+    return "number " .. value
+end
+
+export extend string
+    function shout(): string
+        return self:upper() .. "!"
+    end
+end

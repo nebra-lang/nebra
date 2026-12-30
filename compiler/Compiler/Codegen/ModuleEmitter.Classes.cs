@@ -628,20 +628,23 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// The extensions this file uses that <paramref name="import"/> brings in, each named once per
-    /// file, which the import binds to locals of the same name.
+    /// The extensions this file uses that <paramref name="import"/> brings in, which the import binds
+    /// to locals of the same name. One inside of a block brings in those used there that no import
+    /// at the top level does.
     /// </summary>
     private List<ExtensionMethodNode> ImportedExtensions(ImportStmt import)
     {
         if (file.Filename == null) return [];
-        if (!ctx.Cache.TryGetValue(Passes.InferTypesPass.UsedExtensionsKey(file.Filename), out var cached) || cached is not HashSet<ExtensionMethodNode> used) return [];
+        if (!ctx.Cache.TryGetValue(Passes.InferTypesPass.UsedExtensionsKey(file.Filename), out var cached) || cached is not Dictionary<ExtensionMethodNode, List<TextSpan>> used) return [];
 
         var resolved = ResolvedImport(import);
-        return used
+        var nested = file.Hir.NestedImports.Find(nested => nested.Import == import);
+        return used.Where(use => nested == null || use.Value.Any(nested.Reaches)).Select(use => use.Key)
             .Where(member => !member.IsGlobal && member.DeclaringFile != null
                 && (member.DeclaringModule != null || !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal))
                 && Passes.InferTypesPass.ExtensionComesFrom(member, import, resolved)
-                && _boundExtensions.Add(member))
+                && (nested == null || !file.Hir.Body.OfType<ImportStmt>().Any(other => Passes.InferTypesPass.ExtensionComesFrom(member, other, ResolvedImport(other))))
+                && _boundExtensions.Add((member, nested?.Block)))
             .OrderBy(member => member.LuaName, StringComparer.Ordinal)
             .ToList();
     }

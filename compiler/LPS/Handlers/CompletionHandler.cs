@@ -457,9 +457,8 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
             return null;
 
         string? moduleName = null;
-        foreach (var stmt in result.Hir.Body)
+        foreach (var import in result.Hir.Imports)
         {
-            if (stmt is not ImportStmt import) continue;
             if (import.Span.StartLn != pos.Line + 1) continue;
             moduleName = import.Module.Name;
             break;

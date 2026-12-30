@@ -31,6 +31,22 @@ public sealed class HoverTests
     }
 
     [Fact]
+    public async Task ParametersWithoutATypeAreShownToTakeAnything()
+    {
+        const string source = "local function {|function|}log(text: string, ...): nil\n    print(text, ...)\nend\nclass Box\n    constructor(...)\n    end\n    function {|method|}add(...): nil\n    end\n    static function {|static|}make(...): nil\n    end\nend\ninterface Sink\n    method {|interface|}write(...)\nend\nlocal {|value|}count = function(...) end\nlog(\"a\", 1)\n{|call|}log(\"a\")\n{|new|}new {|class|}Box(1)\ncount()\n";
+        await using var session = await LspSession.StartAsync(("src/main.neb", source));
+        await session.OpenAsync("src/main.neb");
+
+        foreach (var marker in (string[])["function", "method", "static", "interface", "value", "call"])
+        {
+            var hover = await session.HoverAsync(marker);
+            Assert.True(hover?.Contains("...: any)") == true, $"{marker}: {hover}");
+        }
+
+        Assert.DoesNotContain("any[]", await session.HoverAsync("class") ?? "");
+    }
+
+    [Fact]
     public async Task HoverOverAFunctionCallShowsItsSignature()
     {
         await using var session = await LspSession.StartAsync(

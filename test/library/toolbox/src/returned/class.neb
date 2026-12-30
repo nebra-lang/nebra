@@ -1,0 +1,12 @@
+--- Counts what it is given.
+class Counter
+    count: number = 0
+    function add(by: number = 1): Counter
+        self.count = self.count + by
+        return self
+    end
+    static function of(count: number): Counter
+        return new Counter():add(count)
+    end
+end
+return Counter

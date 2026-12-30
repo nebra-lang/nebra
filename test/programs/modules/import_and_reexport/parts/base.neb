@@ -1,0 +1,22 @@
+export local size = 5
+
+export function show(value: number): string
+    return "number:" .. value
+end
+
+export function show(value: string): string
+    return "text:" .. value
+end
+
+export enum Level
+    Low
+    High
+end
+
+export interface Shape
+    width: number
+end
+
+export class Box implements Shape
+    width: number = 1
+end

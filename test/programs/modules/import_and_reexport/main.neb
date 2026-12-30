@@ -1,0 +1,11 @@
+import { size, describe, Box, summary } from "./both"
+import { size as other, Crate, width } from "./after"
+import { Level, nameOf, area } from "./typed"
+import type { Shape } from "./typed"
+
+print(size, describe(1), describe("b"), summary())    --> 5	number:1	text:b	number:5+text:a+1
+print(other, width, new Crate() is Box)               --> 5	6	true
+print(nameOf(Level.High), nameOf(Level.Low))          --> high	low
+
+local shape: Shape = { width = 3 }
+print(area(shape), area(new Box()))                   --> 9	1

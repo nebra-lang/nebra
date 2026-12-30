@@ -50,7 +50,8 @@ public static class DependencyExports
         var sourceRoot = Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
         if (!Directory.Exists(sourceRoot)) return [];
 
-        var files = SourceFiles(sourceRoot).ToDictionary(path => path, path => Read(path, config), StringComparer.Ordinal);
+        var settings = config.WithLanguageOf(package.Manifest ?? new Config());
+        var files = SourceFiles(sourceRoot).ToDictionary(path => path, path => Read(path, settings), StringComparer.Ordinal);
         var packageName = package.InstalledName;
         var hasRuntimeGlobal = !string.IsNullOrWhiteSpace(package.Manifest?.RuntimeGlobal);
 

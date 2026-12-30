@@ -157,6 +157,16 @@ public static class InstalledPackages
         }
     }
 
+    /// <summary>The packages installed in the project of <paramref name="config"/>, read once for the build <paramref name="cache"/> belongs to.</summary>
+    public static IReadOnlyList<InstalledPackage> Of(Dictionary<string, object> cache, Config config)
+    {
+        if (cache.TryGetValue(CacheKey, out var cached) && cached is IReadOnlyList<InstalledPackage> packages) return packages;
+
+        packages = Discover(config.ProjectRoot);
+        cache[CacheKey] = packages;
+        return packages;
+    }
+
     /// <summary>
     /// Returns one <see cref="InstalledPackage"/> per package in the <c>nebra_modules/</c> under
     /// <paramref name="projectDir"/>. Reads each package's <c>nebra.toml</c> when present; falls

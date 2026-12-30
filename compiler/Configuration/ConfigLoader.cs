@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Nebra.Compiler;
 using Nebra.Compiler.Codegen;
 using Tomlyn;
 using Tomlyn.Model;
@@ -91,6 +93,7 @@ internal sealed class ConfigLoader
         var table = ReadMerged(Path.GetFullPath(path), []);
         var config = _merged.Count == 1 ? Deserialize(path, File.ReadAllText(path)) : Deserialize(path, TomlSerializer.Serialize(table, Options));
         config.ProjectRoot = _root;
+        config.Files = [.. _merged];
         config.Extends = table.TryGetValue(ExtendsKey, out var extends) ? Strings(extends) : [];
         if (string.Equals(config.Preset, "strict", StringComparison.OrdinalIgnoreCase)) config.Rules.ApplyStrictPreset();
         return config;
@@ -173,16 +176,34 @@ internal sealed class ConfigLoader
     {
         RequireOneOf(path, syntax, config.Preset ?? "relaxed", ["relaxed", "strict"], "preset");
         RequireOneOf(path, syntax, config.Code.ImportPath, ["root", "package", "relative"], "code", "import_path");
+        RequireOneOf(path, syntax, config.Code.IndexBase.ToString(CultureInfo.InvariantCulture), ["0", "1"], "code", "index_base");
         config.Code.ImportPath = config.Code.ImportPath.ToLowerInvariant();
         if (!config.Code.ImportStatement.Contains("%s", StringComparison.Ordinal))
         {
             throw new ConfigException(path, $"{syntax.PositionOf("code", "import_statement")}: import_statement needs a '%s' where the path of the module belongs, such as \"require(%s)\"");
         }
 
+        if (!string.IsNullOrWhiteSpace(config.RuntimeGlobal) && !RuntimeGlobal.IsPath(config.RuntimeGlobal))
+        {
+            throw new ConfigException(path,
+                $"{syntax.PositionOf("runtime_global")}: '{config.RuntimeGlobal}' is no name Lua can read a global by. Expected a name such as \"MyLibrary\", or several joined by dots");
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.RuntimeExport) && !config.RuntimeExport.Contains("%value", StringComparison.Ordinal))
+        {
+            throw new ConfigException(path, $"{syntax.PositionOf("runtime_export")}: runtime_export needs a '%value' where the exports belong, such as \"Package.Export(%name, %value)\"");
+        }
+
         if (LuaGenerator.ConcatOperator(config) == null)
         {
             throw new ConfigException(path,
                 $"{syntax.PositionOf("code", "concat_operator")}: '{config.Code.ConcatOperator}' cannot join strings. Expected one of: + - * / // % ^ ..");
+        }
+
+        foreach (var modules in config.Code.AutoImports.Where(entry => !string.IsNullOrWhiteSpace(entry)).Distinct().GroupBy(AutomaticImports.NameOf).Where(modules => modules.Count() > 1))
+        {
+            throw new ConfigException(path,
+                $"{syntax.PositionOf("code", "auto_imports")}: {string.Join(" and ", modules.Select(module => $"'{module}'"))} are both known as '{modules.Key}', and a file can only have one of them");
         }
 
         foreach (var (pattern, names) in config.Sides)

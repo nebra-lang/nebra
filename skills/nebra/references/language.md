@@ -372,7 +372,9 @@ print(box.value, labels[1], changes.name)
 
 - After 0.5.25 namespace and default imports of a project's own modules are typed: unknown names and wrong arguments are errors. A class reached that way creates objects with `util.Thing.new(...)`; import it by name to use it as a type, with `new` or in `extends`. Up to 0.5.25 both forms are `any`.
 - Paths have no extension and are resolved against the importing file, then the source root.
-- Runtime imports must not form a cycle.
+- Never name a module directly below the source root like a library of Lua (`math.neb`, `string.neb`, `utf8.neb`, on LuaJIT `bit.neb`): `require` returns the library. After 0.5.25 the import is E3005, before it builds and fails at runtime. `util/math.neb` is fine.
+- A file either exports values or ends in a `return` of its own, which a default import receives. After 0.5.25 both together are E3007, before the exports are lost silently. `export interface` and `export contract` are fine beside a `return`.
+- Runtime imports must not form a cycle. After 0.5.25 an import inside of a function or block works like one at the top of the file, with its names known there only; in a function it is loaded when the function runs and closes no cycle. Up to 0.5.25 such an import is untyped, missing modules go unnoticed and its path is written as it stands.
 - A function declared without `local` is a runtime global, up to 0.5.24 also with `export` (verified). Same names in two modules overwrite each other silently, so write `export local function` unless the project requires a later version. A plain global function is not visible to other files without a declaration.
 
 ## 10. Async
@@ -561,6 +563,8 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2033 | instance method called on the class | create an object first |
 | E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
 | E2043 | value of an async function used without `await` | `await` it, or pass a function taking the result |
+| E3005 | the module has the name of a library of Lua, such as `math` | rename the file or move it into a directory |
+| E3007 | values exported from a file that ends in `return` | drop one of the two |
 | E4022 | type argument does not fit the bound | another type, or a wider bound |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |

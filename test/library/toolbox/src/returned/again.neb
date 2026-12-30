@@ -1,0 +1,2 @@
+import { Vector } from "shapes"
+return Vector

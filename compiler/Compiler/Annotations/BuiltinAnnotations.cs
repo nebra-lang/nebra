@@ -40,6 +40,18 @@ public static class BuiltinAnnotations
     /// <summary>An argument of <c>@compiled</c> on a type that <see cref="Type.SharesName">shares its name</see> with another one of the library.</summary>
     public const string Qualified = "qualified";
 
+    /// <summary>
+    /// The named argument of <c>@compiled</c> on a type that another library keeps to itself and that
+    /// is declared here because an export mentions it: the module it belongs to.
+    /// </summary>
+    public const string Origin = "origin";
+
+    /// <summary>
+    /// The named argument of <c>@compiled</c> on a <c>declare module</c> whose Lua returns a value of
+    /// its own instead of a table of exports: the member that describes the value.
+    /// </summary>
+    public const string Returned = "returns";
+
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
 
     public static bool IsBuiltin(string name) => Names.Contains(name);
@@ -172,13 +184,21 @@ public static class BuiltinAnnotations
     /// </summary>
     public static string? ExtractCompiled(List<Annotation>? annotations)
     {
-        return ExtractTemplate(annotations, Compiled);
+        var mark = annotations?.FirstOrDefault(annotation => annotation.Name.Name == Compiled);
+        return mark?.Args is [{ Name: null, Value: StringLiteralExpr name }, ..] ? name.Value : null;
+    }
+
+    /// <summary>The named argument <paramref name="name"/> of <c>@compiled</c>, such as <see cref="Origin"/>, or <c>null</c> without it.</summary>
+    public static string? ExtractCompiled(List<Annotation> annotations, string name)
+    {
+        var argument = annotations.Where(annotation => annotation.Name.Name == Compiled).SelectMany(annotation => annotation.Args).FirstOrDefault(argument => argument.Name == name);
+        return argument?.Value is StringLiteralExpr text ? text.Value : null;
     }
 
     /// <summary>Whether <c>@compiled</c> carries <paramref name="mark"/> behind the namespace.</summary>
     public static bool IsCompiledWith(List<Annotation> annotations, string mark) =>
         annotations.Any(annotation => annotation.Name.Name == Compiled
-            && annotation.Args.Skip(1).Any(argument => argument.Value is StringLiteralExpr text && text.Value == mark));
+            && annotation.Args.Skip(1).Any(argument => argument is { Name: null, Value: StringLiteralExpr text } && text.Value == mark));
 
     private static string? ExtractTemplate(List<Annotation>? annotations, string annotationName)
     {

@@ -48,13 +48,7 @@ internal sealed class BinaryBuilder(string workingDirectory)
     /// </summary>
     public string? FindEntry(Config config)
     {
-        string[] candidates = config.Entry switch
-        {
-            null or "" => ["main.lua", "index.lua", "init.lua"],
-            var entry when entry.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) => [Path.ChangeExtension(entry, ".lua")],
-            var entry when entry.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) => [entry],
-            var entry => [entry + ".lua"],
-        };
+        string[] candidates = OutputLayout.EntryOf(config) is { } entry ? [entry] : ["main.lua", "index.lua", "init.lua"];
         return candidates.FirstOrDefault(candidate => File.Exists(Path.Combine(OutputDirectory, candidate)));
     }
 

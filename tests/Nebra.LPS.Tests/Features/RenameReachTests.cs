@@ -181,4 +181,24 @@ public sealed class RenameReachTests
             Assert.Equal(expected, await session.RenameAsync(mark, "renamed"));
         }
     }
+
+    [Theory]
+    [InlineData("origin")]
+    [InlineData("import")]
+    [InlineData("export")]
+    [InlineData("use")]
+    [InlineData("far")]
+    public async Task ANameImportedAndPassedOnInOneFileIsRenamedInBothPlaces(string marker)
+    {
+        await using var session = await LspSession.StartAsync(
+            ("src/base.neb", "export local {|origin|}size = 1\n"),
+            ("src/both.neb", "import { {|import|}size } from \"base\"\nexport { {|export|}size } from \"base\"\nprint({|use|}size)\n"),
+            ("src/main.neb", "import { size } from \"both\"\nprint({|far|}size)\n"));
+        foreach (var file in (string[])["src/base.neb", "src/both.neb", "src/main.neb"]) Assert.Empty(await session.OpenAsync(file));
+
+        var renamed = await session.RenameAsync(marker, "extent");
+
+        Assert.Equal([("src/base.neb", 0), ("src/both.neb", 0), ("src/both.neb", 1), ("src/both.neb", 2), ("src/main.neb", 0), ("src/main.neb", 1)],
+            renamed.Select(place => (place.Path, place.Line)));
+    }
 }

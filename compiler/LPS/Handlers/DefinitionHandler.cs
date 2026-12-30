@@ -81,14 +81,15 @@ public sealed class DefinitionHandler(NebraWorkspace workspace) : DefinitionHand
         if (pos.Line < 0 || pos.Line >= lines.Length) return null;
         var lineText = lines[pos.Line].TrimEnd('\r');
 
-        foreach (var stmt in result.Hir.Body)
+        foreach (var import in result.Hir.Imports)
         {
-            if (stmt is not ImportStmt import) continue;
             if (import.Module.Span.StartLn - 1 != pos.Line) continue;
 
             var modStart = import.Module.Span.StartCol - 1;
             var modEnd = import.Module.Span.EndCol - 1;
             if (pos.Character < modStart || pos.Character > modEnd) continue;
+
+            if (result.Snapshot.Resolved(import)?.Module.FilePath is { } resolved) return resolved;
 
             var moduleName = import.Module.Name;
             if (moduleName.EndsWith(".neb")) moduleName = moduleName[..^4];

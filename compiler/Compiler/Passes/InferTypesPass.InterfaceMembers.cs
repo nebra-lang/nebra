@@ -187,7 +187,7 @@ public sealed partial class InferTypesPass
         var implementation = overloads.Find(overload => AcceptsCallsOf(pc, overload.Function, method));
         if (implementation.Function != null)
         {
-            CheckImplementedResult(pc, cd, method, implementation.Function);
+            CheckImplementedResult(pc, cd, classType, method, implementation.Function);
             return;
         }
 
@@ -271,7 +271,7 @@ public sealed partial class InferTypesPass
     /// Checks what a method that takes the calls of an interface gives back: a value fitting the
     /// one the interface promises, awaited by both or by neither.
     /// </summary>
-    private void CheckImplementedResult(PassContext pc, ClassDecl cd, ContractMethod method, FunctionType implementation)
+    private void CheckImplementedResult(PassContext pc, ClassDecl cd, ClassType classType, ContractMethod method, FunctionType implementation)
     {
         var span = MethodSpan(cd, method);
         implementation = WithTypeParametersOf(pc, implementation, method.Signature);
@@ -282,7 +282,8 @@ public sealed partial class InferTypesPass
         }
 
         var promised = method.Signature.ReturnType;
-        var leavesReturnOpen = cd.Methods.Any(candidate => candidate.ReturnType == null && candidate.IsStatic != method.HasSelf && candidate.Name.Name == method.Name);
+        var isGenerated = cd.IsDeclare && classType.IsCompiledFromSource;
+        var leavesReturnOpen = isGenerated || cd.Methods.Any(candidate => candidate.ReturnType == null && candidate.IsStatic != method.HasSelf && candidate.Name.Name == method.Name);
         if (promised.ID == pc.Types.PrimNil.ID && leavesReturnOpen) return;
         if (IsTypeAssignable(pc, promised.ID, implementation.ReturnType.ID)) return;
 

@@ -65,7 +65,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         foreach (var file in SourceDeclarationFiles(context))
             LoadDeclFile(context, file);
 
-        foreach (var pkg in GetInstalledPackages(context))
+        foreach (var pkg in InstalledPackages.Of(context.Cache, context.Config))
         {
             if (!Directory.Exists(pkg.RootPath)) continue;
 
@@ -225,14 +225,6 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         return baseName + ".d.neb";
     }
 
-    private static IReadOnlyList<InstalledPackage> GetInstalledPackages(PassContext context)
-    {
-        if (context.Cache.TryGetValue(InstalledPackages.CacheKey, out var cached)
-            && cached is IReadOnlyList<InstalledPackage> list)
-            return list;
-        return InstalledPackages.Discover(context.Config.ProjectRoot);
-    }
-
     /// <summary>Warns once about each disabled name that neither the Lua library nor one of the other embedded libraries has.</summary>
     private static void ReportUnknownStdlibNames(PassContext context, IRScript script, HashSet<string> disabled)
     {
@@ -291,7 +283,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
         foreach (var pkg in targets.Where(p => p.Files.All(f => f.Filename != filePath)))
         {
-            if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, context.Config) is not { } file) continue;
+            if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, PackageSettings.Of(context.Cache, context.Config).For(filePath)) is not { } file) continue;
 
             if (disabled is { Count: > 0 })
             {

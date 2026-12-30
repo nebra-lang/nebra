@@ -1,6 +1,7 @@
 ﻿using Nebra.Compiler.Codegen;
 using Nebra.Configuration.Converter;
 using Nebra.Diagnostics;
+using Nebra.Compiler.Declarations;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
 
@@ -42,6 +43,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
+        var copies = CopiedTypes.Replace(context);
         foreach (var pkg in context.Pkgs)
         {
             _pkg = pkg;
@@ -51,6 +53,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
+        foreach (var copy in copies) ResolveImportsPass.CopySymbolType(copy.Source, copy.Original, copy.Target, copy.Name);
         ResolveImportsPass.PropagateImportTypes(context);
 
         foreach (var pkg in context.Pkgs)

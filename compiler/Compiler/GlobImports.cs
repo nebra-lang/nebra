@@ -8,36 +8,42 @@ namespace Nebra.Compiler;
 /// Expands a side-effect import whose path holds a glob, such as <c>import "models/*.neb"</c>,
 /// into one import per matching file. <c>*</c> matches within a directory and <c>**</c> across
 /// directories. Like any bare path, the glob is tried against the importing file's directory
-/// first and the source root after it.
+/// first and the source root of its project or package after it.
 /// </summary>
 public static class GlobImports
 {
     private const string SourceExtension = ".neb";
     private const string DeclarationExtension = ".d.neb";
-    private const string ModulesDirectory = "nebra_modules";
 
     /// <summary>Replaces every glob import of <paramref name="file"/> by the imports it stands for.</summary>
-    public static void Expand(PreparsedFile file, Config config, DiagnosticsBag diagnostics, IDAlloc<NodeID> nodes)
+    public static void Expand(PreparsedFile file, string sourceRoot, DiagnosticsBag diagnostics, IDAlloc<NodeID> nodes)
     {
-        for (var index = file.Hir.Body.Count - 1; index >= 0; index--)
+        foreach (var import in file.Hir.Body.OfType<ImportStmt>().Where(IsGlob).ToList()) ExpandIn(file.Hir.Body, import);
+
+        foreach (var nested in file.Hir.NestedImports.Where(nested => IsGlob(nested.Import)).ToList())
         {
-            if (file.Hir.Body[index] is not ImportStmt { Kind: ImportKind.SideEffect } import || !IsGlob(import.Module.Name)) continue;
+            file.Hir.NestedImports.Remove(nested);
+            file.Hir.NestedImports.AddRange(ExpandIn(nested.Block, nested.Import).Select(import => nested with { Import = import }));
+        }
 
-            var modules = Modules(import.Module.Name, file.Filename, config);
-            if (modules.Count == 0)
-            {
-                diagnostics.Report(import.Module.Span, DiagnosticCode.WarnGlobImportEmpty, import.Module.Name);
-            }
+        List<ImportStmt> ExpandIn(List<Stmt> block, ImportStmt import)
+        {
+            var modules = Modules(import.Module.Name, file.Filename, sourceRoot);
+            if (modules.Count == 0) diagnostics.Report(import.Module.Span, DiagnosticCode.WarnGlobImportEmpty, import.Module.Name);
 
-            file.Hir.Body.RemoveAt(index);
-            file.Hir.Body.InsertRange(index, modules.Select(module => Expanded(import, module, nodes)));
+            var expanded = modules.Select(module => Expanded(import, module, nodes)).ToList();
+            var index = block.IndexOf(import);
+            block.RemoveAt(index);
+            block.InsertRange(index, expanded);
+            return expanded;
         }
     }
 
-    private static bool IsGlob(string path)
-    {
-        return path.Contains('*');
-    }
+    /// <summary>The modules <paramref name="import"/>, written in the file at <paramref name="importerPath"/>, stands for: those its glob matches, or the one it names.</summary>
+    public static IReadOnlyList<string> ModulesOf(ImportStmt import, string importerPath, string sourceRoot) =>
+        IsGlob(import) ? Modules(import.Module.Name, importerPath, sourceRoot) : [import.Module.Name];
+
+    private static bool IsGlob(ImportStmt import) => import.Kind == ImportKind.SideEffect && import.Module.Name.Contains('*');
 
     private static ImportStmt Expanded(ImportStmt import, string module, IDAlloc<NodeID> nodes)
     {
@@ -48,7 +54,7 @@ public static class GlobImports
     }
 
     /// <summary>The modules <paramref name="glob"/> matches from the first directory where it matches anything, in a stable order.</summary>
-    private static List<string> Modules(string glob, string importerPath, Config config)
+    private static List<string> Modules(string glob, string importerPath, string sourceRoot)
     {
         if (!SourcePaths.CanNameFile(glob)) return [];
 
@@ -57,7 +63,7 @@ public static class GlobImports
         string[] directories =
         [
             Path.GetDirectoryName(importer)!,
-            Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Source))
+            sourceRoot
         ];
 
         foreach (var directory in directories)
@@ -85,6 +91,7 @@ public static class GlobImports
         return Directory.EnumerateFiles(root, "*" + SourceExtension, SearchOption.AllDirectories)
             .Where(path => IsModule(path, importer))
             .Select(path => ModuleName(directory, path))
+            .Where(module => !SourcePaths.IsInstalled(module))
             .Where(module => SidesResolver.Match(pattern, module))
             .Order(StringComparer.Ordinal)
             .ToList();
@@ -101,9 +108,7 @@ public static class GlobImports
     private static bool IsModule(string path, string importer)
     {
         if (path.EndsWith(DeclarationExtension, StringComparison.OrdinalIgnoreCase)) return false;
-        if (SourcePaths.Comparer.Equals(Path.GetFullPath(path), importer)) return false;
-
-        return !path.Replace('\\', '/').Contains($"/{ModulesDirectory}/", StringComparison.Ordinal);
+        return !SourcePaths.Comparer.Equals(Path.GetFullPath(path), importer);
     }
 
     private static string ModuleName(string directory, string path)

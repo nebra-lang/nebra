@@ -1,4 +1,6 @@
-﻿using Nebra.IR;
+﻿using Nebra.Compiler.Declarations;
+using Nebra.Configuration;
+using Nebra.IR;
 using Type = Nebra.IR.Type;
 
 namespace Nebra.Compiler.Passes;
@@ -11,7 +13,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
     public override bool Run(PassContext context)
     {
-        _resolver ??= new ModuleResolver(context.Config);
+        _resolver = ModuleResolver.Of(context);
 
         var newFiles = new List<PreparsedFile>();
 
@@ -47,33 +49,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         ReportImportCycles(context);
         SortFilesByImportOrder(context);
         LinkAllImportedOverloads(context);
-        ReportUnreachableModules(context);
 
         return true;
-    }
-
-    /// <summary>
-    /// Reports imports of code the output cannot load: a file the build does not write, and one
-    /// whose path <c>require</c> takes apart at a dot.
-    /// </summary>
-    private static void ReportUnreachableModules(PassContext context)
-    {
-        var layout = OutputLayout.Of(context);
-        var config = context.Config;
-        var splitsAtDots = config.Code.ImportStatement.StartsWith("require", StringComparison.Ordinal);
-        var libraries = config.Code.Libs.Select(library => Path.Combine(config.ProjectRoot, library)).ToList();
-
-        foreach (var import in ImportGraph.Of(context).Imports)
-        {
-            if (import.Import.IsTypeImport || import.Import.IsTypeOnly || layout.ModuleOf(import.File.Filename!) == null) continue;
-            if (import.Module is not { Kind: ModuleKind.NebraSource, RuntimeGlobal: null, FilePath: { } path }) continue;
-
-            var module = layout.ModuleOf(path);
-            if (module == null && !SourcePaths.IsInstalled(path) && !libraries.Any(library => SourcePaths.IsInside(path, library)))
-                context.Diag.Report(import.Import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleOutsideSource, import.Import.Module.Name, config.Source);
-            else if (splitsAtDots && (module ?? import.Import.Module.Name).Contains('.'))
-                context.Diag.Report(import.Import.Module.Span, Diagnostics.DiagnosticCode.WrnModuleNameWithDot, module ?? import.Import.Module.Name);
-        }
     }
 
     /// <summary>
@@ -164,7 +141,8 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// Reports a cycle in the source-level import graph. Each module is emitted as a Lua chunk
     /// that <c>require</c>s the ones it imports, and Lua only caches a module once it has finished
     /// loading, so a cycle recurses until the C stack overflows. The failure surfaces at load time
-    /// with no indication of which imports formed the loop, which is why it is rejected here.
+    /// with no indication of which imports formed the loop, which is why it is rejected here. An
+    /// import inside of a function runs later, when both modules are loaded, and closes no cycle.
     /// Declaration modules are left out: they carry no code to load.
     /// </summary>
     private void ReportImportCycles(PassContext context)
@@ -177,7 +155,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             {
                 if (file.Filename == null) continue;
 
-                foreach (var import in file.Hir.Imports)
+                foreach (var import in file.Hir.ImportsWhenLoaded)
                 {
                     if (import.IsTypeOnly || import.IsTypeImport) continue;
                     if (!context.Cache.TryGetValue(ImportGraph.ResolutionKey(file, import), out var obj) || obj is not ResolvedModule resolved) continue;
@@ -236,16 +214,19 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     private void ProcessFileImports(PassContext ctx, PackageContext pkg, PreparsedFile file,
         List<PreparsedFile> newFiles)
     {
-        GlobImports.Expand(file, ctx.Config, ctx.Diag, ctx.NodeAlloc);
+        GlobImports.Expand(file, _resolver!.SourceRootOf(file.Filename), ctx.Diag, ctx.NodeAlloc);
 
         foreach (var import in file.Hir.Imports.ToList())
         {
-            var resolved = _resolver!.Resolve(
-                import.Module.Name, file.Filename, ctx.Pkgs, ctx.Diag, ctx.NodeAlloc);
+            var importer = import.IsAutomatic ? _resolver!.ProjectImporter : file.Filename;
+            var resolved = _resolver!.Resolve(import.Module.Name, importer, ctx.Pkgs, ctx.Diag, ctx.NodeAlloc);
 
             if (resolved == null)
             {
-                if (!import.IsTypeOnly && import.Module.Name.Length > 0)
+                if (import.IsAutomatic)
+                    ctx.Diag.ReportWithHelp(ConfigPlaces.Of(ctx.Config, "code", "auto_imports"), Diagnostics.DiagnosticCode.ErrModuleNotFound,
+                        $"the paths in auto_imports start at the source directory '{ctx.Config.Source}'", null, import.Module.Name);
+                else if (import.Module.Name.Length > 0)
                     ctx.Diag.Report(import.Module.Span, Diagnostics.DiagnosticCode.ErrModuleNotFound, import.Module.Name);
                 continue;
             }
@@ -330,8 +311,9 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// Types the name bound to a whole module: what the module returns, otherwise the table with
-    /// everything it exports. A default import of a module that is only declared keeps no type, since
-    /// its declarations do not tell whether it returns a table of them or a single value.
+    /// everything it exports. A declaration written by hand does not tell whether its module returns a
+    /// table or a single value with these members, so a default import of one knows the members and
+    /// takes everything else as it comes.
     /// </summary>
     private static void TypeModuleValue(PassContext ctx, ResolvedImport import, ModuleExports exports, NameRef alias)
     {
@@ -346,7 +328,11 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             return;
         }
 
-        if (isDeclared && import.Import.Kind == ImportKind.Default) return;
+        if (import.DeclaredModule is { } module && ReturnedIn(exports.Package, exports.Scope, module) is { } single)
+        {
+            CopySymbolType(exports.Package, single, import.Package, alias.Sym);
+            return;
+        }
 
         var members = new Dictionary<string, Symbol>(StringComparer.Ordinal);
         var fields = new List<StructType.Field>();
@@ -358,9 +344,15 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             fields.Add(new StructType.Field(new NameRef(name, member.Span), TypeOfExport(ctx, exports.Package, member)));
         }
 
-        symbol.Module = new ImportedModule(import.Import.Module.Name, exports, members);
-        symbol.Type = ctx.Types.DeclareType(new StructType(fields)).ID;
+        var isComplete = !isDeclared || import.Import.Kind != ImportKind.Default;
+        var table = ctx.Types.DeclareType(new StructType(fields)).ID;
+        symbol.Module = new ImportedModule(import.Import.Module.Name, exports, members, table, isComplete);
+        if (isComplete) symbol.Type = table;
     }
+
+    /// <summary>The symbol of the member a generated declaration describes the returned value of its module by.</summary>
+    private static SymID? ReturnedIn(PackageContext package, ScopeID scope, DeclareModuleDecl module) =>
+        ReturnedValue.NameIn(module) is { } name && package.Scopes.LookupInScope(scope, name) is [var symbol, ..] ? symbol : null;
 
     /// <summary>The type of <paramref name="exported"/> as a value, which takes the arguments of any overload where it is several functions.</summary>
     private static Type TypeOfExport(PassContext ctx, PackageContext package, Symbol exported)
@@ -387,7 +379,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         var isSameLibrary = import.File == file;
         return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
             ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope]
-                .SelectMany(block => block.Members.Where(member => isSameLibrary || !block.Hidden.Contains(member)).Concat<Stmt>(block.Imports)), true))
+                .SelectMany(block => block.Members.Where(member => isSameLibrary || !block.Hidden.Contains(member) && !ReturnedValue.IsIn(block, member)).Concat<Stmt>(block.Imports)), true, ReturnedValue.NameIn(module)))
             : null;
     }
 
@@ -416,7 +408,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// <paramref name="isDeclared"/>, every declaration is exported unless some are marked with
     /// <c>export</c>.
     /// </summary>
-    private static Dictionary<string, SymID> ExportedSymbols(PackageContext package, ScopeID scope, IEnumerable<Stmt> statements, bool isDeclared)
+    private static Dictionary<string, SymID> ExportedSymbols(PackageContext package, ScopeID scope, IEnumerable<Stmt> statements, bool isDeclared, string? returned = null)
     {
         var body = statements.ToList();
         var exported = body.Any(statement => statement is ExportStmt) || !isDeclared
@@ -424,6 +416,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
             : body.OfType<Decl>();
         var names = body.OfType<ImportStmt>().Where(import => import.IsReExport)
             .SelectMany(reExport => reExport.Specifiers).Select(specifier => specifier.Alias ?? specifier.Name)
+            .Where(name => name.Name != returned)
             .Concat(exported.SelectMany(DeclaredNames));
 
         var symbols = new Dictionary<string, SymID>(StringComparer.Ordinal);
@@ -458,7 +451,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// shared <c>SymAlloc</c> but every <see cref="PackageContext"/> only
     /// stores its own subset of <see cref="Symbol"/> records.
     /// </summary>
-    private static void CopySymbolType(PackageContext srcPkg, SymID source, PackageContext tgtPkg, SymID target)
+    internal static void CopySymbolType(PackageContext srcPkg, SymID source, PackageContext tgtPkg, SymID target)
     {
         if (source == SymID.Invalid || target == SymID.Invalid) return;
         if (!srcPkg.Syms.GetByID(source, out var srcSym)) return;

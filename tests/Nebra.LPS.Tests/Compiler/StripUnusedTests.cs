@@ -70,4 +70,45 @@ public sealed class StripUnusedTests
 
         Assert.Contains("local function found()", build.Lua("src/main.neb"));
     }
+
+    private const string Unused = "local function found(): number\n    return 1\nend\nlocal limit = 5\n";
+
+    /// <summary>With the settings a new project has, which record everything for reflection.</summary>
+    [Theory]
+    [InlineData("print(1)", false)]
+    [InlineData("local reflected = \"reflection\"\nprint(reflected)", false)]
+    [InlineData("local reflect = { functions = 1 }\nprint(reflect.functions)", false)]
+    [InlineData("print(#reflect.functions())", true)]
+    [InlineData("print(#_G.reflect.functions())", true)]
+    [InlineData("print(_G[\"reflect\"])", true)]
+    public void OnlyCodeUsingReflectionKeepsWhatNothingElseUses(string use, bool isKept)
+    {
+        var build = ProjectBuild.Run(null, ("src/main.neb", Unused + use + "\n"));
+        Assert.Empty(build.Errors);
+        var lua = build.Lua("src/main.neb");
+
+        Assert.Equal(isKept, lua.Contains("function found()"));
+        Assert.Equal(isKept, lua.Contains("limit = 5"));
+    }
+
+    [Theory]
+    [InlineData("src/other.neb")]
+    [InlineData("nebra_modules/other/init.neb")]
+    public void ReflectionInAnotherFileOfTheBuildKeepsThemAsWell(string file)
+    {
+        string Main(string other) => ProjectBuild.Run(null, (file, other), (file.Replace(".neb", ".lua"), ""), ("src/main.neb", "import \"other\"\n" + Unused)).Lua("src/main.neb");
+
+        Assert.Contains("function found()", Main("print(#reflect.functions())\n"));
+        Assert.DoesNotContain("function found()", Main("print(1)\n"));
+    }
+
+    [Fact]
+    public void ReflectionLimitedToAnnotatedDeclarationsKeepsOnlyThose()
+    {
+        var lua = ProjectBuild.Run(config => config.Reflection.Mode = Nebra.Configuration.ReflectionMode.Annotated,
+            ("src/main.neb", "@reflectable\nlocal function found(): number\n    return 1\nend\nlocal function other(): number\n    return 1\nend\nprint(#reflect.functions())\n")).Lua("src/main.neb");
+
+        Assert.Contains("function found()", lua);
+        Assert.DoesNotContain("function other()", lua);
+    }
 }

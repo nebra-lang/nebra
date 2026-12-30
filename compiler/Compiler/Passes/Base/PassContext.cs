@@ -12,8 +12,9 @@ public sealed class PassContext(DiagnosticsBag diag, List<PackageContext> pkgs, 
     /// <summary>
     /// The configuration of the compiler. This is used to access language-level configuration such as the concat
     /// operator, index base, etc., which may be consulted by passes that need to know about language feature toggles.
+    /// For a file of an installed package it is that of the package, as far as it decides what the file means.
     /// </summary>
-    public Config Config { get; } = config;
+    public Config Config { get; } = file?.Settings ?? config;
 
     /// <summary>
     /// The diagnostics bag is used to collect diagnostics during the pass execution.

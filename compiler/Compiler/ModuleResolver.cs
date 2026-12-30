@@ -1,4 +1,5 @@
-﻿using Nebra.Configuration;
+﻿using Nebra.Compiler.Passes;
+using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
@@ -33,10 +34,28 @@ public sealed class ResolvedModule
     public bool IsPackageRoot { get; init; }
 }
 
-public sealed class ModuleResolver(Config config)
+internal sealed class ModuleResolver(Config config, PackageSettings packages)
 {
+    private const string CacheKey = "module_resolver";
+
     private readonly string _sourceRoot = Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Source));
     private readonly Dictionary<string, ResolvedModule> _cache = new();
+
+    /// <summary>The imports a file of the project gets when it is loaded because another one imports it.</summary>
+    public AutomaticImports? AutomaticImports { get; set; }
+
+    /// <summary>Stands for an importing file in the source directory, for modules named by the configuration.</summary>
+    public string ProjectImporter => Path.Combine(_sourceRoot, "nebra.toml");
+
+    /// <summary>The resolver of the project that is built.</summary>
+    public static ModuleResolver Of(PassContext context)
+    {
+        if (context.Cache.TryGetValue(CacheKey, out var cached) && cached is ModuleResolver resolver) return resolver;
+
+        resolver = new ModuleResolver(context.Config, PackageSettings.Of(context.Cache, context.Config));
+        context.Cache[CacheKey] = resolver;
+        return resolver;
+    }
 
     public ResolvedModule? Resolve(string moduleName, string? importerPath,
         List<PackageContext> pkgs, DiagnosticsBag diag, IDAlloc<NodeID> nodeAlloc)
@@ -69,7 +88,7 @@ public sealed class ModuleResolver(Config config)
         if (resolved.FilePath == null) return resolved;
 
         var file = Path.GetFullPath(resolved.FilePath);
-        foreach (var package in InstalledPackagesOnDisk())
+        foreach (var package in packages.Packages)
         {
             var global = package.Manifest?.RuntimeGlobal;
             if (string.IsNullOrWhiteSpace(global)) continue;
@@ -78,7 +97,8 @@ public sealed class ModuleResolver(Config config)
             if (!IsInside(file, root) || (importerPath != null && IsInside(Path.GetFullPath(importerPath), root))) continue;
 
             var sourceRoot = Path.GetFullPath(Path.Combine(root, package.Manifest?.Source ?? "."));
-            var isRoot = Path.GetDirectoryName(file) == sourceRoot && Path.GetFileName(file) is "init.neb" or "init.d.neb";
+            var isRoot = Path.GetDirectoryName(file) == sourceRoot && Path.GetFileName(file) is "init.neb" or "init.d.neb"
+                || resolved.DeclareModule?.ModuleName.Name is { } declared && (declared == package.InstalledName || declared == package.Name);
             return new ResolvedModule
             {
                 Kind = resolved.Kind, File = resolved.File, DeclareModule = resolved.DeclareModule, FilePath = resolved.FilePath,
@@ -105,7 +125,7 @@ public sealed class ModuleResolver(Config config)
         var directory = Path.Combine(modules, moduleName, "init.lua");
         if (File.Exists(single) || File.Exists(directory)) return null;
 
-        return Path.GetRelativePath(config.ProjectRoot, Path.GetFileName(file) == "init.neb" ? directory : single);
+        return Path.GetRelativePath(config.ProjectRoot, Path.GetFileName(file) == "init.neb" && !IsInit(moduleName) ? directory : single);
     }
 
     private static bool IsInside(string path, string root)
@@ -129,9 +149,9 @@ public sealed class ModuleResolver(Config config)
 
         if (!SourcePaths.CanNameFile(moduleName)) return FindDeclareModule(moduleName, pkgs);
 
-        if (!HasOwnSource(moduleName, importerPath))
+        if (FindOwnSource(moduleName, importerPath) == null)
         {
-            if (FindDeclareModule(moduleName, pkgs) is { } declared) return declared;
+            if ((FindDeclareModule(moduleName, pkgs) ?? FindDeclareModule(OtherNameOf(moduleName), pkgs)) is { } declared) return declared;
             if (ResolveInsideInstalledPackage(moduleName, pkgs, diag, nodeAlloc) is { } inPackage) return inPackage;
         }
 
@@ -191,7 +211,7 @@ public sealed class ModuleResolver(Config config)
         var head = slash < 0 ? moduleName : moduleName[..slash];
         var rest = slash < 0 ? "init" : moduleName[(slash + 1)..];
 
-        foreach (var pkg in InstalledPackagesOnDisk())
+        foreach (var pkg in packages.Packages)
         {
             if (!string.Equals(pkg.InstalledName, head, StringComparison.Ordinal)
                 && !string.Equals(pkg.Name, head, StringComparison.Ordinal)) continue;
@@ -221,13 +241,6 @@ public sealed class ModuleResolver(Config config)
         return null;
     }
 
-    private IReadOnlyList<InstalledPackage> InstalledPackagesOnDisk()
-    {
-        return _installed ??= InstalledPackages.Discover(config.ProjectRoot);
-    }
-
-    private List<InstalledPackage>? _installed;
-
     private List<string> BuildSearchPaths(string? importerPath)
     {
         var paths = new List<string>();
@@ -246,52 +259,44 @@ public sealed class ModuleResolver(Config config)
         if (Directory.Exists(modulesDir))
             paths.Add(modulesDir);
 
-        foreach (var lib in config.Code.Libs)
-        {
-            var libPath = Path.IsPathRooted(lib)
-                ? lib
-                : Path.GetFullPath(Path.Combine(config.ProjectRoot, lib));
-            if (Directory.Exists(libPath))
-                paths.Add(libPath);
-        }
+        if (packages.PackageOf(importerPath) is { Manifest: { } manifest } package)
+            paths.AddRange(ExistingDirectories(package.RootPath, manifest.Code.Libs.Concat(manifest.Globals)));
 
-        foreach (var g in config.Globals)
-        {
-            var gPath = Path.IsPathRooted(g)
-                ? g
-                : Path.GetFullPath(Path.Combine(config.ProjectRoot, g));
-            if (Directory.Exists(gPath))
-                paths.Add(gPath);
-        }
-
+        paths.AddRange(ExistingDirectories(config.ProjectRoot, config.Code.Libs.Concat(config.Globals)));
         return paths;
     }
+
+    private static IEnumerable<string> ExistingDirectories(string root, IEnumerable<string> entries) =>
+        entries.Select(entry => Path.GetFullPath(Path.Combine(root, entry))).Where(Directory.Exists);
 
     /// <summary>
     /// The source directory imports of <paramref name="importerPath"/> start from: that of the
     /// installed package the file belongs to, and that of the project for its own files.
     /// </summary>
-    private string SourceRootOf(string? importerPath)
-    {
-        if (string.IsNullOrEmpty(importerPath)) return _sourceRoot;
-
-        var file = Path.GetFullPath(importerPath);
-        var package = InstalledPackagesOnDisk().FirstOrDefault(package => IsInside(file, Path.GetFullPath(package.RootPath)));
-        return package == null ? _sourceRoot : Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? "."));
-    }
+    public string SourceRootOf(string? importerPath) =>
+        packages.PackageOf(importerPath) is { } package ? Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? ".")) : _sourceRoot;
 
     /// <summary>
-    /// Whether <paramref name="moduleName"/> is a source file of the importing project or package. The
-    /// runtime loads that file, so it wins over a library that declares a module of the same name.
-    /// A declaration file next to the source describes it and is found the usual way.
+    /// The source file of the importing project or package that <paramref name="moduleName"/> names, if
+    /// it is one. The runtime loads that file, so it wins over a library that declares a module of the
+    /// same name. A declaration file next to the source describes it and is found the usual way.
     /// </summary>
-    private bool HasOwnSource(string moduleName, string? importerPath)
+    public string? FindOwnSource(string moduleName, string? importerPath)
     {
+        if (!SourcePaths.CanNameFile(moduleName)) return null;
+
         return new[] { ImporterDirectory(importerPath), SourceRootOf(importerPath) }
             .Where(directory => directory.Length > 0)
             .SelectMany(directory => new[] { Path.Combine(directory, moduleName), Path.Combine(directory, moduleName, "init") })
-            .Any(module => File.Exists(module + ".neb") && !File.Exists(module + ".d.neb"));
+            .Where(module => config.SourceExists(Path.GetFullPath(module + ".neb")) && !config.SourceExists(Path.GetFullPath(module + ".d.neb")))
+            .Select(module => Path.GetFullPath(module + ".neb"))
+            .FirstOrDefault();
     }
+
+    private static bool IsInit(string moduleName) => moduleName.EndsWith("/init", StringComparison.Ordinal);
+
+    /// <summary>The second name of a module: that of a directory for its <c>init</c>, and the other way around.</summary>
+    private static string OtherNameOf(string moduleName) => IsInit(moduleName) ? moduleName[..^"/init".Length] : moduleName + "/init";
 
     private static ResolvedModule? FindDeclareModule(string moduleName, List<PackageContext> pkgs)
     {
@@ -333,8 +338,10 @@ public sealed class ModuleResolver(Config config)
         try { source = config.ReadSource(filePath); }
         catch { return null; }
 
-        var file = SourceLoader.Load(filePath, source, nodeAlloc, diag, config)
-            ?? new PreparsedFile(filePath, source) { Hir = new IRScript(nodeAlloc.Next(), TextSpan.Empty), HasSyntaxErrors = true };
+        var settings = packages.For(filePath);
+        var file = SourceLoader.Load(filePath, source, nodeAlloc, diag, settings)
+            ?? new PreparsedFile(filePath, source) { Settings = settings, Hir = new IRScript(nodeAlloc.Next(), TextSpan.Empty), HasSyntaxErrors = true };
+        if (packages.PackageOf(filePath) == null) AutomaticImports?.AddTo(file, nodeAlloc);
         targetPkg.Files.Add(file);
         return file;
     }

@@ -15,8 +15,7 @@ public sealed class ResolvePackagesPass() : Pass(PassName, PassScope.PerBuild)
 
     public override bool Run(PassContext context)
     {
-        var packages = InstalledPackages.Discover(context.Config.ProjectRoot);
-        context.Cache[InstalledPackages.CacheKey] = packages;
+        InstalledPackages.Of(context.Cache, context.Config);
         return true;
     }
 }

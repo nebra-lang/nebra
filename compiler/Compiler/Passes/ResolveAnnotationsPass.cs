@@ -208,9 +208,9 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
     private static IReadOnlyDictionary<string, string> ResolvedImports(Dictionary<string, object> cache, PreparsedFile importer, HashSet<string> modules)
     {
         var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var import in importer.Hir.Body.OfType<ImportStmt>())
+        foreach (var import in importer.Hir.Imports)
         {
-            if (!cache.TryGetValue($"import_resolved:{importer.Filename}:{import.Module.Name}", out var entry)) continue;
+            if (!cache.TryGetValue(ImportGraph.ResolutionKey(importer, import), out var entry)) continue;
             if (entry is not ResolvedModule { File.Filename: { } target } || !modules.Contains(target)) continue;
             resolved[import.Module.Name] = target;
         }

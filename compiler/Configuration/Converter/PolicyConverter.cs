@@ -8,17 +8,15 @@ internal sealed class PolicyConverter : TomlConverter<Policy>
     public override Policy Read(TomlReader reader)
     {
         var str = reader.GetString()?.ToLowerInvariant()?.Trim();
-        reader.Read();
-        if (str == null)
-            throw new TomlException("Expected a string value for policy, got empty string");
-
-        return str switch
+        var policy = str switch
         {
             "optional" => Policy.Optional,
             "required" => Policy.Required,
             "forbidden" => Policy.Forbidden,
-            _ => throw new TomlException($"Invalid policy string: '{str}'. Supported policies are: optional, required, forbidden")
+            _ => throw reader.CreateException($"Invalid policy string: '{str}'. Supported policies are: optional, required, forbidden")
         };
+        reader.Read();
+        return policy;
     }
 
     public override void Write(TomlWriter writer, Policy value)

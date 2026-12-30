@@ -66,12 +66,28 @@ internal sealed partial class ModuleEmitter
         var separator = inherited.IsStatic ? "." : ":";
         if (ExportedDefaultOf(inherited) is not var (module, exported))
         {
-            EmitFunction($"function {current.Name}{separator}{name}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync);
+            AsWrittenIn(node.Name.Span.File, () =>
+                EmitFunction($"function {current.Name}{separator}{name}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync));
             return;
         }
 
         var arguments = inherited.IsStatic ? "..." : "self, ...";
-        _gen.WriteStatement($"function {current.Name}{separator}{name}(...) return {_gen.ImportExpression(module)}.{exported}({arguments}) end");
+        var loaded = _gen.ImportExpression(module);
+        _gen.WriteStatement($"function {current.Name}{separator}{name}(...) return {(IsCall(loaded) ? loaded : $"({loaded})")}.{exported}({arguments}) end");
+    }
+
+    /// <summary>
+    /// Writes code copied from <paramref name="source"/>, which counts and joins text the way its
+    /// author does. That differs from this file when it belongs to an installed package.
+    /// </summary>
+    private void AsWrittenIn(string? source, Action write)
+    {
+        var author = PackageSettings.Of(ctx.Cache, ctx.Config).For(source);
+        var (indexBase, folder) = (_gen.IndexBase, _folder);
+        _gen.IndexBase = author.Code.IndexBase;
+        _folder = new ConstantFolder(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(author));
+        write();
+        (_gen.IndexBase, _folder) = (indexBase, folder);
     }
 
     private (string Module, string Name)? ExportedDefaultOf(InheritedDefault inherited)
@@ -85,11 +101,11 @@ internal sealed partial class ModuleEmitter
             var module = ctx.Pkgs.SelectMany(package => package.Files).Where(candidate => candidate.Filename == declaringFile)
                 .SelectMany(candidate => candidate.Hir.Body).OfType<DeclareModuleDecl>()
                 .FirstOrDefault(candidate => candidate.Members.OfType<InterfaceDecl>().Any(declaration => declaration.Methods.Contains(node)));
-            return module == null ? null : (module.ModuleName.Name, compiled);
+            return module == null ? null : (_names.PathOfDeclared(module.ModuleName.Name), compiled);
         }
 
         if (ctx.Pkgs.SelectMany(package => package.Files).FirstOrDefault(candidate => candidate.Filename == declaringFile) is not { } source) return null;
-        if (StandsAlone(source, node) || new ModuleNames(ctx).PathOf(declaringFile, file.Filename!) is not { } path) return null;
+        if (StandsAlone(source, node) || _names.PathOf(declaringFile, file.Filename!) is not { } path) return null;
 
         return (path, DefaultExportName(inherited.Contract.Name, inherited.Contract.MethodOverloadNodes[node.Name.Name], node));
     }
@@ -98,7 +114,7 @@ internal sealed partial class ModuleEmitter
     /// Whether the body of a default method can be written into another file: it mentions no name
     /// its own file binds, and uses no extension, whose functions are bound there as well.
     /// </summary>
-    private static bool StandsAlone(PreparsedFile source, InterfaceMethodNode method)
+    public static bool StandsAlone(PreparsedFile source, InterfaceMethodNode method)
     {
         var body = method.ReturnStmt != null ? method.Body!.Append(method.ReturnStmt) : method.Body!;
         if (body.SelectMany(statement => NodeTree.Index(statement).Values).Any(UsesExtension)) return false;

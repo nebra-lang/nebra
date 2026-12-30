@@ -38,6 +38,9 @@ public sealed class DiagnosticsBag
     /// <summary>What is reported already, since several passes may come across the same mistake.</summary>
     private readonly ConcurrentDictionary<(DiagnosticCode Code, string? File, int Line, int Column, string Message), Diagnostic> _reported = new();
 
+    /// <summary>Tells which diagnostics are not taken in, because nobody who builds the project can do anything about them.</summary>
+    internal Func<Diagnostic, bool>? IsLeftOut { get; set; }
+
     private readonly int[] _counts = new int[Enum.GetValues<DiagnosticLevel>().Length];
 
     /// <summary>
@@ -96,6 +99,8 @@ public sealed class DiagnosticsBag
     /// <summary>Adds a diagnostic another bag collected.</summary>
     public void Add(Diagnostic diagnostic)
     {
+        if (IsLeftOut?.Invoke(diagnostic) == true) return;
+
         var span = diagnostic.Span;
         if (!_reported.TryAdd((diagnostic.Code, span.File, span.StartLn, span.StartCol, diagnostic.Message), diagnostic)) return;
 

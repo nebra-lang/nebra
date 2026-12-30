@@ -1,0 +1,17 @@
+import { pick, clamp } from "util/functions"
+
+function convert(value: number): string
+    return tostring(value)
+end
+function convert(value: string): number
+    return #value
+end
+local function join(first: string, second: string): string
+    return first .. second
+end
+
+export local alias = convert
+export local picked = pick
+export local limit = clamp
+export local joined = join
+export local converters = { all = convert, one = join }

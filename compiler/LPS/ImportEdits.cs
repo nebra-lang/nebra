@@ -159,7 +159,7 @@ public static class ImportEdits
         var text = result.SourceText;
         var lineBreak = SourceText.LineBreak(text);
 
-        var leading = result.Hir.Body.SkipWhile(statement => statement is ImportStmt added && added.IsAddedByProject())
+        var leading = result.Hir.Body.SkipWhile(statement => statement is ImportStmt added && added.IsAutomatic)
             .TakeWhile(statement => statement is ImportStmt).LastOrDefault();
         if (leading != null)
         {
@@ -197,14 +197,8 @@ public static class ImportEdits
     /// <summary>The imports the file itself writes, those the project adds to every file left out.</summary>
     public static IEnumerable<ImportStmt> WrittenIn(AnalysisResult result)
     {
-        return result.Hir.Body.OfType<ImportStmt>().Where(import => !import.IsAddedByProject());
+        return result.Hir.Body.OfType<ImportStmt>().Where(import => !import.IsAutomatic);
     }
-
-    /// <summary>
-    /// Whether the project adds the import to every file through <c>auto_imports</c>. It is not
-    /// written in the file and its span is that of the whole file.
-    /// </summary>
-    private static bool IsAddedByProject(this ImportStmt import) => ReferenceEquals(import.Span, import.Module.Span);
 
     private static bool IsBeneath(string path, string directory)
     {

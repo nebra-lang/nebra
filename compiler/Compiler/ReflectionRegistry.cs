@@ -72,7 +72,7 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
                 continue;
             }
 
-            if (!InstalledPackagesOf(context).Any(package => ModulePath(file.Filename, package.RootPath) != null)) continue;
+            if (!InstalledPackages.Of(context.Cache, context.Config).Any(package => ModulePath(file.Filename, package.RootPath) != null)) continue;
 
             foreach (var module in file.Hir.Body.OfType<DeclareModuleDecl>().Select(module => PathInPackage(module.ModuleName.Name)))
             {
@@ -109,7 +109,7 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
         var own = ModulePath(file, Path.Combine(config.ProjectRoot, config.Source));
         if (own != null) return own;
 
-        foreach (var dependency in InstalledPackagesOf(context))
+        foreach (var dependency in InstalledPackages.Of(context.Cache, context.Config))
         {
             var source = Path.Combine(dependency.RootPath, dependency.Manifest?.Source ?? "");
             var path = ModulePath(file, source) ?? ModulePath(file, dependency.RootPath);
@@ -129,18 +129,6 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
         if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
 
         return Path.ChangeExtension(Path.GetRelativePath(root, file), null).Replace('\\', '/');
-    }
-
-    private static IReadOnlyList<InstalledPackage> InstalledPackagesOf(PassContext context)
-    {
-        if (context.Cache.TryGetValue(InstalledPackages.CacheKey, out var cached) && cached is IReadOnlyList<InstalledPackage> installed)
-        {
-            return installed;
-        }
-
-        var discovered = InstalledPackages.Discover(context.Config.ProjectRoot);
-        context.Cache[InstalledPackages.CacheKey] = discovered;
-        return discovered;
     }
 
     /// <summary>Whether the configured mode records a declaration carrying <paramref name="annotations"/>.</summary>

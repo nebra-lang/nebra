@@ -1,0 +1,7 @@
+export interface Options
+    scale: number
+end
+local function measure(value: number, options: Options): number
+    return value * options.scale
+end
+return measure

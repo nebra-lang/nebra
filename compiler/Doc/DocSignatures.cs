@@ -35,7 +35,7 @@ internal sealed class DocSignatures(PackageContext package)
     {
         return parameter.TypeAnnotation is { } annotation && annotation.ResolvedType != TypID.Invalid
             ? OfType(annotation.ResolvedType)
-            : OfSymbol(parameter.Name);
+            : parameter.IsVararg ? "any" : OfSymbol(parameter.Name);
     }
 
     /// <summary>What a function returns: as annotated, or as <paramref name="signature"/> says when it is inferred.</summary>

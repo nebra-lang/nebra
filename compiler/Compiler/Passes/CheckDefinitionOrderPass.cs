@@ -44,7 +44,7 @@ public sealed class CheckDefinitionOrderPass() : Pass(PassName, PassScope.PerBui
                     definedAt.TryAdd(enumeration.Name.Sym, index);
                     kinds[enumeration.Name.Sym] = "enum";
                     break;
-                case ImportStmt import:
+                case ImportStmt { IsTypeImport: false } import:
                     foreach (var name in VariableUsage.NamesBoundBy(import))
                     {
                         definedAt.TryAdd(name.Sym, index);

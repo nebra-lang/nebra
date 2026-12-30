@@ -119,7 +119,14 @@ internal partial class IRVisitor
         }
 
         var ret = ctx.returnStat() is { } returned ? VisitRecovered(returned) as ReturnStmt : null;
+        if (ctx.Parent is not NebraParser.ScriptContext) RecordImports(ctx, stmts);
         return (stmts, ret);
+    }
+
+    private void RecordImports(NebraParser.BlockContext block, List<Stmt> statements)
+    {
+        foreach (var import in statements.OfType<ImportStmt>().Where(import => !import.IsReExport))
+            _nestedImports.Add(new NestedImport(import, statements, SpanFromCtx(block), _functionDepth > 0));
     }
 
     /// <summary>
@@ -145,7 +152,9 @@ internal partial class IRVisitor
     {
         var parameters = VisitParamListContent(ctx.paramList());
         var returnType = VisitFuncReturnOpt(ctx.funcReturn());
+        _functionDepth++;
         var (body, ret) = VisitBlockContent(ctx.block());
+        _functionDepth--;
         return (parameters, returnType, body, ret);
     }
 

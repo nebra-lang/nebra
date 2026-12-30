@@ -157,10 +157,11 @@ public sealed partial class InferTypesPass
         return FindExtension(pc, type, kind, name);
     }
 
-    private static bool IsUsableHere(PassContext pc, ExtensionMethodNode member)
+    /// <summary>Whether the current file, or the place <paramref name="use"/> in it, has <paramref name="member"/>.</summary>
+    private static bool IsUsableHere(PassContext pc, ExtensionMethodNode member, TextSpan? use = null)
     {
         if (IsOwnExtension(pc, member) || member.IsGlobal) return true;
-        return member.IsExported && ImportsExtension(pc, member);
+        return member.IsExported && ImportsExtension(pc, member, use);
     }
 
     private static bool IsOwnExtension(PassContext pc, ExtensionMethodNode member) =>
@@ -267,7 +268,7 @@ public sealed partial class InferTypesPass
     {
         if (pc.File?.Filename is not { } filename) return;
 
-        if (!IsUsableHere(pc, member))
+        if (!IsUsableHere(pc, member, span))
         {
             pc.Diag.Report(span, member.IsExported ? DiagnosticCode.ErrExtensionNotImported : DiagnosticCode.ErrExtensionNotExported,
                 ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member));
@@ -277,19 +278,20 @@ public sealed partial class InferTypesPass
             pc.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, $"{TypeName(pc, target.ID)}.{ExtensionLabel(member)}", member.Side.Format(), ResolveFileSideMask(pc).Format());
         }
         else if (!IsOwnExtension(pc, member) && !member.IsGlobal
-            && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other)) is { } other)
+            && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other, span)) is { } other)
         {
             pc.Diag.Report(span, DiagnosticCode.ErrAmbiguousExtension, ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member), ModuleLabel(pc, other));
         }
 
         var key = UsedExtensionsKey(filename);
-        if (!pc.Cache.TryGetValue(key, out var cached) || cached is not HashSet<ExtensionMethodNode> used)
+        if (!pc.Cache.TryGetValue(key, out var cached) || cached is not Dictionary<ExtensionMethodNode, List<TextSpan>> used)
         {
             used = [];
             pc.Cache[key] = used;
         }
 
-        used.Add(member);
+        if (!used.TryGetValue(member, out var places)) used[member] = places = [];
+        places.Add(span);
     }
 
     private static bool IsSameFile(string first, string second) =>
@@ -304,13 +306,17 @@ public sealed partial class InferTypesPass
         return Path.ChangeExtension(relative, null).Replace('\\', '/');
     }
 
-    /// <summary>Whether the current file imports the module declaring <paramref name="member"/>.</summary>
-    private static bool ImportsExtension(PassContext pc, ExtensionMethodNode member)
+    /// <summary>
+    /// Whether the current file imports the module declaring <paramref name="member"/>, for
+    /// <paramref name="use"/> in a place an import inside of a block reaches.
+    /// </summary>
+    private static bool ImportsExtension(PassContext pc, ExtensionMethodNode member, TextSpan? use)
     {
         return pc.File!.Hir.Body.OfType<ImportStmt>()
+            .Concat(pc.File.Hir.NestedImports.Where(nested => use == null || nested.Reaches(use)).Select(nested => nested.Import))
             .Where(import => !import.IsTypeOnly && !import.IsTypeImport)
             .Any(import => ExtensionComesFrom(member, import,
-                pc.Cache.GetValueOrDefault($"import_resolved:{pc.File.Filename}:{import.Module.Name}") as ResolvedModule));
+                pc.Cache.GetValueOrDefault(ImportGraph.ResolutionKey(pc.File, import)) as ResolvedModule));
     }
 
     /// <summary>

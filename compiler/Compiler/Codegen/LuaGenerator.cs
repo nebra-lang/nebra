@@ -443,7 +443,11 @@ public sealed class LuaGenerator(Config config)
 
     #region Index Base Helpers
 
-    public int IndexBase => config.Code.IndexBase;
+    /// <summary>What the first element of a list is counted as in the code that is written, which may come from the author of a package.</summary>
+    public int IndexBase { get; set; } = config.Code.IndexBase;
+
+    /// <summary>The key of a helper that depends on <see cref="IndexBase"/>, which has a variant for each base the file mixes.</summary>
+    private string ForIndexBase(string key) => IndexBase == config.Code.IndexBase ? key : $"{key}_{IndexBase}";
 
     /// <summary>
     /// A helper turning a key of unknown type into the one Lua uses: a number is shifted by the
@@ -451,7 +455,7 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string GetKeyHelper()
     {
-        return RequireHelper("key", name =>
+        return RequireHelper(ForIndexBase("key"), name =>
             $"local function {name}(k) if type(k) == \"number\" then return k + {1 - IndexBase} end return k end");
     }
 
@@ -477,9 +481,9 @@ public sealed class LuaGenerator(Config config)
     {
         if (IndexBase == 1) return Global("ipairs");
 
-        var next = RequireHelper("ipairs_next", name =>
+        var next = RequireHelper(ForIndexBase("ipairs_next"), name =>
             $"local function {name}(t, i) i = i + 1 local v = t[i + {1 - IndexBase}] if v ~= nil then return i, v end end");
-        return RequireHelper("ipairs", name =>
+        return RequireHelper(ForIndexBase("ipairs"), name =>
             $"local function {name}(t) return {next}, t, {IndexBase - 1} end");
     }
 

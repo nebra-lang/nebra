@@ -1,0 +1,13 @@
+import type { Level, Shape } from "./parts/base"
+export { Level, Shape } from "./parts/base"
+
+export function nameOf(level: Level): string
+    match level
+    case Level.Low then return "low"
+    case Level.High then return "high"
+    end
+end
+
+export function area(shape: Shape): number
+    return shape.width * shape.width
+end

@@ -25,6 +25,8 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     private readonly StringBuilder _text = new();
     private readonly StringBuilder _doc = new();
     private readonly string _indent = name == null ? "" : Indent;
+    private readonly Dictionary<Decl, string> _origins = new(ReferenceEqualityComparer.Instance);
+    private string? _returned;
 
     public string? Name { get; } = name;
 
@@ -34,7 +36,9 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     public string Text()
     {
         var text = new StringBuilder();
-        if (Name != null) text.Append(_doc).Append("declare module ").Append(LuaString.Quote(Name)).Append('\n');
+        if (Name != null) text.Append(_doc);
+        if (_returned != null) text.Append($"@{BuiltinAnnotations.Compiled}({BuiltinAnnotations.Returned} = {LuaString.Quote(_returned)})\n");
+        if (Name != null) text.Append("declare module ").Append(LuaString.Quote(Name)).Append('\n');
         foreach (var reExport in _reExports) text.Append(_indent).Append(reExport).Append('\n');
         foreach (var (module, names) in _imports)
             text.Append(_indent).Append($"import type {{ {string.Join(", ", names)} }} from {LuaString.Quote(module)}\n");
@@ -110,6 +114,39 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         {
             if (((statement as ExportStmt)?.Declaration ?? statement as Decl) is { } declaration) Write(_text, package, declaration, "");
         }
+
+        if (!file.IsDeclarationFile && file.Hir.Return is { Values: [var value, ..] }) WriteReturned(package, file, value);
+    }
+
+    /// <summary>
+    /// Writes the value a module returns instead of exporting names, under the name it has there. The
+    /// module is marked with it, so importers get the value and cannot import the name.
+    /// </summary>
+    private void WriteReturned(PackageContext package, PreparsedFile file, Expr value)
+    {
+        if (value.Type == context.Types.PrimNil.ID) return;
+
+        if (value is NameExpr { Name: var name })
+        {
+            var declarations = ReturnedValue.DeclarationsOf(file);
+            foreach (var declaration in declarations) Write(_text, package, declaration, DeclarationGenerator.NameOf(declaration) != null ? "local " : "");
+            if (declarations.Count > 0)
+            {
+                _returned = name.Name;
+                return;
+            }
+
+            if (file.Hir.Imports.FirstOrDefault(import => import.Kind == ImportKind.Named && import.Specifiers.Exists(specifier => (specifier.Alias ?? specifier.Name).Sym == name.Sym)) is { } import)
+            {
+                WriteReExport(package, import, import.Specifiers.Where(specifier => (specifier.Alias ?? specifier.Name).Sym == name.Sym).ToList());
+                _returned = name.Name;
+                return;
+            }
+        }
+
+        _returned = FreeName("value");
+        _text.Append(_indent);
+        WriteVariable(_text, _returned, context.Types.GetByID(value.Type, out var type) ? type : null);
     }
 
     /// <summary>The statements of a file its importers see: all of them in a declaration file that marks none with <c>export</c>.</summary>
@@ -130,8 +167,11 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     }
 
     /// <summary>Writes a type that is mentioned without being exported.</summary>
-    public void WriteHidden(TypeHome home)
+    /// <param name="home">The declaration of the type.</param>
+    /// <param name="origin">The module of another package the type belongs to, or <c>null</c> for one of this package.</param>
+    public void WriteHidden(TypeHome home, string? origin = null)
     {
+        if (origin != null) _origins[home.Declaration] = BuiltinAnnotations.ExtractCompiled(AnnotationsOf(home.Declaration), BuiltinAnnotations.Origin) ?? origin;
         var text = new StringBuilder();
         Write(text, home.Package, home.Declaration, Name == null ? "declare " : "local ");
         _hidden[NameOf(DeclarationGenerator.NameOf(home.Declaration)!)] = text.ToString();
@@ -139,21 +179,20 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
 
     private void WriteReExports(PackageContext package, IEnumerable<ImportStmt> reExports)
     {
-        foreach (var reExport in reExports)
+        foreach (var reExport in reExports.Where(reExport => reExport.Specifiers.Count > 0)) WriteReExport(package, reExport, reExport.Specifiers);
+    }
+
+    private void WriteReExport(PackageContext package, ImportStmt import, List<ImportSpecifier> specifiers)
+    {
+        foreach (var bound in specifiers.Select(specifier => specifier.Alias ?? specifier.Name))
         {
-            if (reExport.Specifiers.Count == 0) continue;
-
-            foreach (var specifier in reExport.Specifiers)
-            {
-                var bound = specifier.Alias ?? specifier.Name;
-                if (package.Syms.GetByID(bound.Sym, out var symbol) && symbol.ImportedKind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum
-                    && context.Types.GetByID(symbol.Type, out var type) && DeclarationGenerator.DeclarationOf(type) is { } declaredAt)
-                    _typeNames.TryAdd(declaredAt, bound.Name);
-            }
-
-            var names = reExport.Specifiers.Select(specifier => specifier.Name.Name + (specifier.Alias != null ? " as " + specifier.Alias.Name : ""));
-            _reExports.Add($"export {{ {string.Join(", ", names)} }} from {LuaString.Quote(generator.ModuleOf(reExport))}");
+            if (package.Syms.GetByID(bound.Sym, out var symbol) && symbol.ImportedKind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum
+                && context.Types.GetByID(symbol.Type, out var type) && DeclarationGenerator.DeclarationOf(type) is { } declaredAt)
+                _typeNames.TryAdd(declaredAt, bound.Name);
         }
+
+        var names = specifiers.Select(specifier => specifier.Name.Name + (specifier.Alias != null ? " as " + specifier.Alias.Name : ""));
+        _reExports.Add($"export {{ {string.Join(", ", names)} }} from {LuaString.Quote(generator.ModuleOf(import))}");
     }
 
     private void Write(StringBuilder text, PackageContext package, Decl declaration, string prefix)
@@ -209,15 +248,29 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// </summary>
     private void WriteVariable(StringBuilder text, PackageContext package, Decl declaration, string prefix, NameRef variable, List<Annotation> annotations)
     {
-        var type = TypeOf(package, variable);
         WriteHeader(text, _indent, declaration.Doc, annotations);
         text.Append(_indent).Append(prefix);
-        if (type is FunctionType function)
-            text.Append(function.IsAsync ? "async function " : "function ").Append(variable.Name).Append(OpenTypeParameters(function)).Append(Signature(function)).Append(Returning(function));
-        else
-            text.Append(variable.Name).Append(": ").Append(type != null ? Format(type) : "any");
-        text.Append('\n');
+        WriteVariable(text, variable.Name, TypeOf(package, variable));
     }
+
+    private void WriteVariable(StringBuilder text, string variable, Type? type)
+    {
+        switch (type)
+        {
+            case FunctionType { Overloads: { Count: > 0 } overloads }:
+                text.Append(string.Join(_indent, overloads.Select(overload => FunctionNamed(variable, overload))));
+                break;
+            case FunctionType function:
+                text.Append(FunctionNamed(variable, function));
+                break;
+            default:
+                text.Append(variable).Append(": ").Append(type != null ? Format(type) : "any").Append('\n');
+                break;
+        }
+    }
+
+    private string FunctionNamed(string name, FunctionType function) =>
+        $"{(function.IsAsync ? "async function " : "function ")}{name}{OpenTypeParameters(function)}{Signature(function)}{Returning(function)}\n";
 
     private void WriteEnum(StringBuilder text, PackageContext package, EnumDecl declaration, string prefix)
     {
@@ -407,12 +460,16 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         var module = isDeclared
             ? BuiltinAnnotations.ExtractCompiled(AnnotationsOf(declaration))
             : ReflectionRegistry.Namespace(context, declaration.Span.File);
-        if (module == null) return null;
+        var arguments = new List<string>();
+        if (module != null)
+        {
+            arguments.Add(LuaString.Quote(module));
+            if (type is ClassType { HasInitializer: true }) arguments.Add(LuaString.Quote(BuiltinAnnotations.Initializer));
+            if (type is { SharesName: true }) arguments.Add(LuaString.Quote(BuiltinAnnotations.Qualified));
+        }
 
-        var arguments = new List<string> { module };
-        if (type is ClassType { HasInitializer: true }) arguments.Add(BuiltinAnnotations.Initializer);
-        if (type is { SharesName: true }) arguments.Add(BuiltinAnnotations.Qualified);
-        return $"@{BuiltinAnnotations.Compiled}({string.Join(", ", arguments.Select(LuaString.Quote))})";
+        if (_origins.TryGetValue(declaration, out var origin)) arguments.Add($"{BuiltinAnnotations.Origin} = {LuaString.Quote(origin)}");
+        return arguments.Count == 0 ? null : $"@{BuiltinAnnotations.Compiled}({string.Join(", ", arguments)})";
     }
 
     /// <summary>
@@ -448,7 +505,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         {
             var type = parameter.TypeAnnotation is { } written && context.Types.GetByID(written.ResolvedType, out var annotated)
                 ? annotated
-                : TypeOf(package, parameter.Name);
+                : parameter.IsVararg ? null : TypeOf(package, parameter.Name);
             var text = type != null ? Format(type) : "any";
             if (parameter.IsVararg) return (parameter.Name.Name == "..." ? "..." : "..." + parameter.Name.Name) + ": " + text;
 

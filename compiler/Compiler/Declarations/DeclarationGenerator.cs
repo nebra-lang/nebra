@@ -52,7 +52,7 @@ internal sealed class DeclarationGenerator
             .OrderBy(module => module.File.Filename, StringComparer.Ordinal)
             .ToList();
         foreach (var (_, file) in modules) _files[file] = new DeclarationBlock(_context, this, _names.Of(file.Filename!));
-        foreach (var (_, file) in modules) _files[file].Reserve(DeclarationBlock.ExportsOf(file));
+        foreach (var (_, file) in modules) _files[file].Reserve([.. DeclarationBlock.ExportsOf(file), .. ReturnedValue.DeclarationsOf(file)]);
         foreach (var (package, file) in modules) _files[file].WriteExports(package, file);
         while (_pending.TryDequeue(out var write)) write();
 
@@ -71,8 +71,8 @@ internal sealed class DeclarationGenerator
 
     /// <summary>
     /// The name <paramref name="type"/> has in <paramref name="block"/>, with whatever it takes to
-    /// know it there: an import, or the declaration of a type its module keeps to itself. Without a
-    /// way to name it, as for one another package keeps to itself, the type is <c>any</c>.
+    /// know it there: an import, or the declaration of a type its module keeps to itself. A type
+    /// another package keeps to itself is declared here as well, marked with the module it is from.
     /// </summary>
     public string NameIn(DeclarationBlock block, NameRef? declaredAt, string name)
     {
@@ -83,10 +83,13 @@ internal sealed class DeclarationGenerator
             return owner == block || owner == _globals ? owner.NameOf(declaredAt) : block.Import(owner.Name!, owner.NameOf(declaredAt), declaredAt);
         }
 
-        if (home.Module != null) return block.Import(home.Module.ModuleName.Name, name, declaredAt);
-        if (home.Package.IsLibrary && home.IsShared) return name;
+        var module = home.Module?.ModuleName.Name ?? (home.File.IsDeclarationFile && home.IsShared ? null : _names.Of(home.File.Filename!));
+        if (home.IsShared) return module != null ? block.Import(module, name, declaredAt) : name;
 
-        return home.IsShared && _names.Of(home.File.Filename!) is { } module ? block.Import(module, name, declaredAt) : "any";
+        if (module == null || block == _globals) return "any";
+
+        if (block.AddHidden(declaredAt)) _pending.Enqueue(() => block.WriteHidden(home, module));
+        return block.NameOf(declaredAt);
     }
 
     /// <summary>The name to import the module of a re-export by, as other projects see it.</summary>
@@ -182,7 +185,7 @@ internal sealed class DeclarationGenerator
         {
             if (statement is DeclareModuleDecl module)
             {
-                foreach (var member in module.Members) Add(member, module, !module.Hidden.Contains(member));
+                foreach (var member in module.Members) Add(member, module, !module.Hidden.Contains(member) && !ReturnedValue.IsIn(module, member));
             }
             else
             {

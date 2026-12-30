@@ -28,6 +28,9 @@ public sealed class PreparsedFile(string? filename, string content)
     /// <summary>Whether the file has syntax errors, so parts of it may be missing from <see cref="Hir"/>.</summary>
     public bool HasSyntaxErrors { get; init; }
 
+    /// <summary>The settings the file was read with: those of its package for a file of an installed one.</summary>
+    internal Nebra.Configuration.Config? Settings { get; init; }
+
     public bool IsDeclarationFile => IsDeclarationPath(Filename);
 
     /// <summary>Whether <paramref name="path"/> names a file that only declares what exists elsewhere.</summary>

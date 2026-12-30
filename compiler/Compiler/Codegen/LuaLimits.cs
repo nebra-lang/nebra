@@ -47,6 +47,11 @@ internal sealed class LuaLimits
         "repeat", "return", "then", "until", "while",
     ];
 
+    /// <summary>Whether Lua reads <paramref name="text"/> as a name.</summary>
+    public static bool IsName(string text) =>
+        text.Length > 0 && !char.IsAsciiDigit(text[0]) && text.All(character => char.IsAsciiLetterOrDigit(character) || character == '_')
+        && !Keywords.Contains(text) && text is not ("nil" or "true" or "false");
+
     private static readonly string[] LongSymbols = ["...", "..", "==", "~=", "<=", ">=", "//", "::", "<<", ">>"];
 
     private readonly List<Token> _tokens;

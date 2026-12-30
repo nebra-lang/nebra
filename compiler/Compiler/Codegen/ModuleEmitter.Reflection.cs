@@ -7,7 +7,7 @@ namespace Nebra.Compiler.Codegen;
 
 internal sealed partial class ModuleEmitter
 {
-    private const string ReflectLibrary =
+    private const string ReflectLibraryCode =
         """
         if not _G.reflect then
           local R = _G.__nebra_reflect or {}
@@ -65,9 +65,9 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitReflectionPrelude()
     {
-        if (UsesReflectLibrary())
+        if (ReflectLibrary.IsUsedBy(NodeTree.Index(file.Hir).Values, pkg))
         {
-            _gen.Write(ReflectLibrary);
+            _gen.Write(ReflectLibraryCode);
             _gen.NewLine();
         }
 
@@ -78,14 +78,6 @@ internal sealed partial class ModuleEmitter
     }
 
     private string Registry => _gen.InternalName("__nebra");
-
-    private bool UsesReflectLibrary() => NodeTree.Index(file.Hir).Values.Any(node => node switch
-    {
-        NameExpr { Name: { Name: "reflect" } name } => name.Sym == SymID.Invalid || IsExternal(name),
-        DotAccessExpr { FieldName.Name: "reflect", Object: NameExpr { Name.Name: "_G" } } => true,
-        StringLiteralExpr { Value: "reflect" } => true,
-        _ => false,
-    });
 
     private static Decl? DeclarationOf(Stmt statement) => statement is ExportStmt export ? export.Declaration : statement as Decl;
 

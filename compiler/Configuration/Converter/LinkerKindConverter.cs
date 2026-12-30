@@ -9,18 +9,16 @@ internal sealed class LinkerKindConverter : TomlConverter<LinkerKind>
     public override LinkerKind Read(TomlReader reader)
     {
         var str = reader.GetString()?.ToLowerInvariant()?.Trim();
-        reader.Read();
-        if (string.IsNullOrEmpty(str))
-            throw new TomlException("expected a string value for linker");
-
-        return str switch
+        var kind = str switch
         {
             "auto" => LinkerKind.Auto,
             "symlink" => LinkerKind.Symlink,
             "junction" => LinkerKind.Junction,
             "copy" => LinkerKind.Copy,
-            _ => throw new TomlException($"invalid linker '{str}'. Expected: auto, symlink, junction, copy")
+            _ => throw reader.CreateException($"invalid linker '{str}'. Expected: auto, symlink, junction, copy")
         };
+        reader.Read();
+        return kind;
     }
 
     public override void Write(TomlWriter writer, LinkerKind value)

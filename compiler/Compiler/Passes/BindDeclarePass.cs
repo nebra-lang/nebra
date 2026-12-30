@@ -25,6 +25,9 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     /// <summary>The block each function written without <c>local</c> inside a block or function was declared in.</summary>
     private readonly Dictionary<SymID, ScopeID> _blockOfGlobal = new();
 
+    /// <summary>Where the names bound by the named imports of this file come from.</summary>
+    private readonly Dictionary<SymID, (ImportStmt Import, string Member)> _importedNames = new();
+
     public override bool Run(PassContext context)
     {
         if (context.Pkg == null || context.File == null) return false;
@@ -32,6 +35,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         _context = context;
         _package = context.Pkg;
         _fileScope = context.File.BindingScopeOverride ?? context.Pkg.Root;
+        _importedNames.Clear();
         BindStatements(context.File.Hir.Body, _fileScope);
         if (context.File.Hir.Return != null) BindStatement(context.File.Hir.Return, _fileScope);
         return true;
@@ -66,8 +70,8 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
                     symbol.Flags &= ~SymbolFlags.Global;
                 break;
             case ImportStmt import:
-                foreach (var specifier in import.Specifiers) BindImportName(scope, specifier.Alias ?? specifier.Name, import);
-                if (import.Alias != null) BindImportName(scope, import.Alias, import);
+                if (import.IsReExport && scope != _fileScope) _context.Diag.Report(import.Span, DiagnosticCode.ErrNotAtTopLevel, "an export");
+                BindImport(import, scope);
                 break;
             case DoBlockStmt block:
                 BindBlock(block.Body, scope);
@@ -188,6 +192,50 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         return symbol.Kind == SymbolKind.Function && _blockOfGlobal.GetValueOrDefault(symbol.ID, symbol.Owner) == scope;
     }
 
+    private void BindImport(ImportStmt import, ScopeID scope)
+    {
+        _package.Scopes.BindNode(import.ID, scope);
+        foreach (var specifier in import.Specifiers)
+        {
+            var name = specifier.Alias ?? specifier.Name;
+            if (SharesName(scope, name, import, specifier.Name.Name)) continue;
+
+            BindImportName(scope, name, import);
+            _importedNames.TryAdd(name.Sym, (import, specifier.Name.Name));
+        }
+
+        if (import.Alias != null) BindImportName(scope, import.Alias, import);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="name"/> is bound to the same <paramref name="member"/> of the same
+    /// module already, as in a file that both imports a name and passes it on with
+    /// <c>export { x } from</c>. Both statements then stand for one name.
+    /// </summary>
+    private bool SharesName(ScopeID scope, NameRef name, ImportStmt import, string member)
+    {
+        if (!_package.Scopes.LookupOnlyCurrent(scope, name.Name, out var existing)
+            || !_importedNames.TryGetValue(existing, out var earlier)
+            || earlier.Import.IsReExport == import.IsReExport || earlier.Member != member || !IsSameModule(earlier.Import, import)
+            || !_package.Syms.GetByID(existing, out var symbol)) return false;
+
+        name.Sym = existing;
+        if (!import.IsTypeImport) symbol.Flags &= ~SymbolFlags.TypeImport;
+        return true;
+    }
+
+    private bool IsSameModule(ImportStmt first, ImportStmt second)
+    {
+        if (first.Module.Name == second.Module.Name) return true;
+        if (Resolve(first) is not { } module || Resolve(second) is not { } other) return false;
+        return ReferenceEquals(module, other)
+            || module.FilePath != null && other.FilePath != null && module.DeclareModule == other.DeclareModule
+                && string.Equals(Path.GetFullPath(module.FilePath), Path.GetFullPath(other.FilePath), SourcePaths.Comparison);
+
+        ResolvedModule? Resolve(ImportStmt import) =>
+            ModuleResolver.Of(_context).Resolve(import.Module.Name, _context.File!.Filename, _context.Pkgs, _context.Diag, _context.NodeAlloc);
+    }
+
     /// <summary>
     /// Binds the name an import brings into <paramref name="scope"/>. A type a declaration file
     /// already gave that name is used as it is, so <c>import { Vec2 }</c> names it instead of
@@ -237,7 +285,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
                 break;
             case DeclareModuleDecl module:
                 var moduleScope = BindModule(module, scope);
-                foreach (var import in module.Imports) BindStatement(import, moduleScope);
+                foreach (var import in module.Imports) BindImport(import, moduleScope);
                 foreach (var member in module.Members) BindDeclaration(member, moduleScope);
                 break;
             case EnumDecl enumeration:

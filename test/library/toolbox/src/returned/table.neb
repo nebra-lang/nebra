@@ -1,0 +1,7 @@
+class Token
+    text: string = "token"
+end
+local function read(text: string, ...): Token
+    return new Token()
+end
+return { read = read, limit = 3, Token = Token }
