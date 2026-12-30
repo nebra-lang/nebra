@@ -1,0 +1,22 @@
+interface Loader
+    async method load(id: number): string
+end
+class Added implements Loader
+    async function load(id: number, retries: number = 4): string return "added" end    --!! E4013
+end
+class Fewer implements Loader
+    async function load(): string return "fewer" end    --!! E4013
+end
+class Rest implements Loader
+    async function load(id: number, ...: number): string return "rest" .. id .. select("#", ...) end
+end
+local loader: Loader = new Rest()
+local async function run()
+    local load = async function(id: number): string return "first" .. id end
+    print(await load(1), await loader:load(2))
+    load = async function(): string return "fewer" end    --!! E2001
+    load = async function(id: number, retries: number = 4): string return "added" end    --!! E2001
+    load = async function(id: number, ...: number): string return "rest" .. id .. select("#", ...) end
+    print(await load(3))
+end
+run()

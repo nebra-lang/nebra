@@ -42,25 +42,46 @@ public static class OverloadSignature
 
     /// <summary>
     /// Whether <paramref name="method"/> takes the parameters of <paramref name="inherited"/>
-    /// followed by optional ones, which makes a dispatcher prefer it wherever both fit. A variadic
-    /// tail or an extra parameter without a type makes the dispatcher try the inherited one first.
+    /// followed by ones a call may leave out, and so every call <paramref name="inherited"/> takes.
     /// </summary>
     public static bool AddsOptionalParameters(FunctionType method, FunctionType inherited, bool hasSelf)
     {
         var shared = inherited.ParamTypes.Count;
-        if (method.IsVararg || inherited.IsVararg || method.ParamTypes.Count <= shared || method.MinParamCount > shared) return false;
-        if (method.ParamTypes.Skip(shared).Any(IsUntyped)) return false;
+        if (inherited.IsVararg || method.ParamTypes.Count < shared || method.MinParamCount > shared || !TakesCallbackOf(method, inherited)) return false;
 
         return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => KeyOf(pair.First) == KeyOf(pair.Second));
     }
 
-    private static bool IsUntyped(Type type) =>
-        type.Kind == TypeKind.PrimitiveAny || type is UnionType union && union.Types.Any(IsUntyped);
+    /// <summary>
+    /// Whether an async <paramref name="function"/> called as <paramref name="expected"/> finds the callback for its result
+    /// in place: a caller puts it behind the parameters it knows, and varargs recognize it wherever it is.
+    /// </summary>
+    public static bool TakesCallbackOf(FunctionType function, FunctionType expected, int receivers = 0)
+    {
+        if (!function.IsAsync || !expected.IsAsync) return true;
+
+        var passed = expected.ParamTypes.Count + receivers;
+        return function.IsVararg ? function.ParamTypes.Count <= passed : !expected.IsVararg && function.ParamTypes.Count == passed;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="classType"/> declares an <c>override</c> of <paramref name="name"/> with more parameters
+    /// than the one method of that name its base class has. It takes the place of that one all the same.
+    /// </summary>
+    public static bool ExtendsInherited(ClassType classType, string name, bool isStatic)
+    {
+        if (classType.BaseClass == null || !classType.OverridingMethods.Any(method => method.Name == name && method.IsStatic == isStatic)) return false;
+        if (VisibleOverloads(classType.BaseClass, name, isStatic) is not [{ Function: var inherited }]) return false;
+
+        var functions = OverloadNames.Declared(classType, isStatic)[name];
+        return functions.Index().Any(method => classType.OverridingMethods.Contains((name, isStatic, method.Index)) && AddsOptionalParameters(method.Item, inherited, !isStatic));
+    }
 
     /// <summary>
     /// The overloads of the instance or static method <paramref name="name"/> that
     /// <paramref name="classType"/> declares or inherits, each with the class declaring it. The
-    /// overloads a class declares hide those of the same parameter types it inherits.
+    /// overloads a class declares hide those of the same parameter types it inherits, and those they
+    /// override with more parameters.
     /// </summary>
     public static List<VisibleOverload> VisibleOverloads(ClassType classType, string name, bool isStatic)
     {
@@ -72,6 +93,8 @@ public static class OverloadSignature
 
             var visible = Enumerable.Range(0, functions.Count).Where(index => !hidden.Contains(Key(functions[index], !isStatic))).ToList();
             overloads.AddRange(visible.Select(index => new VisibleOverload(current, functions[index], OverloadNames.Of(current, name, index, isStatic))));
+            if (ExtendsInherited(current, name, isStatic)) break;
+
             hidden.UnionWith(functions.Select(function => Key(function, !isStatic)));
         }
 

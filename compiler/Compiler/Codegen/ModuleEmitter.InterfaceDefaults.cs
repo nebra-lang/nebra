@@ -54,8 +54,7 @@ internal sealed partial class ModuleEmitter
         var separator = inherited.IsStatic ? "." : ":";
         if (ExportedDefaultOf(inherited) is not var (module, exported))
         {
-            AsWrittenIn(node.Name.Span.File, () =>
-                EmitFunction($"function {current.Name}{separator}{name}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync));
+            AsWrittenIn(node, () => EmitFunction($"function {current.Name}{separator}{name}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync));
             return;
         }
 
@@ -65,17 +64,27 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// Writes code copied from <paramref name="source"/>, which counts and joins text the way its
-    /// author does. That differs from this file when it belongs to an installed package.
+    /// Writes code copied from <paramref name="method"/>. Its variables are those of the file it stands in, it counts and
+    /// joins text the way its author does, which differs when that file belongs to an installed package, and its lines
+    /// are none of this file.
     /// </summary>
-    private void AsWrittenIn(string? source, Action write)
+    private void AsWrittenIn(InterfaceMethodNode method, Action write)
     {
+        if (method.Name.Span.File is not { } source || source == file.Filename)
+        {
+            write();
+            return;
+        }
+
         var author = PackageSettings.Of(ctx.Cache, ctx.Config).For(source);
-        var (indexBase, folder) = (_gen.IndexBase, _folder);
+        var state = (_gen.IndexBase, _folder, _usage, pkg, _declaredByName);
         _gen.IndexBase = author.Code.IndexBase;
         _folder = new ConstantFolder(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(author));
-        write();
-        (_gen.IndexBase, _folder) = (indexBase, folder);
+        pkg = ctx.Pkgs.FirstOrDefault(package => package.Files.Any(candidate => candidate.Filename == source)) ?? pkg;
+        _usage = new VariableUsage(pkg, method);
+        _declaredByName = null;
+        _gen.WithoutSourceLines(write);
+        (_gen.IndexBase, _folder, _usage, pkg, _declaredByName) = state;
     }
 
     private (string Module, string Name)? ExportedDefaultOf(InheritedDefault inherited)

@@ -1,0 +1,17 @@
+abstract class Shape
+    abstract function draw(depth: number): string
+    function name(): string return "shape" end
+    static function kind(): string return "shape kind" end
+end
+class Label extends Shape
+    override function draw(depth: number, prefix: string?): string return "label" .. tostring(prefix) end
+    override function name(upper: boolean?): string return "label" end
+    static override function kind(long: boolean = true): string return "label kind" .. tostring(long) end
+end
+local shape: Shape = new Label()
+print(shape:name(), new Label():name(), new Label():name(true))
+print(shape:draw(1), new Label():draw(1, "x"))
+print(Label.kind(), Label.kind(false), Shape.kind())
+--> label	label	label
+--> labelnil	labelx
+--> label kindtrue	label kindfalse	shape kind

@@ -132,6 +132,7 @@ public sealed partial class InferTypesPass
         var offset = method.HasSelf ? 1 : 0;
         var declared = method.Signature.ParamTypes;
         if (HasRequiredParamsBeyond(implementation, offset, declared.Count) || (method.Signature.IsVararg && !implementation.IsVararg)) return false;
+        if (!OverloadSignature.TakesCallbackOf(implementation, method.Signature, offset)) return false;
 
         return declared.Select((type, index) => (type, index)).All(parameter =>
             ParameterAt(pc, implementation, parameter.index + offset) is { } own && IsTypeAssignable(pc, own.ID, parameter.type.ID));
@@ -213,6 +214,9 @@ public sealed partial class InferTypesPass
         ReportMissingMember(pc, cd, method.Contract, ShownName(pc, method), null);
     }
 
+    /// <summary>Why an async method cannot add parameters, optional or not.</summary>
+    private const string CallbackHelp = "the callback of an 'await' is passed behind the parameters '{0}' declares, so an async method cannot take further ones";
+
     private string ShownName(PassContext pc, ContractMethod method) =>
         method.IsOnly ? method.Name : $"{method.Name}({ParameterList(pc, method.Signature, false)})";
 
@@ -250,6 +254,13 @@ public sealed partial class InferTypesPass
         if ((parameterCount < declared.Count && !implementation.IsVararg) || HasRequiredParamsBeyond(implementation, offset, declared.Count))
         {
             pc.Diag.Report(span, DiagnosticCode.ErrInterfaceMethodArity, method.Name, cd.Name.Name, parameterCount, method.Contract.Name, declared.Count);
+            return;
+        }
+
+        if (parameterCount > declared.Count && !OverloadSignature.TakesCallbackOf(implementation, method.Signature, offset))
+        {
+            pc.Diag.ReportWithHelp(span, DiagnosticCode.ErrInterfaceMethodArity, string.Format(CallbackHelp, method.Contract.Name), null,
+                method.Name, cd.Name.Name, parameterCount, method.Contract.Name, declared.Count);
             return;
         }
 

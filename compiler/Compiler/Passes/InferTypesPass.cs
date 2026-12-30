@@ -917,6 +917,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             else
                 AppendOverload(classType.Methods, classType.MethodOverloads,
                     classType.MethodOverloadSides, method.Name.Name, ft, methodSide);
+            if (method.IsOverride) classType.OverridingMethods.Add((method.Name.Name, method.IsStatic, (method.IsStatic ? classType.StaticMethodOverloads : classType.MethodOverloads)[method.Name.Name].Count - 1));
             StampMemberSide(method.Annotations,
                 method.IsStatic ? classType.StaticMethodSides : classType.MethodSides,
                 method.Name.Name);
@@ -3055,6 +3056,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     fns.AddRange(list);
                     if (ovSides.TryGetValue(methodName, out var s)) sides.AddRange(s);
                     else sides.AddRange(Enumerable.Repeat(Side.All, list.Count));
+                    if (OverloadSignature.ExtendsInherited(cur, methodName, staticOnly)) break;
                 }
             }
 
@@ -3669,14 +3671,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// returns fits the expected return type, apart from further values, which a callback may hand
     /// back as well. It may declare fewer parameters, as a Lua callback
     /// that ignores trailing arguments does, or more when those may be left out. What it declares
-    /// beyond the parameters of a vararg type takes the type of the varargs. Of an overloaded
-    /// function one overload has to fit.
+    /// beyond the parameters of a vararg type takes the type of the varargs, and its own varargs take
+    /// the further parameters. Of an overloaded function one overload has to fit.
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
         if (dst.IsAsync && !src.IsAsync) return false;
         if (dst.Overloads.Count > 0) return dst.Overloads.All(overload => IsFunctionAssignable(pc, overload, src));
         if (src.Overloads.Count > 0) return src.Overloads.Any(overload => IsFunctionAssignable(pc, dst, overload));
+        if (!OverloadSignature.TakesCallbackOf(src, dst)) return false;
         src = CalledAs(pc, src, dst);
         if (!dst.IsVararg && Enumerable.Range(0, src.ParamTypes.Count).Skip(dst.ParamTypes.Count).Any(index => !MayBeLeftOut(index))) return false;
 
@@ -3684,6 +3687,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             if (!IsTypeAssignable(pc, TakingDefault(pc, src, i, src.ParamTypes[i].ID), dst.ParamTypes[i].ID)) return false;
         }
+
+        if (src.VarargType is { } further && !dst.ParamTypes.Skip(src.ParamTypes.Count).All(parameter => IsTypeAssignable(pc, further.ID, parameter.ID))) return false;
 
         if (dst.VarargType is { } rest)
         {

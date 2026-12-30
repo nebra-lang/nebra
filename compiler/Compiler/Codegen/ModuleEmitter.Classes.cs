@@ -548,7 +548,7 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerNew(NewExpr creation)
     {
         var instance = LowerCreation(creation);
-        var record = ctx.Cache.GetValueOrDefault(Passes.InferTypesPass.GenericTypeChecksKey) is HashSet<string> tested ? TypeArgumentRecord(creation.Type, tested) : null;
+        var record = ctx.Cache.GetValueOrDefault(Passes.InferTypesPass.GenericTypeChecksKey) is Dictionary<TypID, Nebra.IR.Type> tested ? TypeArgumentRecord(creation.Type, tested.Values) : null;
         return record == null ? instance : Call(_gen.GetGenericRecordHelper(), instance, record);
     }
 

@@ -20,6 +20,14 @@ public sealed class VariableUsage
         if (script.Return != null) Visit(script.Return, script);
     }
 
+    /// <summary>How <paramref name="method"/>, which stands in a file of <paramref name="package"/>, uses the variables of its own.</summary>
+    public VariableUsage(PackageContext package, InterfaceMethodNode method)
+    {
+        _package = package;
+        var nodes = NodeTree.Children(method);
+        foreach (var node in nodes) Visit(node, nodes[0]);
+    }
+
     /// <summary>The names the file binds to something, whatever scope they are bound in.</summary>
     public List<NameRef> Declared { get; } = [];
 

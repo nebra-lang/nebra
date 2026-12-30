@@ -148,9 +148,12 @@ public sealed partial class InferTypesPass
             .ToList();
         if (replaced.Count == 0)
         {
-            pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideParameters, name, cd.Name.Name,
-                ParameterList(pc, function, hasSelf), inherited[0].Owner.Name,
-                string.Join(") or (", inherited.Select(overload => ParameterList(pc, overload.Function, hasSelf))));
+            object[] arguments = [name, cd.Name.Name, ParameterList(pc, function, hasSelf), inherited[0].Owner.Name,
+                string.Join(") or (", inherited.Select(overload => ParameterList(pc, overload.Function, hasSelf)))];
+            if (inherited is [{ Function: var only }] && !OverloadSignature.TakesCallbackOf(function, only))
+                pc.Diag.ReportWithHelp(method.Name.Span, DiagnosticCode.ErrOverrideParameters, string.Format(CallbackHelp, inherited[0].Owner.Name), null, arguments);
+            else
+                pc.Diag.Report(method.Name.Span, DiagnosticCode.ErrOverrideParameters, arguments);
             return;
         }
 

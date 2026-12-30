@@ -1,0 +1,33 @@
+interface Comparable<T>
+    method compareTo(other: T): number
+end
+class Money implements Comparable<Money>
+    function compareTo(other: Money): number return 0 end
+end
+class Coin extends Money
+end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+end
+class Node<T>
+    next: T? = nil
+end
+class Item extends Node<Item>
+end
+class Tree<T>
+    children: T? = nil
+end
+class Leaf extends Tree<Leaf[]>
+end
+local money: any = new Money()
+print(money is Comparable<Money>, money is Comparable<Coin>, new Coin() as any is Comparable<Money>)
+print(new Box(1) as any is Box<number>, new Box("a") as any is Box<number>)
+print(new Item() as any is Node<Item>, new Leaf() as any is Tree<Leaf[]>, new Leaf() as any is Tree<Leaf>)
+print(new Box(new Coin()) as any is Box<Money>, new Box(new Coin()) as any is Box<Comparable<Money>>, new Box(new Box(new Coin())) as any is Box<Box<Comparable<Money>>>)
+print(new Box({ new Coin() }) as any is Box<Money[]>, new Box(new Money()) as any is Box<Coin>)
+--> true	false	true
+--> true	false
+--> true	true	false
+--> true	true	true
+--> true	false

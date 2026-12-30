@@ -1,0 +1,14 @@
+import { Named, Inside } from "./lib"
+class Outside implements Named
+    names: string[] = { "p", "q" }
+end
+local function show(value: Named)
+    print(value:each(), value:kind("x"), value:kind(1), value:again("x"), value:again(2))
+    print(value:sum(1, 2), value:color(), value:count(4))
+end
+show(new Inside())
+show(new Outside())
+--> 0p-1q-	text x	number 1	typex	type2
+--> 2	3	4 5 5
+--> 0p-1q-	text x	number 1	typex	type2
+--> 2	3	4 5 5

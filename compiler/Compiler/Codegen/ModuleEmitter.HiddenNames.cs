@@ -43,17 +43,18 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>The names the default methods <paramref name="declaration"/> takes over from its interfaces refer to, without the variables of their own.</summary>
-    private IEnumerable<NameRef> NamesOfDefaults(ClassDecl declaration)
+    private IEnumerable<NameRef> NamesOfDefaults(ClassDecl declaration) => CopiedDefaults(declaration).SelectMany(method =>
     {
-        if (!TryResolveType<ClassType>(declaration.Name, out var type)) return [];
+        var nodes = NodesOf(method);
+        var own = nodes.SelectMany(VariableUsage.NamesBoundBy).Select(name => name.Sym).ToHashSet();
+        return nodes.SelectMany(VariableUsage.NamesUsedBy).Where(name => !own.Contains(name.Sym) && name.Name != "self");
+    });
 
-        return type.InheritedDefaults.Where(inherited => ExportedDefaultOf(inherited) == null).SelectMany(inherited =>
-        {
-            var method = inherited.Method;
-            var body = method.ReturnStmt == null ? method.Body ?? [] : [.. method.Body ?? [], method.ReturnStmt];
-            var nodes = body.SelectMany(statement => NodeTree.Index(statement).Values).ToList();
-            var own = method.Parameters.Select(parameter => parameter.Name).Concat(nodes.SelectMany(VariableUsage.NamesBoundBy)).Select(name => name.Sym).ToHashSet();
-            return nodes.SelectMany(VariableUsage.NamesUsedBy).Where(name => !own.Contains(name.Sym) && name.Name != "self");
-        });
-    }
+    /// <summary>The default methods whose bodies are written into <paramref name="declaration"/>.</summary>
+    private IEnumerable<InterfaceMethodNode> CopiedDefaults(ClassDecl declaration) =>
+        TryResolveType<ClassType>(declaration.Name, out var type)
+            ? type.InheritedDefaults.Where(inherited => ExportedDefaultOf(inherited) == null).Select(inherited => inherited.Method)
+            : [];
+
+    private static List<Node> NodesOf(InterfaceMethodNode method) => [.. NodeTree.Children(method).SelectMany(node => NodeTree.Index(node).Values)];
 }

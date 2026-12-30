@@ -38,7 +38,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     private readonly LuaGenerator _gen = new(ctx.Config);
     private ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
-    private readonly VariableUsage _usage = new(pkg, file.Hir);
+    private VariableUsage _usage = new(pkg, file.Hir);
     private readonly ModuleNames _names = new(ctx);
     private readonly ModuleTable _table = new(file.Hir, pkg, LuaFeatureSet.For(ctx.Config.Target));
     private readonly Dictionary<ScopeID, string> _staticMemberTables = [];
@@ -59,8 +59,10 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     public void Emit()
     {
         var identifiers = Identifiers().ToHashSet(StringComparer.Ordinal);
-        var declared = _usage.Declared.Select(EmittedName).ToHashSet(StringComparer.Ordinal);
+        var copied = _usage.Classes.SelectMany(CopiedDefaults).SelectMany(NodesOf).ToList();
+        var declared = _usage.Declared.Concat(copied.SelectMany(VariableUsage.NamesBoundBy)).Select(EmittedName).ToHashSet(StringComparer.Ordinal);
         identifiers.UnionWith(declared);
+        identifiers.UnionWith(copied.SelectMany(VariableUsage.NamesUsedBy).Select(name => name.Name));
         _gen.ReserveUserNames(identifiers, declared);
         RenameHidingVariables();
 

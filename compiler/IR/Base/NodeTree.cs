@@ -80,6 +80,14 @@ public static class NodeTree
         _ => [],
     };
 
+    /// <summary>The parameters and statements of a method of an interface, which is no node itself.</summary>
+    public static List<Node> Children(InterfaceMethodNode method)
+    {
+        var children = new List<Node>();
+        AddFunction(children, method.Parameters, method.Body ?? [], method.ReturnStmt);
+        return children;
+    }
+
     /// <summary>The blocks of <paramref name="statement"/> that run as part of the same function.</summary>
     public static IEnumerable<List<Stmt>> BlocksOf(Stmt statement) => statement switch
     {
@@ -190,7 +198,7 @@ public static class NodeTree
                 foreach (var accessor in classDecl.Accessors) AddFunction(children, accessor.Parameters, accessor.Body, accessor.ReturnStmt);
                 break;
             case InterfaceDecl interfaceDecl:
-                foreach (var method in interfaceDecl.Methods) AddFunction(children, method.Parameters, method.Body ?? [], method.ReturnStmt);
+                foreach (var method in interfaceDecl.Methods) children.AddRange(Children(method));
                 break;
             case ExtendDecl extend:
                 foreach (var method in extend.Methods) AddFunction(children, method.Parameters, method.Body, method.ReturnStmt);

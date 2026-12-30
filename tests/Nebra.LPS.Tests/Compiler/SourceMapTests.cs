@@ -57,6 +57,18 @@ public sealed class SourceMapTests
     }
 
     [Fact]
+    public void ADefaultMethodCopiedFromAnotherFileHasNoLines()
+    {
+        var build = Build("import { Checked } from \"lib\"\nclass Box implements Checked end\n\nprint(new Box())\n",
+            ("src/lib.neb", "export interface Checked\n    method check()\n\n        if self ~= nil then error(\"bad\") end\n    end\nend\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Equal(0, SourceLineOf(build, "if self ~= nil"));
+        Assert.Equal(0, SourceLineOf(build, "error(\"bad\")"));
+        Assert.Equal(4, SourceLineOf(build, "print(Box.new())"));
+    }
+
+    [Fact]
     public void TheBodyOfAFunctionAndAMethodIsMapped()
     {
         var build = Build("local function run(): number\n\n    return 41\nend\n\nclass C\n    function m(): number\n\n        return 42\n    end\nend\n\nprint(run, C)\n");

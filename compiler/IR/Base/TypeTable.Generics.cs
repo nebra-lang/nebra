@@ -109,6 +109,8 @@ public sealed partial class TypeTable
             Replace(instance.StaticMethodOverloads, definition.StaticMethodOverloads, overloads => overloads.Select(method => (FunctionType)Substitute(method, map)).ToList());
             Replace(instance.MethodOverloadSides, definition.MethodOverloadSides, sides => sides.ToList());
             Replace(instance.StaticMethodOverloadSides, definition.StaticMethodOverloadSides, sides => sides.ToList());
+            instance.OverridingMethods.Clear();
+            instance.OverridingMethods.UnionWith(definition.OverridingMethods);
             Replace(instance.MemberDeclarations, definition.MemberDeclarations, declaration => declaration);
             Replace(instance.InheritedDefaults, definition.InheritedDefaults.Select(inherited => inherited with { Signature = (FunctionType)Substitute(inherited.Signature, map) }));
             Replace(instance.FieldSides, definition.FieldSides, side => side);

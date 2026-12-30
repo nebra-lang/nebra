@@ -120,7 +120,7 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// The cache key under which the build records that it checks a value against an
     /// instantiation such as <c>Box&lt;number&gt;</c> at runtime, so <c>new</c> records the type
-    /// arguments of what it creates. Its value is the set of the types they are checked for.
+    /// arguments of what it creates. Its value are the types they are checked for, by their ID.
     /// </summary>
     public const string GenericTypeChecksKey = "generic_type_checks";
 
@@ -149,8 +149,8 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        if (pc.Cache.GetValueOrDefault(GenericTypeChecksKey) is not HashSet<string> tested) pc.Cache[GenericTypeChecksKey] = tested = [];
-        tested.UnionWith(arguments.SelectMany(Codegen.RuntimeTypeNames.Accepted));
+        if (pc.Cache.GetValueOrDefault(GenericTypeChecksKey) is not Dictionary<TypID, Nebra.IR.Type> tested) pc.Cache[GenericTypeChecksKey] = tested = [];
+        foreach (var accepted in arguments.SelectMany(argument => argument is UnionType union ? union.Types : [argument])) tested[accepted.ID] = accepted;
     }
 
     private sealed class FixedTypeParamScope(HashSet<TypID> fixedTypeParams, List<TypID> added) : IDisposable

@@ -9,9 +9,6 @@ namespace Nebra.Compiler.Codegen;
 /// </summary>
 public static class RuntimeTypeNames
 {
-    /// <summary>How many names a type with type arguments is listed under at most, as every one of them may fit several types.</summary>
-    private const int MaxNames = 32;
-
     /// <summary>The name of <paramref name="type"/>, or <c>null</c> for one that contains a type parameter or a wildcard.</summary>
     public static string? Of(Type type)
     {
@@ -53,24 +50,14 @@ public static class RuntimeTypeNames
         };
     }
 
-    /// <summary>The names of the types a value of <paramref name="type"/> fits, its own and those of what it extends and implements.</summary>
-    public static IEnumerable<string> Fitting(Type type)
+    /// <summary>
+    /// The name of <paramref name="type"/>, followed by those of the <paramref name="tested"/> types its values fit as
+    /// well, such as <c>Animal</c> for a <c>Dog</c>.
+    /// </summary>
+    public static IEnumerable<string> Fitting(Type type, IEnumerable<Type> tested, TypeTable types)
     {
-        var names = type switch
-        {
-            ClassType classType => Type.ClassChainOf(classType).SelectMany(current => Instantiations(current.Name, current.GenericDefinition, current.TypeArguments))
-                .Concat(Type.ImplementedInterfaces(classType).SelectMany(current => Instantiations(current.Name, current.GenericDefinition, current.TypeArguments)))
-                .Append("table"),
-            InterfaceType interfaceType => Type.BaseInterfacesOf(interfaceType).Prepend(interfaceType)
-                .SelectMany(current => Instantiations(current.Name, current.GenericDefinition, current.TypeArguments))
-                .Append("table"),
-            LiteralType literal => [Of(literal)!, Of(literal.BaseType)!],
-            EnumType { BaseType: not UnionType } enumeration => [enumeration.Name, Of(enumeration.BaseType)!],
-            TableArrayType list => Fitting(list.ElementType).Select(element => element + "[]").Append("table"),
-            TableMapType map => new[] { Of(map), "table" }.OfType<string>(),
-            _ => new[] { Of(type) }.OfType<string>(),
-        };
-        return names.Distinct().Take(MaxNames);
+        var others = tested.Where(target => TypeExtensions.Takes(target, type, types)).Select(Of).OfType<string>().Order(StringComparer.Ordinal);
+        return new[] { Of(type) }.OfType<string>().Concat(others).Distinct();
     }
 
     /// <summary>The names of the types that fit where <paramref name="type"/> is wanted, one for each member of a union.</summary>
@@ -85,20 +72,5 @@ public static class RuntimeTypeNames
         var names = arguments.ToList();
         if (names.Count == 0) return name;
         return names.Any(argument => argument == null) ? null : $"{name}<{string.Join(",", names)}>";
-    }
-
-    /// <summary>The name of an instantiation with every combination of the types its arguments fit.</summary>
-    private static IEnumerable<string> Instantiations(string name, Type? definition, List<Type> arguments)
-    {
-        if (definition == null) return [name];
-
-        IEnumerable<IEnumerable<string>> combinations = [[]];
-        foreach (var argument in arguments)
-        {
-            var fitting = Fitting(argument).ToList();
-            combinations = combinations.SelectMany(combination => fitting.Select(fitted => combination.Append(fitted))).Take(MaxNames).ToList();
-        }
-
-        return combinations.Select(combination => WithArguments(name, combination)).OfType<string>();
     }
 }

@@ -907,6 +907,9 @@ public sealed class ClassType(
     public Dictionary<string, List<FunctionType>> StaticMethodOverloads { get; } = new();
     public Dictionary<string, List<Side>> StaticMethodOverloadSides { get; } = new();
 
+    /// <summary>The methods declared with <c>override</c>, by their name and their place among the overloads of it.</summary>
+    public HashSet<(string Name, bool IsStatic, int Index)> OverridingMethods { get; } = [];
+
     /// <summary>
     /// The names of the Lua functions holding the overloads of <see cref="MethodOverloads"/>, at the
     /// same index, for every name with several; see <see cref="OverloadNames"/>.

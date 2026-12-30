@@ -221,7 +221,7 @@ internal sealed partial class ModuleEmitter
     /// parameters are not known at runtime and leave their entry out. <c>null</c> when there is
     /// nothing to record.
     /// </summary>
-    private string? TypeArgumentRecord(TypID created, HashSet<string> tested)
+    private string? TypeArgumentRecord(TypID created, IReadOnlyCollection<Type> tested)
     {
         if (!ctx.Types.GetByID(created, out var type) || type is not ClassType classType) return null;
 
@@ -241,24 +241,24 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// <paramref name="arguments"/> as a Lua list. Each is the name of its type, or a list of the
-    /// types it is a union of, where a type fitting others that <paramref name="tested"/> names is
+    /// types it is a union of, where a type fitting others of <paramref name="tested"/> is
     /// a list of all these names: <c>{ { "Dog", "Animal" }, "nil" }</c> for a <c>Dog?</c>.
     /// <c>null</c> when one of them is a type parameter.
     /// </summary>
-    private static string? RecordedArguments(List<Type> arguments, HashSet<string> tested)
+    private string? RecordedArguments(List<Type> arguments, IReadOnlyCollection<Type> tested)
     {
         var recorded = arguments.Select(argument => RecordedArgument(argument, tested)).ToList();
         return recorded.Any(argument => argument == null) ? null : LuaList(recorded!);
     }
 
-    private static string? RecordedArgument(Type argument, HashSet<string> tested)
+    private string? RecordedArgument(Type argument, IReadOnlyCollection<Type> tested)
     {
         var members = argument is UnionType union ? union.Types : [argument];
         var recorded = members.Select(member =>
         {
-            if (RuntimeTypeNames.Of(member) is not { } own) return null;
+            if (RuntimeTypeNames.Of(member) == null) return null;
 
-            var names = RuntimeTypeNames.Fitting(member).Where(tested.Contains).Prepend(own).Distinct().Select(LuaString.Quote).ToList();
+            var names = RuntimeTypeNames.Fitting(member, tested, ctx.Types).Select(LuaString.Quote).ToList();
             return names is [var only] ? only : LuaList(names);
         }).ToList();
         if (recorded.Any(member => member == null)) return null;

@@ -1,0 +1,43 @@
+class Base
+    function plain(a: number): string return "base" .. a end
+    function rest(a: number): string return "base" .. a end
+    function untyped(a: number): string return "base" .. a end
+    function two(a: number): string return "base number" end
+    function two(a: string): string return "base string" end
+end
+class Middle extends Base
+    override function plain(a: number, b: number = 2): string return "middle" .. a .. b end
+end
+class Child extends Middle
+    override function plain(a: number, b: number = 3, c: string?): string return "child" .. a .. b .. tostring(c) end
+    override function rest(a: number, ...: number): string return "child" .. a .. select("#", ...) end
+    override function untyped(a: number, b: any = "d"): string return "child" .. a .. tostring(b) end
+    override function two(a: string): string return "child string" end
+end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    function show(prefix: T): string return "box" end
+end
+class Labelled extends Box<string>
+    constructor(value: string) super(value) end
+    override function show(prefix: string, suffix: string = "!"): string return prefix .. self.value .. suffix end
+end
+class Both extends Base
+    override function plain(a: number, b: number?): string return "both" .. a .. tostring(b) end
+    function plain(a: string): string return "text" .. a end
+end
+local base: Base = new Child()
+print(base:plain(1), base:rest(1), base:untyped(1), base:two(1), base:two("a"))
+print(new Child():plain(1, 2, "c"), new Child():rest(1, 2, 3), new Child():untyped(1, "x"))
+local box: Box<string> = new Labelled("v")
+print(box:show("p"), new Labelled("v"):show("p", "?"))
+local both: Base = new Both()
+print(both:plain(1), new Both():plain("z"), new Both():plain(1, 2))
+local value: any = new Both()
+print(value:plain(1), value:plain("z"), value:plain(1, 2))
+--> child13nil	child10	child1d	base number	child string
+--> child12c	child12	child1x
+--> pv!	pv?
+--> both1nil	textz	both12
+--> both1nil	textz	both12

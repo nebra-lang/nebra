@@ -1,0 +1,5 @@
+local first: (string) -> nil = function(...: number) end    --!! E2001
+local second: (string, number) -> nil = function(a: string, ...: string) end    --!! E2001
+local third: (string, number) -> nil = function(a: string, ...: number) print(a, ...) end
+local fourth: (string, number) -> nil = function(...) print(...) end
+local fifth: (string, number) -> nil = function(...: string | number) print(...) end

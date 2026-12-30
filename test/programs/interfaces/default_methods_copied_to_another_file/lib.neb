@@ -1,0 +1,36 @@
+export interface Named
+    names: string[]
+    method each(): string
+        local mut out = ""
+        local _i = "-"
+        for i, name in ipairs(self.names) do out = out .. i .. name .. _i end
+        return out
+    end
+    method kind(value: string | number): string
+        return match value
+            case s: string then "text " .. s
+            case n: number then "number " .. n
+        end
+    end
+    method again(value: string | number): string
+        local type = "type"
+        match value
+            case s: string when s ~= "" then return type .. s
+            case n: number then return type .. n
+            case _ then return type
+        end
+    end
+    method sum(...values: number): number return #values end
+    method color(): number
+        enum Color Red = 3 end
+        return Color.Red
+    end
+    method count(from: number): string
+        local mut value = from
+        local add = function(): number return ++value end
+        return value .. " " .. add() .. " " .. value
+    end
+end
+export class Inside implements Named
+    names: string[] = { "p", "q" }
+end

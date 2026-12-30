@@ -41,13 +41,30 @@ public sealed class OverrideSignatureTests
     [InlineData("function eat(food: string) end", "override function eat(food) end")]
     [InlineData("function eat(food: string) end", "override function eat() end")]
     [InlineData("function eat(food: string) end", "override function eat(food: string, amount: number) end")]
-    [InlineData("function eat(food: string) end", "override function eat(food: string, amount: any?) end")]
     [InlineData("function eat(food: string) end\nfunction eat(food: number) end", "override function eat(food: boolean) end")]
     [InlineData("function eat(food: string) end\nfunction eat(food: number) end", "override function eat(food: string, amount: number = 1) end")]
     [InlineData("function eat(food: {[string]: number}) end", "override function eat(food: {[number]: string}) end")]
     public void AnOverrideTakingOtherParametersIsReported(string baseMembers, string overridingMembers)
     {
         Assert.Equal([DiagnosticCode.ErrOverrideParameters], Errors(baseMembers, overridingMembers));
+    }
+
+    [Theory]
+    [InlineData("function eat(food: string) end", "override function eat(food: string, amount: number?) end")]
+    [InlineData("function eat(food: string) end", "override function eat(food: string, amount: any?) end")]
+    [InlineData("function eat(food: string) end", "override function eat(food: string, amount: number = 1, ...: string) end")]
+    [InlineData("async function eat(food: string) end", "override async function eat(food: string, ...: number) end")]
+    public void AnOverrideMayAddParametersThatCanBeLeftOut(string baseMembers, string overridingMembers)
+    {
+        Assert.Empty(Errors(baseMembers, overridingMembers));
+    }
+
+    [Theory]
+    [InlineData("override async function eat(food: string, amount: number = 1) end")]
+    [InlineData("override async function eat(food: string, amount: number?, ...: string) end")]
+    public void AnAsyncOverrideKeepsThePlaceOfTheCallback(string overridingMember)
+    {
+        Assert.Equal([DiagnosticCode.ErrOverrideParameters], Errors("async function eat(food: string) end", overridingMember));
     }
 
     [Theory]

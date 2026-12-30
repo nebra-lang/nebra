@@ -64,8 +64,8 @@ public static class TypeExtensions
         }
     }
 
-    /// <summary>Whether every value of <paramref name="type"/> is one of <paramref name="target"/>, the type an <c>extend</c> block names.</summary>
-    private static bool Takes(Type target, Type type, TypeTable types)
+    /// <summary>Whether every value of <paramref name="type"/> is one of <paramref name="target"/>, such as the type an <c>extend</c> block names.</summary>
+    public static bool Takes(Type target, Type type, TypeTable types)
     {
         if (target.ID == type.ID || target.Kind == TypeKind.PrimitiveAny) return true;
         if (type is UnionType members) return members.Types.All(member => Takes(target, member, types));

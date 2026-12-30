@@ -24,6 +24,7 @@ public sealed class LuaGenerator(Config config)
     private int _statementIndent;
     private int _blockStart;
     private int _sourceLine;
+    private bool _isForeign;
     private bool _lineStart = true;
     private int _tempCounter;
 
@@ -48,8 +49,19 @@ public sealed class LuaGenerator(Config config)
     /// <summary>Records that the code written from here on comes from line <paramref name="sourceLine"/> of the source.</summary>
     public void MarkSourceLine(int sourceLine)
     {
-        _sourceLine = sourceLine;
-        Current.MarkSourceLine(sourceLine);
+        if (!_isForeign) _sourceLine = sourceLine;
+        Current.MarkSourceLine(_sourceLine);
+    }
+
+    /// <summary>Runs <paramref name="write"/> for statements copied from another file, which come from no line of this one.</summary>
+    public void WithoutSourceLines(Action write)
+    {
+        var (sourceLine, isForeign) = (_sourceLine, _isForeign);
+        MarkSourceLine(0);
+        _isForeign = true;
+        write();
+        _isForeign = isForeign;
+        MarkSourceLine(sourceLine);
     }
 
     /// <summary>
@@ -59,7 +71,7 @@ public sealed class LuaGenerator(Config config)
     public T AtSourceLine<T>(int sourceLine, Func<T> produce)
     {
         var enclosing = _sourceLine;
-        if (sourceLine > 0) _sourceLine = sourceLine;
+        if (sourceLine > 0 && !_isForeign) _sourceLine = sourceLine;
         var result = produce();
         _sourceLine = enclosing;
         return result;
