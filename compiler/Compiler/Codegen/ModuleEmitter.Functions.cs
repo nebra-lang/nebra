@@ -538,52 +538,78 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// Emits an assignment with a target written through an extension's <c>operator []=</c>. The
-    /// values are taken first, as a Lua assignment takes them, then each target receives its own:
-    /// such a target by a call of the operator, any other by a plain assignment.
+    /// Emits an assignment with a target written through an extension's <c>operator []=</c>, which is a call and
+    /// so a statement of its own. What finds the targets and the values are taken first, in the order they are
+    /// written. The targets then receive their values from the last to the first, as those of Lua do.
     /// </summary>
     private void EmitAssignmentThroughExtensions(AssignStmt assignment)
     {
-        if (assignment is { Targets: [IndexAccessExpr { Extension: { } single } only], Values: [var value] })
-        {
-            _gen.Statement(() =>
-            {
-                var codes = LowerInOrder(new Operand(only.Object), new Operand(only.Index), new Operand(value));
-                _gen.Write(LuaCode.Join(Precedence.Prefix, ResolveExtension(single), "(", codes[0], ", ", codes[1], ", ", codes[2], ")"));
-            }, _isLast);
-            return;
-        }
-
-        var isLast = _isLast;
-        if (!isLast) _gen.BeginBlock("do");
-        var values = assignment.Targets.Select(_ => _gen.FreshTemp()).ToList();
+        var (targets, values) = (assignment.Targets, assignment.Values);
+        var assigned = targets.Select(Unwrap).OfType<NameExpr>().Select(target => target.Name.Sym).ToHashSet();
         _gen.Statement(() =>
         {
-            var codes = LowerInOrder(OpenList(assignment.Values, assignment.Targets.Count > assignment.Values.Count));
-            _gen.Write($"local {string.Join(", ", values)} = ");
-            WriteList(codes);
-        }, keepsScope: true);
-
-        for (var i = 0; i < assignment.Targets.Count; i++)
-        {
-            var (target, stored) = (assignment.Targets[i], values[i]);
-            _gen.Statement(() =>
+            var places = targets.Select(target => target is IndexAccessExpr { Extension: not null } access
+                ? new Place([new Operand(access.Object), new Operand(access.Index)], codes => codes[0])
+                : PlaceOf(target)).ToList();
+            var operands = places.SelectMany(place => place.Operands).ToArray();
+            var codes = LowerInOrder([.. operands, .. OpenList(values, targets.Count > values.Count)]);
+            if (targets is [var only] && values.Count == 1)
             {
-                if (target is IndexAccessExpr { Extension: { } extension } access)
-                {
-                    var codes = LowerInOrder(new Operand(access.Object), new Operand(access.Index));
-                    _gen.Write(LuaCode.Join(Precedence.Prefix, ResolveExtension(extension), "(", codes[0], ", ", codes[1], ", ", stored, ")"));
-                    return;
-                }
+                _gen.Write(StoreIn(only, places[0], codes[..^1], codes[^1]));
+                return;
+            }
 
-                var place = PlaceOf(target);
-                _gen.Write(place.Write(LowerInOrder(place.Operands)));
-                _gen.Write(" = " + stored);
-            });
+            for (var i = 0; i < operands.Length; i++)
+                if (!KeepsValue(operands[i].Expression, assigned)) codes[i] = Spill(codes[i]);
+
+            var stored = StoreValues(assignment, assigned, codes[operands.Length..]);
+            var end = operands.Length;
+            for (var i = targets.Count - 1; i >= 0; i--)
+            {
+                var found = codes[(end - places[i].Operands.Length)..end];
+                end -= found.Length;
+                _gen.Prerequisite(() => _gen.WriteStatement(StoreIn(targets[i], places[i], found, stored[i])));
+            }
+        }, _isLast);
+    }
+
+    private LuaCode StoreIn(Expr target, Place place, LuaCode[] found, LuaCode value) => target is IndexAccessExpr { Extension: { } extension }
+        ? Call(ResolveExtension(extension), [.. found, value])
+        : LuaCode.Join(Precedence.Or, place.Write(found), " = ", value);
+
+    /// <summary>
+    /// Stores the values of an assignment with several targets in variables, but for those that stay the same while
+    /// the variables <paramref name="assigned"/> are set, and returns the value of each target.
+    /// </summary>
+    private LuaCode[] StoreValues(AssignStmt assignment, HashSet<SymID> assigned, LuaCode[] codes)
+    {
+        var (targets, values) = (assignment.Targets, assignment.Values);
+        var stored = new LuaCode[targets.Count];
+        var names = new List<string>();
+        var taken = new List<LuaCode>();
+        for (var i = 0; i < Math.Max(targets.Count, values.Count); i++)
+        {
+            var isKept = values.Count <= targets.Count && i < values.Count && KeepsValue(values[i], assigned);
+            if (i < values.Count && !isKept) taken.Add(codes[i]);
+            if (i >= targets.Count) continue;
+            if (!isKept) names.Add(_gen.FreshTemp());
+            stored[i] = isKept ? codes[i] : names[^1];
         }
 
-        if (!isLast) _gen.EndBlock();
+        if (names.Count == 0) return stored;
+
+        var last = LuaCode.Join(Precedence.Or, [.. taken.SelectMany((code, index) => index == 0 ? new[] { code } : [", ", code])]);
+        _gen.DeclareBefore(string.Join(", ", names), taken.Count > 0 ? last : null);
+        return stored;
     }
+
+    /// <summary>Whether <paramref name="expression"/> has the same value after code of the program ran and the variables <paramref name="assigned"/> were set.</summary>
+    private bool KeepsValue(Expr expression, HashSet<SymID> assigned) => Unwrap(expression) switch
+    {
+        NilLiteralExpr or BoolLiteralExpr or NumberLiteralExpr or StringLiteralExpr or NameExpr { EnumMember: not null } => true,
+        NameExpr name => _usage.IsConstant(name.Name) || !_usage.IsShared(name.Name) && !assigned.Contains(name.Name.Sym),
+        _ => false,
+    };
 
     #endregion
 
