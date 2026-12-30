@@ -33,6 +33,7 @@ public sealed class ExtractBehaviourTests
     [InlineData("class A\n    async function m(): number return 1 end\nend\nprint({|start|}new A():m(){|end|})\n")]
     [InlineData("class C end\nprint({|start|}reflect.Of{|end|}(C).name)\n")]
     [InlineData("print({|start|}#reflect.all() + 1{|end|})\n")]
+    [InlineData("local function f(x: number): string return \"n\" end\nlocal function f(x: string, y: number = {|start|}1 + 2{|end|}): string return \"s\" .. y end\nlocal g: any = f\nprint(g(1), g(\"a\"))\n")]
     public async Task AVariableIsNotOfferedWhereItWouldChangeTheProgram(string source)
     {
         Assert.Null(await RefactoredProgram.ApplyAsync("Extract to a local variable", source));
@@ -70,6 +71,8 @@ public sealed class ExtractBehaviourTests
     [InlineData("local function f(): nil\n    {|start|}local a, b = 1, 2{|end|}\n    print(a, b)\nend\nf()\n")]
     [InlineData("{|start|}print(#reflect.functions()){|end|}\n")]
     [InlineData("{|start|}local f = function(): number return 1 end{|end|}\ndo\n    local f = function(): number return f() + 1 end\n    print(f())\nend\n")]
+    [InlineData("local function f(x: number): string return \"n\" end\n{|start|}local function f(x: string): string return \"s\" end{|end|}\nlocal g: any = f\nprint(g(1), g(\"a\"))\n")]
+    [InlineData("local function f(x: number): string return \"n\" end\n{|start|}local function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\")){|end|}\n")]
     public async Task AFunctionIsNotOfferedWhereItWouldChangeTheProgram(string source)
     {
         Assert.Null(await RefactoredProgram.ApplyAsync("Extract to a local function", source));
@@ -86,6 +89,9 @@ public sealed class ExtractBehaviourTests
     [InlineData("local function f(): nil\n    {|start|}local n <const> = 1{|end|}\n    print(n)\nend\nf()\n",
         "local function extracted(): number\n    local n <const> = 1\n    return n\nend\n\nlocal function f(): nil\n    local n <const> = extracted()\n    print(n)\nend\nf()\n")]
     [InlineData("local greeting = \"hi\"\r\n{|start|}print(greeting){|end|}", "local greeting = \"hi\"\r\nlocal function extracted()\r\n    print(greeting)\r\nend\r\n\r\nextracted()")]
+    [InlineData("{|start|}local function f(x: number): string return \"n\" end\nlocal function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\")){|end|}\n", null)]
+    [InlineData("local function f(x: number): string return \"n\" end\nlocal function f(x: string): string\n    {|start|}print(x){|end|}\n    return \"s\"\nend\nlocal g: any = f\nprint(g(1), g(\"a\"))\n", null)]
+    [InlineData("local function f(x: number): string return \"n\" end\n{|start|}print(1){|end|}\nlocal function f(x: string): string return \"s\" end\nlocal g: any = f\nprint(g(1), g(\"a\"))\n", null)]
     public async Task AFunctionKeepsWhatTheProgramDoes(string source, string? expected)
     {
         var changed = await RefactoredProgram.ApplyAsync("Extract to a local function", source);

@@ -90,9 +90,21 @@ public static class ExtractFunction
         if (context.ContinuesStatement(selected.LastLineEnd)) return false;
         if (selected.Statements.Any(statement => statement is ImportStmt or ExportStmt or Decl and not (LocalDecl or LocalFunctionDecl))) return false;
         if (selected.Statements.OfType<LocalDecl>().Any(local => local.Variables.Any(variable => variable.IsClosed))) return false;
+        if (SplitsOverloads(context, selected)) return false;
         if (context.NamesIn(selected.Start, selected.End).Any(name => name.Name is "self" or "super" or "debug" or "getfenv" or "setfenv")) return false;
         if (context.Tokens.Any(token => token.Type == NebraLexer.SUPER && token.Start >= selected.Start && token.End <= selected.End)) return false;
         return selected.Statements.All(statement => StaysInside(statement, 0));
+    }
+
+    /// <summary>Whether a function of the selection has overloads that would stay behind, which only find each other in one block.</summary>
+    private static bool SplitsOverloads(RefactoringContext context, Selection selected)
+    {
+        var moved = selected.Statements.OfType<LocalFunctionDecl>().Select(function => function.Name.Name).ToHashSet();
+        var block = context.Blocks.First(block => block.Contains(selected.Statements[0]));
+        return block.Except(selected.Statements)
+            .Select(statement => statement is ExportStmt export ? export.Declaration : statement)
+            .OfType<LocalFunctionDecl>()
+            .Any(function => moved.Contains(function.Name.Name));
     }
 
     /// <summary>Whether nothing in the statement refers to the function around it or to one of the loops around the <paramref name="loops"/> it is in.</summary>
