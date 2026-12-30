@@ -42,6 +42,8 @@ public sealed class TypeMessageTests
     [InlineData("local place = { x = 1, y = \"2\", show = print }\nlocal point: Point = place\nprint(point)\n", "its 'y' is a 'string', not a 'number'")]
     [InlineData("local place: Point = { x = 1, y = \"2\", show = print }\nprint(place)\n", "'y' is a field of 'Point'")]
     [InlineData("local function take(first: string): nil end\ntake(5)\n", "it is given to the parameter 'first'")]
+    [InlineData("contract Options\n    title: string\nend\nlocal options: Options = { title = \"a\", siz = 1, big = 2 }\nprint(options)\n", "'Options' has no 'siz', 'big'")]
+    [InlineData("contract Options\n    title: string\nend\nlocal options: Options = { titel = \"a\" }\nprint(options)\n", "it has no 'title', and 'Options' has no 'titel'")]
     public void ANoteTellsWhichPartDoesNotFit(string source, string note)
     {
         var error = Only("interface Point\n    x: number\n    y: number\n    label: string?\n    method show(): nil\nend\n" + source);

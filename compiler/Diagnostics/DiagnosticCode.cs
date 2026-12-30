@@ -229,7 +229,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("expected '{0}', but got '{1}'")]
-    [Help("change the value to a '{0}', adjust the annotation, or use 'as {0}' to assert the type")]
+    [Help("write a value of type '{0}', adjust the annotation, or use 'as {0}' to assert the type")]
     ErrTypeMismatch = 0x2001,
     
     [Level(DiagnosticLevel.Error)]

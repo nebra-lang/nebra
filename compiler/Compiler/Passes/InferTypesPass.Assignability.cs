@@ -42,7 +42,8 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// What keeps a table of type <paramref name="actual"/> from being a <paramref name="expected"/>:
-    /// the members it lacks, otherwise the first field of another type. <c>null</c> for other types.
+    /// the members it lacks, those a contract does not know, otherwise the first field of another
+    /// type. <c>null</c> for other types.
     /// </summary>
     private string? UnfitMember(PassContext pc, TypID expected, TypID actual)
     {
@@ -56,7 +57,11 @@ public sealed partial class InferTypesPass
         var missing = fields.Where(field => Type.FieldTypeOf(table, field.Item1) == null && !IsNullable(pc, field.Item2.ID)).Select(field => field.Item1)
             .Concat(contracts.SelectMany(part => part.Methods.Keys).Where(method => Type.FieldTypeOf(table, method) == null))
             .Distinct().Select(name => $"'{name}'").ToList();
-        if (missing.Count > 0) return $"it has no {string.Join(", ", missing)}";
+        var unknown = wanted is InterfaceType { IsContract: true } strict ? FieldsOutside(table, strict).Select(field => $"'{field}'").ToList() : [];
+        var problems = new List<string>();
+        if (missing.Count > 0) problems.Add($"it has no {string.Join(", ", missing)}");
+        if (unknown.Count > 0) problems.Add($"'{TypeName(pc, wanted.ID)}' has no {string.Join(", ", unknown)}");
+        if (problems.Count > 0) return string.Join(", and ", problems);
 
         var (name, type) = fields.FirstOrDefault(field => Type.FieldTypeOf(table, field.Item1) is { } held && !IsTypeAssignable(pc, field.Item2.ID, held.ID));
         return name == null ? null : $"its '{name}' is a '{TypeName(pc, Type.FieldTypeOf(table, name)!.ID)}', not a '{TypeName(pc, type.ID)}'";

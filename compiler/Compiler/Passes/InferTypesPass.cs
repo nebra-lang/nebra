@@ -3644,12 +3644,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private static IEnumerable<string> MemberNamesOf(InterfaceType type) =>
         Type.BaseInterfacesOf(type).Prepend(type).SelectMany(candidate => candidate.Fields.Keys.Concat(candidate.Methods.Keys));
 
-    private static bool HasFieldOutside(StructType table, InterfaceType contract)
-    {
-        var members = Type.BaseInterfacesOf(contract).Prepend(contract).ToList();
-        return table.Fields.Any(field => !field.IsMeta
-                                         && !members.Any(member => member.Fields.ContainsKey(field.Name.Name) || member.Methods.ContainsKey(field.Name.Name)));
-    }
+    /// <summary>The fields of a table <paramref name="contract"/> does not have.</summary>
+    private static IEnumerable<string> FieldsOutside(StructType table, InterfaceType contract) =>
+        table.Fields.Where(field => !field.IsMeta).Select(field => field.Name.Name).Except(MemberNamesOf(contract));
 
     /// <summary>
     /// Whether a table literal's type satisfies <paramref name="contract"/> structurally: it holds
@@ -3658,7 +3655,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool TableFitsInterface(PassContext pc, StructType table, InterfaceType contract)
     {
-        if (contract.IsContract && HasFieldOutside(table, contract)) return false;
+        if (contract.IsContract && FieldsOutside(table, contract).Any()) return false;
 
         foreach (var iface in Type.BaseInterfacesOf(contract).Prepend(contract))
         {
