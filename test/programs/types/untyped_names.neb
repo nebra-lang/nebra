@@ -1,0 +1,23 @@
+--! [rules]
+--! allow_any = false
+local function identity(x) return x end    --!! E2015 E2015
+local reader = function(q: string, w, ...) return q end    --!! E2015
+class Box
+    value: number = 0
+    function wrap(x) return 1 end    --!! E2015
+    function raw(key: string) return rawget(self, key) end    --!! E2015
+    static function of(key: string) return rawget({}, key) end    --!! E2015
+    constructor(value) self.value = 1 end    --!! E2015
+end
+function shown(...) print(...) end
+local function each(list: number[], run: (item: number, index: number) -> nil): nil
+    for index, item in ipairs(list) do run(item, index) end
+end
+each({ 1 }, function(item, index) print(item + index) end)
+local names = { "b", "a" }
+table.sort(names, function(one, other) return one < other end)
+local ignored = function(_, other: number): number return other end
+interface Shape
+    method area(scale): number    --!! E2015
+end
+print(identity, reader, shown, ignored, new Box(1))

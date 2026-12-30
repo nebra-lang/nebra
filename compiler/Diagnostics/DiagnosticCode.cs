@@ -244,7 +244,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("The type of '{0}' is inferred as 'any', which is not allowed since 'allow_any' is off")]
-    [Help("annotate the variable with its type, or set [rules] allow_any = true")]
+    [Help("annotate it with its type, or set [rules] allow_any = true")]
     ErrInferredAnyNotAllowed = 0x2015,
     
     [Level(DiagnosticLevel.Error)]
