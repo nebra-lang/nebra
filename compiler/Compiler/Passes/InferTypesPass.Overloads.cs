@@ -34,19 +34,20 @@ public sealed partial class InferTypesPass
         var overloads = declared.Select(overload => AsCalled(pc, overload, arguments, isAwaited)).ToList();
         var mask = ResolveFileSideMask(pc);
         var reachable = Enumerable.Range(0, overloads.Count).Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask)).ToList();
-        var fitting = TakingEnumMembers(pc, overloads, reachable.FindAll(index => Takes(pc, overloads[index], arguments)), arguments);
-        var most = fitting.Select(index => overloads[index].ParamTypes.Count).DefaultIfEmpty().Max();
-        var takingAll = fitting.Where(index => TakesAll(overloads[index])).ToList();
-        fitting = takingAll.Count > 0 ? takingAll : fitting.Where(index => overloads[index].ParamTypes.Count == most).ToList();
-        var takingNil = fitting.Where(index => TakesNil(pc, overloads[index], arguments, type => type.Kind == TypeKind.PrimitiveNil)).ToList();
+        var taking = TakingEnumMembers(pc, overloads, reachable.FindAll(index => Takes(pc, overloads[index], arguments)), arguments);
+        var most = taking.Select(index => overloads[index].ParamTypes.Count).DefaultIfEmpty().Max();
+        var takingAll = taking.FindAll(index => TakesAll(overloads[index]));
+        var fitting = takingAll.Count > 0 ? takingAll : taking.FindAll(index => overloads[index].ParamTypes.Count == most);
+        var takingNil = fitting.FindAll(index => TakesNil(pc, overloads[index], arguments, type => type.Kind == TypeKind.PrimitiveNil));
         if (takingNil.Count > 0) fitting = takingNil;
         if (fitting.Count == 0) return null;
 
         var picked = OverloadOrder.Sort(fitting, index => isAwaited ? overloads[index] : declared[index], _ => arguments.Receivers > 0)[0];
-        if (!TakesNil(pc, overloads[picked], arguments, MayBeNil)) fitting = [.. fitting.Union(TakingOnlyNil(pc, overloads, reachable, arguments))];
-        return fitting.Count == 1 || !HoldsUntypedValue(pc, arguments, fitting.ConvertAll(index => overloads[index])) && !DependsOnNil()
-            ? new PickedOverload(declared[picked], declared[picked], picked, IsCertain: true)
-            : new PickedOverload(StandingForAll(pc, declared[picked], fitting.ConvertAll(index => declared[index])), declared[picked], picked, IsCertain: false);
+        if (!DependsOnNil() && (taking.Count == 1 || !DependsOnValues(pc, overloads[picked], taking.ConvertAll(index => overloads[index]), arguments)))
+            return new PickedOverload(declared[picked], declared[picked], picked, IsCertain: true);
+
+        var possible = reachable.FindAll(index => index == picked || MayRun(pc, overloads[index], arguments));
+        return new PickedOverload(StandingForAll(pc, declared[picked], possible.ConvertAll(index => declared[index])), declared[picked], picked, IsCertain: false);
 
         bool TakesAll(FunctionType function)
         {
@@ -56,7 +57,8 @@ public sealed partial class InferTypesPass
 
         bool MayBeCallback(TypID type) => MembersOf(pc, type).Any(member => member.Kind is TypeKind.Function or TypeKind.PrimitiveFunction or TypeKind.PrimitiveAny);
 
-        bool DependsOnNil() => !TakesNil(pc, overloads[picked], arguments, MayBeNil) && fitting.Any(index => TakesNil(pc, overloads[index], arguments, MayBeNil));
+        bool DependsOnNil() => !TakesNil(pc, overloads[picked], arguments, MayBeNil)
+            && fitting.Union(TakingOnlyNil(pc, overloads, reachable, arguments)).Any(index => TakesNil(pc, overloads[index], arguments, MayBeNil));
 
         bool MayBeNil(Type type) => MembersOf(pc, type.ID).Any(member => member.Kind == TypeKind.PrimitiveNil);
     }
@@ -80,22 +82,6 @@ public sealed partial class InferTypesPass
 
     private bool TakesNil(PassContext pc, Type parameter) =>
         MembersOf(pc, parameter.ID).Any(member => member.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveAny or TypeKind.TypeParameter);
-
-    /// <summary>Whether one of <paramref name="arguments"/> has no type that tells which of the overloads in <paramref name="fitting"/> it is for.</summary>
-    private bool HoldsUntypedValue(PassContext pc, CallArguments arguments, IReadOnlyList<FunctionType> fitting)
-    {
-        if (arguments.Rest != null) return true;
-
-        return Enumerable.Range(arguments.Receivers, arguments.Types.Count - arguments.Receivers).Any(position => arguments.WrittenAt(position) switch
-        {
-            TableConstructorExpr or FunctionDefExpr => false,
-            { } written when _waiting.ContainsKey(written) && NamesEnumMember(written) => IsUntypedMember(pc, written, fitting.Select(overload => ParameterAt(overload, position)).OfType<Type>().ToList()),
-            _ => IsUntyped(pc, TypeAlone(pc, arguments, position)),
-        });
-    }
-
-    private static bool IsUntyped(PassContext pc, TypID id) =>
-        pc.Pkg!.Types.GetByID(id, out var type) && (type.Kind is TypeKind.PrimitiveAny or TypeKind.PrimitiveFunction || IsAnyTable(type));
 
     /// <summary>The type of the argument at <paramref name="position"/>, by itself while it waits for that of its parameter.</summary>
     private TypID TypeAlone(PassContext pc, CallArguments arguments, int position) =>

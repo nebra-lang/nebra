@@ -1,0 +1,34 @@
+local function join(a: number, b: number): string return "two numbers" end
+local function join(a: any): string return "anything" end
+local x: any, y: any = "x", "y"
+print(join("x", "y"), join(x, y), pcall(join, "x", "y"))    --> anything	anything	true	anything
+x, y = 1, 2
+print(join(1, 2), join(x, y), join(x))    --> two numbers	two numbers	anything
+
+class Shape end
+class Square extends Shape end
+class Sheet
+    kind: string
+    constructor(size: number, name: string) self.kind = "size" end
+    constructor(value: any) self.kind = "value" end
+    function add(size: number, name: string): string return "size" end
+    function add(value: any): number return 1 end
+    static function of(size: number, name: string): string return "size" end
+    static function of(value: any): string return "value" end
+end
+local text: any = "text"
+local sheet = new Sheet(text, text)
+print(sheet.kind, sheet:add(text, text), Sheet.of(text, text), sheet:add(x, text), Sheet.of(x, text))    --> value	1	value	size	size
+
+local function area(shape: Shape, unit: number): string return "shape" end
+local function area(shape: Shape, unit: string): string return "shape in " .. unit end
+local function area(square: Square, unit: string): number return 4 end
+local shape: Shape = new Square()
+local one: any, metre: any = 1, "m"
+local first = area(shape, one)
+local second = area(shape, metre)
+print(first, second * 2, area(shape, "m"), area(new Square(), "m"))    --> shape	8	shape in m	4
+
+local function whole(value: any, digits: any): string return "with digits" end
+local function whole(value: any): string return "whole" end
+print(whole(x, y), whole(x))    --> with digits	whole
