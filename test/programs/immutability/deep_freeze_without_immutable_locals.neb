@@ -1,0 +1,8 @@
+--! [rules]
+--! deep_freeze = true
+local data: any = { a = 1 }
+data.b = 2
+print(data.b) --> 2
+local fixed <const> = { a = 1 }
+local mut alias: any = fixed
+print(pcall(function() alias.b = 2 end) == false) --> true

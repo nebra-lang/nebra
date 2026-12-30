@@ -66,6 +66,7 @@ total = total + count
 - Extra fields fit structs and interfaces, but reading a field the type does not declare is an error.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
+- `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
 
 ## 3. Nil handling and narrowing
 
@@ -520,8 +521,11 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2004 | too few arguments | mark the parameter `T?` or give a default |
 | E2006 | possibly nil under `strict_nil` | narrow, `?.`, `??` |
 | E2007 | match misses cases | handle each variant |
-| E2009 | assignment to an immutable local | `local mut` |
+| E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
+| E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
+| E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
 | E2011 | unknown method, often `s:upper()` | `string.upper(s)` |
+| E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |

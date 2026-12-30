@@ -1,0 +1,8 @@
+--! [rules]
+--! immutable_default = true
+import { w, w as renamed } from "lib"
+import * as lib from "lib"
+w = 3 --!! E2009
+renamed++ --!! E2009
+lib = nil --!! E2009
+print(w, lib)

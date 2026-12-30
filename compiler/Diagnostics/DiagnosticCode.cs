@@ -287,6 +287,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("Cannot modify field of frozen table '{0}'")]
+    [Help("with 'deep_freeze' nothing is assigned through an immutable local; hold the table in a 'local mut' to change it")]
     ErrModifyFrozenTable = 0x200A,
 
     [Level(DiagnosticLevel.Error)]
@@ -360,6 +361,12 @@ public enum DiagnosticCode
     [Format("{0} cannot return a value")]
     [Help("leave it with a plain 'return'")]
     ErrCannotReturnValue = 0x2041,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("unknown attribute '<{0}>'")]
+    [Help("a local can be '<const>' or '<close>'")]
+    ErrUnknownAttribute = 0x2042,
 
     #endregion
 

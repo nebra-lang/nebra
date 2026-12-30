@@ -31,8 +31,8 @@ public enum SymbolFlags
     /// </summary>
     Const = 1 << 0,
     /// <summary>
-    /// Same as <see cref="Const"/> but used in the Nebra language to indicate immutability by default as a language design choice.
-    /// This won't generate any code but be used in the semantic analysis phase to enforce immutability.
+    /// The symbol cannot be assigned to: it is declared with <c>&lt;const&gt;</c> or <c>&lt;close&gt;</c>,
+    /// or without <c>mut</c> where <c>immutable_default</c> is on.
     /// </summary>
     Immutable = 1 << 1,
     /// <summary>

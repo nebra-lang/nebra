@@ -1,0 +1,18 @@
+local constant <const> = 1
+constant = 2 --!! E2009
+constant++ --!! E2009
+local first, second <const> = 1, 2
+first, second = second, first --!! E2009
+class Resource
+    function __close(): nil print("closed") end
+end
+local function work(): nil
+    local resource <close> = new Resource()
+    resource = new Resource() --!! E2009
+end
+local change = function(): nil
+    constant = 3 --!! E2009
+end
+local odd <frozen> = 1 --!! E2042
+local action <const> = function(): nil print("first") end
+function action(): nil print("second") end --!! E2009

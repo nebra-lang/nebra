@@ -1,0 +1,34 @@
+--! [rules]
+--! immutable_default = true
+local x = 1
+local callback = function(): nil
+    x = 2 --!! E2009
+end
+pcall(function() x = 3 end) --!! E2009
+local fields = { a = x++ } --!! E2009
+local index = { [x++] = 1 } --!! E2009
+print(`{x++}`) --!! E2009
+print((x++) as number) --!! E2009
+print(index[x++]) --!! E2009
+local function default(a: number = x++): number return a end --!! E2009
+local chosen = match x case 1 then x++ case _ then 2 end --!! E2009
+if x is number then x~~ end --!! E2009
+class Holder
+    value: number = x++ --!! E2009
+    constructor(a: number = x++) --!! E2009
+        x = a --!! E2009
+    end
+    get current(): number
+        x = 5 --!! E2009
+        return x
+    end
+end
+local mut changing = 1
+local set = function(): nil
+    changing = 2
+    changing++
+end
+set()
+changing, x = 4, 5 --!! E2009
+local action = function(): nil print("first") end
+function action(): nil print("second") end --!! E2009

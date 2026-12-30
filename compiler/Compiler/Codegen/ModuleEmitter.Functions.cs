@@ -387,11 +387,11 @@ internal sealed partial class ModuleEmitter
 
         var attributed = declaration.Variables.Zip(names, (variable, name) => name + AttributeOf(variable)).ToList();
         var header = isDeclared ? targets : "local " + string.Join(", ", attributed);
-        var freezes = ctx.Config.Rules.DeepFreeze && !declaration.IsMutable;
+        var frozen = declaration.Variables.Zip(declaration.Values, (variable, value) => IsTableConstructor(value) && IsFrozen(variable.Name)).ToList();
         _gen.Statement(() =>
         {
             LuaCode[] values;
-            if (declaration.Values is [var value] && !(freezes && IsTableConstructor(value)) && attributed.SequenceEqual(names))
+            if (declaration.Values is [var value] && !frozen[0] && attributed.SequenceEqual(names))
             {
                 var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.Variables(names);
                 destination.Declares = !isDeclared;
@@ -401,13 +401,9 @@ internal sealed partial class ModuleEmitter
             else
             {
                 values = LowerInOrder(OpenList(declaration.Values, names.Count > declaration.Values.Count));
-                if (freezes)
+                for (var i = 0; i < frozen.Count; i++)
                 {
-                    for (var i = 0; i < values.Length; i++)
-                    {
-                        if (IsTableConstructor(declaration.Values[i]))
-                            values[i] = LuaCode.Join(Precedence.Prefix, _gen.GetFreezeHelper(), "(", values[i], ")");
-                    }
+                    if (frozen[i]) values[i] = LuaCode.Join(Precedence.Prefix, _gen.GetFreezeHelper(), "(", values[i], ")");
                 }
             }
 
@@ -415,6 +411,8 @@ internal sealed partial class ModuleEmitter
             WriteList(values);
         }, keepsScope: true);
     }
+
+    private bool IsFrozen(NameRef variable) => pkg.Syms.GetByID(variable.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.DeepFreeze);
 
     private static bool IsTableConstructor(Expr value) => value is TableConstructorExpr || (value is ParenExpr paren && IsTableConstructor(paren.Inner));
 
