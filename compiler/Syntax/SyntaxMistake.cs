@@ -126,7 +126,7 @@ internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
             ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? MethodWithoutFunction(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
-            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token) ?? ElementByNumber(parser, token) ?? StrayNumber(parser) ?? ValueAsStatement(parser, token, error)) is { } mistake) return mistake;
+            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token) ?? ElementByNumber(parser, token) ?? StrayNumber(parser) ?? NameOfCatch(parser, token) ?? ValueAsStatement(parser, token, error) ?? CallWithoutArguments(parser, token, error, end)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var firstLine = token.Text.Split('\n')[0].TrimEnd('\r');
