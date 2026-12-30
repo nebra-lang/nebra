@@ -16,6 +16,15 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     public Action<IList<IToken>>? Correction { get; private init; }
 
     private const int LongestList = 5;
+    private const string FunctionHint = "the keyword is `function`";
+
+    /// <summary>What to write instead of the <c>method</c> of an interface in a class.</summary>
+    private const string MethodHelp = "a method of a class is declared with `function`; the word `method` belongs to interfaces";
+
+    /// <summary>What to write instead of <paramref name="word"/> where a member of a class begins, if somebody means a method by it.</summary>
+    public static string? HelpForMethod(string word) => word == "method" ? MethodHelp : WordsOfOtherLanguages.GetValueOrDefault(word) == FunctionHint ? FunctionHint : null;
+
+    private static readonly HashSet<int> ModifiersOfMethods = [NebraParser.LOCAL, NebraParser.PROTECTED, NebraParser.STATIC, NebraParser.OVERRIDE, NebraParser.ABSTRACT, NebraParser.ASYNC];
 
     private static readonly Dictionary<int, string> TokenDescriptions = new()
     {
@@ -39,9 +48,10 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         ["var"] = "a variable is declared with `local`",
         ["elif"] = "the keyword is `elseif`",
         ["elsif"] = "the keyword is `elseif`",
-        ["func"] = "the keyword is `function`",
-        ["fn"] = "the keyword is `function`",
-        ["def"] = "the keyword is `function`",
+        ["func"] = FunctionHint,
+        ["fun"] = FunctionHint,
+        ["fn"] = FunctionHint,
+        ["def"] = FunctionHint,
         ["switch"] = "the keyword is `match`",
     };
 
@@ -110,7 +120,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
-            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
+            ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? MethodWithoutFunction(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
             ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
@@ -235,7 +245,38 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         return null;
     }
 
-    /// <summary>A member of an interface with a word in front of it that belongs to classes or to other languages, such as <c>private x: number</c>.</summary>
+    /// <summary>
+    /// A method of a class declared with a word of another language or with the <c>method</c> of an
+    /// interface, such as <c>static method open()</c>, or without any, such as <c>open(): nil</c>.
+    /// </summary>
+    private static SyntaxMistake? MethodWithoutFunction(Parser parser, IToken token)
+    {
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.ClassDeclContext or NebraParser.DeclareClassContext or NebraParser.ExtendDeclContext or NebraParser.BlockContext)) context = context.Parent;
+        if (context is null or NebraParser.BlockContext) return null;
+
+        var word = token;
+        while (PreviousToken(parser, word) is { } previous && previous.Line == token.Line) word = previous;
+        var hasModifier = false;
+        for (; ModifiersOfMethods.Contains(word.Type); hasModifier = true) word = NextToken(parser, word);
+        if (word.Type != NebraParser.NAME || word.Line != token.Line || word.TokenIndex > token.TokenIndex) return null;
+
+        if (HelpForMethod(word.Text) is { } help && Regex.IsMatch(TextBehind(word), @"^[ \t]+[A-Za-z_]\w*[ \t]*[(<]"))
+        {
+            return Unexpected($"unexpected `{word.Text}`", help) with
+            {
+                Token = word, Correction = _ => ((IWritableToken)word).Type = NebraParser.FUNCTION,
+            };
+        }
+
+        if (word.Text is "get" or "set" or "operator" || !Regex.IsMatch(TextBehind(word), hasModifier ? @"^[ \t]*[(<]" : @"^[ \t]*\([^()]*\)([ \t]*:|.*\bend[ \t]*$)")) return null;
+        return Unexpected("missing `function`", $"insert `function` before `{word.Text}`") with { Token = word, Correction = tokens => SyntaxCorrections.InsertFunction(tokens, word) };
+    }
+
+    /// <summary>
+    /// A member of an interface with a word in front of it that belongs to classes or to other languages, such as
+    /// <c>private x: number</c>, or a method without <c>method</c>.
+    /// </summary>
     private static SyntaxMistake? InterfaceModifier(Parser parser, IToken token)
     {
         RuleContext? context = parser.Context;
@@ -252,6 +293,9 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             if (modifier.Text is "static" or "abstract" or "override" or "final" or "virtual")
                 return Unexpected($"unexpected `{modifier.Text}`", "a member of an interface takes no modifier but `async`") with { Token = modifier };
         }
+
+        if (token.Type is NebraParser.LPAREN or NebraParser.LT && PreviousToken(parser, token) is { Type: NebraParser.NAME } name && PreviousToken(parser, name)?.Line != name.Line)
+            return Unexpected("missing `method`", $"insert `method` before `{name.Text}`") with { Token = name };
 
         return null;
     }

@@ -377,7 +377,7 @@ internal sealed partial class ModuleEmitter
         var isDone = _gen.FreshTemp("_done");
         var check = new ExprStmt(ctx.NodeAlloc.Next(), statement.Condition.Span, statement.Condition);
         _loopConditions[check] = isDone;
-        var body = statement.Body;
+        var body = statement.Body is [.. var others, ContinueStmt] ? others : statement.Body;
         if (hasContinue)
         {
             var remaining = new DoBlockStmt(ctx.NodeAlloc.Next(), body[closed].Span, body[closed..]);

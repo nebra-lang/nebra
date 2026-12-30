@@ -6,6 +6,7 @@ public sealed class SyntaxErrorTests
 {
     private const string SuperHelp = "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`";
 
+    private const string MethodHelp = "a method of a class is declared with `function`; the word `method` belongs to interfaces";
     private const string OperatorHelp = "a class can declare + - * / // % ^ .. == < <= # & | ~ << >> [] []= and ()";
 
     private static Diagnostic Error(string source) => Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
@@ -105,6 +106,14 @@ public sealed class SyntaxErrorTests
     [InlineData("declare class A\n    operator >(o: A): boolean\nend\n", 2, "an operator `>` cannot be declared", "declare `operator <`: `a > b` calls it on `b` with `a`")]
     [InlineData("class A\n    operator and(o: A): boolean return true end\nend\n", 2, "an operator `and` cannot be declared", OperatorHelp)]
     [InlineData("class A\n    operator plus(o: A): A return self end\nend\n", 2, "`operator` is followed by a symbol, not by a name", OperatorHelp)]
+    [InlineData("class A\n    static method open(): nil end\n    x: number = 1\nend\n", 2, "unexpected `method`", MethodHelp)]
+    [InlineData("abstract class A\n    abstract method size(): number\n    x: number = 1\nend\n", 2, "unexpected `method`", MethodHelp)]
+    [InlineData("class A\n    static func open(): nil end\n    x: number = 1\nend\n", 2, "unexpected `func`", "the keyword is `function`")]
+    [InlineData("class A\n    static open(): nil end\n    x: number = 1\nend\n", 2, "missing `function`", "insert `function` before `open`")]
+    [InlineData("class A\n    size(unit: string): number return 1 end\n    x: number = 1\nend\n", 2, "missing `function`", "insert `function` before `size`")]
+    [InlineData("class A\n    size(unit) return 1 end\n    x: number = 1\nend\n", 2, "missing `function`", "insert `function` before `size`")]
+    [InlineData("interface A\n    size(): number\n    x: number\nend\n", 2, "missing `method`", "insert `method` before `size`")]
+    [InlineData("extend string\n    twice(): string return self .. self end\nend\n", 2, "missing `function`", "insert `function` before `twice`")]
     [InlineData("extend string\n    x: number = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     [InlineData("extend string\n    x = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     [InlineData("for i = 1, 3 do\n    guard i < 2 else break end\n    print(i)\nend\n", 2, "the `else` of a `guard` is followed by a value", "it is what the function returns; write `if not (...) then ... end` to run statements")]

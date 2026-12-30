@@ -57,6 +57,14 @@ internal static class SyntaxCorrections
         }
     }
 
+    /// <summary>Adds the <c>function</c> that is missing in front of <paramref name="name"/>.</summary>
+    public static void InsertFunction(IList<IToken> tokens, IToken name)
+    {
+        var keyword = new CommonToken(name) { Type = NebraParser.FUNCTION, Text = "function" };
+        tokens.Insert(name.TokenIndex, keyword);
+        for (var index = keyword.TokenIndex; index < tokens.Count; index++) ((IWritableToken)tokens[index]).TokenIndex = index;
+    }
+
     /// <summary>
     /// Makes <paramref name="keyword"/> a name, and so are the later uses of the same word that cannot
     /// be the keyword.

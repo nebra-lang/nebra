@@ -25,7 +25,7 @@ internal partial class IRVisitor
         else
         {
             diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor,
-                kindName == "method" ? "a method of a class is declared with `function`; the word `method` belongs to interfaces" : null, null, kindName);
+                Syntax.SyntaxMistake.HelpForMethod(kindName), null, kindName);
         }
 
         return parameters.Count == 0 ? AccessorKind.Getter : AccessorKind.Setter;
