@@ -125,6 +125,43 @@ public sealed class DeclaredSideHoverTests
     }
 
     [Fact]
+    public async Task AFileOfTheClientThatMayUseSharedCodeRunsOnTheClient()
+    {
+        await using var session = await LspSession.StartAsync(("nebra.toml", Config), ("src/client/hud.neb", "function {|draw|}draw(): nil\nend\n\ndraw()\n"));
+        await session.OpenAsync("src/client/hud.neb");
+
+        Assert.Contains("runs on the **client**", await session.HoverAsync("draw"));
+    }
+
+    [Fact]
+    public async Task EveryOverloadShowsItsOwnSide()
+    {
+        await using var session = await LspSession.StartAsync(("nebra.toml", Config), ("src/plain.neb", """
+            @side(server)
+            function {|onServer|}send(count: number): nil
+            end
+
+            @side(client)
+            function {|onClient|}send(text: string): nil
+            end
+            """));
+        await session.OpenAsync("src/plain.neb");
+
+        Assert.Contains("**server**", await session.HoverAsync("onServer"));
+        Assert.Contains("**client**", await session.HoverAsync("onClient"));
+    }
+
+    [Fact]
+    public async Task TheSideIsLeftOutWhenTheMarkersAreOff()
+    {
+        await using var session = await Start();
+        session.ChangeSettings(new Newtonsoft.Json.Linq.JObject { ["sideMarkers"] = "off" });
+        await session.OpenAsync("src/server/store.neb");
+
+        Assert.DoesNotContain("runs on", await session.HoverAsync("function"));
+    }
+
+    [Fact]
     public async Task AModuleGivesItsSideToItsMembers()
     {
         await using var session = await LspSession.StartAsync(

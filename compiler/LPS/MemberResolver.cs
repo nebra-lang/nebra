@@ -18,6 +18,7 @@ public static class MemberResolver
     {
         var extension = FindExtension(receiverType, memberName, types)?.ReturnType;
         if (extension != null && Type.MethodLibraryOf(WithoutNil(receiverType)) != null) return extension;
+        if (WithoutNil(receiverType) is StructType structType) return structType.Fields.Find(field => field.Name.Name == memberName)?.Type ?? extension;
 
         foreach (var owner in MemberOwners(receiverType))
         {

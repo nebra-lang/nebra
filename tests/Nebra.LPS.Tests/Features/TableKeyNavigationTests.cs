@@ -142,6 +142,28 @@ public sealed class TableKeyNavigationTests
     }
 
     [Fact]
+    public async Task TheTypeOfAKeyIsFound()
+    {
+        await using var session = await LspSession.StartAsync(("src/main.neb", """
+            class {|class|}Money
+            end
+
+            interface Order
+                price: Money
+                nested: { size: Money }
+            end
+
+            local order: Order = { {|key|}price = new Money(), nested = { {|nested|}size = new Money() } }
+            print(order.nested.{|use|}size)
+            """));
+        await session.OpenAsync("src/main.neb");
+
+        Assert.Equal([session.Location("class")], await session.TypeDefinitionAsync("key"));
+        Assert.Equal([session.Location("class")], await session.TypeDefinitionAsync("nested"));
+        Assert.Equal([session.Location("class")], await session.TypeDefinitionAsync("use"));
+    }
+
+    [Fact]
     public async Task ATextThatNamesNoFieldStaysAText()
     {
         await using var session = await LspSession.StartAsync(("src/main.neb", "local names: { [string]: number } = {}\nprint(names[\"{|key|}one\"], \"{|text|}one\")\n"));
