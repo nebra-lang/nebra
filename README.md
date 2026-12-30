@@ -327,6 +327,7 @@ Three runnable projects in [`examples/`](examples/):
 - [`zoo-app/`](examples/zoo-app/) - an app that consumes both libraries via the package manager. Demonstrates cross-language imports and standalone binary bundling.
 
 ```bash
+(cd examples/nebra-strings && nebra build)   # packages ship their built Lua
 cd examples/zoo-app
 nebra install      # pulls nebra-strings + lua-math
 nebra run          # → Welcome, Whiskers! …

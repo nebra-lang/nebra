@@ -1,4 +1,5 @@
 ﻿using System.Reflection;
+using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
 using Nebra.Syntax;
@@ -48,6 +49,11 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
             else if (context.Config.SourceExists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
             {
                 LoadDeclFile(context, fullPath);
+            }
+            else
+            {
+                context.Diag.Report(TextSpan.Empty, DiagnosticCode.WrnGlobalsWithoutEffect, globPath,
+                    File.Exists(fullPath) ? "is no '.d.neb' file" : "does not exist");
             }
         }
 
@@ -223,6 +229,21 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         return InstalledPackages.Discover(context.Config.ProjectRoot);
     }
 
+    /// <summary>Warns once about each disabled name that neither the Lua library nor one of the other embedded libraries has.</summary>
+    private static void ReportUnknownStdlibNames(PassContext context, IRScript script, HashSet<string> disabled)
+    {
+        var libraries = typeof(ResolveLibsPass).Assembly.GetManifestResourceNames()
+            .Where(resource => resource.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
+            .Select(resource => ExtractLogicalName(resource)[..^".d.neb".Length])
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var name in disabled.Where(name => !libraries.Contains(name.Split('.')[0]) && !StdlibNames.IsDeclared(script, name)))
+        {
+            if (context.Cache.TryAdd($"unknown_stdlib_name:{name}", true))
+                context.Diag.Report(TextSpan.Empty, DiagnosticCode.WrnUnknownStdlibName, name);
+        }
+    }
+
     private static void LoadDeclFile(PassContext context, string filePath)
     {
         string source;
@@ -259,7 +280,10 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
             if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, context.Config) is not { } file) continue;
 
             if (disabled is { Count: > 0 })
+            {
+                ReportUnknownStdlibNames(context, file.Hir, disabled);
                 ApplyStdlibDisable(file.Hir, disabled);
+            }
 
             pkg.Files.Add(file);
         }

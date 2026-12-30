@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -49,7 +48,7 @@ public static class GitHubLogin
             {
                 case null:
                     var credentials = await StoreAsync(answer.Value);
-                    Console.WriteLine($"Logged in to GitHub as {credentials.Login}.");
+                    Console.WriteLine(Describe(credentials));
                     return 0;
                 case "authorization_pending":
                     continue;
@@ -89,12 +88,28 @@ public static class GitHubLogin
     /// <summary><c>nebra whoami</c>: names the GitHub account the stored token belongs to.</summary>
     public static async Task<int> WhoAmIAsync()
     {
-        var credentials = await CurrentAsync();
-        Console.WriteLine(credentials == null ? "Not logged in; run `nebra login`." : $"Logged in to GitHub as {credentials.Login}.");
-        return credentials == null ? 1 : 0;
+        try
+        {
+            var credentials = await CurrentAsync();
+            Console.WriteLine(credentials == null ? "Not logged in; run `nebra login`." : Describe(credentials));
+            return credentials == null ? 1 : 0;
+        }
+        catch (PackageManagerException exception)
+        {
+            await Console.Error.WriteLineAsync($"error: {exception.Message}");
+            return 1;
+        }
     }
 
-    /// <summary>The stored token, renewed first when it has expired; <c>null</c> when there is none that works.</summary>
+    private static string Describe(Credentials credentials)
+    {
+        return credentials.Login.Length == 0 ? "Logged in to GitHub." : $"Logged in to GitHub as {credentials.Login}.";
+    }
+
+    /// <summary>
+    /// The stored token, renewed first when it has expired; <c>null</c> when there is none that works.
+    /// Throws when it cannot be renewed because GitHub is out of reach.
+    /// </summary>
     public static async Task<string?> TokenAsync() => (await CurrentAsync())?.AccessToken;
 
     private static async Task<Credentials?> CurrentAsync()
@@ -110,7 +125,8 @@ public static class GitHubLogin
             ["grant_type"] = "refresh_token",
             ["refresh_token"] = credentials.RefreshToken,
         });
-        if (renewed == null || renewed.Value.TryGetProperty("error", out _)) return null;
+        if (renewed == null) throw new PackageManagerException("the GitHub login has to be renewed, but GitHub cannot be reached");
+        if (renewed.Value.TryGetProperty("error", out _)) return null;
         return await StoreAsync(renewed.Value);
     }
 
@@ -151,12 +167,14 @@ public static class GitHubLogin
 
     private static async Task<string> LoginNameAsync(string token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await Http.SendAsync(request);
-        if (!response.IsSuccessStatusCode) return "";
-        using var user = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return user.RootElement.GetProperty("login").GetString() ?? "";
+        try
+        {
+            return await new GitHubClient(token).LoginNameAsync();
+        }
+        catch (PackageManagerException)
+        {
+            return "";
+        }
     }
 
     private static async Task<JsonElement?> PostFormAsync(string url, Dictionary<string, string> form)

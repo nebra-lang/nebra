@@ -39,6 +39,7 @@ public sealed class PackageSourceTests
         var build = ProjectBuild.Run(null,
             ("nebra_modules/lib/nebra.toml", Manifest),
             ("nebra_modules/lib/src/model/player.neb", Player),
+            ("nebra_modules/lib/model/player.lua", "return {}\n"),
             ("src/main.neb", "import { Player } from \"lib/model/player\"\n\nclass Keeper extends Player\nend\n\nprint(new Keeper(), reflect.get(\"model/player::Player\"), reflect.get(\"model/player::Missing\"), reflect.get(\"other::Player\"))\n"));
 
         Assert.Contains("\"model/player::Player\"", build.Lua("src/main.neb"));

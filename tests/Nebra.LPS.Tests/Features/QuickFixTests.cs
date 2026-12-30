@@ -19,22 +19,10 @@ public sealed class QuickFixTests
         var fix = Assert.Single(actions, action => action.Title == title);
         var changed = session.Apply(fix.Edit);
 
-        var recheck = changed.ContainsKey(path) ? null : session.NextDiagnostics(path);
         var version = 2;
-        IReadOnlyList<OmniSharp.Extensions.LanguageServer.Protocol.Models.Diagnostic> after = [];
-        foreach (var (file, text) in changed)
-        {
-            var published = await session.ChangeAsync(file, text, version++);
-            if (file == path) after = published;
-        }
+        foreach (var (file, text) in changed) await session.ChangeAsync(file, text, version++);
 
-        if (recheck != null)
-        {
-            after = await recheck;
-            while (after.Any(candidate => candidate.Code?.String == code)) after = await session.NextDiagnostics(path);
-        }
-
-        Assert.DoesNotContain(after, candidate => candidate.Code?.String == code);
+        var after = await session.DiagnosticsWithout(path, code);
         Assert.DoesNotContain(after, candidate => candidate.Severity == OmniSharp.Extensions.LanguageServer.Protocol.Models.DiagnosticSeverity.Error);
         return changed;
     }

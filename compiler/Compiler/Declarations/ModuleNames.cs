@@ -21,8 +21,8 @@ internal sealed class ModuleNames
         var installed = context.Cache.TryGetValue(InstalledPackages.CacheKey, out var cached) && cached is IReadOnlyList<InstalledPackage> packages ? packages : [];
         foreach (var package in installed)
         {
-            _roots.Add((Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? ".")), package.Name));
-            _roots.Add((Path.GetFullPath(package.RootPath), package.Name));
+            _roots.Add((Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest?.Source ?? ".")), package.InstalledName));
+            _roots.Add((Path.GetFullPath(package.RootPath), package.InstalledName));
         }
 
         _roots.AddRange(config.Code.Libs.Select(library => (Path.GetFullPath(Path.Combine(config.ProjectRoot, library)), (string?)null)));

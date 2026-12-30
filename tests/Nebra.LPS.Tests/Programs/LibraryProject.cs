@@ -8,8 +8,8 @@ namespace Nebra.LPS.Tests.Programs;
 
 /// <summary>
 /// The library in <c>test/library/toolbox</c>, built into a temporary directory, and projects using
-/// it: installed either with its sources or as its build output, which holds only Lua and the
-/// generated declarations.
+/// it: installed either with its sources beside its Lua or as its build output, which holds only Lua
+/// and the generated declarations.
 /// </summary>
 internal sealed class LibraryProject : IDisposable
 {
@@ -41,6 +41,9 @@ internal sealed class LibraryProject : IDisposable
         File.WriteAllText(configuration, _settings + File.ReadAllText(configuration) + mangling);
 
         Library = Compile("toolbox", Path.Combine("toolbox", "out"));
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(_root, "toolbox", "out"), "*.lua", SearchOption.AllDirectories))
+            Write(Path.Combine("toolbox", Path.GetRelativePath(Path.Combine(_root, "toolbox", "out"), file)), File.ReadAllText(file));
+
         Declarations = DeclarationsOf(Library);
         Write(Path.Combine("toolbox", "out", DeclGenPass.FileNameOf(Library.Config)), Declarations);
     }

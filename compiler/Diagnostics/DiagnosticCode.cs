@@ -180,6 +180,23 @@ public enum DiagnosticCode
     [Help("use a loop with 'break' or 'continue', or raise the target to a Lua version with 'goto'")]
     ErrGotoUnsupported = 0x1012,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the package of '{0}' ships no Lua for it, so loading it fails at runtime: there is no '{1}'")]
+    [Help("a package is not compiled with the project that uses it; build the package so its output is there, or use 'import type' for types")]
+    WrnPackageModuleWithoutLua = 0x1013,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' in 'globals' of nebra.toml {1}, so it declares nothing")]
+    WrnGlobalsWithoutEffect = 0x1014,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' in [stdlib] disabled of nebra.toml is not part of the standard library")]
+    [Help("name a global or package such as 'io', or a member such as 'string.dump'")]
+    WrnUnknownStdlibName = 0x1015,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("Alternative boolean operator '{0}' is disabled in the configuration. Enable [code] alt_boolean_operators = true to use it, or use '{1}' instead.")]

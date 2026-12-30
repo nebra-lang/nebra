@@ -50,6 +50,26 @@ public sealed class DiagnosticsCollector
     }
 
     /// <summary>
+    /// Returns the diagnostics last published for <paramref name="uri"/> as soon as they satisfy
+    /// <paramref name="condition"/>, however many are published before.
+    /// </summary>
+    public async Task<IReadOnlyList<Diagnostic>> WaitUntil(DocumentUri uri, Func<IReadOnlyList<Diagnostic>, bool> condition)
+    {
+        while (true)
+        {
+            Task next;
+            lock (_gate)
+            {
+                if (_latest.TryGetValue(uri, out var diagnostics) && condition(diagnostics)) return diagnostics;
+
+                next = WaitForNext(uri);
+            }
+
+            await next;
+        }
+    }
+
+    /// <summary>
     /// Returns the diagnostics last published for <paramref name="uri"/>, waiting for the first
     /// publication when there has been none yet.
     /// </summary>

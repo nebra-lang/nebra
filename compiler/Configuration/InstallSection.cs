@@ -18,10 +18,4 @@ public sealed class InstallSection
     /// Reserved for Phase 5.
     /// </summary>
     public bool AllowScripts { get; set; } = false;
-
-    internal void Merge(InstallSection section)
-    {
-        Linker = Config.MergeVal(Linker, section.Linker, LinkerKind.Auto);
-        AllowScripts = Config.MergeVal(AllowScripts, section.AllowScripts, false);
-    }
 }

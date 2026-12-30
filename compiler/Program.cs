@@ -32,7 +32,7 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--test")
         {
             var testFile = Path.Combine(Environment.CurrentDirectory, "..", "..", "test.neb");
-            return await RunBuildFilesAsync([testFile]);
+            return await RunBuildAsync([testFile]);
         }
 #endif
 
@@ -43,35 +43,36 @@ internal static class Program
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "help";
         if (command == "--version") command = "version";
+        var arguments = ProjectDirectory.Enter(command, args.Skip(1).ToArray());
 
         var exit = CommandHelp.TryAnswer(command, args.Skip(1).ToArray()) ?? command switch
         {
-            "build" => await RunBuildAsync(args.Skip(1).ToArray()),
-            "watch" => await RunWatchAsync(args.Skip(1).ToArray()),
-            "run" => await RunExecuteAsync(args.Skip(1).ToArray()),
+            "build" => await RunBuildAsync(arguments),
+            "watch" => await RunWatchAsync(arguments),
+            "run" => await RunExecuteAsync(arguments),
             "lps" => await RunLpsAsync(),
             "init" => RunInit(),
-            "migrate" => Migrator.Run(args.Skip(1).ToArray()),
-            "create" => await RunCreateAsync(args.Skip(1).ToArray()),
-            "install" => await RunInstallAsync(args.Skip(1).ToArray()),
-            "add" => await RunAddAsync(args.Skip(1).ToArray()),
-            "remove" or "rm" => await RunRemoveAsync(args.Skip(1).ToArray()),
-            "registry" => await RunRegistryAsync(args.Skip(1).ToArray()),
-            "pm" => await RunPmAsync(args.Skip(1).ToArray()),
-            "docs" => await RunDocsAsync(args.Skip(1).ToArray()),
-            "test" => await RunTestAsync(args.Skip(1).ToArray()),
-            "compile" => await RunCompileAsync(args.Skip(1).ToArray()),
-            "repl" => await RunReplAsync(args.Skip(1).ToArray()),
-            "upgrade" => await Upgrader.RunUpgradeAsync(args.Skip(1).ToArray()),
+            "migrate" => Migrator.Run(arguments),
+            "create" => await RunCreateAsync(arguments),
+            "install" => await RunInstallAsync(arguments),
+            "add" => await RunAddAsync(arguments),
+            "remove" or "rm" => await RunRemoveAsync(arguments),
+            "registry" => await RunRegistryAsync(arguments),
+            "pm" => await RunPmAsync(arguments),
+            "docs" => await RunDocsAsync(arguments),
+            "test" => await RunTestAsync(arguments),
+            "compile" => await RunCompileAsync(arguments),
+            "repl" => await RunReplAsync(arguments),
+            "upgrade" => await Upgrader.RunUpgradeAsync(arguments),
             "check" => await Upgrader.RunCheckAsync(),
-            "_upgrade_apply" => await Upgrader.RunDeferredApplyAsync(args.Skip(1).ToArray()),
+            "_upgrade_apply" => await Upgrader.RunDeferredApplyAsync(arguments),
             "login" => await GitHubLogin.LoginAsync(),
             "logout" => GitHubLogin.Logout(),
             "whoami" => await GitHubLogin.WhoAmIAsync(),
-            "publish" => await RunPublishAsync(args.Skip(1).ToArray()),
-            "unpublish" => await RunUnpublishAsync(args.Skip(1).ToArray()),
-            "scope" => await RunScopeAsync(args.Skip(1).ToArray()),
-            "use" => Trampoline.RunUse(args.Skip(1).ToArray()),
+            "publish" => await RunPublishAsync(arguments),
+            "unpublish" => await RunUnpublishAsync(arguments),
+            "scope" => await RunScopeAsync(arguments),
+            "use" => Trampoline.RunUse(arguments),
             "unuse" => Trampoline.RunUnuse(),
             "version" => RunVersion(),
             _ => RunUnknown(command)
@@ -84,11 +85,35 @@ internal static class Program
 
     private static async Task<int> RunBuildAsync(string[] args)
     {
-        var fileArgs = args.Where(argument => argument != "--no-clean").ToArray();
-        if (fileArgs.Length > 0)
-            return await RunBuildFilesAsync(fileArgs);
+        var sources = SourceArguments.Parse(args, ProjectDirectory.StartedIn);
+        var unknown = sources.Others.Where(argument => argument != "--no-clean")
+            .Select(argument => $"unexpected argument '{argument}'. Usage: nebra build [--no-clean] [nebra.toml] [files...]");
+        if (await ReportErrorsAsync([.. sources.Errors, .. unknown])) return 1;
+        if (!TryLoadConfigOf(sources, out var config)) return 1;
 
-        return await RunBuildProjectAsync(cleanOutput: fileArgs.Length == args.Length);
+        return sources.Files.Count > 0
+            ? await RunBuildFilesAsync(sources, config)
+            : await CompileProjectAsync(config, runScripts: true, cleanOutput: sources.Others.Count == 0);
+    }
+
+    /// <summary>Prints <paramref name="errors"/> and returns whether there are any.</summary>
+    private static async Task<bool> ReportErrorsAsync(IReadOnlyCollection<string> errors)
+    {
+        foreach (var error in errors) await Console.Error.WriteLineAsync($"error: {error}");
+        return errors.Count > 0;
+    }
+
+    /// <summary>
+    /// Loads the configuration <paramref name="sources"/> are compiled with. Source files that
+    /// belong to no project are compiled with the defaults, wherever nebra was started.
+    /// </summary>
+    private static bool TryLoadConfigOf(SourceArguments sources, out Config config)
+    {
+        if (sources.Files.Count == 0 || sources.ConfigPath != null)
+            return TryLoadProjectConfig(sources.ConfigPath ?? Path.Combine(Environment.CurrentDirectory, ProjectDirectory.ConfigFileName), out config);
+
+        config = new Config();
+        return true;
     }
 
     /// <summary>
@@ -106,13 +131,6 @@ internal static class Program
 
         config = Config.LoadFromFile(configPath)!;
         return config != null;
-    }
-
-    private static async Task<int> RunBuildProjectAsync(bool cleanOutput)
-    {
-        var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-        if (!TryLoadProjectConfig(configPath, out var config)) return 1;
-        return await CompileProjectAsync(config, runScripts: true, cleanOutput);
     }
 
     /// <summary>
@@ -177,6 +195,12 @@ internal static class Program
         var success = compiler.Compile();
         await PrintDiagnosticsAsync(compiler);
         if (!success)
+        {
+            await Console.Error.WriteLineAsync("Build FAILED.");
+            return 1;
+        }
+
+        if (runScripts && await ReportErrorsAsync(AssetCopier.Problems(config, Environment.CurrentDirectory, outDir)))
         {
             await Console.Error.WriteLineAsync("Build FAILED.");
             return 1;
@@ -266,7 +290,7 @@ internal static class Program
         var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
         if (!File.Exists(configPath))
         {
-            await Console.Error.WriteLineAsync("error: nebra.toml not found in current directory. Run 'nebra init' first.");
+            await Console.Error.WriteLineAsync("error: nebra.toml not found in the current directory or above it. Run 'nebra init' first.");
             return 1;
         }
 
@@ -442,40 +466,9 @@ internal static class Program
             await Console.Error.WriteLineAsync(Nebra.Diagnostics.DiagnosticRenderer.Render(diag) + "\n");
     }
 
-    private static async Task<int> RunBuildFilesAsync(string[] fileArgs)
+    private static async Task<int> RunBuildFilesAsync(SourceArguments sources, Config config)
     {
-        Config? config = null;
-        var nebraFiles = new List<string>();
-
-        foreach (var arg in fileArgs)
-        {
-            var fullPath = Path.GetFullPath(arg);
-            if (fullPath.EndsWith(".toml", StringComparison.OrdinalIgnoreCase) ||
-                fullPath.EndsWith("nebra.toml", StringComparison.OrdinalIgnoreCase))
-            {
-                config = Config.LoadFromFile(fullPath);
-            }
-            else if (fullPath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) &&
-                     !fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            {
-                if (File.Exists(fullPath))
-                    nebraFiles.Add(fullPath);
-                else
-                    await Console.Error.WriteLineAsync($"File not found: {arg}");
-            }
-            else
-            {
-                await Console.Error.WriteLineAsync($"Unknown file type: {arg}");
-            }
-        }
-
-        config ??= new Config();
-
-        if (nebraFiles.Count == 0)
-        {
-            await Console.Error.WriteLineAsync("No .neb files specified.");
-            return 1;
-        }
+        var nebraFiles = sources.Files;
 
         var compiler = new NebraCompiler { Config = config };
         foreach (var file in nebraFiles)
@@ -490,33 +483,56 @@ internal static class Program
         }
 
         var outDir = Path.Combine(Environment.CurrentDirectory, config.Output);
+        if (await ReportErrorsAsync(AssetCopier.Problems(config, Environment.CurrentDirectory, outDir)))
+        {
+            await Console.Error.WriteLineAsync("Build FAILED.");
+            return 1;
+        }
+
         Directory.CreateDirectory(outDir);
-
-        var baseDir = nebraFiles.Count == 1
-            ? Path.GetDirectoryName(nebraFiles[0])!
-            : FindCommonParent(nebraFiles);
-
-        await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
+        await WriteOutputFilesAsync(compiler, BaseDirectoryOf(compiler, sources, config), outDir, config, declarations: sources.ConfigPath == null);
 
         Console.WriteLine($"Build SUCCESS — {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
         return 0;
     }
 
     /// <summary>
-    /// Writes the generated Lua for every file this project owns. Files pulled in from outside
-    /// <paramref name="baseDir"/> - a dependency's sources under <c>nebra_modules/</c>, a path
-    /// from <c>[code] libs</c> - are compiled into the type universe but never written: their
-    /// relative path would escape <paramref name="outDir"/> and land back in the dependency,
-    /// overwriting the output that dependency built under its own configuration.
+    /// The directory whose layout the output of a build of single files mirrors: the source
+    /// directory when all of them lie in it, as in a build of the project, and otherwise the
+    /// deepest one they share with the files they import.
     /// </summary>
-    /// <summary>Where the Lua of <paramref name="file"/> is written; <c>null</c> for a file that is not written.</summary>
+    private static string BaseDirectoryOf(NebraCompiler compiler, SourceArguments sources, Config config)
+    {
+        var sourceDirectory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, config.Source));
+        if (sources.ConfigPath != null && sources.Files.All(file => IsUnderDirectory(file, sourceDirectory))) return sourceDirectory;
+
+        var project = sources.ConfigPath == null ? null : Environment.CurrentDirectory;
+        var imported = compiler.AllPackages.SelectMany(package => package.Files)
+            .Where(file => file is { GeneratedLua: not null, IsDeclarationFile: false } && !string.IsNullOrEmpty(file.Filename))
+            .Select(file => Path.GetFullPath(file.Filename!))
+            .Where(file => !IsInstalled(file) && (project == null || IsUnderDirectory(file, project)));
+        return FindCommonParent([.. sources.Files, .. imported]);
+    }
+
+    private static bool IsInstalled(string file)
+    {
+        return file.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(InstalledPackages.ModulesDirName);
+    }
+
+    /// <summary>
+    /// Where the Lua of <paramref name="file"/> is written; <c>null</c> for a file that is not.
+    /// Files pulled in from outside <paramref name="baseDir"/> - a dependency's sources under
+    /// <c>nebra_modules/</c>, a path from <c>[code] libs</c> - are compiled into the type universe
+    /// but never written: their relative path would escape <paramref name="outDir"/> and land back
+    /// in the dependency, overwriting the output that dependency built under its own configuration.
+    /// </summary>
     private static string? OutputPathOf(Nebra.IR.PreparsedFile file, string baseDir, string fullBaseDir, string outDir)
     {
         if (file.GeneratedLua == null || file.IsDeclarationFile) return null;
         if (file.Filename != null && !IsUnderDirectory(file.Filename, fullBaseDir)) return null;
+        if (file.Filename != null && IsInstalled(Path.GetRelativePath(baseDir, file.Filename))) return null;
 
-        var relativePath = Path.GetRelativePath(baseDir, file.Filename ?? "output.lua");
-        return Path.Combine(outDir, Path.ChangeExtension(relativePath, ".lua"));
+        return GeneratedPathOf(file.Filename ?? "output.lua", baseDir, outDir);
     }
 
     /// <summary>The positions of the files written to <paramref name="outDir"/>, named relative to the working directory.</summary>
@@ -524,7 +540,7 @@ internal static class Program
     {
         var fullBaseDir = Path.GetFullPath(baseDir);
         var locations = new SourceLocations();
-        foreach (var file in compiler.Packages.Values.SelectMany(package => package.Files))
+        foreach (var file in compiler.AllPackages.SelectMany(package => package.Files))
         {
             if (file.Filename == null || file.GeneratedLineSources == null) continue;
             if (OutputPathOf(file, baseDir, fullBaseDir, outDir) is not { } outputPath) continue;
@@ -535,11 +551,15 @@ internal static class Program
         return locations;
     }
 
-    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string baseDir, string outDir, Config config)
+    /// <summary>
+    /// Writes the generated Lua of the project's files, the modules they import included, its
+    /// declarations unless <paramref name="declarations"/> is <c>false</c>, and its assets.
+    /// </summary>
+    private static async Task WriteOutputFilesAsync(NebraCompiler compiler, string baseDir, string outDir, Config config, bool declarations = true)
     {
         var fullBaseDir = Path.GetFullPath(baseDir);
 
-        foreach (var pkg in compiler.Packages.Values)
+        foreach (var pkg in compiler.AllPackages)
         {
             foreach (var file in pkg.Files)
             {
@@ -559,87 +579,36 @@ internal static class Program
             }
         }
 
-        if (compiler.Cache.TryGetValue("GeneratedDeclarations", out var declObj) && declObj is string declContent)
+        if (declarations && compiler.Cache.TryGetValue("GeneratedDeclarations", out var declObj) && declObj is string declContent)
         {
             var declPath = Path.Combine(outDir, DeclGenPass.FileNameOf(config));
             await File.WriteAllTextAsync(declPath, declContent);
         }
-        
-        await CopyAssetsAsync(outDir, config);
+
+        foreach (var problem in AssetCopier.Problems(config, Environment.CurrentDirectory, outDir))
+        {
+            await Console.Error.WriteLineAsync($"warning: {problem}");
+        }
+
+        AssetCopier.Copy(config, Environment.CurrentDirectory, outDir);
     }
 
     /// <summary>
     /// Reports whether <paramref name="path"/> sits inside <paramref name="fullRoot"/>, which is
     /// expected to be an absolute path already.
     /// </summary>
-    private static bool IsUnderDirectory(string path, string fullRoot)
+    internal static bool IsUnderDirectory(string path, string fullRoot)
     {
-        var full = Path.GetFullPath(path);
-        if (full.Equals(fullRoot, StringComparison.OrdinalIgnoreCase)) return true;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var root = Path.TrimEndingDirectorySeparator(fullRoot);
+        if (full.Equals(root, comparison)) return true;
 
-        var prefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
-        return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return full.StartsWith(prefix, comparison);
     }
 
-    private static async Task CopyAssetsAsync(string outDir, Config config)
-    {
-        if (config.Assets.Count == 0) return;
-        Console.WriteLine($"Copying assets from '{config.Name}' to '{outDir}'.");
-
-        // Asset paths are resolved relative to the PROJECT ROOT (where
-        // `nebra.toml` lives, i.e. the current working directory at build time),
-        // not the common parent of source files. This lets manifests like
-        // `Package.toml` sit next to `nebra.toml` outside `src/` and still be
-        // copied into the output.
-        var projectRoot = Environment.CurrentDirectory;
-
-        foreach (var (srcRelPath, destRelPath) in config.Assets)
-        {
-            var srcPath = Path.Combine(projectRoot, srcRelPath);
-            var destPath = Path.Combine(outDir, destRelPath);
-
-            if (Directory.Exists(srcPath))
-            {
-                CopyDirectoryRecursive(srcPath, destPath);
-                continue;
-            }
-
-            if (!File.Exists(srcPath))
-            {
-                await Console.Error.WriteLineAsync($"File not found: {srcRelPath}! Skipping.");
-                continue;
-            }
-
-            var parentDir = Path.GetDirectoryName(destPath);
-            if (!string.IsNullOrEmpty(parentDir))
-                Directory.CreateDirectory(parentDir);
-
-            File.Copy(srcPath, destPath, true);
-        }
-    }
-
-    /// <summary>
-    /// Mirrors <paramref name="src"/> into <paramref name="dest"/>, creating
-    /// destination directories as needed and overwriting existing files. Used
-    /// by <see cref="CopyAssetsAsync"/> when an asset entry points at a
-    /// directory (e.g. a UI bundle) rather than a single file.
-    /// </summary>
-    private static void CopyDirectoryRecursive(string src, string dest)
-    {
-        Directory.CreateDirectory(dest);
-        foreach (var file in Directory.GetFiles(src))
-        {
-            var name = Path.GetFileName(file);
-            File.Copy(file, Path.Combine(dest, name), true);
-        }
-        foreach (var dir in Directory.GetDirectories(src))
-        {
-            var name = Path.GetFileName(dir);
-            CopyDirectoryRecursive(dir, Path.Combine(dest, name));
-        }
-    }
-
-    private static string FindCommonParent(List<string> paths)
+    internal static string FindCommonParent(List<string> paths)
     {
         if (paths.Count == 0) return Environment.CurrentDirectory;
         var dirs = paths.Select(p => Path.GetDirectoryName(p) ?? "").ToList();
@@ -656,49 +625,15 @@ internal static class Program
 
     private static async Task<int> RunExecuteAsync(string[] fileArgs)
     {
-        Config? config = null;
-        var nebraFiles = new List<string>();
-        var passThroughArgs = new List<string>();
-        var parsingNebraArgs = true;
+        var sources = SourceArguments.Parse(fileArgs, ProjectDirectory.StartedIn);
+        if (await ReportErrorsAsync(sources.Errors)) return 1;
+        if (!TryLoadConfigOf(sources, out var config)) return 1;
 
-        foreach (var arg in fileArgs)
-        {
-            if (!parsingNebraArgs)
-            {
-                passThroughArgs.Add(arg);
-                continue;
-            }
-
-            if (arg == "--")
-            {
-                parsingNebraArgs = false;
-                continue;
-            }
-
-            var fullPath = Path.GetFullPath(arg);
-            if (fullPath.EndsWith(".toml", StringComparison.OrdinalIgnoreCase) ||
-                fullPath.EndsWith("nebra.toml", StringComparison.OrdinalIgnoreCase))
-            {
-                config = Config.LoadFromFile(fullPath);
-            }
-            else if (fullPath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) &&
-                     !fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            {
-                if (File.Exists(fullPath)) nebraFiles.Add(fullPath);
-                else await Console.Error.WriteLineAsync($"File not found: {arg}");
-            }
-            else
-            {
-                passThroughArgs.Add(arg);
-            }
-        }
-
+        var nebraFiles = sources.Files.ToList();
+        var passThroughArgs = sources.Others.Concat(sources.AfterSeparator).ToList();
         var projectMode = nebraFiles.Count == 0;
         if (projectMode)
         {
-            var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-            if (config == null && !TryLoadProjectConfig(configPath, out config)) return 1;
-
             if (config.TypesOnly)
             {
                 await Console.Error.WriteLineAsync("error: cannot run a types-only project (no executable code).");
@@ -721,10 +656,6 @@ internal static class Program
                 return 1;
             }
         }
-        else
-        {
-            config ??= new Config();
-        }
 
         var compiler = new NebraCompiler { Config = config };
         foreach (var file in nebraFiles)
@@ -740,7 +671,7 @@ internal static class Program
 
         var baseDir = projectMode
             ? Path.Combine(Environment.CurrentDirectory, config.Source)
-            : (nebraFiles.Count == 1 ? Path.GetDirectoryName(nebraFiles[0])! : FindCommonParent(nebraFiles));
+            : BaseDirectoryOf(compiler, sources, config);
 
         using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
         var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
@@ -749,7 +680,11 @@ internal static class Program
         await WriteOutputFilesAsync(compiler, baseDir, outDir, config);
 
         string? entryPath;
-        if (!string.IsNullOrEmpty(config.Entry))
+        if (sources.Files.Count == 1)
+        {
+            entryPath = GeneratedPathOf(sources.Files[0], baseDir, outDir);
+        }
+        else if (projectMode && !string.IsNullOrEmpty(config.Entry))
         {
             string rel;
             if (config.Entry.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
@@ -768,45 +703,49 @@ internal static class Program
         }
         else
         {
-            entryPath = ResolveDefaultEntry(outDir, baseDir, nebraFiles);
+            entryPath = ResolveDefaultEntry(outDir) ?? (nebraFiles.Count == 1 ? GeneratedPathOf(nebraFiles[0], baseDir, outDir) : null);
             if (entryPath == null)
             {
-                await Console.Error.WriteLineAsync(
-                    "nebra run: could not determine entry file. Set [entry] in nebra.toml, " +
-                    "or add a 'main.neb' / 'index.neb' to your source root.");
+                await Console.Error.WriteLineAsync(projectMode
+                    ? "nebra run: could not determine entry file. Set `entry` in nebra.toml, or add a 'main.neb' / 'index.neb' to your source root."
+                    : "nebra run: could not determine which of the files to run. Name one of them 'main.neb', or give only the one to run; what it imports is compiled with it.");
                 return 1;
             }
         }
 
-        using var runtime = new NebraRuntime { ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
-        runtime.AddPackagePath(outDir);
-
         var modulesDir = Path.Combine(Environment.CurrentDirectory, "nebra_modules");
-        if (Directory.Exists(modulesDir))
-            runtime.AddPackagePath(modulesDir);
+        string[] packagePath = projectMode ? [outDir, modulesDir] : [outDir, .. ModuleRootsOf(baseDir, outDir, entryPath, config), modulesDir];
+        Environment.CurrentDirectory = ProjectDirectory.StartedIn;
 
+        using var runtime = new NebraRuntime { ErrorTranslator = SourceLocationsOf(compiler, baseDir, outDir).Translate };
+        runtime.AddPackagePath(packagePath);
         runtime.SetArguments(passThroughArgs);
         if (temporary != null) runtime.BeforeExit(temporary.Delete);
 
         return runtime.RunFile(entryPath) ? 0 : 1;
     }
 
-    private static string? ResolveDefaultEntry(string outDir, string baseDir, List<string> nebraFiles)
+    /// <summary>
+    /// Where the modules a single file imports are found in <paramref name="outDir"/> when they were
+    /// not compiled from the source directory: next to the file, and where the source directory went.
+    /// </summary>
+    private static IEnumerable<string> ModuleRootsOf(string baseDir, string outDir, string entryPath, Config config)
     {
-        foreach (var candidate in new[] { "main.lua", "index.lua", "init.lua" })
-        {
-            var path = Path.Combine(outDir, candidate);
-            if (File.Exists(path)) return path;
-        }
+        yield return Path.GetDirectoryName(entryPath)!;
 
-        if (nebraFiles.Count == 1)
-        {
-            var rel = Path.GetRelativePath(baseDir, nebraFiles[0]);
-            var lua = Path.Combine(outDir, Path.ChangeExtension(rel, ".lua"));
-            if (File.Exists(lua)) return lua;
-        }
+        var sourceDirectory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, config.Source));
+        if (IsUnderDirectory(sourceDirectory, Path.GetFullPath(baseDir)))
+            yield return Path.GetFullPath(Path.Combine(outDir, Path.GetRelativePath(baseDir, sourceDirectory)));
+    }
 
-        return null;
+    private static string GeneratedPathOf(string file, string baseDir, string outDir)
+    {
+        return Path.Combine(outDir, Path.ChangeExtension(Path.GetRelativePath(baseDir, file), ".lua"));
+    }
+
+    private static string? ResolveDefaultEntry(string outDir)
+    {
+        return new[] { "main.lua", "index.lua", "init.lua" }.Select(candidate => Path.Combine(outDir, candidate)).FirstOrDefault(File.Exists);
     }
 
     private static async Task<int> RunLpsAsync()
@@ -840,23 +779,7 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Source));
         Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, defaults.Output));
 
-        var gitignorePath = Path.Combine(Environment.CurrentDirectory, ".gitignore");
-        var entries = new[] { $"{defaults.Output}/", "nebra_modules/" };
-        if (!File.Exists(gitignorePath))
-        {
-            File.WriteAllText(gitignorePath, string.Join('\n', entries) + "\n");
-        }
-        else
-        {
-            var content = File.ReadAllText(gitignorePath);
-            var toAppend = entries.Where(e => !content.Contains(e)).ToArray();
-            if (toAppend.Length > 0)
-            {
-                if (!content.EndsWith('\n')) content += "\n";
-                content += string.Join('\n', toAppend) + "\n";
-                File.WriteAllText(gitignorePath, content);
-            }
-        }
+        GitIgnore.Add(Environment.CurrentDirectory, defaults.Output, InstalledPackages.ModulesDirName);
 
         Console.WriteLine("Initialized Nebra project:");
         Console.WriteLine($"  nebra.toml");
@@ -1429,137 +1352,100 @@ internal static class Program
 
     #endregion
 
+    private const string AllowScripts = "--allow-scripts";
+
+    /// <summary>
+    /// Loads the <c>nebra.toml</c> of a command that is of no use without one. That there is none
+    /// is reported here, that it cannot be read has been already.
+    /// </summary>
+    private static bool TryLoadExistingProjectConfig(out Config config)
+    {
+        var configPath = Path.Combine(Environment.CurrentDirectory, ProjectDirectory.ConfigFileName);
+        if (File.Exists(configPath)) return TryLoadProjectConfig(configPath, out config);
+
+        Console.Error.WriteLine("error: nebra.toml not found in the current directory or above it. Run 'nebra init' first.");
+        config = new Config();
+        return false;
+    }
+
+    private static HashSet<string> AllowedScriptPackages(CommandArguments arguments)
+    {
+        var names = arguments.Value(AllowScripts) ?? "";
+        return names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+    }
+
     private static async Task<int> RunInstallAsync(string[] args)
     {
-        var frozen = args.Contains("--frozen");
-        var offline = args.Contains("--offline");
-        var noDev = args.Contains("--no-dev") || args.Contains("--production");
-        var noCache = args.Contains("--no-cache");
-        var (allowAll, allowList) = ParseAllowScripts(args);
-
-        var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-        var config = Config.LoadFromFile(configPath);
-        if (config == null)
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra install [--frozen] [--offline] [--no-dev] [--no-cache] [--allow-scripts[=<name>,...]]")
         {
-            await Console.Error.WriteLineAsync("error: nebra.toml not found in current directory. Run 'nebra init' first.");
-            return 1;
-        }
+            Switches = ["--frozen", "--offline", "--no-dev", "--production", "--no-cache", AllowScripts],
+            SwitchesWithList = [AllowScripts],
+        });
+        if (arguments == null || !TryLoadExistingProjectConfig(out var config)) return 1;
 
         var installer = new Installer();
         return await installer.InstallAsync(config, Environment.CurrentDirectory, new InstallOptions
         {
-            Frozen = frozen,
-            Offline = offline,
-            IncludeDev = !noDev,
-            NoRegistryCache = noCache,
-            AllowAllScripts = allowAll || config.Install.AllowScripts,
-            AllowedScriptPackages = allowList,
+            Frozen = arguments.Has("--frozen"),
+            Offline = arguments.Has("--offline"),
+            IncludeDev = !arguments.Has("--no-dev") && !arguments.Has("--production"),
+            NoRegistryCache = arguments.Has("--no-cache"),
+            AllowAllScripts = arguments.Has(AllowScripts) || config.Install.AllowScripts,
+            AllowedScriptPackages = AllowedScriptPackages(arguments),
         });
     }
 
     private static async Task<int> RunCreateAsync(string[] args)
     {
-        string? spec = null;
-        string? dir = null;
-        var skipSetup = false;
-        var offline = false;
-        var noCache = false;
-
-        foreach (var a in args)
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra create <spec_or_url> [dir] [--skip-setup] [--offline] [--no-cache]")
         {
-            switch (a)
-            {
-                case "--skip-setup": skipSetup = true; break;
-                case "--offline": offline = true; break;
-                case "--no-cache": noCache = true; break;
-                default:
-                    if (a.StartsWith("--"))
-                    {
-                        await Console.Error.WriteLineAsync($"error: unknown flag '{a}'");
-                        return 1;
-                    }
-                    if (spec == null) spec = a;
-                    else if (dir == null) dir = a;
-                    else
-                    {
-                        await Console.Error.WriteLineAsync($"error: unexpected argument '{a}'");
-                        return 1;
-                    }
-                    break;
-            }
-        }
+            Switches = ["--skip-setup", "--offline", "--no-cache"],
+            LeastPositional = 1,
+            MostPositional = 2,
+        });
+        if (arguments == null) return 1;
 
-        if (spec == null)
+        return await new ProjectCreator().CreateAsync(arguments.Positional[0], new CreateOptions
         {
-            await Console.Error.WriteLineAsync("error: missing template specifier. Usage: nebra create <spec_or_url> [dir]");
-            return 1;
-        }
-
-        var creator = new ProjectCreator();
-        return await creator.CreateAsync(spec, new CreateOptions
-        {
-            TargetDirectory = dir,
-            SkipSetup = skipSetup,
-            NoRegistryCache = noCache,
-            Offline = offline,
+            TargetDirectory = arguments.Positional.ElementAtOrDefault(1),
+            SkipSetup = arguments.Has("--skip-setup"),
+            NoRegistryCache = arguments.Has("--no-cache"),
+            Offline = arguments.Has("--offline"),
         });
     }
 
     private static async Task<int> RunPublishAsync(string[] args)
     {
-        var options = ReadOptions(args, out var positional);
-        if (options == null || positional.Count > 0)
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra publish [--scope <scope>] [--description <text>]")
         {
-            await Console.Error.WriteLineAsync("Usage: nebra publish [--scope <scope>] [--description <text>]");
-            return 1;
-        }
-
-        return await RegistryPublisher.PublishAsync(options.GetValueOrDefault("--scope"), options.GetValueOrDefault("--description"));
+            Options = ["--scope", "--description"],
+        });
+        return arguments == null ? 1 : await RegistryPublisher.PublishAsync(arguments.Value("--scope"), arguments.Value("--description"));
     }
 
     private static async Task<int> RunUnpublishAsync(string[] args)
     {
-        var options = ReadOptions(args, out var positional);
-        if (options == null || positional.Count > 1)
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra unpublish [@scope/name] [--scope <scope>]")
         {
-            await Console.Error.WriteLineAsync("Usage: nebra unpublish [@scope/name] [--scope <scope>]");
-            return 1;
-        }
-
-        return await RegistryPublisher.UnpublishAsync(positional.FirstOrDefault(), options.GetValueOrDefault("--scope"));
+            Options = ["--scope"],
+            MostPositional = 1,
+        });
+        return arguments == null ? 1 : await RegistryPublisher.UnpublishAsync(arguments.Positional.FirstOrDefault(), arguments.Value("--scope"));
     }
 
     private static async Task<int> RunScopeAsync(string[] args)
     {
-        if (args.Length != 3 || args[0] is not ("add-owner" or "remove-owner"))
+        var syntax = new CommandSyntax("nebra scope add-owner|remove-owner <scope> <github-user>") { LeastPositional = 3, MostPositional = 3 };
+        var arguments = CommandArguments.Read(args, syntax);
+        if (arguments == null) return 1;
+
+        if (arguments.Positional[0] is not ("add-owner" or "remove-owner"))
         {
-            await Console.Error.WriteLineAsync("Usage: nebra scope add-owner|remove-owner <scope> <github-user>");
+            await Console.Error.WriteLineAsync($"error: unknown subcommand '{arguments.Positional[0]}'.\nUsage: {syntax.Usage}");
             return 1;
         }
 
-        return await RegistryPublisher.ChangeOwnerAsync(args[0] == "add-owner", args[1], args[2]);
-    }
-
-    /// <summary>
-    /// Splits <c>--flag value</c> pairs from positional arguments; <c>null</c> when a flag lacks its value.
-    /// </summary>
-    private static Dictionary<string, string>? ReadOptions(string[] args, out List<string> positional)
-    {
-        var options = new Dictionary<string, string>(StringComparer.Ordinal);
-        positional = [];
-        for (var i = 0; i < args.Length; i++)
-        {
-            if (!args[i].StartsWith("--"))
-            {
-                positional.Add(args[i]);
-                continue;
-            }
-
-            if (i + 1 >= args.Length) return null;
-            options[args[i]] = args[++i];
-        }
-
-        return options;
+        return await RegistryPublisher.ChangeOwnerAsync(arguments.Positional[0] == "add-owner", arguments.Positional[1], arguments.Positional[2]);
     }
 
     private static async Task<int> RunRegistryAsync(string[] args)
@@ -1569,7 +1455,7 @@ internal static class Program
         {
             case "refresh":
                 await Console.Error.WriteLineAsync("warning: `nebra registry refresh` has moved to `nebra pm refresh-registry`.");
-                return await RunPmRefreshRegistry();
+                return await RunPmRefreshRegistry(args.Skip(1).ToArray());
             default:
                 await Console.Error.WriteLineAsync("Usage: nebra pm refresh-registry");
                 return 1;
@@ -1590,7 +1476,7 @@ internal static class Program
         {
             "prune" => RunPmPrune(args.Skip(1).ToArray()),
             "update" => await RunPmUpdate(args.Skip(1).ToArray()),
-            "refresh-registry" => await RunPmRefreshRegistry(),
+            "refresh-registry" => await RunPmRefreshRegistry(args.Skip(1).ToArray()),
             _ => RunPmHelp(sub),
         };
     }
@@ -1620,83 +1506,27 @@ internal static class Program
     }
 
     /// <summary>
-    /// Re-resolves dependencies against origin and rewrites the lockfile. With
-    /// no args it drops the entire lockfile so every dep gets re-resolved; with
-    /// a name it removes just that one entry before re-installing. Either way
-    /// the bare clone is refreshed (<see cref="PackageManager.GitFetcher.EnsureBareCloneAsync"/>
-    /// already runs <c>git fetch</c>) so floating refs (branch / wildcard tag)
-    /// pick up the latest commits.
+    /// Installs again without the pinned commits, of every dependency or of the named ones, so
+    /// branches and version ranges move to what their repository has now. The lockfile is only
+    /// replaced when that succeeds.
     /// </summary>
     private static async Task<int> RunPmUpdate(string[] args)
     {
-        var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-        var config = Config.LoadFromFile(configPath);
-        if (config == null)
-        {
-            await Console.Error.WriteLineAsync("error: nebra.toml not found in current directory. Run 'nebra init' first.");
-            return 1;
-        }
-
-        var lockPath = Path.Combine(Environment.CurrentDirectory, "nebra.lock");
-        var existing = Lockfile.Load(lockPath);
-
-        if (args.Length == 0)
-        {
-            if (existing != null && existing.Packages.Count > 0)
-            {
-                Console.WriteLine($"Dropping {existing.Packages.Count} lockfile entries — every dep will be re-resolved against origin.");
-                new Lockfile { Version = 1 }.Save(lockPath);
-            }
-            else
-            {
-                Console.WriteLine("No lockfile entries to drop — proceeding with fresh resolve.");
-            }
-        }
-        else
-        {
-            if (existing == null || existing.Packages.Count == 0)
-            {
-                Console.WriteLine("No lockfile to update — running install instead.");
-            }
-            else
-            {
-                var dropped = 0;
-                foreach (var name in args)
-                {
-                    var idx = existing.Packages.FindIndex(p => string.Equals(p.Name, name, StringComparison.Ordinal));
-                    if (idx >= 0)
-                    {
-                        existing.Packages.RemoveAt(idx);
-                        Console.WriteLine($"  unlocked '{name}'");
-                        dropped++;
-                    }
-                    else
-                    {
-                        Console.WriteLine($"  '{name}' not in lockfile — will resolve fresh");
-                    }
-                }
-                existing.Save(lockPath);
-                if (dropped == 0)
-                {
-                    Console.WriteLine("Nothing dropped; install will be a no-op unless a new dep is declared in nebra.toml.");
-                }
-            }
-        }
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra pm update [<name>...]") { MostPositional = int.MaxValue });
+        if (arguments == null || !TryLoadExistingProjectConfig(out var config)) return 1;
 
         var installer = new Installer();
         return await installer.InstallAsync(config, Environment.CurrentDirectory, new InstallOptions
         {
-            Frozen = false,
-            Offline = false,
-            IncludeDev = true,
-            NoRegistryCache = false,
             AllowAllScripts = config.Install.AllowScripts,
-            AllowedScriptPackages = new HashSet<string>(StringComparer.Ordinal),
+            UpdatedPackages = arguments.Positional.Count == 0 ? null : [.. arguments.Positional],
         });
     }
 
-    private static async Task<int> RunPmRefreshRegistry()
+    private static async Task<int> RunPmRefreshRegistry(string[] args)
     {
+        if (CommandArguments.Read(args, new CommandSyntax("nebra pm refresh-registry")) == null) return 1;
+
         try
         {
             await Registry.RefreshAsync();
@@ -1712,6 +1542,8 @@ internal static class Program
 
     private static int RunPmPrune(string[] args)
     {
+        if (CommandArguments.Read(args, new CommandSyntax("nebra pm prune [<git-spec>]") { MostPositional = 1 }) == null) return 1;
+
         if (args.Length == 0)
         {
             return PrunePaths(
@@ -1770,95 +1602,37 @@ internal static class Program
         return 0;
     }
 
-    /// <summary>
-    /// Parses <c>--allow-scripts</c> (allow all) and <c>--allow-scripts=pkg1,pkg2</c> (allow-list).
-    /// Returns <c>(allowAll, allowedSet)</c>; <c>allowedSet</c> is empty when not specified.
-    /// </summary>
-    private static (bool AllowAll, HashSet<string> Allowed) ParseAllowScripts(string[] args)
-    {
-        var allowAll = false;
-        var allowed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var a in args)
-        {
-            if (a == "--allow-scripts") allowAll = true;
-            else if (a.StartsWith("--allow-scripts=", StringComparison.Ordinal))
-            {
-                var rhs = a["--allow-scripts=".Length..];
-                foreach (var name in rhs.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    allowed.Add(name);
-            }
-        }
-        return (allowAll, allowed);
-    }
-
     private static async Task<int> RunAddAsync(string[] args)
     {
-        var group = DependencyGroup.Runtime;
-        string? spec = null;
-        var (allowAll, allowList) = ParseAllowScripts(args);
-        var noCache = args.Contains("--no-cache");
-        foreach (var a in args)
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra add <spec> [--dev|--peer] [--no-cache] [--allow-scripts[=<name>,...]]")
         {
-            switch (a)
-            {
-                case "--dev": group = DependencyGroup.Dev; break;
-                case "--peer": group = DependencyGroup.Peer; break;
-                case "--allow-scripts": break;
-                case "--no-cache": break;
-                default:
-                    if (a.StartsWith("--allow-scripts=", StringComparison.Ordinal)) break;
-                    if (spec == null) spec = a;
-                    else
-                    {
-                        await Console.Error.WriteLineAsync($"error: unexpected argument '{a}'");
-                        return 1;
-                    }
-                    break;
-            }
-        }
+            Switches = ["--dev", "--peer", "--no-cache", AllowScripts],
+            SwitchesWithList = [AllowScripts],
+            LeastPositional = 1,
+            MostPositional = 1,
+        });
+        if (arguments == null || !TryLoadExistingProjectConfig(out var config)) return 1;
 
-        if (spec == null)
-        {
-            await Console.Error.WriteLineAsync("error: missing package specifier. Usage: nebra add <spec> [--dev|--peer]");
-            return 1;
-        }
-
-        var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-        var config = Config.LoadFromFile(configPath);
-        if (config == null)
-        {
-            await Console.Error.WriteLineAsync("error: nebra.toml not found in current directory. Run 'nebra init' first.");
-            return 1;
-        }
-
+        var group = arguments.Has("--peer") ? DependencyGroup.Peer : arguments.Has("--dev") ? DependencyGroup.Dev : DependencyGroup.Runtime;
         var installer = new Installer();
-        return await installer.AddAsync(spec, config, Environment.CurrentDirectory, configPath, group, new InstallOptions
+        return await installer.AddAsync(arguments.Positional[0], config, Environment.CurrentDirectory, group, new InstallOptions
         {
-            NoRegistryCache = noCache,
-            AllowAllScripts = allowAll || config.Install.AllowScripts,
-            AllowedScriptPackages = allowList,
+            NoRegistryCache = arguments.Has("--no-cache"),
+            AllowAllScripts = arguments.Has(AllowScripts) || config.Install.AllowScripts,
+            AllowedScriptPackages = AllowedScriptPackages(arguments),
         });
     }
 
     private static async Task<int> RunRemoveAsync(string[] args)
     {
-        if (args.Length == 0)
-        {
-            await Console.Error.WriteLineAsync("error: missing package name. Usage: nebra remove <name>");
-            return 1;
-        }
-        var name = args[0];
-
-        var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
-        var config = Config.LoadFromFile(configPath);
-        if (config == null)
-        {
-            await Console.Error.WriteLineAsync("error: nebra.toml not found in current directory.");
-            return 1;
-        }
+        var arguments = CommandArguments.Read(args, new CommandSyntax("nebra remove <name>") { LeastPositional = 1, MostPositional = 1 });
+        if (arguments == null || !TryLoadExistingProjectConfig(out var config)) return 1;
 
         var installer = new Installer();
-        return await installer.RemoveAsync(name, config, Environment.CurrentDirectory, configPath, new InstallOptions());
+        return await installer.RemoveAsync(arguments.Positional[0], config, Environment.CurrentDirectory, new InstallOptions
+        {
+            AllowAllScripts = config.Install.AllowScripts,
+        });
     }
 
     private static int RunUnknown(string command)
@@ -1870,31 +1644,6 @@ internal static class Program
 
     private static bool RunScripts(List<string> scripts, string phase)
     {
-        foreach (var script in scripts)
-        {
-            Console.WriteLine($"[{phase}] {script}");
-            var psi = new ProcessStartInfo
-            {
-                FileName = OperatingSystem.IsWindows() ? "cmd" : "sh",
-                Arguments = OperatingSystem.IsWindows() ? $"/c {script}" : $"-c \"{script}\"",
-                WorkingDirectory = Environment.CurrentDirectory,
-                UseShellExecute = false
-            };
-
-            using var proc = Process.Start(psi);
-            if (proc == null)
-            {
-                Console.Error.WriteLine($"[{phase}] Failed to start: {script}");
-                return false;
-            }
-
-            proc.WaitForExit();
-            if (proc.ExitCode != 0)
-            {
-                Console.Error.WriteLine($"[{phase}] Script exited with code {proc.ExitCode}: {script}");
-                return false;
-            }
-        }
-        return true;
+        return ShellScript.RunAll(scripts, phase, Environment.CurrentDirectory);
     }
 }

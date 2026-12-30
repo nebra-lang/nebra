@@ -446,19 +446,23 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | `[rules] exhaustive_match` | `none` | `relaxed`, `explicit` |
 | `[stdlib] disabled` | `[]` | such as `["io", "string.dump"]` |
 | `[reflection] mode` | `all` | `none` removes metadata from the output |
-| `[assets]` | none | `"src/legacy.lua" = "legacy.lua"` copies files |
+| `extends` | `[]` | base files; own values win, lists are joined. After 0.5.25 own values win even when equal to the default, and a missing base file is an error |
+| `[assets]` | none | `"src/legacy.lua" = "legacy.lua"` copies files. After 0.5.25 a missing one fails the build and `"legal/"` puts the file into that directory |
 | `[dependencies]`, `[dev_dependencies]`, `[peer_dependencies]` | none | written with underscores |
 
-Top-level keys must stand before the first `[section]`, as in any TOML file.
+Top-level keys must stand before the first `[section]`, as in any TOML file. Versions after 0.5.25 warn about keys they do not know and refuse invalid values; earlier ones ignore both silently, so check the spelling.
 
 ## 14. CLI and tests
 
 | Command | Use |
 |---|---|
 | `nebra build` | compile the project, exit 1 on errors |
-| `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4; arguments arrive as the global `arg: string[]` |
+| `nebra build <files>` | compile only these files. After 0.5.25 with the settings of their project and with their imports; up to 0.5.25 with the defaults (`index_base = 0`, output `out/`) unless `nebra.toml` is named as well, and missing files exit 0 |
+| `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4, a named file by the same rules; arguments arrive as the global `arg: string[]` |
 | `nebra test [filter]` | run `*_test.neb` and everything in `tests/`; the filter is a part of `group > name` |
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
+| `nebra install --frozen` | CI: installs what `nebra.lock` pins; versions after 0.5.25 fail when it is missing or out of date |
+| `nebra pm update [name...]` | newest commits the specifiers allow; versions after 0.5.25 otherwise keep the locked ones |
 | `nebra migrate --dry-run` | converts old Lux projects, not Lua |
 | `nebra check` | looks for a newer release; it is not a type check |
 | `nebra <command> --help` | arguments and flags of a command, in versions after 0.5.25; older ones run the command |
@@ -475,6 +479,8 @@ describe("math", function()
 end)
 ```
 
+Version ranges in specifiers (`^1`, `~1.2`, `>=1.2 <2`, `1.x`) match tags named `vX.Y.Z`; up to 0.5.25 only `^` and `~` with all three numbers work. A dependency is never compiled with the project: it must ship its built `.lua` files, and versions after 0.5.25 warn when they are missing.
+
 Matchers: `toBe toEqual toBeNear toBeTruthy toBeFalsy toBeNil toBeDefined toContain toMatch toHaveLength toThrow toNotBe toNotEqual toNotContain`.
 
 In versions after 0.5.25:
@@ -485,6 +491,8 @@ In versions after 0.5.25:
 - `toThrow(message)` looks into error objects, `toEqual` accepts tables that contain themselves, `toBeNear` fails for nan.
 - A failing library function raises an error with its position, which `pcall` catches any number of times. Up to 0.5.25 the second caught error ends the process.
 - `json`, `fs`, `http`, `console` and `project` pass UTF-8 text through, `fs` and `http` binary strings too. Up to 0.5.25 every byte beyond ASCII becomes `?`.
+
+Up to 0.5.25 run every command in the directory of `nebra.toml`; later versions find it from any directory below.
 
 The globals `json`, `fs`, `http`, `console` and `project` exist only under `nebra run`, `nebra test` and `nebra compile`. Do not use them in code for a game host or a plain Lua interpreter.
 

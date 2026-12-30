@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Nebra.PackageManager;
@@ -22,13 +23,24 @@ public static class GitRunner
         if (workingDir != null) psi.WorkingDirectory = workingDir;
         foreach (var a in args) psi.ArgumentList.Add(a);
 
-        using var proc = Process.Start(psi)
-            ?? throw new PackageManagerException("failed to start 'git' — is git installed and on PATH?");
+        using var proc = Start(psi);
 
         var stdoutTask = proc.StandardOutput.ReadToEndAsync();
         var stderrTask = proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
         return (proc.ExitCode, await stdoutTask, await stderrTask);
+    }
+
+    private static Process Start(ProcessStartInfo start)
+    {
+        try
+        {
+            return Process.Start(start) ?? throw new PackageManagerException("'git' could not be started");
+        }
+        catch (Win32Exception) when (start.WorkingDirectory.Length == 0 || Directory.Exists(start.WorkingDirectory))
+        {
+            throw new PackageManagerException("'git' not found on PATH. Install git and retry.");
+        }
     }
 
     public static async Task<bool> IsAvailableAsync()

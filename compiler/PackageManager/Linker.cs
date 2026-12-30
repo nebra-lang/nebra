@@ -28,7 +28,7 @@ public static class Linker
     public static void Link(string source, string target, LinkerKind kind)
     {
         kind = Resolve(kind);
-        DeleteExisting(target);
+        ModulesDirectory.Delete(target);
 
         var parent = Path.GetDirectoryName(target);
         if (!string.IsNullOrEmpty(parent))
@@ -111,41 +111,14 @@ public static class Linker
     private static void CopyDirectory(string source, string target)
     {
         Directory.CreateDirectory(target);
-        foreach (var dir in Directory.GetDirectories(source, "*", SearchOption.AllDirectories))
+        foreach (var file in InstalledPackages.EnumerateFilesSafely(source, "*"))
         {
-            var rel = Path.GetRelativePath(source, dir);
-            Directory.CreateDirectory(Path.Combine(target, rel));
-        }
-        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(source, file);
-            var dest = Path.Combine(target, rel);
-            var destDir = Path.GetDirectoryName(dest);
-            if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-            File.Copy(file, dest, overwrite: true);
-        }
-    }
+            var relative = Path.GetRelativePath(source, file);
+            if (relative.Split(Path.DirectorySeparatorChar)[0] == ".git") continue;
 
-    private static void DeleteExisting(string target)
-    {
-        try
-        {
-            if (Directory.Exists(target))
-            {
-                var info = new DirectoryInfo(target);
-                if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-                    info.Delete();
-                else
-                    info.Delete(recursive: true);
-            }
-            else if (File.Exists(target))
-            {
-                File.Delete(target);
-            }
-        }
-        catch
-        {
-            // best-effort; if we can't delete, the subsequent create will fail and surface the real error
+            var destination = Path.Combine(target, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination, overwrite: true);
         }
     }
 }

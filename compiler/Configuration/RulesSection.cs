@@ -1,4 +1,4 @@
-﻿namespace Nebra.Configuration;
+namespace Nebra.Configuration;
 
 /// <summary>
 /// The [rules] section of the <see cref="Config"/>. The rules section is used to configure the rules of the compiler,
@@ -63,16 +63,6 @@ public sealed class RulesSection
     {
         get => _exhaustiveMatch ?? ExhaustiveMatchLevel.None;
         set => _exhaustiveMatch = value;
-    }
-
-    /// <summary>Takes every rule from <paramref name="section"/> that this section does not set itself.</summary>
-    internal void Merge(RulesSection section)
-    {
-        _allowAny ??= section._allowAny;
-        _strictNil ??= section._strictNil;
-        _immutableDefault ??= section._immutableDefault;
-        _deepFreeze ??= section._deepFreeze;
-        _exhaustiveMatch ??= section._exhaustiveMatch;
     }
 
     /// <summary>Turns on every type-safety rule that the configuration does not set itself.</summary>

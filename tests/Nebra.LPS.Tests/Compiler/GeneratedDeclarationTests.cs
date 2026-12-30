@@ -12,7 +12,7 @@ public sealed class GeneratedDeclarationTests
         var build = ProjectBuild.Run(config =>
         {
             config.Name = name;
-            config.Globals = ["types"];
+            if (files.Any(file => file.Name.StartsWith("types/", StringComparison.Ordinal))) config.Globals = ["types"];
         }, files);
 
         Assert.Empty(build.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));

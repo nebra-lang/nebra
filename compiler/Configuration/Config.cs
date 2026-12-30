@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 using Tomlyn;
 
 namespace Nebra.Configuration;
@@ -37,9 +36,8 @@ public sealed class Config
     /// <summary>
     /// Relative paths of other configuration files to extend. The paths are relative to the current configuration file.
     /// This allows for modular and reusable configurations, where common settings can be defined in a base configuration
-    /// file and then extended by other configuration files. When loading a configuration file, the compiler will first
-    /// load the base configuration files specified in the "extends" section, and then override any settings with the
-    /// values specified in the current configuration file.
+    /// file and then extended by other configuration files. A setting is taken from the current file, else from the first
+    /// of the extended files that has it. Lists are joined.
     /// </summary>
     public List<string> Extends { get; set; } = [];
     
@@ -199,104 +197,27 @@ public sealed class Config
 
     #endregion
 
-    #region Initialization
-
-    private Config Initialize(string directory, int depth)
-    {
-        ProjectRoot = Path.GetFullPath(directory);
-
-        if (depth >= 10)
-        {
-            Console.Error.WriteLine($"Maximum configuration depth exceeded while loading configuration from '{directory}'. Possible circular dependency in extends.");
-            return this;
-        }
-        
-        foreach (var extend in Extends)
-        {
-            var extensionConfig = LoadFromFile(Path.Combine(directory, extend), depth + 1);
-            if (extensionConfig != null)
-            {
-                Merge(extensionConfig);
-            }
-        }
-
-        if (string.Equals(Preset, "strict", StringComparison.OrdinalIgnoreCase))
-        {
-            Rules.ApplyStrictPreset();
-        }
-         
-        return this;
-    }
-
-    private void Merge(Config config)
-    {
-        Name = MergeVal(Name, config.Name, null);
-        Target = MergeVal(Target, config.Target, LuaVersion.Lua54);
-        Entry = MergeVal(Entry, config.Entry, null);
-        Output = MergeVal(Output, config.Output, "out");
-        Minify = MergeVal(Minify, config.Minify, false);
-        GenerateDocs = MergeVal(GenerateDocs, config.GenerateDocs, false);
-        GenerateDeclarations = MergeVal(GenerateDeclarations, config.GenerateDeclarations, true);
-        SourceMaps = MergeVal(SourceMaps, config.SourceMaps, false);
-        Source = MergeVal(Source, config.Source, "src");
-        TypesOnly = MergeVal(TypesOnly, config.TypesOnly, false);
-        RuntimeGlobal = MergeVal(RuntimeGlobal, config.RuntimeGlobal, null);
-        RuntimeExport = MergeVal(RuntimeExport, config.RuntimeExport, null);
-        Globals.AddRange(config.Globals);
-        Annotations.AddRange(config.Annotations);
-
-        Scripts.Merge(config.Scripts);
-        Code.Merge(config.Code);
-        Mangle.Merge(config.Mangle);
-        Rules.Merge(config.Rules);
-        Install.Merge(config.Install);
-        Stdlib.Merge(config.Stdlib);
-        Test.Merge(config.Test);
-        Reflection.Merge(config.Reflection);
-        foreach (var kv in config.Sides)
-            Sides.TryAdd(kv.Key, kv.Value);
-        foreach (var kv in config.Dependencies)
-            Dependencies.TryAdd(kv.Key, kv.Value);
-        foreach (var kv in config.DevDependencies)
-            DevDependencies.TryAdd(kv.Key, kv.Value);
-        foreach (var kv in config.PeerDependencies)
-            PeerDependencies.TryAdd(kv.Key, kv.Value);
-        foreach (var kv in config.Assets)
-            Assets.TryAdd(kv.Key, kv.Value);
-    }
-    
-    #endregion
-    
     #region IO
 
-    private static readonly TomlSerializerOptions DefaultOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        PreferredObjectCreationHandling = JsonObjectCreationHandling.Replace,
-        WriteIndented = true,
-        IndentSize = 4,
-        DefaultIgnoreCondition = TomlIgnoreCondition.WhenWritingNull
-    };
-
     /// <summary>
-    /// Loads the configuration from a TOML file. If the file does not exist or is invalid, null will be returned.
+    /// Loads the configuration of a project from a TOML file and the files it extends. Mistakes are
+    /// printed to the standard error stream.
     /// </summary>
     /// <param name="path">The path to the TOML configuration file. This can be an absolute path or a relative path from the current working directory.</param>
-    /// <returns>The loaded configuration object if the file exists and is valid; otherwise, null.</returns>
-    public static Config? LoadFromFile(string path) => LoadFromFile(path, 0);
-
-    private static Config? LoadFromFile(string path, int depth)
+    /// <returns>The loaded configuration, or <c>null</c> when the file does not exist or cannot be used.</returns>
+    public static Config? LoadFromFile(string path)
     {
+        if (!File.Exists(path)) return null;
+
         try
         {
-            if (!File.Exists(path))
-                return null;
-            
-            return TomlSerializer.Deserialize<Config>(File.ReadAllText(path), DefaultOptions)?.Initialize(Path.GetDirectoryName(path) ?? ".", depth);
+            var config = ConfigLoader.LoadProject(path, out var warnings);
+            foreach (var warning in warnings) Console.Error.WriteLine($"warning: {warning}");
+            return config;
         }
-        catch (Exception ex)
+        catch (ConfigException exception)
         {
-            Console.Error.WriteLine($"Error loading configuration from file '{path}': {ex.Message}");
+            Console.Error.WriteLine($"Error loading configuration from file '{exception.File}': {exception.Message}");
             return null;
         }
     }
@@ -313,7 +234,7 @@ public sealed class Config
     {
         try
         {
-            var toml = TomlSerializer.Serialize(config, DefaultOptions);
+            var toml = TomlSerializer.Serialize(config, ConfigLoader.Options);
             File.WriteAllText(path, toml);
             return true;
         }
@@ -324,49 +245,22 @@ public sealed class Config
         }
     }
 
+    /// <summary>
+    /// A copy whose own settings and lists can be changed without changing this configuration. The
+    /// sections are shared.
+    /// </summary>
     public Config Clone()
     {
-        return new Config
-        {
-            Name = Name,
-            Target = Target,
-            Entry = Entry,
-            Extends = [..Extends],
-            Preset = Preset,
-            Output = Output,
-            Minify = Minify,
-            GenerateDocs = GenerateDocs,
-            GenerateDeclarations = GenerateDeclarations,
-            SourceMaps = SourceMaps,
-            Source = Source,
-            ProjectRoot = ProjectRoot,
-            SourceOverrides = SourceOverrides,
-            AnnotationFile = AnnotationFile,
-            TypesOnly = TypesOnly,
-            RuntimeGlobal = RuntimeGlobal,
-            RuntimeExport = RuntimeExport,
-            Globals = [..Globals],
-            Annotations = [..Annotations],
-            Scripts = Scripts,
-            Code = Code,
-            Mangle = Mangle,
-            Rules = Rules,
-            Install = Install,
-            Stdlib = Stdlib,
-            Test = Test,
-            Reflection = Reflection,
-            Sides = new Dictionary<string, List<string>>(Sides, StringComparer.OrdinalIgnoreCase),
-            Dependencies = new Dictionary<string, object>(Dependencies),
-            DevDependencies = new Dictionary<string, object>(DevDependencies),
-            PeerDependencies = new Dictionary<string, object>(PeerDependencies)
-        };
-    }
-
-    internal static T MergeVal<T>(T current, T @new, T @default)
-    {
-        if (Equals(current, @default))
-            return @new;
-        return current;
+        var clone = (Config)MemberwiseClone();
+        clone.Extends = [..Extends];
+        clone.Globals = [..Globals];
+        clone.Annotations = [..Annotations];
+        clone.Sides = new Dictionary<string, List<string>>(Sides, StringComparer.OrdinalIgnoreCase);
+        clone.Dependencies = new Dictionary<string, object>(Dependencies);
+        clone.DevDependencies = new Dictionary<string, object>(DevDependencies);
+        clone.PeerDependencies = new Dictionary<string, object>(PeerDependencies);
+        clone.Assets = new Dictionary<string, string>(Assets);
+        return clone;
     }
 
     #endregion

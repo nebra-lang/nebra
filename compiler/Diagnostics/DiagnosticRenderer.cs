@@ -52,10 +52,13 @@ public static class DiagnosticRenderer
         var loc = span.File != null
             ? $"{span.File}:{span.StartLn}:{span.StartCol}"
             : $"line {span.StartLn}:{span.StartCol}";
-        sb.Append(pad);
-        sb.Append(C(Blue + Bold, "--> "));
-        sb.Append(loc);
-        sb.Append('\n');
+        if (!ReferenceEquals(span, TextSpan.Empty))
+        {
+            sb.Append(pad);
+            sb.Append(C(Blue + Bold, "--> "));
+            sb.Append(loc);
+            sb.Append('\n');
+        }
 
         if (line != null)
         {
