@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Nebra.LPS.Tests.Programs.Random;
 
@@ -32,9 +33,10 @@ internal sealed class Machine
 
     public Dictionary<Variable, object?> Statics { get; } = [];
 
+    /// <summary>Counts a call or a pass of a loop. One that calls itself without end may use up the stack before it uses up the steps.</summary>
     public void Step()
     {
-        if (++_steps > MostSteps) throw new TooLongException();
+        if (++_steps > MostSteps || !RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new TooLongException();
     }
 
     public void Print(IEnumerable<object?> values) => Output.Add(string.Join("\t", values.Select(Show)));

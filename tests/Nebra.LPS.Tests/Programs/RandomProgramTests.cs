@@ -26,6 +26,16 @@ public abstract class RandomProgramTests(string target)
     }
 }
 
+public sealed class RandomProgramGeneratorTests
+{
+    /// <summary>The first attempt for this seed assigns a function that calls itself to a variable.</summary>
+    [Fact]
+    public void AProgramCallingItselfWithoutEndIsReplacedByAnother()
+    {
+        Assert.EndsWith("--> end\n", RandomProgram.Create(21009)[^1].Source);
+    }
+}
+
 public sealed class Lua51RandomProgramTests() : RandomProgramTests("5.1");
 
 public sealed class Lua52RandomProgramTests() : RandomProgramTests("5.2");
