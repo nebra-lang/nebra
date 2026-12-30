@@ -106,8 +106,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         EmitExports();
         if (_environment.IsAssigned) _gen.SeparateEnvironment();
 
-        file.GeneratedLua = _gen.Finish();
-        file.GeneratedLineSources = _gen.SourceLineMap();
+        var (lua, sourceLines) = (_gen.Finish(), _gen.SourceLineMap());
+        (file.GeneratedLua, file.GeneratedLineSources) = ctx.Config.Minify ? LuaMinifier.Minify(lua, sourceLines) : (lua, sourceLines);
         return file.GeneratedLua;
     }
 

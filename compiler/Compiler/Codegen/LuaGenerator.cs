@@ -28,7 +28,6 @@ public sealed class LuaGenerator(Config config)
     private bool _lineStart = true;
     private int _tempCounter;
 
-    public bool Minify => config.Minify;
     public LuaVersion Target => config.Target;
     public LuaFeatureSet Features { get; } = LuaFeatureSet.For(config.Target);
 
@@ -40,7 +39,7 @@ public sealed class LuaGenerator(Config config)
         if (_preamble.Length > 0)
         {
             output.Append(_preamble);
-            if (!Minify) output.Append('\n');
+            output.Append('\n');
         }
         output.Append(_body);
         return output.ToString();
@@ -84,7 +83,7 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public int[] SourceLineMap()
     {
-        var bodyOffset = _preamble.Length == 0 ? 0 : _preamble.ToString().Count(character => character == '\n') + (Minify ? 0 : 1);
+        var bodyOffset = _preamble.Length == 0 ? 0 : _preamble.ToString().Count(character => character == '\n') + 1;
         var map = new int[bodyOffset + _body.Line + 1];
         var sourceLines = _body.SourceLines;
 
@@ -116,7 +115,7 @@ public sealed class LuaGenerator(Config config)
     private void WriteIndentation()
     {
         if (!_lineStart) return;
-        if (!Minify) Current.Append(new string('\t', _indent));
+        Current.Append(new string('\t', _indent));
         _lineStart = false;
     }
 
@@ -160,7 +159,7 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public void InsertStatement(Position position, string text, int? sourceLine = null)
     {
-        var indentation = Minify ? "" : new string('\t', position.Indent);
+        var indentation = new string('\t', position.Indent);
         var isRequired = config.Code.Semicolons == Policy.Required;
         var next = position.Index;
         while (next < Current.Length && char.IsWhiteSpace(Current[next])) next++;
@@ -323,7 +322,7 @@ public sealed class LuaGenerator(Config config)
         while (start < statements.Length && char.IsWhiteSpace(statements[start])) start++;
         if (start < statements.Length && statements[start] == '(' && !IsAtBlockStart()) statements.Insert(start, 0, ";");
 
-        if (deeper > 0 && !Minify) Current.Append(new string('\t', deeper));
+        if (deeper > 0) Current.Append(new string('\t', deeper));
         Current.Append(Indented(statements, deeper));
         Current.MarkSourceLine(_sourceLine);
         _lineStart = true;
@@ -357,7 +356,7 @@ public sealed class LuaGenerator(Config config)
     /// <summary>The same text with every line but the first moved <paramref name="deeper"/> levels in.</summary>
     private OutputBuffer Indented(OutputBuffer text, int deeper)
     {
-        if (deeper == 0 || Minify || text.Line == 0) return text;
+        if (deeper == 0 || text.Line == 0) return text;
 
         var indentation = new string('\t', deeper);
         var indented = new OutputBuffer();

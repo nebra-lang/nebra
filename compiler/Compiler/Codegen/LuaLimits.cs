@@ -1,5 +1,3 @@
-using Nebra.Syntax;
-
 namespace Nebra.Compiler.Codegen;
 
 /// <summary>What a function has more of than Lua allows.</summary>
@@ -16,14 +14,6 @@ internal enum LuaExcessKind
 
     /// <summary>Blocks, brackets and operators inside of each other.</summary>
     Levels,
-}
-
-internal enum LuaTokenKind { Name, Keyword, Value, Symbol, End }
-
-internal readonly record struct LuaToken(LuaTokenKind Kind, string Text, int Line)
-{
-    /// <summary>Whether a value may end with the token, so one behind it does not belong to that value unless it is an operator.</summary>
-    public bool EndsValue => Kind is LuaTokenKind.Name or LuaTokenKind.Value || Text is ")" or "]" or "}" or "end" or "...";
 }
 
 /// <summary>The place where generated Lua holds more variables than Lua allows, by its line counted from 0.</summary>
@@ -83,8 +73,6 @@ internal sealed class LuaLimits
         text.Length > 0 && !char.IsAsciiDigit(text[0]) && text.All(character => char.IsAsciiLetterOrDigit(character) || character == '_')
         && !Keywords.Contains(text) && text is not ("nil" or "true" or "false");
 
-    private static readonly string[] LongSymbols = ["...", "..", "==", "~=", "<=", ">=", "//", "::", "<<", ">>"];
-
     private readonly List<LuaToken> _tokens;
     private readonly LuaFeatureSet _features;
     private Function _function = new(null);
@@ -93,7 +81,7 @@ internal sealed class LuaLimits
 
     private LuaLimits(string lua, LuaFeatureSet features)
     {
-        _tokens = Tokens(lua);
+        _tokens = LuaToken.In(lua);
         _features = features;
         _function.Locals.Add(new Variable(Environment, false));
         _function = new Function(_function);
@@ -311,80 +299,5 @@ internal sealed class LuaLimits
             function.Upvalues.Add(variable);
             if (function.Upvalues.Count > _features.MostUpvalues) _excess ??= new LuaExcess(Current.Line, variable.Name, LuaExcessKind.Upvalues, function.Upvalues.Any(used => used.IsOfFile));
         }
-    }
-
-    private static List<LuaToken> Tokens(string lua)
-    {
-        var tokens = new List<LuaToken>();
-        var line = 0;
-        for (var index = 0; index < lua.Length;)
-        {
-            var character = lua[index];
-            if (character == '\n') line++;
-            if (char.IsWhiteSpace(character))
-            {
-                index++;
-                continue;
-            }
-
-            var start = index;
-            var kind = LuaTokenKind.Symbol;
-            var level = character == '[' ? TextScanner.LongBracketLevel(lua, index) : -1;
-            if (character == '-' && lua.AsSpan(index).StartsWith("--"))
-            {
-                level = TextScanner.LongBracketLevel(lua, index + 2);
-                index = level < 0 ? TextScanner.EndOfLine(lua, index) : TextScanner.EndOfLongBracket(lua, index + level + 4, level, out _);
-                line += lua.AsSpan(start, index - start).Count('\n');
-                continue;
-            }
-
-            if (char.IsAsciiLetter(character) || character == '_')
-            {
-                while (index < lua.Length && (char.IsAsciiLetterOrDigit(lua[index]) || lua[index] == '_')) index++;
-                kind = LuaTokenKind.Name;
-            }
-            else if (char.IsAsciiDigit(character) || character == '.' && index + 1 < lua.Length && char.IsAsciiDigit(lua[index + 1]))
-            {
-                index = EndOfNumber(lua, index);
-                kind = LuaTokenKind.Value;
-            }
-            else if (character is '"' or '\'')
-            {
-                index = TextScanner.EndOfString(lua, index + 1, character, out _);
-                kind = LuaTokenKind.Value;
-            }
-            else if (level >= 0)
-            {
-                index = TextScanner.EndOfLongBracket(lua, index + level + 2, level, out _);
-                kind = LuaTokenKind.Value;
-            }
-            else
-            {
-                index += LongSymbols.FirstOrDefault(symbol => string.CompareOrdinal(lua, start, symbol, 0, symbol.Length) == 0)?.Length ?? 1;
-            }
-
-
-            var text = kind == LuaTokenKind.Value ? "" : lua[start..index];
-            if (kind == LuaTokenKind.Name && Keywords.Contains(text)) kind = LuaTokenKind.Keyword;
-            if (kind == LuaTokenKind.Name && text is "nil" or "true" or "false") kind = LuaTokenKind.Value;
-            tokens.Add(new LuaToken(kind, text, line));
-            line += lua.AsSpan(start, index - start).Count('\n');
-        }
-
-        tokens.Add(new LuaToken(LuaTokenKind.End, "", line));
-        return tokens;
-    }
-
-    private static int EndOfNumber(string lua, int start)
-    {
-        var index = start;
-        while (index < lua.Length && (char.IsAsciiLetterOrDigit(lua[index]) || lua[index] == '.' || lua[index] is '+' or '-' && IsExponent(lua, start, index - 1))) index++;
-        return index;
-    }
-
-    private static bool IsExponent(string lua, int start, int index)
-    {
-        var isHexadecimal = lua.AsSpan(start).StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-        return isHexadecimal ? lua[index] is 'p' or 'P' : lua[index] is 'e' or 'E';
     }
 }
