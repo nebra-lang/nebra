@@ -54,6 +54,28 @@ public sealed partial class NebraRuntime : IDisposable
         end
         """;
 
+    /// <summary>
+    /// Takes away what reaches out of the sandbox and ends code that does not come to an end by
+    /// itself. What it prints goes where diagnostics go: the standard output belongs to the
+    /// program that is run after the build, or to the protocol of the language server.
+    /// </summary>
+    private const string SandboxSource = """
+        local write, sethook, time = ..., debug.sethook, os.time
+        local pack, concat, tostring, error = table.pack, table.concat, tostring, error
+        local seconds, started = 5, time()
+        print = function(...)
+            local values = pack(...)
+            for index = 1, values.n do values[index] = tostring(values[index]) end
+            write(concat(values, "\t"))
+        end
+        sethook(function()
+            if time() - started > seconds then error("it runs for more than " .. seconds .. " seconds", 2) end
+        end, "", 1000000)
+        for _, name in ipairs({ "io", "os", "package", "require", "dofile", "loadfile", "load", "loadstring", "debug" }) do
+            _G[name] = nil
+        end
+        """;
+
     private const string HelperName = "=[nebra]";
 
     private readonly int _errorText;
@@ -180,6 +202,7 @@ public sealed partial class NebraRuntime : IDisposable
     /// Creates a restricted runtime suitable for executing annotation plugins at compile time.
     /// Disables <c>io</c>, <c>os</c>, <c>package</c>, <c>require</c> and other globals that
     /// could escape the sandbox, while leaving pure Lua (string/math/table/coroutine) intact.
+    /// Code that runs for too long ends with an error.
     /// The <c>ir</c> helper module is pre-loaded as a global so annotation scripts can build
     /// new IR nodes ergonomically.
     /// </summary>
@@ -192,11 +215,9 @@ public sealed partial class NebraRuntime : IDisposable
 
     private void ApplySandbox()
     {
-        foreach (var global in new[] { "io", "os", "package", "require", "dofile", "loadfile", "load", "loadstring", "debug" })
-        {
-            State.PushNil();
-            State.SetGlobal(global);
-        }
+        if (State.LoadString(SandboxSource, HelperName) != LuaStatus.OK) throw new InvalidOperationException(PopError());
+        NebraMarshal.Push(this, State, (Action<string>)Console.Error.WriteLine);
+        if (State.PCall(1, 0, 0) != LuaStatus.OK) throw new InvalidOperationException(PopError());
     }
 
     private void LoadEmbeddedHelpers()
@@ -349,13 +370,13 @@ public sealed partial class NebraRuntime : IDisposable
     /// the file next to the importing one. <paramref name="entry"/> is the file whose imports the
     /// global <c>require</c> resolves. Returns <c>null</c> on success, else the failure.
     /// </summary>
-    public string? InstallModules(string entry, IReadOnlyDictionary<string, string> sources,
+    public string? InstallModules(string entry, IEnumerable<(string File, string Source, string ChunkName)> sources,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> imports)
     {
         State.NewTable();
-        foreach (var (file, source) in sources)
+        foreach (var (file, source, chunkName) in sources)
         {
-            var loadStatus = State.LoadString("return function(require) " + source + "\nend", Path.GetFileNameWithoutExtension(file));
+            var loadStatus = State.LoadString("return function(require) " + source + "\nend", chunkName);
             if (loadStatus != LuaStatus.OK || State.PCall(0, 1, 0) != LuaStatus.OK)
             {
                 var error = PopError();

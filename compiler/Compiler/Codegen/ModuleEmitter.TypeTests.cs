@@ -35,6 +35,8 @@ internal sealed partial class ModuleEmitter
                 return TestClass(classType, ClassReference(classType, written), value);
             case InterfaceType { IsContract: true } contract:
                 return Call(ContractValidator(contract), value);
+            case InterfaceType { IsTemplate: { } template } templated:
+                return ExpandIsTemplate(template, Repeatable(value), templated.Name);
             case InterfaceType { GenericDefinition: not null } instance when RuntimeArguments(instance.TypeArguments) is { } arguments:
                 return Call(_gen.GetGenericInterfaceCheckHelper(), value, InterfaceName(instance), LuaString.Quote(instance.Name), arguments);
             case InterfaceType interfaceType:
@@ -124,7 +126,7 @@ internal sealed partial class ModuleEmitter
         return $"{{ {string.Join(", ", enumeration.Members.Select(member => ConstantText(member.Value)))} }}";
     }
 
-    /// <summary>Fills in the test a class declares with <c>@overrideIs</c>.</summary>
+    /// <summary>Fills in the test a class or interface declares with <c>@overrideIs</c>.</summary>
     private static LuaCode ExpandIsTemplate(string template, LuaCode value, string className) =>
         "(" + template.Replace("$value", value.ToString()).Replace("$class", className) + ")";
 
@@ -184,6 +186,7 @@ internal sealed partial class ModuleEmitter
             case KeyOfType:
                 return $"{_gen.Global("type")}({value}) == \"string\"";
             case ClassType { NearestIsTemplate: not null }:
+            case InterfaceType { IsTemplate: not null }:
                 return null;
             case ClassType classType when precise:
                 return $"{_gen.GetClassCheckHelper()}({value}, {ClassNames(classType)})";

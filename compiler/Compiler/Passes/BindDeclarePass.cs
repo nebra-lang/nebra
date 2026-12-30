@@ -324,7 +324,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         if (DeclaredInterface(scope, declaration) is { } existing)
         {
             declaration.Name.Sym = existing.ID;
-            if (declaration.Annotations.Count > 0) existing.Side = SideOf(declaration.Annotations);
+            if (declaration.Annotations.Count > 0) existing.Side = BuiltinAnnotations.ExtractSide(declaration.Annotations);
         }
         else
         {
@@ -363,7 +363,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     private ScopeID BindModule(DeclareModuleDecl module, ScopeID parent)
     {
         module.ModuleName.Sym = _package.Syms.NewSymbol(SymbolKind.Variable, module.ModuleName.Name, parent, TypID.Invalid, module.ID, SymbolFlags.External);
-        if (_package.Syms.GetByID(module.ModuleName.Sym, out var symbol)) symbol.Side = SideOf(module.Annotations);
+        if (_package.Syms.GetByID(module.ModuleName.Sym, out var symbol)) symbol.Side = BuiltinAnnotations.ExtractSide(module.Annotations);
 
         var scope = _package.DeclaredModules
             .Where(declared => declared.Value[0].ModuleName.Name == module.ModuleName.Name && _package.Scopes.ParentScope(declared.Key, out var declaredIn) && declaredIn == parent)
@@ -460,15 +460,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     {
         name.Sym = _package.Syms.NewSymbol(kind, name.Name, scope, TypID.Invalid, declaration, flags);
         _package.Scopes.DeclareSymbol(scope, name.Name, name.Sym, _package.Syms, name.Span);
-        if (annotations is { Count: > 0 } && _package.Syms.GetByID(name.Sym, out var symbol)) symbol.Side = SideOf(annotations);
-    }
-
-    private Side SideOf(List<Annotation> annotations)
-    {
-        return BuiltinAnnotations.ExtractSide(annotations, (annotation, badName) =>
-        {
-            if (!string.IsNullOrEmpty(badName)) _context.Diag.Report(annotation.Span, DiagnosticCode.ErrUnknownSideName, badName);
-        });
+        if (annotations is { Count: > 0 } && _package.Syms.GetByID(name.Sym, out var symbol)) symbol.Side = BuiltinAnnotations.ExtractSide(annotations);
     }
 
     #endregion

@@ -94,6 +94,8 @@ internal sealed partial class ModuleEmitter
             }
             case ClassType { NearestIsTemplate: { } template } host:
                 return host.IsCompiledFromSource ? null : ExpandIsTemplate(template, value, host.Name).ToString();
+            case InterfaceType { IsTemplate: { } template } templated:
+                return ExpandIsTemplate(template, value, templated.Name).ToString();
             case ClassType { IsCompiledFromSource: true }:
             case InterfaceType { IsContract: true }:
                 return RuntimeCheck(type, value, precise: true);

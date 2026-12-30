@@ -2,7 +2,15 @@
 
 namespace Nebra.IR;
 
-public sealed class Parameter(NodeID id, NameRef name, TypeRef? typeAnnotation, bool isVararg, Expr? defaultValue, TextSpan span) : Node(id, span)
+/// <summary>A declaration, a member of one or a parameter: what an annotation can be written on.</summary>
+public interface IAnnotated
+{
+    List<Annotation> Annotations { get; set; }
+
+    TextSpan Span { get; }
+}
+
+public sealed class Parameter(NodeID id, NameRef name, TypeRef? typeAnnotation, bool isVararg, Expr? defaultValue, TextSpan span) : Node(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public TypeRef? TypeAnnotation { get; } = typeAnnotation;
@@ -108,7 +116,7 @@ public sealed class MatchExprArm(MatchPattern pattern, Expr? guard, Expr value, 
 
 public sealed class ClassFieldNode(
     NameRef name, TypeRef? typeAnnotation, Expr? defaultValue,
-    bool isLocal, bool isStatic, bool isProtected, TextSpan span)
+    bool isLocal, bool isStatic, bool isProtected, TextSpan span) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public TypeRef? TypeAnnotation { get; } = typeAnnotation;
@@ -126,7 +134,7 @@ public sealed class ClassMethodNode(
     List<Stmt> body, ReturnStmt? returnStmt,
     bool isLocal, bool isStatic, bool isAsync,
     bool isProtected, bool isOverride, bool isAbstract,
-    TextSpan span, bool isOperator = false, string? operatorSymbol = null)
+    TextSpan span, bool isOperator = false, string? operatorSymbol = null) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;
@@ -150,7 +158,7 @@ public sealed class ClassMethodNode(
 }
 
 public sealed class ClassConstructorNode(
-    List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, TextSpan span)
+    List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, TextSpan span) : IAnnotated
 {
     public List<Parameter> Parameters { get; } = parameters;
     public List<Stmt> Body { get; } = body;
@@ -172,7 +180,7 @@ public sealed class ClassAccessorNode(
     AccessorKind kind, NameRef name,
     List<Parameter> parameters, TypeRef? returnType,
     List<Stmt> body, ReturnStmt? returnStmt,
-    bool isOverride, TextSpan span)
+    bool isOverride, TextSpan span) : IAnnotated
 {
     /// <summary>Type parameters the source declares although an accessor takes none, so that types naming them resolve.</summary>
     public List<TypeParamDef> TypeParams { get; init; } = [];
@@ -192,7 +200,7 @@ public sealed class ClassAccessorNode(
 /// <summary>A method declared inside an <c>extend Type</c> block. Its <c>self</c> is the extended type.</summary>
 public sealed class ExtensionMethodNode(
     NameRef name, List<Parameter> parameters, TypeRef? returnType,
-    List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, TextSpan span)
+    List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, TextSpan span) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;
@@ -247,7 +255,7 @@ public enum ExtensionMemberKind
     Operator,
 }
 
-public sealed class InterfaceFieldNode(NameRef name, TypeRef typeAnnotation, TextSpan span)
+public sealed class InterfaceFieldNode(NameRef name, TypeRef typeAnnotation, TextSpan span) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public TypeRef TypeAnnotation { get; } = typeAnnotation;
@@ -259,7 +267,7 @@ public sealed class InterfaceFieldNode(NameRef name, TypeRef typeAnnotation, Tex
 public sealed class InterfaceMethodNode(
     NameRef name, List<Parameter> parameters, TypeRef? returnType,
     bool isAsync, TextSpan span,
-    List<Stmt>? body = null, ReturnStmt? returnStmt = null)
+    List<Stmt>? body = null, ReturnStmt? returnStmt = null) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;

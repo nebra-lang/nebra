@@ -1148,7 +1148,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 classType.ProtectedMembers.Add(field.Name.Name);
             if (field.IsLocal)
                 classType.PrivateMembers.Add(field.Name.Name);
-            StampMemberSide(pc, field.Annotations, classType.FieldSides, field.Name.Name);
+            StampMemberSide(field.Annotations, classType.FieldSides, field.Name.Name);
         }
 
         foreach (var parameter in cd.Constructors.SelectMany(constructor => constructor.Parameters).Where(parameter => parameter.DefaultValue != null))
@@ -1157,8 +1157,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         ReportDuplicateConstructors(pc, cd, classType);
         if (cd.Constructor != null)
         {
-            var ctorSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(cd.Constructor.Annotations,
-                (ann, badName) => ReportBadSide(pc, ann, badName));
+            var ctorSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(cd.Constructor.Annotations);
             classType.ConstructorSide = ctorSide;
         }
 
@@ -1212,8 +1211,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var funcTypId = pc.Types.FuncOf(methodParams, retType, isVararg, varargType, defaultIndices.Count > 0 ? defaultIndices : null, method.IsAsync,
                 predicate: BuildPredicate(pc, method.ReturnType, method.Parameters));
             var ft = (FunctionType)GetType(pc, funcTypId);
-            var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations,
-                (ann, badName) => ReportBadSide(pc, ann, badName));
+            var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations);
             if (method.IsStatic)
             {
                 AppendOverload(classType.StaticMethods, classType.StaticMethodOverloads,
@@ -1225,7 +1223,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             else
                 AppendOverload(classType.Methods, classType.MethodOverloads,
                     classType.MethodOverloadSides, method.Name.Name, ft, methodSide);
-            StampMemberSide(pc, method.Annotations,
+            StampMemberSide(method.Annotations,
                 method.IsStatic ? classType.StaticMethodSides : classType.MethodSides,
                 method.Name.Name);
             classType.MemberDeclarations.TryAdd(method.Name.Name, method.Name);
@@ -1269,7 +1267,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 classType.Getters[accessor.Name.Name] = accFuncTyp;
             else
                 classType.Setters[accessor.Name.Name] = accFuncTyp;
-            StampMemberSide(pc, accessor.Annotations,
+            StampMemberSide(accessor.Annotations,
                 accessor.Kind == AccessorKind.Getter ? classType.GetterSides : classType.SetterSides,
                 accessor.Name.Name);
             classType.MemberDeclarations.TryAdd(accessor.Name.Name, accessor.Name);
@@ -1681,6 +1679,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (id.Name.Sym == SymID.Invalid) return;
         if (!pc.Pkg!.Syms.GetByID(id.Name.Sym, out var ifaceSym)) return;
         if (!pc.Types.GetByID(ifaceSym.Type, out var rawType) || rawType is not InterfaceType ifaceType) return;
+        if (!id.IsContract) ifaceType.IsTemplate ??= Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractOverrideIs(id.Annotations);
 
         for (var index = 0; index < id.BaseInterfaces.Count; index++)
         {
@@ -1713,7 +1712,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ? GetType(pc, field.TypeAnnotation.ResolvedType) : pc.Types.PrimAny;
             ifaceType.Fields[field.Name.Name] = new StructType.Field(field.Name, fType);
             ifaceType.MemberDeclarations.TryAdd(field.Name.Name, field.Name);
-            StampMemberSide(pc, field.Annotations, ifaceType.FieldSides, field.Name.Name);
+            StampMemberSide(field.Annotations, ifaceType.FieldSides, field.Name.Name);
             if (id.IsContract) ReadContractRules(pc, ifaceType, field, fType);
         }
 
@@ -1750,8 +1749,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 pc.Types.FuncOf(methodParams, retType, ifaceIsVararg, ifaceVarargType,
                     defaultIndices.Count > 0 ? defaultIndices : null, method.IsAsync,
                     predicate: BuildPredicate(pc, method.ReturnType, method.Parameters)));
-            var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations,
-                (ann, badName) => ReportBadSide(pc, ann, badName));
+            var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations);
             AppendOverload(ifaceType.Methods, ifaceType.MethodOverloads,
                 ifaceType.MethodOverloadSides, method.Name.Name, ifaceFt, methodSide);
             ifaceType.MethodNodes[method.Name.Name] = method;
@@ -1759,7 +1757,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ifaceType.MethodOverloadNodes[method.Name.Name] = overloadNodes = [];
             overloadNodes.Add(method);
             ifaceType.MemberDeclarations.TryAdd(method.Name.Name, method.Name);
-            StampMemberSide(pc, method.Annotations, ifaceType.MethodSides, method.Name.Name);
+            StampMemberSide(method.Annotations, ifaceType.MethodSides, method.Name.Name);
 
             // A default method carries a body: record it (so implementing classes inherit it)
             // and type-check the body with `self` bound to the interface.
@@ -1958,18 +1956,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         sides.Add(side);
     }
 
-    private static void StampMemberSide(PassContext pc, List<Annotation> annotations, Dictionary<string, Side> sides, string memberName)
+    private static void StampMemberSide(List<Annotation> annotations, Dictionary<string, Side> sides, string memberName)
     {
         if (annotations == null || annotations.Count == 0) return;
-        var side = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(annotations,
-            (ann, badName) => ReportBadSide(pc, ann, badName));
+        var side = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(annotations);
         if (side != Side.All) sides[memberName] = side;
-    }
-
-    private static void ReportBadSide(PassContext pc, Annotation ann, string badName)
-    {
-        if (!string.IsNullOrEmpty(badName))
-            pc.Diag.Report(ann.Span, Diagnostics.DiagnosticCode.ErrUnknownSideName, badName);
     }
 
     /// <summary>

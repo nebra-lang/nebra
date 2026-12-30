@@ -644,6 +644,11 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
+    [Format("Annotation '@{0}' is given the argument '{1}' twice")]
+    ErrAnnotationArgRepeated = 0x4066,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]
     [Help("move the use below the definition, or into a function that runs later")]
     ErrUsedBeforeDefinition = 0x403A,
@@ -855,8 +860,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Failed to compile annotation definition '{0}'")]
-    ErrAnnotationCompileFailed = 0x5002,
+    [Format("Cannot read the annotation file '{0}': {1}")]
+    ErrAnnotationFileUnreadable = 0x5002,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
@@ -870,7 +875,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Duplicate annotation '{0}' — two definition files share the same name")]
+    [Format("The annotation '{0}' is defined in '{1}' and in '{2}'")]
     ErrAnnotationDuplicateName = 0x5005,
 
     [Level(DiagnosticLevel.Error)]
@@ -910,7 +915,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Annotations are not allowed inside annotation definition files")]
+    [Format("'@{0}' is not allowed here: an annotation file cannot use annotations itself")]
     ErrAnnotationInAnnotationFile = 0x500D,
 
     [Level(DiagnosticLevel.Error)]
@@ -924,7 +929,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Unknown side '{0}' — expected one of: client, server, shared")]
+    [Format("Unknown side '{0}', expected one of: client, server, shared")]
     ErrUnknownSideName = 0x6001,
 
     [Level(DiagnosticLevel.Error)]

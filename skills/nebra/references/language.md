@@ -504,7 +504,9 @@ nanos world needs `import_statement = 'Package.Require(%s)'` and `import_extensi
 
 `[sides]` maps globs to `client`, `server` and `shared`. A shared file may only use shared symbols and modules. `import type` is allowed across sides. Mark declarations with `@side(server)`.
 
-Annotations such as `@name(args)` rewrite code at compile time. A custom one is a file `annotations/name.neb` exporting `annotation` (targets and params) and `apply(target, args)`. Annotation files are always 1-based. Prefer a function when it does the job.
+Annotations such as `@name(args)` rewrite code at compile time. A custom one is a file `annotations/name.neb` exporting `annotation` (targets and params) and `apply(target, args)`. `apply` returns the target, a list that takes its place, or `{}` to remove it; returning nothing is an error. Arguments are literals and tables of literals, never names. Annotation files are always 1-based and run on Lua 5.4 inside of the compiler. After 0.5.25 they are type-checked and know neither the `globals` of the project nor its packages. Prefer a function when it does the job.
+
+`@overrideIs("template")` on a `declare class` gives `is` and `instanceof` a test of the host; after 0.5.25 it also works on a `declare interface`, for that interface alone.
 
 ## 16. Diagnostics and fixes
 
@@ -526,6 +528,14 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |
 | E403D | field not declared on the type | declare it, or use a map |
+| E4060 | member clashes with an inherited one of another kind, or is private there | rename it |
+| E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |
+| E4062 | interface `function` implemented by an instance method | write `method` in the interface |
+| E4063 | instance member read on the class itself | use an instance, or make it `static` |
+| E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
+| E4065 | two imported modules extend the type with the same name | import only one of them |
+| E5008 | annotation argument is a name or a calculation | write a literal |
+| E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |
 
 One syntax error can cause several follow-up errors. Fix the one naming the actual token first and rebuild.

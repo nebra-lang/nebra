@@ -26,12 +26,17 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     {
         LoadDeclarationFiles(context);
         DropReplacedVariables(context);
-        return true;
+        return context.IsAnalysis || context.Pkgs.All(package => package.Files.All(file => !file.IsDeclarationFile || !file.HasSyntaxErrors));
     }
 
+    /// <summary>
+    /// Loads what the project's code finds at runtime. An annotation file runs inside of the
+    /// compiler, where nothing but the standard library and its own environment exists.
+    /// </summary>
     private void LoadDeclarationFiles(PassContext context)
     {
         LoadEmbeddedStdlibDeclarations(context, StdlibFilesInSource(context));
+        if (context.Config.AnnotationFile) return;
 
         var baseDir = context.Config.ProjectRoot;
 
@@ -74,8 +79,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
     /// <summary>
     /// The declaration files in the project's source directory that declare globals. One that
-    /// exports something is a module, read only where it is imported. An annotation file is
-    /// checked without them, as it does not run beside the project's code.
+    /// exports something is a module, read only where it is imported.
     /// </summary>
     private static IEnumerable<string> SourceDeclarationFiles(PassContext context)
     {

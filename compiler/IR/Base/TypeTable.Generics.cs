@@ -141,6 +141,7 @@ public sealed partial class TypeTable
             instance.ReflectionId = definition.ReflectionId;
             instance.SharesName = definition.SharesName;
             instance.RuntimeName = definition.RuntimeName;
+            instance.IsTemplate = definition.IsTemplate;
             instance.DeclaredAt = definition.DeclaredAt;
             Replace(instance.BaseInterfaces, definition.BaseInterfaces.Select(iface => Substitute(iface, map)).OfType<InterfaceType>());
             Replace(instance.Fields, definition.Fields, field => new StructType.Field(field.Name, Substitute(field.Type, map), field.IsMeta));

@@ -14,12 +14,26 @@ local function nameRef(name)
     return { name = name, span = span() }
 end
 
+-- Calls the `apply` function of the annotation. A class with one constructor also has it as `constructor`.
+function __nebra_apply(target, args)
+    if type(target.constructors) == "table" then target.constructor = target.constructors[1] end
+    return apply(target, args)
+end
+
 function ir.stringLiteral(value)
     return { __kind = "StringLiteralExpr", __span = span(), value = value }
 end
 
 function ir.numberLiteral(raw)
-    return { __kind = "NumberLiteralExpr", __span = span(), raw = tostring(raw), kind = "Int" }
+    local text = tostring(raw)
+    if tonumber(text) == nil then error("ir.numberLiteral takes a number, got '" .. text .. "'", 2) end
+    if string.sub(text, 1, 1) == "-" then
+        return { __kind = "UnaryExpr", __span = span(), op = "Negate", operand = ir.numberLiteral(string.sub(text, 2)) }
+    end
+
+    local kind = "Int"
+    if string.find(text, "^0[xX]") then kind = "Hex" elseif string.find(text, "[.eE]") then kind = "Float" end
+    return { __kind = "NumberLiteralExpr", __span = span(), raw = text, kind = kind }
 end
 
 function ir.boolLiteral(value)
@@ -119,7 +133,7 @@ function ir.annotation(name, args)
     local out = {}
     for _, a in ipairs(args or {}) do
         if a.__kind ~= nil then
-            -- Bare expr → positional arg
+            -- A bare expression is a positional argument
             out[#out + 1] = { name = nil, value = a, span = span() }
         else
             out[#out + 1] = { name = a.name, value = a.value, span = span() }
@@ -163,7 +177,7 @@ function ir.functionDef(params, body, returnStmt)
     }
 end
 
--- Convenience: `function(...) inst:Method(...) end` — the closure shape
+-- Convenience: `function(...) inst:Method(...) end`, the closure shape
 -- @nanosPackage emits for every Subscribe call. `instExpr` is an Expr (e.g.
 -- ir.nameExpr("__inst")); `methodName` is the bare method ident.
 function ir.varargMethodCallClosure(instExpr, methodName)

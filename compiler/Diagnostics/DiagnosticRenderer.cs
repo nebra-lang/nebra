@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace Nebra.Diagnostics;
@@ -13,7 +14,7 @@ public static class DiagnosticRenderer
     private static readonly bool UseColor =
         Environment.GetEnvironmentVariable("NO_COLOR") == null && !Console.IsErrorRedirected;
 
-    private static readonly Dictionary<string, string[]> FileLineCache = new();
+    private static readonly ConcurrentDictionary<string, string[]> FileLineCache = new();
 
     private const string Reset = "[0m";
     private const string Bold = "[1m";

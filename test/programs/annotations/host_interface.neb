@@ -1,0 +1,43 @@
+@overrideIs("type($value) == 'table' and $value.kind == '$class'")
+interface Pawn
+    kind: string
+end
+
+interface Character extends Pawn
+end
+
+class Player implements Character
+    kind: string = "Player"
+end
+
+local values: any[] = { { kind = "Pawn" }, "Pawn", { kind = "Character" }, new Player() }
+for _, value in ipairs(values) do
+    print(value is Pawn, value instanceof Pawn, value is Character)
+end
+--> true	true	false
+--> false	false	false
+--> false	false	false
+--> false	false	true
+
+local found = 0
+for _, value in ipairs(values) do
+    match value
+        case pawn: Pawn then
+            found = found + 1
+            print(pawn.kind)    --> Pawn
+        case text: string then
+            print(text)    --> Pawn
+        case _ then
+            print("other")
+    end
+end
+--> other
+--> other
+print(found)    --> 1
+
+contract Spawn
+    pawn: Pawn
+end
+
+local spawns: any[] = { { pawn = { kind = "Pawn" } }, { pawn = { kind = "Character" } } }
+print(spawns[0] is Spawn, spawns[1] is Spawn)    --> true	false

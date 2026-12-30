@@ -191,7 +191,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     {
         var rest = paramTypes.LastOrDefault() as VariadicType;
         var parameters = paramTypes.Take(rest != null ? paramTypes.Count - 1 : paramTypes.Count)
-            .Select((type, index) => Tuple.Create(written.ParamNames[index] ?? $"arg{index}", type));
+            .Select((type, index) => Tuple.Create(written.ParamNames.ElementAtOrDefault(index) ?? $"arg{index}", type));
         return new FunctionType(parameters, returnType, rest != null, rest?.ElementType.Kind == TypeKind.PrimitiveAny ? null : rest?.ElementType);
     }
 

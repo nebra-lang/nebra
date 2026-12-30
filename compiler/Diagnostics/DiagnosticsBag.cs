@@ -90,7 +90,8 @@ public sealed class DiagnosticsBag
         Add(new Diagnostic(data.Level, data.Category, code, message, span, help, notes));
     }
 
-    private void Add(Diagnostic diagnostic)
+    /// <summary>Adds a diagnostic another bag collected.</summary>
+    public void Add(Diagnostic diagnostic)
     {
         _diagnostics.Enqueue(diagnostic);
         Interlocked.Increment(ref _counts[(int)diagnostic.Level]);

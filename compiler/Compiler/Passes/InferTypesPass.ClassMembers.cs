@@ -45,7 +45,7 @@ public sealed partial class InferTypesPass
                 : "any";
             return parameter.IsVararg ? "..." + type : type;
         });
-        return $"({string.Join(", ", parameters)}) @{BuiltinAnnotations.ExtractSide(method.Annotations, (_, _) => { })}";
+        return $"({string.Join(", ", parameters)}) @{BuiltinAnnotations.ExtractSide(method.Annotations)}";
     }
 
     /// <summary>

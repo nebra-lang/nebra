@@ -303,25 +303,47 @@ internal sealed partial class ModuleEmitter
         return $"params = {LuaList(parameters)}, returns = {TypeDescriptor(function.ReturnType)}";
     }
 
-    /// <summary>A type as the table <c>TypeDesc</c> of the <c>reflect</c> library describes.</summary>
+    /// <summary>
+    /// How many types made of others one descriptor spells out. A type naming another one several
+    /// times on every level doubles with each of them.
+    /// </summary>
+    private const int MaxDescribedTypes = 200;
+
+    private int _describedTypes;
+
+    /// <summary>
+    /// A type as the table <c>TypeDesc</c> of the <c>reflect</c> library describes. What is left of
+    /// a type too large to be spelled out is described by what <c>type</c> returns for it.
+    /// </summary>
     private string TypeDescriptor(Type type)
     {
+        _describedTypes = 0;
+        return Describe(type);
+    }
+
+    private string Describe(Type type)
+    {
+        if (type is TableArrayType or TableMapType or UnionType or VariadicType or TupleType or FunctionType or StructType && ++_describedTypes > MaxDescribedTypes)
+            return PrimitiveDescriptor(type);
+
         return type switch
         {
-            TableArrayType array => $"{{ kind = \"array\", element = {TypeDescriptor(array.ElementType)} }}",
-            TableMapType map => $"{{ kind = \"map\", key = {TypeDescriptor(map.KeyType)}, value = {TypeDescriptor(map.ValueType)} }}",
-            UnionType union => $"{{ kind = \"union\", types = {LuaList(union.Types.Select(TypeDescriptor))} }}",
-            VariadicType variadic => $"{{ kind = \"variadic\", element = {TypeDescriptor(variadic.ElementType)} }}",
-            TupleType tuple => $"{{ kind = \"tuple\", elements = {LuaList(tuple.Fields.Select(field => TypeDescriptor(field.Type)))} }}",
-            FunctionType function => $"{{ kind = \"function\", params = {LuaList(function.ParamTypes.Select(TypeDescriptor))}, returns = {TypeDescriptor(function.ReturnType)} }}",
+            TableArrayType array => $"{{ kind = \"array\", element = {Describe(array.ElementType)} }}",
+            TableMapType map => $"{{ kind = \"map\", key = {Describe(map.KeyType)}, value = {Describe(map.ValueType)} }}",
+            UnionType union => $"{{ kind = \"union\", types = {LuaList(union.Types.Select(Describe))} }}",
+            VariadicType variadic => $"{{ kind = \"variadic\", element = {Describe(variadic.ElementType)} }}",
+            TupleType tuple => $"{{ kind = \"tuple\", elements = {LuaList(tuple.Fields.Select(field => Describe(field.Type)))} }}",
+            FunctionType function => $"{{ kind = \"function\", params = {LuaList(function.ParamTypes.Select(Describe))}, returns = {Describe(function.ReturnType)} }}",
             StructType shape => "{ kind = \"struct\", fields = " + LuaList(shape.Fields
                 .Where(field => !field.IsMeta)
-                .Select(field => $"{{ name = {LuaString.Quote(field.Name.Name)}, type = {TypeDescriptor(field.Type)} }}")) + " }",
+                .Select(field => $"{{ name = {LuaString.Quote(field.Name.Name)}, type = {Describe(field.Type)} }}")) + " }",
             LiteralType literal => $"{{ kind = \"literal\", literal = {literal.Value.Text} }}",
             _ when NamedTypeName(type) != null => $"{{ kind = \"named\", id = {LuaString.Quote(NamedId(type))} }}",
-            _ => $"{{ kind = \"primitive\", name = \"{PrimitiveName(type)}\" }}",
+            _ => PrimitiveDescriptor(type),
         };
     }
+
+    private static string PrimitiveDescriptor(Type type) => $"{{ kind = \"primitive\", name = \"{PrimitiveName(type)}\" }}";
 
     private static string PrimitiveName(Type type) => type.Kind switch
     {

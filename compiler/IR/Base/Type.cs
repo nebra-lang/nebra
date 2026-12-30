@@ -825,6 +825,12 @@ public sealed class InterfaceType(
     /// <summary>Written <c>contract</c>: a table with any other field does not fit.</summary>
     public bool IsContract { get; set; }
 
+    /// <summary>
+    /// The test <c>@overrideIs</c> gives this interface in place of the one for classes that
+    /// implement it. It says nothing about the interfaces extending this one.
+    /// </summary>
+    public string? IsTemplate { get; set; }
+
     /// <summary>The rules written on the fields of a contract, by field name.</summary>
     public Dictionary<string, List<Nebra.Compiler.Annotations.ContractRule>> FieldRules { get; init; } = [];
 

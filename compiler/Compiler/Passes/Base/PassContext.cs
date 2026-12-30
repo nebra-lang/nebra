@@ -67,6 +67,15 @@ public sealed class PassContext(DiagnosticsBag diag, List<PackageContext> pkgs, 
     /// </summary>
     public Dictionary<string, object> Cache { get; } = cache;
 
+    /// <summary>Set in <see cref="Cache"/> for a run that analyzes a program as far as it is known, errors or not.</summary>
+    public const string IsAnalysisKey = "is_analysis";
+
+    /// <summary>
+    /// Whether this run only analyzes the program. A build ends where a part of the program is
+    /// missing, since the errors after it would be consequences of the one already reported.
+    /// </summary>
+    public bool IsAnalysis => Cache.ContainsKey(IsAnalysisKey);
+
     /// <summary>
     /// Creates a new pass context with the specified diagnostics bag, package contexts, current package context, current file,
     /// type table, symbol allocator, scope allocator, and name map. Used for passes that use the <see cref="PassScope.PerBuild"/>.

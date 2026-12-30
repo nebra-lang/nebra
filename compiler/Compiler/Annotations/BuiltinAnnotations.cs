@@ -1,13 +1,12 @@
 ﻿using Nebra.Configuration;
+using Nebra.Diagnostics;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Annotations;
 
 /// <summary>
-/// Built-in compiler annotations that bypass the user-script
-/// <see cref="AnnotationRegistry"/> pipeline. These are recognised by name
-/// and consumed directly by specific compiler passes — they do not require
-/// an annotation definition file and are not invoked at runtime.
+/// The annotations the compiler knows itself. They are read by the passes they concern and need no
+/// annotation file.
 /// </summary>
 public static class BuiltinAnnotations
 {
@@ -45,68 +44,61 @@ public static class BuiltinAnnotations
 
     public static bool IsBuiltin(string name) => Names.Contains(name);
 
-    /// <summary>
-    /// Filters the given annotation list down to the subset of builtin
-    /// annotations. Used by <see cref="Passes.ApplyAnnotationsPass"/> to
-    /// preserve builtin annotations on the decl after user-script
-    /// annotations have been processed and cleared.
-    /// </summary>
-    public static List<Annotation> KeepBuiltins(List<Annotation> annotations)
+    private static readonly HashSet<AnnotationTargetKind> Recorded =
+    [
+        AnnotationTargetKind.Class, AnnotationTargetKind.Interface, AnnotationTargetKind.Enum,
+        AnnotationTargetKind.Function, AnnotationTargetKind.LocalFunction, AnnotationTargetKind.Variable,
+    ];
+
+    /// <summary>The builtin annotations with fixed targets and parameters.</summary>
+    private static readonly Dictionary<string, (HashSet<AnnotationTargetKind> Targets, AnnotationParamSpec[] Parameters)> Signatures = new(StringComparer.Ordinal)
     {
-        if (annotations.Count == 0) return annotations;
-        var kept = new List<Annotation>();
-        foreach (var ann in annotations)
-            if (IsBuiltin(ann.Name.Name)) kept.Add(ann);
-        return kept;
+        [OverrideCtor] = ([AnnotationTargetKind.Class], [Text("template")]),
+        [OverrideInherit] = ([AnnotationTargetKind.Class], [Text("template"), Text("index", required: false), Text("newindex", required: false)]),
+        [OverrideIs] = ([AnnotationTargetKind.Class, AnnotationTargetKind.Interface], [Text("template")]),
+        [Reflectable] = (Recorded, []),
+    };
+
+    private static AnnotationParamSpec Text(string name, bool required = true) => new(name, "string", null, required);
+
+    /// <summary>Reports a builtin annotation written on what it has no meaning for, or with arguments it does not take.</summary>
+    public static void Check(DiagnosticsBag diagnostics, Annotation annotation, IAnnotated target)
+    {
+        if (annotation.Name.Name == Side) CheckSide(diagnostics, annotation);
+        if (!Signatures.TryGetValue(annotation.Name.Name, out var signature)) return;
+
+        var kind = AnnotationTargets.KindOf(target);
+        if (target is InterfaceDecl { IsContract: true } && annotation.Name.Name == OverrideIs)
+            diagnostics.ReportWithHelp(annotation.Span, DiagnosticCode.ErrAnnotationTargetMismatch, "a contract is tested by its fields and their rules", null, annotation.Name.Name, "contracts");
+        else if (kind is not { } known || !signature.Targets.Contains(known))
+            diagnostics.Report(annotation.Span, DiagnosticCode.ErrAnnotationTargetMismatch, annotation.Name.Name, AnnotationTargets.Describe(kind));
+        else
+            AnnotationArguments.Read(diagnostics, annotation, signature.Parameters);
+    }
+
+    private static void CheckSide(DiagnosticsBag diagnostics, Annotation annotation)
+    {
+        if (annotation.Args.Count == 0) diagnostics.Report(annotation.Span, DiagnosticCode.ErrAnnotationArgMissing, Side, "client, server or shared");
+        foreach (var argument in annotation.Args)
+        {
+            if (argument.Name != null) diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgUnknown, Side, argument.Name);
+            else if (ExtractNameLiteral(argument.Value) is not { } name)
+                diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgTypeMismatch, Side, "side", "client, server or shared", AnnotationArguments.Describe(argument.Value));
+            else if (SideExtensions.ParseSideName(name) == Configuration.Side.None) diagnostics.Report(argument.Span, DiagnosticCode.ErrUnknownSideName, name);
+        }
     }
 
     /// <summary>
-    /// Extracts the <see cref="Side"/> mask from <c>@side(client, server, ...)</c>
-    /// annotations on a decl. Returns <see cref="Configuration.Side.All"/>
-    /// when no <c>@side</c> annotation is present (the unannotated default —
-    /// "available everywhere"). Diagnostics for unknown side names are
-    /// emitted by the caller via the <paramref name="onUnknownName"/> hook so
-    /// this helper stays free of <see cref="Diagnostics.DiagnosticsBag"/>
-    /// dependencies.
+    /// The sides <c>@side(client, server, ...)</c> among <paramref name="annotations"/> names, or
+    /// <see cref="Configuration.Side.All"/> without one. <see cref="Check"/> reports what names none.
     /// </summary>
-    public static Side ExtractSide(List<Annotation> annotations, Action<Annotation, string>? onUnknownName = null)
+    public static Side ExtractSide(List<Annotation> annotations)
     {
-        if (annotations == null || annotations.Count == 0) return Configuration.Side.All;
-        var found = Configuration.Side.None;
-        var anyFound = false;
-        foreach (var ann in annotations)
-        {
-            if (ann.Name.Name != Side) continue;
-            anyFound = true;
-
-            if (ann.Args.Count == 0)
-            {
-                onUnknownName?.Invoke(ann, "");
-                continue;
-            }
-
-            foreach (var arg in ann.Args)
-            {
-                var name = ExtractNameLiteral(arg.Value);
-                if (name == null)
-                {
-                    onUnknownName?.Invoke(ann, "<non-literal>");
-                    continue;
-                }
-
-                var parsed = SideExtensions.ParseSideName(name);
-                if (parsed == Configuration.Side.None)
-                {
-                    onUnknownName?.Invoke(ann, name);
-                    continue;
-                }
-
-                found |= parsed;
-            }
-        }
-
-        if (!anyFound) return Configuration.Side.All;
-        return found == Configuration.Side.None ? Configuration.Side.All : found;
+        var named = annotations.Where(annotation => annotation.Name.Name == Side)
+            .SelectMany(annotation => annotation.Args)
+            .Select(argument => SideExtensions.ParseSideName(ExtractNameLiteral(argument.Value) ?? ""))
+            .Aggregate(Configuration.Side.None, (sides, side) => sides | side);
+        return named == Configuration.Side.None ? Configuration.Side.All : named;
     }
 
     private static string? ExtractNameLiteral(Expr expr) => expr switch
@@ -121,7 +113,7 @@ public static class BuiltinAnnotations
     /// Extracts the format-string template from <c>@overrideCtor("...")</c> on
     /// a class declaration. Returns null when the annotation is absent or its
     /// argument is not a string literal. The template controls how
-    /// <c>new ClassName(args)</c> lowers to Lua at codegen — see
+    /// <c>new ClassName(args)</c> lowers to Lua at codegen, see
     /// <see cref="Passes.CodegenPass"/> for the substitution rules:
     /// <list type="bullet">
     ///   <item><description><c>$class</c> → the resolved class name in Lua.</description></item>

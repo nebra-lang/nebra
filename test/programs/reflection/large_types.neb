@@ -1,0 +1,26 @@
+--! [reflection]
+--! mode = "all"
+local a0 = { x = 1 }
+local a1 = { l = a0, r = a0 }
+local a2 = { l = a1, r = a1 }
+local a3 = { l = a2, r = a2 }
+local a4 = { l = a3, r = a3 }
+local a5 = { l = a4, r = a4 }
+local a6 = { l = a5, r = a5 }
+local a7 = { l = a6, r = a6 }
+local a8 = { l = a7, r = a7 }
+local a9 = { l = a8, r = a8 }
+local a10 = { l = a9, r = a9 }
+local a11 = { l = a10, r = a10 }
+local a12 = { l = a11, r = a11 }
+local kinds: { [string]: number } = {}
+local function count(desc: any): nil
+    kinds[desc.kind] = (kinds[desc.kind] ?? 0) + 1
+    for _, field in ipairs(desc.fields or {}) do
+        count(field.type)
+    end
+end
+count(reflect.get("main::a12").type)
+print(kinds["struct"], a12.l.r.l.r.l ~= nil)    --> 200	true
+count(reflect.get("main::a2").type)
+print(kinds["struct"])    --> 207

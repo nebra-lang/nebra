@@ -8,7 +8,7 @@ public sealed class FunctionDecl(
     List<Parameter> parameters, TypeRef? returnType,
     List<Stmt> body, ReturnStmt? returnStmt,
     bool isAsync = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public List<NameRef> NamePath { get; } = namePath;
     public NameRef? MethodName { get; } = methodName;
@@ -27,7 +27,7 @@ public sealed class LocalFunctionDecl(
     List<Parameter> parameters, TypeRef? returnType,
     List<Stmt> body, ReturnStmt? returnStmt,
     bool isAsync = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<Parameter> Parameters { get; } = parameters;
@@ -43,7 +43,7 @@ public sealed class LocalDecl(
     NodeID id, TextSpan span,
     List<AttribVar> variables, List<Expr> values,
     bool isMutable = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public List<AttribVar> Variables { get; } = variables;
     public List<Expr> Values { get; } = values;
@@ -56,7 +56,7 @@ public sealed class DeclareFunctionDecl(
     List<NameRef> namePath, NameRef? methodName,
     List<Parameter> parameters, TypeRef? returnType,
     bool isAsync = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public List<NameRef> NamePath { get; } = namePath;
     public NameRef? MethodName { get; } = methodName;
@@ -70,7 +70,7 @@ public sealed class DeclareFunctionDecl(
 public sealed class DeclareVariableDecl(
     NodeID id, TextSpan span,
     NameRef name, TypeRef typeAnnotation
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public TypeRef TypeAnnotation { get; } = typeAnnotation;
@@ -80,7 +80,7 @@ public sealed class DeclareVariableDecl(
 public sealed class DeclareModuleDecl(
     NodeID id, TextSpan span,
     NameRef moduleName, List<Decl> members
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef ModuleName { get; } = moduleName;
     public List<Decl> Members { get; } = members;
@@ -100,7 +100,7 @@ public sealed class DeclareModuleDecl(
 public sealed class EnumDecl(
     NodeID id, TextSpan span,
     NameRef name, List<EnumMember> members, bool isDeclare
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<EnumMember> Members { get; } = members;
@@ -108,7 +108,7 @@ public sealed class EnumDecl(
     public List<Annotation> Annotations { get; set; } = [];
 }
 
-public sealed class EnumMember(NameRef name, Expr? value, TypeRef? typeAnnotation, TextSpan span)
+public sealed class EnumMember(NameRef name, Expr? value, TypeRef? typeAnnotation, TextSpan span) : IAnnotated
 {
     public NameRef Name { get; } = name;
     public Expr? Value { get; set; } = value;
@@ -128,7 +128,7 @@ public sealed class ClassDecl(
     List<ClassAccessorNode> accessors,
     bool isDeclare = false,
     bool isAbstract = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public NameRef? BaseClass { get; } = baseClass;
@@ -163,7 +163,7 @@ public sealed class ExtendDecl(
     NodeID id, TextSpan span,
     TypeRef targetType, List<ExtensionMethodNode> methods,
     bool isDeclare = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public TypeRef TargetType { get; } = targetType;
     public List<ExtensionMethodNode> Methods { get; } = methods;
@@ -180,7 +180,7 @@ public sealed class InterfaceDecl(
     List<InterfaceFieldNode> fields,
     List<InterfaceMethodNode> methods,
     bool isDeclare = false
-) : Decl(id, span)
+) : Decl(id, span), IAnnotated
 {
     public NameRef Name { get; } = name;
     public List<NameRef> BaseInterfaces { get; } = baseInterfaces;
