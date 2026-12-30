@@ -140,9 +140,10 @@ public sealed class LuaGenerator(Config config)
     }
 
     /// <summary>Writes a simple statement and ends it as <see cref="EndStatement"/> does.</summary>
-    public void WriteStatement(string text)
+    public void WriteStatement(LuaCode code)
     {
-        Write(text);
+        if (code[0] == '(' && !IsAtBlockStart()) Write(";");
+        Write(code);
         EndStatement();
     }
 
@@ -154,13 +155,17 @@ public sealed class LuaGenerator(Config config)
 
     /// <summary>
     /// Writes a simple statement at a place passed before in the text being written, which comes
-    /// from line <paramref name="sourceLine"/> of the source if one is given.
+    /// from line <paramref name="sourceLine"/> of the source if one is given. What follows it was
+    /// written as the start of a block, so a parenthesis there is separated from it now.
     /// </summary>
     public void InsertStatement(Position position, string text, int? sourceLine = null)
     {
         var indentation = Minify ? "" : new string('\t', position.Indent);
-        var end = config.Code.Semicolons == Policy.Required ? ";\n" : "\n";
-        Current.Insert(position.Index, position.Line, indentation + text + end, sourceLine);
+        var isRequired = config.Code.Semicolons == Policy.Required;
+        var next = position.Index;
+        while (next < Current.Length && char.IsWhiteSpace(Current[next])) next++;
+        if (!isRequired && next < Current.Length && Current[next] == '(') Current.Insert(next, position.Line, ";");
+        Current.Insert(position.Index, position.Line, indentation + text + (isRequired ? ";\n" : "\n"), sourceLine);
     }
 
     /// <summary>Opens a block of statements below what was written last, such as <c>do</c> or the header of a function.</summary>
@@ -426,7 +431,7 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public void SeparateEnvironment()
     {
-        if (_preamble.Length > 0) _preamble.Append($"local {LuaEnvironment.Variable} = {LuaEnvironment.Variable}\n");
+        if (_preamble.Length > 0) _preamble.Append($"local {LuaEnvironment.Variable} = {LuaEnvironment.Variable};\n");
     }
 
     /// <summary>Whether the file uses <paramref name="name"/> itself.</summary>

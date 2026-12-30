@@ -461,11 +461,7 @@ internal sealed partial class ModuleEmitter
     private static LuaCode Stepped(LuaCode value, IncDecExpr step) =>
         LuaCode.Join(Precedence.Additive, value.AtLeast(Precedence.Additive), step.IsIncrement ? " + 1" : " - 1");
 
-    private void WriteStep(SteppedPlace place, LuaCode value)
-    {
-        _gen.Write(place.Store(value));
-        _gen.EndStatement();
-    }
+    private void WriteStep(SteppedPlace place, LuaCode value) => _gen.WriteStatement(place.Store(value));
 
     /// <summary>
     /// The place <paramref name="target"/> names, with everything that finds it evaluated once. The

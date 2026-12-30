@@ -1,0 +1,7 @@
+export local a = 1
+export local b = 2
+export local c = 3
+export local function twice(x: number): number return x * 2 end
+extend number
+    function tripled(): number return self * 3 end
+end

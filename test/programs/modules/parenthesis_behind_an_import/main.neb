@@ -1,0 +1,29 @@
+import { a } from "./m";
+(function() print(a) end)()    --> 1
+import { b, twice } from "./m";
+(function() print(twice(b)) end)()    --> 4
+import * as m from "./m";
+(function() print(m.c) end)()    --> 3
+import whole from "./whole";
+(function() print(whole.size) end)()    --> 7
+import "./n";    --> n loaded
+("x"):rep(3)
+import { c as unused } from "./m";
+(function() print("behind an unused name") end)()    --> behind an unused name
+export { c } from "./m";
+(function() print("behind a re-export") end)()    --> behind a re-export
+
+local function inside(): nil
+    import { a as first } from "./m";
+    (function() print(first) end)()    --> 1
+    do
+        import { b as second } from "./m"
+        import { c as third } from "./m";
+        (function() print(second, third) end)()    --> 2	3
+    end
+    if a == 1 then
+        import * as again from "./m";
+        (function() print(again.b) end)()    --> 2
+    end
+end
+inside()

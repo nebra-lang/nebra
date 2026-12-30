@@ -36,6 +36,7 @@ public sealed class RuntimeGlobalTests
     [Theory]
     [InlineData(null, "_G[\"Orm\"] = __nebra_exports")]
     [InlineData("Package.Export(%name, %value)", "Package.Export(\"Orm\", __nebra_exports)")]
+    [InlineData("(Host or Package).Export(%name, %value)", "}\n;(Host or Package).Export(\"Orm\", __nebra_exports)")]
     public void TheRootModuleSetsTheGlobalFromItsExports(string? template, string expected)
     {
         var build = ProjectBuild.Run(config =>

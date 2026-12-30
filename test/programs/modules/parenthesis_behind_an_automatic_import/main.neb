@@ -1,0 +1,3 @@
+--! [code]
+--! auto_imports = ["shared"]
+(function() print(shared.size) end)()    --> 3

@@ -126,11 +126,7 @@ internal sealed partial class ModuleEmitter
         destination.Declares = false;
     }
 
-    private void WriteStore(Destination destination, LuaCode value)
-    {
-        _gen.Write(destination.Store(value));
-        _gen.EndStatement();
-    }
+    private void WriteStore(Destination destination, LuaCode value) => _gen.WriteStatement(destination.Store(value));
 
     /// <summary>
     /// Writes the statement storing <paramref name="value"/> as the last one of a branch. Of a call

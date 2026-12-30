@@ -1,0 +1,3 @@
+(function() print(typeof (1 as any)) end)()    --> number
+_ENV = setmetatable({}, { __index = _ENV })
+print(typeof ("a" as any))    --> string
