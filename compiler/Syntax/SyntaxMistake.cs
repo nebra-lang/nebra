@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using Antlr4.Runtime.Tree;
@@ -8,6 +9,9 @@ namespace Nebra.Syntax;
 /// <summary>What is wrong at a token the parser did not expect, in words for the author of the code.</summary>
 internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string? Help)
 {
+    /// <summary>The token to underline, if the mistake is not at the one the parser stopped at.</summary>
+    public IToken? Token { get; private init; }
+
     private const int LongestList = 5;
 
     private static readonly Dictionary<int, string> TokenDescriptions = new()
@@ -72,6 +76,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
     {
         var previous = PreviousToken(parser, token);
+        if ((ExportList(parser.Context) ?? TypeAlias(parser, token)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -95,6 +100,33 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     }
 
     private static SyntaxMistake Unexpected(string message, string? help) => new(DiagnosticCode.ErrUnexpectedToken, message, help);
+
+    /// <summary>An export list that names what the file declares itself, as in other languages.</summary>
+    private static SyntaxMistake? ExportList(ParserRuleContext? context)
+    {
+        for (; context != null; context = context.Parent as ParserRuleContext)
+        {
+            if (context is NebraParser.ExportFromStatContext export && export.RBRACE() is { } brace)
+            {
+                return Unexpected("`export { ... }` passes on the names of another module and needs a `from`",
+                    "to export something this file declares, write `export` before its declaration") with { Token = brace.Symbol };
+            }
+        }
+
+        return null;
+    }
+
+    private static SyntaxMistake? TypeAlias(Parser parser, IToken token)
+    {
+        for (var index = Math.Max(token.TokenIndex - 2, 0); index <= token.TokenIndex; index++)
+        {
+            var keyword = parser.TokenStream.Get(index);
+            if (keyword.Text == "type" && keyword.Line == token.Line && Regex.IsMatch(TextBehind(keyword), @"^[ \t]+[A-Za-z_]\w*[ \t]*(=(?!=)|<)"))
+                return Unexpected("Nebra has no type aliases", "describe a table with an `interface`, or write the type where it is used") with { Token = keyword };
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The end of the text is where a missing <c>end</c> or bracket shows, so this names the
@@ -262,13 +294,18 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (token.Type == NebraParser.END) return "there is no open block it could close";
         if (startsLine && token.Type is NebraParser.DSLASH or NebraParser.HASH) return "a comment starts with `--`";
 
-        var next = token.StopIndex + 1 < token.InputStream.Size
-            ? token.InputStream.GetText(new Interval(token.StopIndex + 1, token.StopIndex + 1))
-            : "";
+        var next = TextBehind(token);
         if (token.Type is NebraParser.PLUS or NebraParser.MINUS or NebraParser.STAR or NebraParser.SLASH or NebraParser.CONCAT
-            && next == "=")
+            && next.StartsWith('='))
             return $"there is no `{token.Text}=`; write `x = x {token.Text} y`";
-        return token.Type == NebraParser.QMARK && next == ":" ? "the `?` belongs to the type: `name: type?`" : null;
+        return token.Type == NebraParser.QMARK && next.StartsWith(':') ? "the `?` belongs to the type: `name: type?`" : null;
+    }
+
+    /// <summary>The rest of the line behind <paramref name="token"/>.</summary>
+    private static string TextBehind(IToken token)
+    {
+        var (start, size) = (token.StopIndex + 1, token.InputStream.Size);
+        return start < size ? token.InputStream.GetText(new Interval(start, size - 1)).Split('\n')[0] : "";
     }
 
     private static IToken? PreviousToken(Parser parser, IToken token)

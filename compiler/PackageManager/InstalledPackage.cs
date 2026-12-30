@@ -74,13 +74,13 @@ public static class InstalledPackages
             string[] files;
             try { files = Directory.GetFiles(dir, pattern); }
             catch { continue; }
-            foreach (var file in files) yield return file;
+            foreach (var file in files.Order(StringComparer.Ordinal)) yield return file;
 
             string[] children;
             try { children = Directory.GetDirectories(dir); }
             catch { continue; }
 
-            foreach (var child in children)
+            foreach (var child in children.OrderDescending(StringComparer.Ordinal))
             {
                 var name = Path.GetFileName(child);
                 if (string.Equals(name, ModulesDirName, StringComparison.OrdinalIgnoreCase)) continue;
@@ -100,7 +100,7 @@ public static class InstalledPackages
         var modulesDir = Path.Combine(projectDir, ModulesDirName);
         if (!Directory.Exists(modulesDir)) return result;
 
-        foreach (var entry in Directory.EnumerateDirectories(modulesDir))
+        foreach (var entry in Directory.EnumerateDirectories(modulesDir).Order(StringComparer.Ordinal))
         {
             var dirName = Path.GetFileName(entry);
             if (string.IsNullOrEmpty(dirName) || dirName.StartsWith('.')) continue;

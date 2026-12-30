@@ -42,9 +42,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
-        foreach (var pkg in context.Pkgs)
-            foreach (var f in pkg.Files)
-                ResolveImportsPass.PropagateImportTypes(context, pkg, f);
+        ResolveImportsPass.PropagateImportTypes(context);
 
         foreach (var pkg in context.Pkgs)
         {
@@ -84,6 +82,17 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     }
 
     /// <summary>
+    /// What keeps a type apart from one of the same name declared elsewhere: the file of a type
+    /// written in source and the module of one in a <c>declare module</c>. A type declared for
+    /// everyone is known by its name alone.
+    /// </summary>
+    private string? OriginOf(Decl declaration, NameRef name, bool isDeclared)
+    {
+        if (!isDeclared) return name.Span.File;
+        return _declaringModule.GetValueOrDefault(declaration.ID);
+    }
+
+    /// <summary>
     /// Pre-pass: walk top-level statements and create the EnumType for every EnumDecl so that NamedTypeRefs
     /// referring to enums can be resolved later regardless of declaration order.
     /// </summary>
@@ -91,14 +100,18 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     {
         foreach (var stmt in stmts)
         {
-            EnumDecl? enumDecl = stmt switch
+            switch (stmt)
             {
-                EnumDecl ed => ed,
-                ExportStmt es when es.Declaration is EnumDecl ed2 => ed2,
-                _ => null
-            };
-            if (enumDecl == null) continue;
-            DeclareEnumType(pkg, enumDecl);
+                case EnumDecl enumDecl:
+                    DeclareEnumType(pkg, enumDecl);
+                    break;
+                case ExportStmt { Declaration: EnumDecl exported }:
+                    DeclareEnumType(pkg, exported);
+                    break;
+                case DeclareModuleDecl module:
+                    foreach (var member in module.Members.OfType<EnumDecl>()) DeclareEnumType(pkg, member);
+                    break;
+            }
         }
     }
 
@@ -144,7 +157,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (!pkg.Syms.GetByID(decl.Name.Sym, out var sym)) return;
         if (sym.Type != TypID.Invalid) return;
 
-        var origin = decl.IsDeclare ? null : decl.Name.Span.File;
+        var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         var classType = pkg.Types.ClassOf(decl.Name.Name, isAbstract: decl.IsAbstract, origin: origin);
         classType.IsSealed = decl.IsSealed;
         classType.HasLocalConstructor = decl.Constructors.Count > 0 && decl.Constructors.All(constructor => constructor.IsLocal);
@@ -160,7 +173,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (!pkg.Syms.GetByID(decl.Name.Sym, out var sym)) return;
         if (sym.Type != TypID.Invalid) return;
 
-        var origin = decl.IsDeclare ? null : decl.Name.Span.File;
+        var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
         interfaceType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
@@ -270,10 +283,10 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var hasNumbers = members.Any(member => member.Value is not (string or null));
         pkg.Types.GetByID(pkg.Types.UnionOf([pkg.Types.PrimNumber, pkg.Types.PrimString]), out var either);
         var baseType = !hasText ? pkg.Types.PrimNumber : hasNumbers ? either : pkg.Types.PrimString;
-        var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, decl.IsDeclare ? null : decl.Name.Span.File);
+        var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, OriginOf(decl, decl.Name, decl.IsDeclare));
         enumType.ReflectionId = $"{ReflectNamespace(pkg, decl, decl.Name)}::{decl.Name.Name}";
         enumType.DeclaredAt ??= decl.Name;
-        enumType.IsDeclared = decl.IsDeclare;
+        enumType.IsDeclared = decl.IsDeclare && members.Any(member => member.Value == null);
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);
     }
 
@@ -527,12 +540,17 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 ResolveTypeRef(tt, declareVariableDecl.TypeAnnotation);
                 break;
             case DeclareModuleDecl declareModuleDecl:
+            {
+                var prev = _currentScope;
+                _currentScope = ScopeOfDecl(declareModuleDecl.ID);
                 foreach (var member in declareModuleDecl.Members)
                 {
                     ResolveDeclTypes(tt, member);
                 }
 
+                _currentScope = prev;
                 break;
+            }
             case EnumDecl enumDecl:
                 if (enumDecl.IsDeclare)
                 {

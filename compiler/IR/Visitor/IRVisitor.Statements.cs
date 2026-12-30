@@ -282,9 +282,9 @@ internal partial class IRVisitor
     /// Reports an import or re-export whose <c>from</c> is misspelled. <c>from</c> is a contextual
     /// keyword, so the grammar accepts any identifier in its place.
     /// </summary>
-    private void CheckFromKeyword(NebraParser.FromKeywordContext keyword)
+    private void CheckFromKeyword(NebraParser.FromKeywordContext? keyword, NebraParser.StrContext? module)
     {
-        if (keyword.NAME().GetText() == "from") return;
+        if (keyword?.NAME() == null || module?.exception != null || keyword.NAME().GetText() == "from") return;
 
         diag.Report(SpanFromTerm(keyword.NAME()), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
             $"unexpected `{keyword.NAME().GetText()}`; the module is named after `from`");
@@ -302,7 +302,7 @@ internal partial class IRVisitor
 
     public override Node VisitImportFrom(NebraParser.ImportFromContext context)
     {
-        CheckFromKeyword(context.fromKeyword());
+        CheckFromKeyword(context.fromKeyword(), context.str());
         var module = NameRefFromString(context.str());
         var body = context.importBody();
 
@@ -363,6 +363,8 @@ internal partial class IRVisitor
             case EnumDecl ed: ed.Annotations.AddRange(leading); break;
             case ClassDecl cd: cd.Annotations.AddRange(leading); break;
             case InterfaceDecl id: id.Annotations.AddRange(leading); break;
+            case DeclareFunctionDecl df: df.Annotations.AddRange(leading); break;
+            case DeclareVariableDecl dv: dv.Annotations.AddRange(leading); break;
         }
     }
 
@@ -380,9 +382,33 @@ internal partial class IRVisitor
         return new ExportStmt(NewNodeID, SpanFromCtx(context), decl);
     }
 
-    public override Node VisitExportFrom(NebraParser.ExportFromContext context)
+    /// <summary>
+    /// <c>export declare</c> says what the Lua module beside a declaration file provides. Code
+    /// exports what it holds itself.
+    /// </summary>
+    public override Node VisitExportDeclare(NebraParser.ExportDeclareContext context)
     {
-        CheckFromKeyword(context.fromKeyword());
+        var isDeclarationFile = PreparsedFile.IsDeclarationPath(filename);
+        if (Visit(context.declareStat()) is not Decl decl) return null!;
+
+        if (!isDeclarationFile || decl is DeclareModuleDecl)
+        {
+            var (message, help) = isDeclarationFile
+                ? ("a `declare module` is not exported", "everything in it is what importing the module gives")
+                : ("`export declare` belongs in a declaration file", "export the function, variable or class itself");
+            diag.ReportWithHelp(SpanFromTerm(context.EXPORT()), Diagnostics.DiagnosticCode.ErrUnexpectedToken, help, null, message);
+            return decl;
+        }
+
+        ApplyLeadingAnnotations(decl, context.annotationList());
+        return new ExportStmt(NewNodeID, SpanFromCtx(context), decl);
+    }
+
+    public override Node VisitExportFrom(NebraParser.ExportFromContext context) => Visit(context.exportFromStat());
+
+    public override Node VisitExportFromStat(NebraParser.ExportFromStatContext context)
+    {
+        CheckFromKeyword(context.fromKeyword(), context.str());
         return new ImportStmt(NewNodeID, SpanFromCtx(context), ImportKind.Named, NameRefFromString(context.str()))
         {
             IsReExport = true,

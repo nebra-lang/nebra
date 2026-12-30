@@ -185,16 +185,15 @@ internal partial class IRVisitor
         => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseAnd, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitBitShiftExpr(NebraParser.BitShiftExprContext context)
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), OperatorOf(context.shiftOp()), ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
+
+    private BinaryOp OperatorOf(NebraParser.ShiftOpContext context)
     {
-        var op = context.shiftOp() switch
-        {
-            NebraParser.LshiftOpContext => BinaryOp.LShift,
-            NebraParser.RshiftOpContext => BinaryOp.RShift,
-            _ => throw new InvalidOperationException("Unknown shift op")
-        };
-        if (context.shiftOp() is NebraParser.RshiftOpContext shift && !AreAdjacent(shift.GT(0).Symbol, shift.GT(1).Symbol))
+        if (context is not NebraParser.RshiftOpContext shift) return BinaryOp.LShift;
+
+        if (!AreAdjacent(shift.GT(0).Symbol, shift.GT(1).Symbol))
             diag.Report(SpanFromCtx(shift), DiagnosticCode.ErrUnexpectedToken, "unexpected `>`; a right shift is written `>>` without a space");
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
+        return BinaryOp.RShift;
     }
 
     /// <summary>
@@ -210,28 +209,22 @@ internal partial class IRVisitor
         => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Concat, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitAdditiveExpr(NebraParser.AdditiveExprContext context)
-    {
-        var op = context.additiveOp() switch
-        {
-            NebraParser.AddOpContext => BinaryOp.Add,
-            NebraParser.SubOpContext => BinaryOp.Sub,
-            _ => throw new InvalidOperationException("Unknown additive op")
-        };
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
-    }
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), OperatorOf(context.additiveOp()), ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
+
+    private static BinaryOp OperatorOf(NebraParser.AdditiveOpContext context)
+        => context is NebraParser.AddOpContext ? BinaryOp.Add : BinaryOp.Sub;
 
     public override Node VisitMultiplicativeExpr(NebraParser.MultiplicativeExprContext context)
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), OperatorOf(context.multiplicativeOp()), ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
+
+    private static BinaryOp OperatorOf(NebraParser.MultiplicativeOpContext context) => context switch
     {
-        var op = context.multiplicativeOp() switch
-        {
-            NebraParser.MulOpContext => BinaryOp.Mul,
-            NebraParser.DivOpContext => BinaryOp.Div,
-            NebraParser.FloorDivOpContext => BinaryOp.FloorDiv,
-            NebraParser.ModOpContext => BinaryOp.Mod,
-            _ => throw new InvalidOperationException("Unknown multiplicative op")
-        };
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
-    }
+        NebraParser.MulOpContext => BinaryOp.Mul,
+        NebraParser.DivOpContext => BinaryOp.Div,
+        NebraParser.FloorDivOpContext => BinaryOp.FloorDiv,
+        NebraParser.ModOpContext => BinaryOp.Mod,
+        _ => throw new InvalidOperationException("Unknown multiplicative op")
+    };
 
     public override Node VisitPowerExpr(NebraParser.PowerExprContext context)
         => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Pow, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
@@ -241,17 +234,16 @@ internal partial class IRVisitor
     #region Unary Expressions
 
     public override Node VisitUnaryExpr(NebraParser.UnaryExprContext context)
+        => new UnaryExpr(NewNodeID, SpanFromCtx(context), OperatorOf(context.unaryOp()), ExpressionOf(context.expr()));
+
+    private static UnaryOp OperatorOf(NebraParser.UnaryOpContext context) => context switch
     {
-        var op = context.unaryOp() switch
-        {
-            NebraParser.LogicalNotOpContext => UnaryOp.LogicalNot,
-            NebraParser.LengthOpContext => UnaryOp.Length,
-            NebraParser.NegateOpContext => UnaryOp.Negate,
-            NebraParser.BitwiseNotOpContext => UnaryOp.BitwiseNot,
-            _ => throw new InvalidOperationException("Unknown unary op")
-        };
-        return new UnaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr()));
-    }
+        NebraParser.LogicalNotOpContext => UnaryOp.LogicalNot,
+        NebraParser.LengthOpContext => UnaryOp.Length,
+        NebraParser.NegateOpContext => UnaryOp.Negate,
+        NebraParser.BitwiseNotOpContext => UnaryOp.BitwiseNot,
+        _ => throw new InvalidOperationException("Unknown unary op")
+    };
 
     public override Node VisitAltLogicalNotExpr(NebraParser.AltLogicalNotExprContext context)
     {

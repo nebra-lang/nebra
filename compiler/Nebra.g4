@@ -434,7 +434,12 @@ exportStat
     | annotationList EXPORT classDecl                            # ExportClass
     | annotationList EXPORT interfaceDecl                        # ExportInterface
     | annotationList EXPORT extendDecl                           # ExportExtend
-    | EXPORT LBRACE (importName (COMMA importName)* COMMA?)? RBRACE fromKeyword str # ExportFrom
+    | annotationList EXPORT declareStat                          # ExportDeclare
+    | exportFromStat                                             # ExportFrom
+    ;
+
+exportFromStat
+    : EXPORT LBRACE (importName (COMMA importName)* COMMA?)? RBRACE fromKeyword str
     ;
 
 // -----------------------------------------------------------------------------
@@ -491,6 +496,7 @@ declareBody
     | NAME typeAnnotation                                        # DeclareVariable
     | MODULE str declareModuleBlock END                           # DeclareModule
     | ENUM NAME declareEnumMember+ END                           # DeclareEnum
+    | EXTEND typeExpr declareExtendMethod* END                   # DeclareExtend
     | ABSTRACT? classModifier? CLASS NAME typeParamList? (EXTENDS classRef)? (IMPLEMENTS classRef (COMMA classRef)*)?
       declareClassMember*
       END                                                        # DeclareClass
@@ -501,11 +507,18 @@ declareBody
     ;
 
 declareClassMember
-    : annotationList (LOCAL | PROTECTED)? STATIC? NAME typeAnnotation?                              # DeclareClassFieldMember
+    : annotationList (LOCAL | PROTECTED)? STATIC? declareFieldName                                  # DeclareClassFieldMember
     | annotationList (LOCAL | PROTECTED)? STATIC? OVERRIDE? ABSTRACT? ASYNC? FUNCTION memberName funcSignature  # DeclareClassMethodMember
     | annotationList LOCAL? CONSTRUCTOR funcSignature                                                # DeclareClassConstructorMember
     | annotationList operatorKeyword operatorSymbol funcSignature                                    # DeclareClassOperatorMember
-    | annotationList NAME NAME funcSignature                                                         # DeclareClassAccessorMember
+    | annotationList OVERRIDE? NAME memberName funcSignature                                         # DeclareClassAccessorMember
+    ;
+
+// A field of a declared class. Existing Lua may name one like a Nebra keyword, which needs its
+// type to tell it from a modifier: `override` alone belongs to the member after it.
+declareFieldName
+    : memberName typeAnnotation
+    | NAME
     ;
 
 // Function signature: params + optional return type. No body.
@@ -516,7 +529,18 @@ declareClassMember
 //   ()
 
 funcSignature
-    : typeParamList? LPAREN paramList? RPAREN funcReturn?
+    : typeParamList? LPAREN signatureParamList? RPAREN funcReturn?
+    ;
+
+// The parameters of a signature. Without a body their names only document them, so any of
+// Nebra's keywords will do.
+signatureParamList
+    : signatureParam (COMMA signatureParam)* (COMMA varargParam)?
+    | varargParam
+    ;
+
+signatureParam
+    : annotationList memberName typeAnnotation? (ASSIGN expr)?
     ;
 
 // A function's return: either a plain type or a type predicate `param is Type`
@@ -527,8 +551,9 @@ funcReturn
     ;
 
 // --- Declare Module Block ---
-// Contains function signatures and typed variable declarations.
-// No executable code, no values.
+// Contains function signatures, typed variable declarations and the types that go with them.
+// No executable code, no values. Types of other modules are imported, and names of other modules
+// passed on with `export { ... } from`.
 //
 // Examples:
 //   declare module "math"
@@ -544,12 +569,31 @@ declareModuleBlock
     ;
 
 declareEnumMember
-    : NAME typeAnnotation?
+    : annotationList memberName typeAnnotation? (ASSIGN constant)?
+    ;
+
+// The value a declared member has at runtime. It is known without running anything, so this is what
+// is left of `expr`, with the same precedence. A whole expression could go on with a keyword such
+// as `is`, which may as well be the name of the next member. A name is read to say that it is none.
+constant
+    : number                                                    # NumberConstant
+    | str                                                       # StringConstant
+    | NAME suffix*                                              # NameConstant
+    | LPAREN constant RPAREN                                    # ParenConstant
+    | <assoc=right> constant CARET constant                     # PowerConstant
+    | unaryOp constant                                          # UnaryConstant
+    | constant multiplicativeOp constant                        # MultiplicativeConstant
+    | constant additiveOp constant                              # AdditiveConstant
+    | <assoc=right> constant CONCAT constant                    # ConcatConstant
+    | constant shiftOp constant                                 # BitShiftConstant
+    | constant AMP constant                                     # BitwiseAndConstant
+    | constant TILDE constant                                   # BitwiseXorConstant
+    | constant PIPE constant                                    # BitwiseOrConstant
     ;
 
 declareModuleMember
-    : annotationList ASYNC? FUNCTION funcName funcSignature      # ModuleDeclareFunction
-    | annotationList NAME typeAnnotation                         # ModuleDeclareVariable
+    : annotationList ASYNC? FUNCTION declareFuncName funcSignature # ModuleDeclareFunction
+    | annotationList memberName typeAnnotation                   # ModuleDeclareVariable
     | annotationList ENUM NAME declareEnumMember+ END            # ModuleDeclareEnum
     | annotationList ABSTRACT? classModifier? CLASS NAME typeParamList? (EXTENDS classRef)? (IMPLEMENTS classRef (COMMA classRef)*)?
       declareClassMember*
@@ -558,6 +602,12 @@ declareModuleMember
       declareInterfaceMember*
       END                                                        # ModuleDeclareInterface
     | annotationList EXTEND typeExpr declareExtendMethod* END     # ModuleDeclareExtend
+    | importStat                                                 # ModuleDeclareImport
+    | exportFromStat                                             # ModuleDeclareExportFrom
+    ;
+
+declareFuncName
+    : memberName (DOT memberName)* (COLON memberName)?
     ;
 
 // An extension block in a declaration file: signatures without bodies.

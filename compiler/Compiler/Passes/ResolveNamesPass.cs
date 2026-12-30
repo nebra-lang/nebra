@@ -296,7 +296,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
                 pkg.Scopes.EnclosingScope(declareFunctionDecl.ID, out var scope);
                 if (declareFunctionDecl.NamePath.Count > 0)
                 {
-                    ResolveNameRef(pc, declareFunctionDecl.NamePath[0], scope, pkg);
+                    ResolveNameRefForDecl(pc, declareFunctionDecl.NamePath[0], scope, pkg, declareFunctionDecl.ID);
                 }
 
                 foreach (var p in declareFunctionDecl.Parameters)
@@ -315,8 +315,10 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
             }
             case DeclareModuleDecl declareModuleDecl:
             {
-                pkg.Scopes.EnclosingScope(declareModuleDecl.ID, out var scope);
-                ResolveNameRef(pc, declareModuleDecl.ModuleName, scope, pkg);
+                foreach (var import in declareModuleDecl.Imports)
+                {
+                    ResolveStmtNames(pc, import, pkg);
+                }
 
                 foreach (var member in declareModuleDecl.Members)
                 {

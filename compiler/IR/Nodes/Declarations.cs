@@ -84,6 +84,10 @@ public sealed class DeclareModuleDecl(
 {
     public NameRef ModuleName { get; } = moduleName;
     public List<Decl> Members { get; } = members;
+
+    /// <summary>The imports the types of the members need, and the re-exports of the module.</summary>
+    public List<ImportStmt> Imports { get; init; } = [];
+
     public List<Annotation> Annotations { get; set; } = [];
 }
 

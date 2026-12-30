@@ -1,6 +1,4 @@
 ﻿using System.Reflection;
-using System.Text.RegularExpressions;
-using Antlr4.Runtime;
 using Nebra.IR;
 using Nebra.PackageManager;
 using Nebra.Syntax;
@@ -41,7 +39,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
             if (Directory.Exists(fullPath))
             {
-                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories))
+                foreach (var file in Directory.GetFiles(fullPath, "*.d.neb", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                     LoadDeclFile(context, file);
             }
             else if (File.Exists(fullPath) && fullPath.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
@@ -106,7 +104,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     {
         try
         {
-            return Regex.IsMatch(context.Config.ReadSource(file), @"^\s*export\b", RegexOptions.Multiline);
+            return ParseTreeCache.Parse(context.Config.ReadSource(file)).block()?.stmt().Any(statement => statement is NebraParser.ExportStat_Context) == true;
         }
         catch (IOException)
         {
@@ -225,7 +223,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// sees its declarations through that package. A file some package compiles as its own
     /// source cannot be shared that way without that package seeing it twice, so it is lowered
     /// into each of the other packages instead, each getting its own IR because later passes
-    /// mutate it in place. The parse itself comes from <see cref="ParseTreeCache"/>.
+    /// mutate it in place.
     /// </summary>
     private static void LoadDeclSource(PassContext context, string filePath, string source, HashSet<string>? disabled)
     {
@@ -236,18 +234,14 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
             ? [library]
             : context.Pkgs.Where(p => !p.IsLibrary && p.Files.All(f => f.Filename != filePath)).ToList();
 
-        var tree = ParseTreeCache.Parse(source);
         foreach (var pkg in targets.Where(p => p.Files.All(f => f.Filename != filePath)))
         {
-            var visitor = new IRVisitor(filePath, context.NodeAlloc, context.Diag, context.Config);
-            var ir = visitor.Visit(tree);
-            if (ir is not IRScript script) continue;
+            if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, context.Config) is not { } file) continue;
 
             if (disabled is { Count: > 0 })
-                ApplyStdlibDisable(script, disabled);
+                ApplyStdlibDisable(file.Hir, disabled);
 
-            Doc.DocBinder.Bind(script, source);
-            pkg.Files.Add(new PreparsedFile(filePath, source) { Hir = script });
+            pkg.Files.Add(file);
         }
     }
 

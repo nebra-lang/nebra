@@ -25,7 +25,13 @@ public sealed class PreparsedFile(string? filename, string content)
     /// <summary>The source line of every line of <see cref="GeneratedLua"/>, 0 for a line that comes from no source.</summary>
     public int[]? GeneratedLineSources { get; set; }
 
-    public bool IsDeclarationFile => Filename != null && Filename.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether the file has syntax errors, so parts of it may be missing from <see cref="Hir"/>.</summary>
+    public bool HasSyntaxErrors { get; init; }
+
+    public bool IsDeclarationFile => IsDeclarationPath(Filename);
+
+    /// <summary>Whether <paramref name="path"/> names a file that only declares what exists elsewhere.</summary>
+    public static bool IsDeclarationPath(string? path) => path != null && path.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Optional binding-scope override used by <see cref="Nebra.Compiler.Passes.BindDeclarePass"/>.

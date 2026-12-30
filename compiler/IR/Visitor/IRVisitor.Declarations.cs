@@ -124,7 +124,7 @@ internal partial class IRVisitor
     public override Node VisitDeclareStat(NebraParser.DeclareStatContext context)
     {
         var annotations = VisitAnnotationListContent(context.annotationList());
-        var body = (Decl)Visit(context.declareBody());
+        if (Visit(context.declareBody()) is not Decl body) return null!;
         if (annotations.Count > 0) AttachAnnotations(body, annotations);
         return body;
     }
@@ -148,9 +148,32 @@ internal partial class IRVisitor
         }
     }
 
+    /// <summary>
+    /// Reports a declared function written with a dotted name. What a table holds is part of the
+    /// type of its variable, so such a declaration would belong to nothing.
+    /// </summary>
+    private bool RejectDottedName(List<NameRef> namePath, NameRef? methodName)
+    {
+        if (namePath.Count == 1 && methodName == null) return false;
+
+        var last = methodName ?? namePath[^1];
+        diag.ReportWithHelp(TextSpan.Combine(namePath[0].Span, last.Span), DiagnosticCode.ErrUnexpectedToken,
+            $"give `{namePath[0].Name}` a type that has `{last.Name}`, such as an interface or `{{ {last.Name}: (...) -> ... }}`", null,
+            "a declared function has a single name");
+        return true;
+    }
+
+    public override Node VisitDeclareExtend(NebraParser.DeclareExtendContext context)
+    {
+        diag.ReportWithHelp(SpanFromTerm(context.EXTEND()), DiagnosticCode.ErrUnexpectedToken,
+            "write `extend` inside the `declare module` of the module that has its functions", null, "an extension is declared as part of a module");
+        return null!;
+    }
+
     public override Node VisitDeclareFunction(NebraParser.DeclareFunctionContext context)
     {
         var (namePath, methodName) = VisitFuncNameContent(context.funcName());
+        if (RejectDottedName(namePath, methodName)) return null!;
         var (parameters, returnType) = VisitFuncSignatureContent(context.funcSignature());
         var isAsync = context.ASYNC() != null;
         var typeParams = VisitTypeParamListContent(context.funcSignature().typeParamList());
@@ -169,16 +192,33 @@ internal partial class IRVisitor
     {
         var moduleName = NameRefFromString(context.str());
         var members = new List<Decl>();
+        var imports = new List<ImportStmt>();
 
         foreach (var member in context.declareModuleBlock().declareModuleMember())
-            members.Add((Decl)Visit(member));
+        {
+            switch (Visit(member))
+            {
+                case Decl declaration:
+                    members.Add(declaration);
+                    break;
+                case ImportStmt import:
+                    imports.Add(import);
+                    break;
+            }
+        }
 
-        return new DeclareModuleDecl(NewNodeID, SpanFromCtx(context), moduleName, members);
+        return new DeclareModuleDecl(NewNodeID, SpanFromCtx(context), moduleName, members) { Imports = imports };
     }
+
+    public override Node VisitModuleDeclareImport(NebraParser.ModuleDeclareImportContext context) => Visit(context.importStat());
+
+    public override Node VisitModuleDeclareExportFrom(NebraParser.ModuleDeclareExportFromContext context) => Visit(context.exportFromStat());
 
     public override Node VisitModuleDeclareFunction(NebraParser.ModuleDeclareFunctionContext context)
     {
-        var (namePath, methodName) = VisitFuncNameContent(context.funcName());
+        var name = context.declareFuncName();
+        var (namePath, methodName) = SplitFuncName(name.memberName().Select(NameRefFromMember).ToList(), name.COLON() != null);
+        if (RejectDottedName(namePath, methodName)) return null!;
         var (parameters, returnType) = VisitFuncSignatureContent(context.funcSignature());
         var isAsync = context.ASYNC() != null;
         var typeParams = VisitTypeParamListContent(context.funcSignature().typeParamList());
@@ -191,9 +231,27 @@ internal partial class IRVisitor
     public override Node VisitModuleDeclareVariable(NebraParser.ModuleDeclareVariableContext context)
     {
         var typeRef = TypeOf(context.typeAnnotation()?.typeExpr());
-        var decl = new DeclareVariableDecl(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()), typeRef);
+        var decl = new DeclareVariableDecl(NewNodeID, SpanFromCtx(context), NameRefFromMember(context.memberName()), typeRef);
         decl.Annotations = VisitAnnotationListContent(context.annotationList());
         return decl;
+    }
+
+    private (NameRef Name, TypeRef? Type) DeclaredField(NebraParser.DeclareFieldNameContext field)
+    {
+        return (field.memberName() is { } member ? NameRefFromMember(member) : NameRefFromTerm(field.NAME()), VisitTypeAnnotationOpt(field.typeAnnotation()));
+    }
+
+    /// <summary>
+    /// A member of a declared enum. It may carry the value it has at runtime; without one the
+    /// value is not known.
+    /// </summary>
+    private EnumMember DeclaredEnumMember(NebraParser.DeclareEnumMemberContext member)
+    {
+        var value = member.constant() != null ? ExpressionOf(member.constant()) : null;
+        return new EnumMember(NameRefFromMember(member.memberName()), value, VisitTypeAnnotationOpt(member.typeAnnotation()), SpanFromCtx(member))
+        {
+            Annotations = VisitAnnotationListContent(member.annotationList())
+        };
     }
 
     public override Node VisitEnumDecl(NebraParser.EnumDeclContext context)
@@ -216,30 +274,14 @@ internal partial class IRVisitor
     public override Node VisitDeclareEnum(NebraParser.DeclareEnumContext context)
     {
         var name = NameRefFromTerm(context.NAME());
-        var members = new List<EnumMember>();
-        foreach (var memberCtx in context.declareEnumMember())
-        {
-            var memberName = NameRefFromTerm(memberCtx.NAME());
-            TypeRef? typeAnn = memberCtx.typeAnnotation() != null
-                ? TypeOf(memberCtx.typeAnnotation()?.typeExpr())
-                : null;
-            members.Add(new EnumMember(memberName, null, typeAnn, SpanFromCtx(memberCtx)));
-        }
+        var members = context.declareEnumMember().Select(DeclaredEnumMember).ToList();
         return new EnumDecl(NewNodeID, SpanFromCtx(context), name, members, isDeclare: true);
     }
 
     public override Node VisitModuleDeclareEnum(NebraParser.ModuleDeclareEnumContext context)
     {
         var name = NameRefFromTerm(context.NAME());
-        var members = new List<EnumMember>();
-        foreach (var memberCtx in context.declareEnumMember())
-        {
-            var memberName = NameRefFromTerm(memberCtx.NAME());
-            TypeRef? typeAnn = memberCtx.typeAnnotation() != null
-                ? TypeOf(memberCtx.typeAnnotation()?.typeExpr())
-                : null;
-            members.Add(new EnumMember(memberName, null, typeAnn, SpanFromCtx(memberCtx)));
-        }
+        var members = context.declareEnumMember().Select(DeclaredEnumMember).ToList();
         var ed = new EnumDecl(NewNodeID, SpanFromCtx(context), name, members, isDeclare: true);
         ed.Annotations = VisitAnnotationListContent(context.annotationList());
         return ed;
@@ -290,10 +332,7 @@ internal partial class IRVisitor
                     var isLocal = field.LOCAL() != null;
                     var isStatic = field.STATIC() != null;
                     var isProtected = field.PROTECTED() != null;
-                    var fieldName = NameRefFromTerm(field.NAME());
-                    TypeRef? typeAnn = field.typeAnnotation() != null
-                        ? TypeOf(field.typeAnnotation()?.typeExpr())
-                        : null;
+                    var (fieldName, typeAnn) = DeclaredField(field.declareFieldName());
                     var fnode = new ClassFieldNode(fieldName, typeAnn, null, isLocal, isStatic, isProtected, SpanFromCtx(field));
                     fnode.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(fnode);
@@ -349,12 +388,12 @@ internal partial class IRVisitor
                 }
                 case NebraParser.DeclareClassAccessorMemberContext accessor:
                 {
-                    var kindName = accessor.NAME(0).GetText();
-                    var propName = NameRefFromTerm(accessor.NAME(1));
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0));
+                    var kindName = accessor.NAME().GetText();
+                    var propName = NameRefFromMember(accessor.memberName());
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
                     RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
-                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, false, SpanFromCtx(accessor));
+                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor));
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
                     accessors.Add(anode);
                     break;
@@ -455,10 +494,7 @@ internal partial class IRVisitor
                     var isLocal = field.LOCAL() != null;
                     var isStatic = field.STATIC() != null;
                     var isProtected = field.PROTECTED() != null;
-                    var fieldName = NameRefFromTerm(field.NAME());
-                    TypeRef? typeAnn = field.typeAnnotation() != null
-                        ? TypeOf(field.typeAnnotation()?.typeExpr())
-                        : null;
+                    var (fieldName, typeAnn) = DeclaredField(field.declareFieldName());
                     var fnode = new ClassFieldNode(fieldName, typeAnn, null, isLocal, isStatic, isProtected, SpanFromCtx(field));
                     fnode.Annotations = VisitAnnotationListContent(field.annotationList());
                     fields.Add(fnode);
@@ -514,12 +550,12 @@ internal partial class IRVisitor
                 }
                 case NebraParser.DeclareClassAccessorMemberContext accessor:
                 {
-                    var kindName = accessor.NAME(0).GetText();
-                    var propName = NameRefFromTerm(accessor.NAME(1));
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0));
+                    var kindName = accessor.NAME().GetText();
+                    var propName = NameRefFromMember(accessor.memberName());
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
                     RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
-                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, false, SpanFromCtx(accessor));
+                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor));
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
                     accessors.Add(anode);
                     break;

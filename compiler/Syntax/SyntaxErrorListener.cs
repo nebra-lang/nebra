@@ -38,8 +38,9 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
 
         _lastLine = line;
         var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
-        var length = offendingSymbol.Type == TokenConstants.EOF ? 1 : Math.Max(offendingSymbol.Text.Length, 1);
-        var span = new TextSpan(filename, line, charPositionInLine + 1, line, charPositionInLine + 1 + length);
+        var token = mistake.Token ?? offendingSymbol;
+        var length = token.Type == TokenConstants.EOF ? 1 : Math.Max(token.Text.Length, 1);
+        var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, null, mistake.Message);
     }
 
