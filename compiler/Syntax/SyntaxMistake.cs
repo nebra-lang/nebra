@@ -1,0 +1,301 @@
+using Antlr4.Runtime;
+using Antlr4.Runtime.Misc;
+using Antlr4.Runtime.Tree;
+using Nebra.Diagnostics;
+
+namespace Nebra.Syntax;
+
+/// <summary>What is wrong at a token the parser did not expect, in words for the author of the code.</summary>
+internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string? Help)
+{
+    private const int LongestList = 5;
+
+    private static readonly Dictionary<int, string> TokenDescriptions = new()
+    {
+        [NebraParser.NAME] = "a name",
+        [NebraParser.INT] = "a number",
+        [NebraParser.HEX] = "a number",
+        [NebraParser.FLOAT] = "a number",
+        [NebraParser.HEX_FLOAT] = "a number",
+        [NebraParser.NORMAL_STRING] = "a string",
+        [NebraParser.CHAR_STRING] = "a string",
+        [NebraParser.LONG_STRING] = "a string",
+        [NebraParser.INTERP_STRING] = "a string",
+        [TokenConstants.EOF] = "the end of the file",
+    };
+
+    /// <summary>What to write instead of a word that begins such a statement in another language.</summary>
+    private static readonly Dictionary<string, string> WordsOfOtherLanguages = new()
+    {
+        ["const"] = "a constant is declared with `local name <const> = value`",
+        ["let"] = "a variable is declared with `local`",
+        ["var"] = "a variable is declared with `local`",
+        ["elif"] = "the keyword is `elseif`",
+        ["elsif"] = "the keyword is `elseif`",
+        ["func"] = "the keyword is `function`",
+        ["fn"] = "the keyword is `function`",
+        ["def"] = "the keyword is `function`",
+        ["switch"] = "the keyword is `match`",
+    };
+
+    private static readonly HashSet<int> NamedByNextToken =
+    [
+        NebraParser.LOCAL, NebraParser.MUT, NebraParser.FUNCTION, NebraParser.FOR, NebraParser.GOTO, NebraParser.CLASS,
+        NebraParser.ENUM, NebraParser.INTERFACE, NebraParser.NEW,
+    ];
+
+    private static readonly Dictionary<int, int> ClosingBrackets = new()
+    {
+        [NebraParser.LPAREN] = NebraParser.RPAREN,
+        [NebraParser.LBRACE] = NebraParser.RBRACE,
+        [NebraParser.LBRACK] = NebraParser.RBRACK,
+    };
+
+    private static readonly HashSet<int> Unfinished =
+    [
+        NebraParser.PLUS, NebraParser.MINUS, NebraParser.STAR, NebraParser.SLASH, NebraParser.DSLASH, NebraParser.PERCENT,
+        NebraParser.CARET, NebraParser.CONCAT, NebraParser.EQ, NebraParser.NEQ, NebraParser.BANGEQ, NebraParser.LT, NebraParser.LTE,
+        NebraParser.GTE, NebraParser.AND, NebraParser.OR, NebraParser.ANDAND, NebraParser.OROR, NebraParser.QQ, NebraParser.NOT,
+        NebraParser.HASH, NebraParser.AMP, NebraParser.PIPE, NebraParser.TILDE, NebraParser.LSHIFT, NebraParser.ASSIGN,
+        NebraParser.COMMA, NebraParser.DOT, NebraParser.QDOT, NebraParser.COLON, NebraParser.ARROW, NebraParser.AS, NebraParser.IS,
+        NebraParser.INSTANCEOF, NebraParser.TYPEOF, NebraParser.KEYOF, NebraParser.AWAIT, NebraParser.IF, NebraParser.ELSEIF,
+        NebraParser.WHILE, NebraParser.UNTIL, NebraParser.IN, NebraParser.LOCAL, NebraParser.FUNCTION, NebraParser.FOR,
+        NebraParser.MATCH, NebraParser.CASE, NebraParser.WHEN, NebraParser.CLASS, NebraParser.ENUM, NebraParser.INTERFACE,
+        NebraParser.EXTENDS, NebraParser.IMPLEMENTS, NebraParser.NEW, NebraParser.GUARD, NebraParser.DEFER, NebraParser.IMPORT,
+        NebraParser.EXPORT, NebraParser.DECLARE, NebraParser.GOTO, NebraParser.AT, NebraParser.INC, NebraParser.DEC,
+    ];
+
+    /// <summary>
+    /// Finds the mistake behind the error <paramref name="message"/> of <paramref name="parser"/> at
+    /// <paramref name="token"/>. Code taken out of a file ends at the bracket <paramref name="end"/>.
+    /// </summary>
+    public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
+    {
+        var previous = PreviousToken(parser, token);
+        if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
+
+        var found = $"`{token.Text}`";
+        var expected = error is NoViableAltException ? new IntervalSet() : parser.GetExpectedTokens();
+        var startsLine = previous == null || previous.Line < token.Line;
+
+        if ((startsLine || StartsStatement(token)) && MissingKeyword(parser.Context) is { } keyword)
+            return Unexpected($"missing `{keyword}`", $"insert `{keyword}` before {found}");
+        if (FollowsReturn(parser.Context))
+            return Unexpected($"unexpected {found}", "`return` has to be the last statement of its block; write `do return end` to leave earlier");
+        if (IsMistakenForName(token, previous, expected))
+            return Unexpected($"unexpected {found}", $"{found} is a keyword and cannot be used as a name here");
+        if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
+
+        var description = expected.Count == 1 && expected.Contains(TokenConstants.EOF) && end != null ? $"`{end}`" : Describe(expected);
+        if (description == null) return Unexpected($"unexpected {found}", HintForOpenBracket(parser, error as NoViableAltException));
+
+        return message.StartsWith("missing", StringComparison.Ordinal)
+            ? Unexpected($"missing {description}", $"insert {description} before {found}")
+            : Unexpected($"unexpected {found}", $"expected {description} here");
+    }
+
+    private static SyntaxMistake Unexpected(string message, string? help) => new(DiagnosticCode.ErrUnexpectedToken, message, help);
+
+    /// <summary>
+    /// The end of the text is where a missing <c>end</c> or bracket shows, so this names the
+    /// innermost construct still open.
+    /// </summary>
+    private static SyntaxMistake AtTheEnd(Parser parser, IToken? previous, NoViableAltException? error, string? end)
+    {
+        string? help;
+        if (previous == null) help = "an expression is missing here";
+        else if (Unfinished.Contains(previous.Type)) help = $"the code after `{previous.Text}` is missing";
+        else if (BracketOpenAhead(parser, error) is { } bracket) help = NotClosed(bracket);
+        else help = FindOpen(parser.Context);
+
+        return end == null
+            ? new SyntaxMistake(DiagnosticCode.ErrUnexpectedEOF, "", help)
+            : Unexpected($"unexpected `{end}`", help);
+    }
+
+    private static string NotClosed(IToken bracket) => $"the `{bracket.Text}` in line {bracket.Line} is not closed";
+
+    private static string? FindOpen(ParserRuleContext? context)
+    {
+        for (; context != null; context = context.Parent as ParserRuleContext)
+        {
+            if (OpenBracket(context) is { } bracket)
+                return NotClosed(bracket);
+            if (OpenBlock(context) is not { } opening) continue;
+
+            var closing = context is NebraParser.RepeatLoopContext ? "until" : "end";
+            var advice = context is NebraParser.IfStatContext branch && EndsWithElseIf(branch)
+                ? "; `else if` opens an `if` of its own, `elseif` does not"
+                : "";
+            return $"the `{opening.Text}` in line {opening.Line} has no `{closing}`{advice}";
+        }
+
+        return null;
+    }
+
+    /// <summary>The last bracket directly in <paramref name="context"/> that has no counterpart, if any.</summary>
+    private static IToken? OpenBracket(ParserRuleContext context) => OpenBracket(TokensOf(context));
+
+    private static IToken? OpenBracket(IEnumerable<IToken> tokens)
+    {
+        var open = new Stack<IToken>();
+        foreach (var token in tokens)
+        {
+            if (ClosingBrackets.ContainsKey(token.Type)) open.Push(token);
+            else if (open.Count > 0 && ClosingBrackets[open.Peek().Type] == token.Type) open.Pop();
+        }
+
+        return open.Count > 0 ? open.Peek() : null;
+    }
+
+    /// <summary>The keyword opening the block that <paramref name="context"/> is, if its end is missing.</summary>
+    private static IToken? OpenBlock(ParserRuleContext context)
+    {
+        if (TokensOf(context).Any(token => token.Type is NebraParser.END or NebraParser.UNTIL && token.TokenIndex >= 0)) return null;
+
+        return context switch
+        {
+            NebraParser.FuncBodyContext { Parent: ParserRuleContext function } => Keyword(function, NebraParser.FUNCTION, NebraParser.CONSTRUCTOR) ?? function.Start,
+            NebraParser.DoBlockContext or NebraParser.IfStatContext or NebraParser.WhileLoopContext or NebraParser.RepeatLoopContext
+                or NebraParser.NumericForContext or NebraParser.GenericForContext or NebraParser.TryStatContext
+                or NebraParser.MatchStatContext or NebraParser.MatchExprContext => context.Start,
+            NebraParser.ClassDeclContext => Keyword(context, NebraParser.CLASS),
+            NebraParser.InterfaceDeclContext => Keyword(context, NebraParser.INTERFACE) ?? context.Start,
+            NebraParser.EnumDeclContext => Keyword(context, NebraParser.ENUM),
+            NebraParser.ExtendDeclContext => Keyword(context, NebraParser.EXTEND),
+            _ => null,
+        };
+    }
+
+    private static bool EndsWithElseIf(NebraParser.IfStatContext branch)
+    {
+        return branch.elseClause() is { } clause
+            && clause.block()?.stmt() is [NebraParser.IfStat_Context nested, ..]
+            && nested.Start.Line == clause.Start.Line;
+    }
+
+    private static IToken? Keyword(ParserRuleContext context, params int[] types)
+    {
+        return TokensOf(context).FirstOrDefault(token => types.Contains(token.Type));
+    }
+
+    private static IEnumerable<IToken> TokensOf(ParserRuleContext context)
+    {
+        return context.children?.OfType<ITerminalNode>().Select(node => node.Symbol) ?? [];
+    }
+
+    /// <summary>The keyword missing between the head and the block of the statement the parser is in the head of.</summary>
+    private static string? MissingKeyword(ParserRuleContext? context)
+    {
+        for (; context != null && context is not NebraParser.BlockContext && OpenBracket(context) == null; context = context.Parent as ParserRuleContext)
+        {
+            switch (context)
+            {
+                case NebraParser.IfStatContext branch when branch.THEN() == null:
+                case NebraParser.ElseIfClauseContext clause when clause.THEN() == null:
+                case NebraParser.MatchArmContext arm when arm.matchPattern() != null && arm.THEN() == null:
+                case NebraParser.MatchExprArmContext expressionArm when expressionArm.matchPattern() != null && expressionArm.THEN() == null:
+                    return "then";
+                case NebraParser.WhileLoopContext loop when loop.DO() == null:
+                case NebraParser.NumericForContext numeric when numeric.COMMA().Length > 0 && numeric.DO() == null:
+                case NebraParser.GenericForContext generic when generic.IN() != null && generic.DO() == null:
+                    return "do";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool FollowsReturn(ParserRuleContext? context)
+    {
+        for (; context != null && OpenBracket(context) == null; context = context.Parent as ParserRuleContext)
+        {
+            switch (context)
+            {
+                case NebraParser.ReturnStatContext:
+                    return true;
+                case NebraParser.BlockContext block:
+                    return block.returnStat() != null;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool StartsStatement(IToken token)
+    {
+        return token.Type is NebraParser.NAME or NebraParser.LOCAL or NebraParser.RETURN or NebraParser.BREAK or NebraParser.CONTINUE
+            or NebraParser.IF or NebraParser.FOR or NebraParser.WHILE or NebraParser.REPEAT or NebraParser.GOTO;
+    }
+
+    private static bool IsMistakenForName(IToken token, IToken? previous, IntervalSet expected)
+    {
+        if (token.Type == NebraParser.NAME || !token.Text.All(char.IsAsciiLetter)) return false;
+
+        return previous != null && NamedByNextToken.Contains(previous.Type)
+            || expected.Contains(NebraParser.NAME) && !expected.Contains(NebraParser.LOCAL) && !expected.Contains(NebraParser.NOT);
+    }
+
+    /// <summary>Names the bracket that is open where the parser stopped.</summary>
+    private static string? HintForOpenBracket(Parser parser, NoViableAltException? error)
+    {
+        var bracket = BracketOpenAhead(parser, error);
+        for (var context = parser.Context; bracket == null && context is not (null or NebraParser.BlockContext); context = context.Parent as ParserRuleContext)
+            bracket = OpenBracket(context);
+
+        return bracket == null ? null : $"{NotClosed(bracket)}, or a `,` is missing";
+    }
+
+    /// <summary>The open bracket among the tokens the parser had looked at when it stopped looking ahead.</summary>
+    private static IToken? BracketOpenAhead(Parser parser, NoViableAltException? error)
+    {
+        if (error == null) return null;
+
+        var (start, end) = (error.StartToken.TokenIndex, error.OffendingToken.TokenIndex);
+        return OpenBracket(Enumerable.Range(start, end - start).Select(parser.TokenStream.Get));
+    }
+
+    private static string? HintForOtherLanguage(IToken token, IToken? previous, bool startsLine)
+    {
+        if (WordsOfOtherLanguages.TryGetValue(token.Text, out var hint)) return hint;
+        if (previous != null && WordsOfOtherLanguages.TryGetValue(previous.Text, out hint)) return hint;
+        if (token.Type == NebraParser.END) return "there is no open block it could close";
+        if (startsLine && token.Type is NebraParser.DSLASH or NebraParser.HASH) return "a comment starts with `--`";
+
+        var next = token.StopIndex + 1 < token.InputStream.Size
+            ? token.InputStream.GetText(new Interval(token.StopIndex + 1, token.StopIndex + 1))
+            : "";
+        if (token.Type is NebraParser.PLUS or NebraParser.MINUS or NebraParser.STAR or NebraParser.SLASH or NebraParser.CONCAT
+            && next == "=")
+            return $"there is no `{token.Text}=`; write `x = x {token.Text} y`";
+        return token.Type == NebraParser.QMARK && next == ":" ? "the `?` belongs to the type: `name: type?`" : null;
+    }
+
+    private static IToken? PreviousToken(Parser parser, IToken token)
+    {
+        for (var index = token.TokenIndex - 1; index >= 0; index--)
+        {
+            var candidate = parser.TokenStream.Get(index);
+            if (candidate.Channel == TokenConstants.DefaultChannel) return candidate;
+        }
+
+        return null;
+    }
+
+    /// <summary>Names what <paramref name="expected"/> stands for, or lists it when it is short.</summary>
+    private static string? Describe(IntervalSet expected)
+    {
+        if (expected.Count == 1 && expected.Contains(TokenConstants.EOF)) return null;
+        if (expected.Contains(NebraParser.LOCAL)) return expected.Contains(NebraParser.END) ? "a statement or `end`" : "a statement";
+        if (expected.Contains(NebraParser.NOT)) return "an expression";
+        if (expected.Contains(NebraParser.KEYOF) && expected.Contains(NebraParser.NIL)) return "a type";
+        if (expected.Contains(NebraParser.NAME) && expected.Contains(NebraParser.MODULE)) return "a name";
+
+        var descriptions = expected.ToArray()
+            .Select(type => TokenDescriptions.GetValueOrDefault(type) ?? $"`{NebraParser.DefaultVocabulary.GetLiteralName(type)?.Trim('\'')}`")
+            .Distinct()
+            .ToList();
+        if (descriptions.Count is 0 or > LongestList) return null;
+        return descriptions.Count == 1 ? descriptions[0] : string.Join(", ", descriptions[..^1]) + " or " + descriptions[^1];
+    }
+}

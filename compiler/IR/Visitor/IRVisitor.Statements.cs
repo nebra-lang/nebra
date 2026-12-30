@@ -8,13 +8,13 @@ internal partial class IRVisitor
 
     public override Node VisitAssignStat(NebraParser.AssignStatContext context)
     {
-        var targets = context.varList().var().Select(v => (Expr)Visit(v)).ToList();
-        var values = context.exprList().expr().Select(e => (Expr)Visit(e)).ToList();
+        var targets = context.varList().var().Select(v => ExpressionOf(v)).ToList();
+        var values = context.exprList().expr().Select(e => ExpressionOf(e)).ToList();
         return new AssignStmt(NewNodeID, SpanFromCtx(context), targets, values);
     }
 
     public override Node VisitFunctionCallStat(NebraParser.FunctionCallStatContext context)
-        => new ExprStmt(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.functionCall()));
+        => new ExprStmt(NewNodeID, SpanFromCtx(context), ExpressionOf(context.functionCall()));
 
     public override Node VisitSuperMethodStat(NebraParser.SuperMethodStatContext context)
         => new ExprStmt(NewNodeID, SpanFromCtx(context), SuperMethodCall(context, context.SUPER(), context.memberName(), context.args()));
@@ -22,13 +22,13 @@ internal partial class IRVisitor
     public override Node VisitAwaitStat(NebraParser.AwaitStatContext context)
     {
         var span = SpanFromCtx(context);
-        return new ExprStmt(NewNodeID, span, new AwaitExpr(NewNodeID, span, (Expr)Visit(context.expr())));
+        return new ExprStmt(NewNodeID, span, new AwaitExpr(NewNodeID, span, ExpressionOf(context.expr())));
     }
 
     public override Node VisitNewStat(NebraParser.NewStatContext context)
     {
         var className = NameRefFromTerm(context.NAME());
-        var args = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var args = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         var span = SpanFromCtx(context);
         return new ExprStmt(NewNodeID, span,
             new NewExpr(NewNodeID, span, className, args));
@@ -38,19 +38,19 @@ internal partial class IRVisitor
 
     public override Node VisitPostIncStat(NebraParser.PostIncStatContext context)
         => new ExprStmt(NewNodeID, SpanFromCtx(context),
-            new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.var()), isPre: false, isIncrement: true));
+            new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.var()), isPre: false, isIncrement: true));
 
     public override Node VisitPostDecStat(NebraParser.PostDecStatContext context)
         => new ExprStmt(NewNodeID, SpanFromCtx(context),
-            new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.var()), isPre: false, isIncrement: false));
+            new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.var()), isPre: false, isIncrement: false));
 
     public override Node VisitPreIncStat(NebraParser.PreIncStatContext context)
         => new ExprStmt(NewNodeID, SpanFromCtx(context),
-            new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.var()), isPre: true, isIncrement: true));
+            new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.var()), isPre: true, isIncrement: true));
 
     public override Node VisitPreDecStat(NebraParser.PreDecStatContext context)
         => new ExprStmt(NewNodeID, SpanFromCtx(context),
-            new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.var()), isPre: true, isIncrement: false));
+            new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.var()), isPre: true, isIncrement: false));
 
     public override Node VisitLabelStat(NebraParser.LabelStatContext context) => Visit(context.label());
     public override Node VisitBreakStat(NebraParser.BreakStatContext context)
@@ -66,7 +66,7 @@ internal partial class IRVisitor
     public override Node VisitDeferStat_(NebraParser.DeferStat_Context context) => Visit(context.deferStat());
 
     public override Node VisitDeferCallStat(NebraParser.DeferCallStatContext context)
-        => new DeferStmt(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.functionCall()), null);
+        => new DeferStmt(NewNodeID, SpanFromCtx(context), ExpressionOf(context.functionCall()), null);
 
     public override Node VisitDeferBlockStat(NebraParser.DeferBlockStatContext context)
     {
@@ -79,8 +79,8 @@ internal partial class IRVisitor
     public override Node VisitGuardStat(NebraParser.GuardStatContext context)
     {
         var exprs = context.expr();
-        var condition = (Expr)Visit(exprs[0]);
-        Expr? elseExpr = exprs.Length > 1 ? (Expr)Visit(exprs[1]) : null;
+        var condition = ExpressionOf(exprs.ElementAtOrDefault(0));
+        Expr? elseExpr = exprs.Length > 1 ? ExpressionOf(exprs[1]) : null;
         return new GuardStmt(NewNodeID, SpanFromCtx(context), condition, elseExpr);
     }
     public override Node VisitTryStat_(NebraParser.TryStat_Context context) => Visit(context.tryStat());
@@ -123,7 +123,7 @@ internal partial class IRVisitor
 
     public override Node VisitSuperCallStat(NebraParser.SuperCallStatContext context)
     {
-        var args = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var args = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         return new ExprStmt(NewNodeID, SpanFromCtx(context), new SuperCallExpr(NewNodeID, SpanFromCtx(context), args));
     }
     public override Node VisitInterfaceDeclStat(NebraParser.InterfaceDeclStatContext context) => Visit(context.interfaceDecl());
@@ -132,7 +132,7 @@ internal partial class IRVisitor
 
     public override Node VisitMatchStat(NebraParser.MatchStatContext context)
     {
-        var scrutinee = (Expr)Visit(context.expr());
+        var scrutinee = ExpressionOf(context.expr());
         var arms = context.matchArm().Select(VisitMatchArmNode).ToList();
         return new MatchStmt(NewNodeID, SpanFromCtx(context), scrutinee, arms);
     }
@@ -141,7 +141,7 @@ internal partial class IRVisitor
 
     public override Node VisitMatchExpr(NebraParser.MatchExprContext context)
     {
-        var scrutinee = (Expr)Visit(context.expr());
+        var scrutinee = ExpressionOf(context.expr());
         var arms = context.matchExprArm().Select(VisitMatchExprArmNode).ToList();
         return new MatchExpr(NewNodeID, SpanFromCtx(context), scrutinee, arms);
     }
@@ -149,7 +149,7 @@ internal partial class IRVisitor
     private MatchArm VisitMatchArmNode(NebraParser.MatchArmContext ctx)
     {
         var pattern = VisitMatchPatternNode(ctx.matchPattern());
-        var guard = ctx.WHEN() != null ? (Expr)Visit(ctx.expr()) : null;
+        var guard = ctx.WHEN() != null ? ExpressionOf(ctx.expr()) : null;
         var (body, ret) = VisitBlockContent(ctx.block());
         if (ret != null) body.Add(ret);
         return new MatchArm(pattern, guard, body, SpanFromCtx(ctx));
@@ -163,10 +163,10 @@ internal partial class IRVisitor
         Expr? guard = null;
         if (ctx.WHEN() != null)
         {
-            guard = (Expr)Visit(exprs[0]);
+            guard = ExpressionOf(exprs.ElementAtOrDefault(0));
         }
         var value = exprs.Length > (guard != null ? 1 : 0)
-            ? (Expr)Visit(exprs[^1])
+            ? ExpressionOf(exprs[^1])
             : new NilLiteralExpr(NewNodeID, SpanFromCtx(ctx));
         return new MatchExprArm(pattern, guard, value, SpanFromCtx(ctx));
     }
@@ -176,14 +176,14 @@ internal partial class IRVisitor
         if (ctx is NebraParser.BindingPatternContext bp)
         {
             var name = NameRefFromTerm(bp.NAME());
-            var typeRef = (TypeRef)Visit(bp.typeAnnotation().typeExpr());
+            var typeRef = TypeOf(bp.typeAnnotation()?.typeExpr());
             return new MatchPattern(MatchPatternKind.TypeBinding, null, typeRef, name, SpanFromCtx(ctx));
         }
 
         if (ctx is not NebraParser.ValuePatternContext vp)
             return new MatchPattern(MatchPatternKind.Value, null, null, null, SpanFromCtx(ctx));
 
-        var expr = (Expr)Visit(vp.expr());
+        var expr = ExpressionOf(vp.expr());
         if (expr is NameExpr ne && ne.Name.Name == "_")
             return new MatchPattern(MatchPatternKind.Wildcard, null, null, null, SpanFromCtx(ctx));
 
@@ -200,7 +200,7 @@ internal partial class IRVisitor
 
     public override Node VisitWhileLoop(NebraParser.WhileLoopContext context)
     {
-        var condition = (Expr)Visit(context.expr());
+        var condition = ExpressionOf(context.expr());
         var body = VisitBranchBlock(context.block());
         return new WhileStmt(NewNodeID, SpanFromCtx(context), condition, body);
     }
@@ -208,18 +208,18 @@ internal partial class IRVisitor
     public override Node VisitRepeatLoop(NebraParser.RepeatLoopContext context)
     {
         var body = VisitBranchBlock(context.block());
-        var condition = (Expr)Visit(context.expr());
+        var condition = ExpressionOf(context.expr());
         return new RepeatStmt(NewNodeID, SpanFromCtx(context), body, condition);
     }
 
     public override Node VisitIfStat(NebraParser.IfStatContext context)
     {
-        var condition = (Expr)Visit(context.expr());
+        var condition = ExpressionOf(context.expr());
         var body = VisitBranchBlock(context.block());
 
         var elseIfs = context.elseIfClause().Select(eic =>
         {
-            var eifCond = (Expr)Visit(eic.expr());
+            var eifCond = ExpressionOf(eic.expr());
             var eifBody = VisitBranchBlock(eic.block());
             return new ElseIfClause(eifCond, eifBody, SpanFromCtx(eic));
         }).ToList();
@@ -250,9 +250,9 @@ internal partial class IRVisitor
     public override Node VisitNumericFor(NebraParser.NumericForContext context)
     {
         var exprs = context.expr();
-        var start = (Expr)Visit(exprs[0]);
-        var limit = (Expr)Visit(exprs[1]);
-        Expr? step = exprs.Length > 2 ? (Expr)Visit(exprs[2]) : null;
+        var start = ExpressionOf(exprs.ElementAtOrDefault(0));
+        var limit = ExpressionOf(exprs.ElementAtOrDefault(1));
+        Expr? step = exprs.Length > 2 ? ExpressionOf(exprs[2]) : null;
         var body = VisitBranchBlock(context.block());
         return new NumericForStmt(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()), start, limit, step, body);
     }
@@ -260,7 +260,7 @@ internal partial class IRVisitor
     public override Node VisitGenericFor(NebraParser.GenericForContext context)
     {
         var varNames = context.nameList().NAME().Select(NameRefFromTerm).ToList();
-        var iterators = context.exprList().expr().Select(e => (Expr)Visit(e)).ToList();
+        var iterators = context.exprList().expr().Select(e => ExpressionOf(e)).ToList();
         var body = VisitBranchBlock(context.block());
         return new GenericForStmt(NewNodeID, SpanFromCtx(context), varNames, iterators, body);
     }
@@ -270,7 +270,7 @@ internal partial class IRVisitor
 
     public override Node VisitReturnStat(NebraParser.ReturnStatContext context)
     {
-        var values = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var values = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         return new ReturnStmt(NewNodeID, SpanFromCtx(context), values);
     }
     

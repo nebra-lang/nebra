@@ -3,6 +3,7 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler;
 

@@ -638,6 +638,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (expr == null) return;
         switch (expr)
         {
+            case MissingExpr:
             case NilLiteralExpr:
             case BoolLiteralExpr:
             case NumberLiteralExpr:

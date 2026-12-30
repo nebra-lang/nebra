@@ -1,6 +1,7 @@
 using Antlr4.Runtime;
 using Antlr4.Runtime.Tree;
 using Nebra.Diagnostics;
+using Nebra.Syntax;
 
 namespace Nebra.IR;
 
@@ -47,114 +48,34 @@ internal partial class IRVisitor
     #region String Literals
 
     public override Node VisitDoubleQuotedStr(NebraParser.DoubleQuotedStrContext context)
-        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), StripQuotes(context.GetText()));
+        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), ParseStringValue(context));
 
     public override Node VisitSingleQuotedStr(NebraParser.SingleQuotedStrContext context)
-        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), StripQuotes(context.GetText()));
+        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), ParseStringValue(context));
 
     public override Node VisitLongStr(NebraParser.LongStrContext context)
-        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), StripLongBrackets(context.GetText()));
+        => new StringLiteralExpr(NewNodeID, SpanFromCtx(context), ParseStringValue(context));
 
     public override Node VisitInterpolatedStr(NebraParser.InterpolatedStrContext context)
     {
         var span = SpanFromCtx(context);
-        var raw = context.GetText();
-        if (raw.Length >= 2 && raw[0] == '`' && raw[^1] == '`')
-            raw = raw[1..^1];
-
-        var parts = new List<InterpStringPart>();
-        var textBuf = new System.Text.StringBuilder();
-        var i = 0;
-
-        while (i < raw.Length)
-        {
-            if (raw[i] == '\\' && i + 1 < raw.Length)
-            {
-                var esc = raw[i + 1];
-                textBuf.Append(esc switch
-                {
-                    '`' => '`',
-                    '{' => '{',
-                    '}' => '}',
-                    'n' => '\n',
-                    't' => '\t',
-                    'r' => '\r',
-                    '\\' => '\\',
-                    '"' => '"',
-                    '\'' => '\'',
-                    _ => esc
-                });
-                i += 2;
-                continue;
-            }
-
-            if (raw[i] == '{')
-            {
-                var depth = 1;
-                var start = i + 1;
-                var j = start;
-                while (j < raw.Length && depth > 0)
-                {
-                    if (raw[j] == '{') depth++;
-                    else if (raw[j] == '}') depth--;
-                    if (depth > 0) j++;
-                }
-
-                if (depth != 0)
-                {
-                    textBuf.Append(raw[i]);
-                    i++;
-                    continue;
-                }
-
-                if (textBuf.Length > 0)
-                {
-                    parts.Add(new InterpTextPart(span, textBuf.ToString()));
-                    textBuf.Clear();
-                }
-
-                var exprSource = raw[start..j];
-                var position = InterpolatedText.PositionOf(context.GetText(), start + 1, context.Start.Line, context.Start.Column);
-                var parsed = ParseInterpolationExpr(exprSource, position);
-                if (parsed != null)
-                    parts.Add(new InterpExprPart(span, parsed));
-
-                i = j + 1;
-                continue;
-            }
-
-            textBuf.Append(raw[i]);
-            i++;
-        }
-
-        if (textBuf.Length > 0)
-            parts.Add(new InterpTextPart(span, textBuf.ToString()));
-
+        var text = context.GetText();
+        var parts = InterpolatedText.Split(text)
+            .Select<InterpolatedPart, InterpStringPart>(part => part.IsCode
+                ? new InterpExprPart(span, ParseInterpolatedCode(text, part, context.Start))
+                : new InterpTextPart(span, DecodeText(text, part.Start, part.End, true, context.Start)))
+            .ToList();
         return new InterpolatedStringExpr(NewNodeID, span, parts);
     }
 
-    /// <summary>Parses the code between the braces of an interpolated string, placed at <paramref name="position"/> in the file.</summary>
-    private Expr? ParseInterpolationExpr(string exprSource, (int Line, int Column) position)
+    /// <summary>Parses the code <paramref name="part"/> of the interpolated string <paramref name="text"/> written at <paramref name="start"/>.</summary>
+    private Expr ParseInterpolatedCode(string text, InterpolatedPart part, IToken start)
     {
-        try
-        {
-            var input = new Antlr4.Runtime.AntlrInputStream(exprSource);
-            var lexer = new NebraLexer(input);
-            lexer.Line = position.Line;
-            lexer.Column = position.Column;
-            lexer.RemoveErrorListeners();
-            var tokens = new Antlr4.Runtime.CommonTokenStream(lexer);
-            var parser = new NebraParser(tokens);
-            parser.RemoveErrorListeners();
-            var tree = parser.expr();
-            if (parser.NumberOfSyntaxErrors > 0) return null;
-            var subVisitor = new IRVisitor(filename, nodeAlloc, diag);
-            return subVisitor.Visit(tree) as Expr;
-        }
-        catch
-        {
-            return null;
-        }
+        var (line, column) = TextScanner.PositionOf(text, part.Start, start.Line, start.Column);
+        var errors = new SyntaxErrorListener(diag, filename) { End = "}" };
+        var code = SourceParser.Create(text[part.Start..part.End], errors, line, column).interpolatedCode();
+        HasSyntaxErrors |= errors.Count > 0;
+        return ExpressionOf(code.expr());
     }
 
     #endregion
@@ -162,34 +83,34 @@ internal partial class IRVisitor
     #region Non-Nil Assert
 
     public override Node VisitNonNilAssertExpr(NebraParser.NonNilAssertExprContext context)
-        => new NonNilAssertExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()));
+        => new NonNilAssertExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()));
 
     public override Node VisitPreIncExpr(NebraParser.PreIncExprContext context)
-        => new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()), isPre: true, isIncrement: true);
+        => new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()), isPre: true, isIncrement: true);
 
     public override Node VisitPreDecExpr(NebraParser.PreDecExprContext context)
-        => new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()), isPre: true, isIncrement: false);
+        => new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()), isPre: true, isIncrement: false);
 
     public override Node VisitPostIncExpr(NebraParser.PostIncExprContext context)
-        => new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()), isPre: false, isIncrement: true);
+        => new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()), isPre: false, isIncrement: true);
 
     public override Node VisitPostDecExpr(NebraParser.PostDecExprContext context)
-        => new IncDecExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()), isPre: false, isIncrement: false);
+        => new IncDecExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()), isPre: false, isIncrement: false);
 
     public override Node VisitTypeCheckExpr(NebraParser.TypeCheckExprContext context)
         => new TypeCheckExpr(NewNodeID, SpanFromCtx(context),
-            (Expr)Visit(context.expr()), (TypeRef)Visit(context.typeExpr()));
+            ExpressionOf(context.expr()), TypeOf(context.typeExpr()));
 
     public override Node VisitTypeCastExpr(NebraParser.TypeCastExprContext context)
         => new TypeCastExpr(NewNodeID, SpanFromCtx(context),
-            (Expr)Visit(context.expr()), (TypeRef)Visit(context.typeExpr()));
+            ExpressionOf(context.expr()), TypeOf(context.typeExpr()));
 
     public override Node VisitTypeOfExpr(NebraParser.TypeOfExprContext context)
-        => new TypeOfExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()));
+        => new TypeOfExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()));
 
     public override Node VisitInstanceOfExpr(NebraParser.InstanceOfExprContext context)
     {
-        var typeRef = (TypeRef)Visit(context.typeAtom());
+        var typeRef = TypeOf(context.typeAtom());
         NameRef className;
         switch (typeRef)
         {
@@ -204,7 +125,7 @@ internal partial class IRVisitor
                 className = NameRefFromText("<error>", SpanFromCtx(context.typeAtom()));
                 break;
         }
-        var inner = (Expr)Visit(context.expr());
+        var inner = ExpressionOf(context.expr());
         var expr = new InstanceOfExpr(NewNodeID, SpanFromCtx(context), inner, className);
         expr.TargetType = typeRef;
         return expr;
@@ -215,24 +136,24 @@ internal partial class IRVisitor
     #region Binary Expressions
 
     public override Node VisitLogicalOrExpr(NebraParser.LogicalOrExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Or, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Or, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitAltLogicalOrExpr(NebraParser.AltLogicalOrExprContext context)
     {
         CheckAltBooleanOperator(SpanFromCtx(context), "||", "or");
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Or, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Or, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     public override Node VisitNilCoalesceExpr(NebraParser.NilCoalesceExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.NilCoalesce, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.NilCoalesce, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitLogicalAndExpr(NebraParser.LogicalAndExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.And, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.And, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitAltLogicalAndExpr(NebraParser.AltLogicalAndExprContext context)
     {
         CheckAltBooleanOperator(SpanFromCtx(context), "&&", "and");
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.And, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.And, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     public override Node VisitComparisonExpr(NebraParser.ComparisonExprContext context)
@@ -251,17 +172,17 @@ internal partial class IRVisitor
             NebraParser.EqOpContext => BinaryOp.Eq,
             _ => throw new InvalidOperationException("Unknown compare op")
         };
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     public override Node VisitBitwiseOrExpr(NebraParser.BitwiseOrExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseOr, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseOr, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitBitwiseXorExpr(NebraParser.BitwiseXorExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseXor, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseXor, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitBitwiseAndExpr(NebraParser.BitwiseAndExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseAnd, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.BitwiseAnd, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitBitShiftExpr(NebraParser.BitShiftExprContext context)
     {
@@ -273,7 +194,7 @@ internal partial class IRVisitor
         };
         if (context.shiftOp() is NebraParser.RshiftOpContext shift && !AreAdjacent(shift.GT(0).Symbol, shift.GT(1).Symbol))
             diag.Report(SpanFromCtx(shift), DiagnosticCode.ErrUnexpectedToken, "unexpected `>`; a right shift is written `>>` without a space");
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     /// <summary>
@@ -286,7 +207,7 @@ internal partial class IRVisitor
     }
 
     public override Node VisitConcatExpr(NebraParser.ConcatExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Concat, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Concat, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     public override Node VisitAdditiveExpr(NebraParser.AdditiveExprContext context)
     {
@@ -296,7 +217,7 @@ internal partial class IRVisitor
             NebraParser.SubOpContext => BinaryOp.Sub,
             _ => throw new InvalidOperationException("Unknown additive op")
         };
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     public override Node VisitMultiplicativeExpr(NebraParser.MultiplicativeExprContext context)
@@ -309,11 +230,11 @@ internal partial class IRVisitor
             NebraParser.ModOpContext => BinaryOp.Mod,
             _ => throw new InvalidOperationException("Unknown multiplicative op")
         };
-        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        return new BinaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
     }
 
     public override Node VisitPowerExpr(NebraParser.PowerExprContext context)
-        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Pow, (Expr)Visit(context.expr(0)), (Expr)Visit(context.expr(1)));
+        => new BinaryExpr(NewNodeID, SpanFromCtx(context), BinaryOp.Pow, ExpressionOf(context.expr(0)), ExpressionOf(context.expr(1)));
 
     #endregion
 
@@ -329,13 +250,13 @@ internal partial class IRVisitor
             NebraParser.BitwiseNotOpContext => UnaryOp.BitwiseNot,
             _ => throw new InvalidOperationException("Unknown unary op")
         };
-        return new UnaryExpr(NewNodeID, SpanFromCtx(context), op, (Expr)Visit(context.expr()));
+        return new UnaryExpr(NewNodeID, SpanFromCtx(context), op, ExpressionOf(context.expr()));
     }
 
     public override Node VisitAltLogicalNotExpr(NebraParser.AltLogicalNotExprContext context)
     {
         CheckAltBooleanOperator(SpanFromCtx(context), "!", "not");
-        return new UnaryExpr(NewNodeID, SpanFromCtx(context), UnaryOp.LogicalNot, (Expr)Visit(context.expr()));
+        return new UnaryExpr(NewNodeID, SpanFromCtx(context), UnaryOp.LogicalNot, ExpressionOf(context.expr()));
     }
 
     private void CheckAltBooleanOperator(TextSpan span, string altForm, string luaForm)
@@ -358,14 +279,14 @@ internal partial class IRVisitor
         => new NameExpr(NewNodeID, SpanFromCtx(context), new NameRef(context.NAME().GetText(), SpanFromTerm(context.NAME())));
 
     public override Node VisitParenVarOrExp(NebraParser.ParenVarOrExpContext context)
-        => new ParenExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.expr()));
+        => new ParenExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()));
 
     /// <summary>
     /// A number literal followed by a member access, such as <c>1.hour</c>. It is kept in
     /// parentheses, the only form in which Lua lets a number be indexed or called on.
     /// </summary>
     public override Node VisitNumberVarOrExp(NebraParser.NumberVarOrExpContext context)
-        => new ParenExpr(NewNodeID, SpanFromCtx(context), (Expr)Visit(context.number()));
+        => new ParenExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.number()));
 
     #endregion
 
@@ -383,7 +304,7 @@ internal partial class IRVisitor
     public override Node VisitIndexVar(NebraParser.IndexVarContext context)
     {
         var obj = BuildSuffixChain(context.varOrExp(), context.suffix());
-        return new IndexAccessExpr(NewNodeID, SpanFromCtx(context), obj, (Expr)Visit(context.expr()));
+        return new IndexAccessExpr(NewNodeID, SpanFromCtx(context), obj, ExpressionOf(context.expr()));
     }
 
     #endregion
@@ -435,20 +356,20 @@ internal partial class IRVisitor
 
     public override Node VisitAwaitExpr(NebraParser.AwaitExprContext context)
     {
-        var inner = (Expr)Visit(context.expr());
+        var inner = ExpressionOf(context.expr());
         return new AwaitExpr(NewNodeID, SpanFromCtx(context), inner);
     }
 
     public override Node VisitNewVarOrExp(NebraParser.NewVarOrExpContext context)
     {
         var className = NameRefFromTerm(context.NAME());
-        var args = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var args = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         return new NewExpr(NewNodeID, SpanFromCtx(context), className, args);
     }
 
     public override Node VisitSuperCallExpr(NebraParser.SuperCallExprContext context)
     {
-        var args = context.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [];
+        var args = context.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [];
         return new SuperCallExpr(NewNodeID, SpanFromCtx(context), args);
     }
 
@@ -476,13 +397,13 @@ internal partial class IRVisitor
         return ctx switch
         {
             NebraParser.BracketFieldContext bf => new TableField(
-                TableFieldKind.Bracket, (Expr)Visit(bf.expr(0)), null, (Expr)Visit(bf.expr(1)), SpanFromCtx(bf)),
+                TableFieldKind.Bracket, ExpressionOf(bf.expr(0)), null, ExpressionOf(bf.expr(1)), SpanFromCtx(bf)),
             NebraParser.NameFieldContext nf => new TableField(
-                TableFieldKind.Named, null, NameRefFromMember(nf.memberName()), (Expr)Visit(nf.expr()), SpanFromCtx(nf)),
+                TableFieldKind.Named, null, NameRefFromMember(nf.memberName()), ExpressionOf(nf.expr()), SpanFromCtx(nf)),
             NebraParser.FunctionFieldContext ff => new TableField(
                 TableFieldKind.Named, null, NameRefFromTerm(ff.NAME()), BuildFieldFunction(ff), SpanFromCtx(ff)),
             NebraParser.ValueFieldContext vf => new TableField(
-                TableFieldKind.Positional, null, null, (Expr)Visit(vf.expr()), SpanFromCtx(vf)),
+                TableFieldKind.Positional, null, null, ExpressionOf(vf.expr()), SpanFromCtx(vf)),
             _ => throw new InvalidOperationException($"Unknown field type: {ctx.GetType().Name}")
         };
     }

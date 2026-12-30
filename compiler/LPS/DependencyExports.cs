@@ -4,6 +4,7 @@ using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 using NebraSymbolKind = Nebra.IR.SymbolKind;
 

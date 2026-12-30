@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Antlr4.Runtime;
 using Nebra.IR;
 using Nebra.PackageManager;
+using Nebra.Syntax;
 
 namespace Nebra.Compiler.Passes;
 

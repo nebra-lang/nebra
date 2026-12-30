@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
-using Antlr4.Runtime;
 
-namespace Nebra.Compiler;
+namespace Nebra.Syntax;
 
 /// <summary>
 /// Parse trees keyed by the source text they were parsed from. A library is loaded into every
@@ -57,14 +56,8 @@ internal static class ParseTreeCache
             return cached;
         }
 
-        var errors = new CountingErrorListener();
-        var lexer = new NebraLexer(new AntlrInputStream(source));
-        lexer.RemoveErrorListeners();
-        lexer.AddErrorListener(errors);
-        var parser = new NebraParser(new CommonTokenStream(lexer));
-        parser.RemoveErrorListeners();
-        parser.AddErrorListener(errors);
-
+        var errors = new SyntaxErrorListener(null, null);
+        var parser = SourceParser.Create(source, errors);
         var entry = new Entry(parser.script(), errors.Count > 0);
         Store(source, entry);
         return entry;
@@ -78,22 +71,5 @@ internal static class ParseTreeCache
         }
 
         Trees[source] = entry;
-    }
-
-    private sealed class CountingErrorListener : IAntlrErrorListener<int>, IAntlrErrorListener<IToken>
-    {
-        public int Count { get; private set; }
-
-        public void SyntaxError(TextWriter output, IRecognizer recognizer, int offendingSymbol, int line,
-            int charPositionInLine, string msg, RecognitionException e)
-        {
-            Count++;
-        }
-
-        public void SyntaxError(TextWriter output, IRecognizer recognizer, IToken offendingSymbol, int line,
-            int charPositionInLine, string msg, RecognitionException e)
-        {
-            Count++;
-        }
     }
 }

@@ -445,6 +445,7 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         if (expr == null) return;
         switch (expr)
         {
+            case MissingExpr:
             case NilLiteralExpr:
             case BoolLiteralExpr:
             case NumberLiteralExpr:

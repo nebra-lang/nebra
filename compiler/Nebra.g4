@@ -54,6 +54,11 @@ block
     : stmt* returnStat?
     ;
 
+// The code between the braces of an interpolated string.
+interpolatedCode
+    : expr EOF
+    ;
+
 // -----------------------------------------------------------------------------
 //  Statements
 // -----------------------------------------------------------------------------
@@ -1123,28 +1128,24 @@ DOT      : '.';
 //  String Literals
 // -----------------------------------------------------------------------------
 
+// What a string or comment contains decides where it ends: the closing bracket has to have as many
+// '=' as the opening one, and the code of an interpolated string has strings of its own. The rules
+// match the opening, the methods in Syntax/NebraLexer.cs read the rest.
+
 NORMAL_STRING
-    : '"' (EscapeSequence | ~["\\\r\n])* '"'
+    : ["] { ReadString('"'); }
     ;
 
 CHAR_STRING
-    : '\'' (EscapeSequence | ~['\\\r\n])* '\''
+    : ['] { ReadString('\''); }
     ;
 
 LONG_STRING
-    : LONG_BRACKET_OPEN .*? LONG_BRACKET_CLOSE
+    : '[' '='* '[' { ReadLongString(); }
     ;
 
 INTERP_STRING
-    : '`' (InterpEscape | InterpBraceGroup | ~[`\\])* '`'
-    ;
-
-fragment InterpEscape
-    : '\\' [`{}abfnrtvz"'\\]
-    ;
-
-fragment InterpBraceGroup
-    : '{' (InterpBraceGroup | ~[{}])* '}'
+    : [`] { ReadInterpolatedString(); }
     ;
 
 // -----------------------------------------------------------------------------
@@ -1161,6 +1162,8 @@ HEX
 
 FLOAT
     : Digit+ '.' Digit+ ExponentPart?
+    | Digit+ '.' ExponentPart
+    | Digit+ '.' { IsNumberDot() }?
     | '.' Digit+ ExponentPart?
     | Digit+ ExponentPart
     ;
@@ -1184,15 +1187,15 @@ NAME
 // -----------------------------------------------------------------------------
 
 LONG_COMMENT
-    : '--' LONG_BRACKET_OPEN .*? LONG_BRACKET_CLOSE -> channel(HIDDEN)
+    : '--[' '='* '[' { ReadLongComment(); } -> channel(HIDDEN)
     ;
 
 LINE_COMMENT
-    : '--' ~[\r\n]* -> channel(HIDDEN)
+    : [-] [-] { ReadLineComment(); } -> channel(HIDDEN)
     ;
 
 WS
-    : [ \t\r\n\u000C]+ -> skip
+    : [ \t\r\n\u000B\u000C]+ -> skip
     ;
 
 SHEBANG
@@ -1217,38 +1220,4 @@ fragment ExponentPart
 
 fragment HexExponentPart
     : [pP] [+-]? Digit+
-    ;
-
-fragment EscapeSequence
-    : '\\' [abfnrtvz"'\\]
-    | '\\' '\r'? '\n'
-    | DecimalEscape
-    | HexEscape
-    | UnicodeEscape
-    ;
-
-fragment DecimalEscape
-    : '\\' Digit
-    | '\\' Digit Digit
-    | '\\' [0-2] Digit Digit
-    ;
-
-fragment HexEscape
-    : '\\' 'x' HexDigit HexDigit
-    ;
-
-fragment UnicodeEscape
-    : '\\' 'u' '{' HexDigit+ '}'
-    ;
-
-fragment LONG_BRACKET_OPEN
-    : '[' EQUALS '['
-    ;
-
-fragment LONG_BRACKET_CLOSE
-    : ']' EQUALS ']'
-    ;
-
-fragment EQUALS
-    : '='*
     ;

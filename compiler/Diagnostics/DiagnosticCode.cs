@@ -36,7 +36,6 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("unexpected end of file")]
-    [Help("a construct was left unfinished - check for a missing 'end', ')' or '}}'")]
     ErrUnexpectedEOF = 0x0001,
 
     [Level(DiagnosticLevel.Error)]
@@ -46,7 +45,7 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
-    [Format("Undefined token at lexing: {0}")]
+    [Format("unexpected character `{0}`")]
     ErrLexerUndefinedToken = 0x0005,
     
     [Level(DiagnosticLevel.Error)]
@@ -58,6 +57,22 @@ public enum DiagnosticCode
     [Category(DiagnosticCategory.Syntax)]
     [Format("Invalid literal '{0}', expected {1}")]
     ErrInvalidLiteral = 0x0004,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("this {0} is not closed")]
+    ErrUnclosedText = 0x0007,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("{0}")]
+    ErrInvalidEscape = 0x0008,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Syntax)]
+    [Format("the code is nested too deeply here")]
+    [Help("move a part of it into a variable or a function of its own")]
+    ErrNestedTooDeeply = 0x0009,
 
     #endregion
     

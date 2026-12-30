@@ -1,6 +1,7 @@
 using Antlr4.Runtime;
 using Antlr4.Runtime.Tree;
 using Nebra.Diagnostics;
+using Nebra.Syntax;
 
 namespace Nebra.IR;
 
@@ -17,125 +18,63 @@ internal partial class IRVisitor
         return new TextSpan(filename, start.Line, startCol, stop.Line, endCol);
     }
 
+    /// <summary>
+    /// The expression written at <paramref name="context"/>. Where error recovery left it out or
+    /// could not read it, a <see cref="MissingExpr"/> takes its place, so every node is complete.
+    /// </summary>
+    private Expr ExpressionOf(ParserRuleContext? context)
+    {
+        return (context == null ? null : Visit(context)) as Expr ?? new MissingExpr(NewNodeID, SpanOfMissing(context));
+    }
+
+    /// <summary>The type written at <paramref name="context"/>, or <c>any</c> where a syntax error left none.</summary>
+    private TypeRef TypeOf(ParserRuleContext? context)
+    {
+        return (context == null ? null : Visit(context)) as TypeRef ?? new PrimitiveTypeRef(NewNodeID, SpanOfMissing(context), TypeKind.PrimitiveAny);
+    }
+
+    private TextSpan SpanOfMissing(ParserRuleContext? context)
+    {
+        return context?.Start == null ? new TextSpan(filename, 1, 1, 1, 1) : SpanFromCtx(context);
+    }
+
     private TextSpan SpanFromTok(IToken tok) => TextSpan.Of(tok, filename);
 
     private TextSpan SpanFromTerm(ITerminalNode term) => TextSpan.Of(term, filename);
 
     /// <summary>
-    /// Strips the surrounding quote characters and decodes the LuaCATS-style
-    /// escape sequences (<c>\n</c>, <c>\t</c>, <c>\xNN</c>, <c>\u{NNNN}</c>,
-    /// decimal escapes, line-continuation). The returned string holds the
-    /// actual runtime characters; codegen later re-encodes them when emitting
-    /// Lua source.
+    /// The value of the string <paramref name="context"/>. Error recovery can leave the string out,
+    /// such as the module of an unfinished import; the syntax error is reported already, so it is empty.
     /// </summary>
-    private static string StripQuotes(string s)
+    private string ParseStringValue(NebraParser.StrContext? context)
     {
-        if (s.Length < 2) return s;
-        return DecodeStringEscapes(s[1..^1]);
-    }
+        if (context == null) return "";
 
-    private static string DecodeStringEscapes(string raw)
-    {
-        if (raw.IndexOf('\\') < 0) return raw;
-        var sb = new System.Text.StringBuilder(raw.Length);
-        for (var i = 0; i < raw.Length; i++)
+        var text = context.GetText();
+        switch (context)
         {
-            var c = raw[i];
-            if (c != '\\' || i + 1 >= raw.Length) { sb.Append(c); continue; }
-            var n = raw[i + 1];
-            switch (n)
-            {
-                case 'a': sb.Append('\a'); i++; break;
-                case 'b': sb.Append('\b'); i++; break;
-                case 'f': sb.Append('\f'); i++; break;
-                case 'n': sb.Append('\n'); i++; break;
-                case 'r': sb.Append('\r'); i++; break;
-                case 't': sb.Append('\t'); i++; break;
-                case 'v': sb.Append('\v'); i++; break;
-                case 'z': i++; while (i + 1 < raw.Length && char.IsWhiteSpace(raw[i + 1])) i++; break;
-                case '"': sb.Append('"'); i++; break;
-                case '\'': sb.Append('\''); i++; break;
-                case '`': sb.Append('`'); i++; break;
-                case '\\': sb.Append('\\'); i++; break;
-                case '\n': sb.Append('\n'); i++; break;
-                case '\r':
-                    sb.Append('\n');
-                    i++;
-                    if (i + 1 < raw.Length && raw[i + 1] == '\n') i++;
-                    break;
-                case 'x':
-                {
-                    var hex = "";
-                    var k = i + 2;
-                    while (hex.Length < 2 && k < raw.Length && IsHexDigit(raw[k])) { hex += raw[k]; k++; }
-                    if (hex.Length > 0) { sb.Append(LuaString.Byte(int.Parse(hex, System.Globalization.NumberStyles.HexNumber))); i = k - 1; }
-                    else { sb.Append(c); }
-                    break;
-                }
-                case 'u':
-                {
-                    if (i + 2 < raw.Length && raw[i + 2] == '{')
-                    {
-                        var end = raw.IndexOf('}', i + 3);
-                        if (end > 0)
-                        {
-                            var hex = raw[(i + 3)..end];
-                            if (uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var codePoint) && codePoint <= int.MaxValue)
-                                LuaString.AppendCodePoint(sb, codePoint);
-                            i = end;
-                            break;
-                        }
-                    }
-                    sb.Append(c);
-                    break;
-                }
-                default:
-                    if (char.IsDigit(n))
-                    {
-                        var num = "";
-                        var k = i + 1;
-                        while (num.Length < 3 && k < raw.Length && char.IsDigit(raw[k])) { num += raw[k]; k++; }
-                        if (int.TryParse(num, out var dec) && dec < 256) { sb.Append(LuaString.Byte(dec)); i = k - 1; }
-                        else sb.Append(c);
-                    }
-                    else
-                    {
-                        sb.Append(c);
-                    }
-                    break;
-            }
+            case NebraParser.DoubleQuotedStrContext or NebraParser.SingleQuotedStrContext:
+                TextScanner.EndOfString(text, 1, text[0], out var isClosed);
+                return DecodeText(text, 1, isClosed ? text.Length - 1 : text.Length, false, context.Start);
+            case NebraParser.LongStrContext:
+                return StringEscapes.DecodeLong(text);
+            default:
+                return text;
         }
-        return sb.ToString();
     }
 
-    private static bool IsHexDigit(char c) =>
-        (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-
-    private static string StripLongBrackets(string s)
+    /// <summary>
+    /// Decodes a range of the string <paramref name="text"/>, which is written at
+    /// <paramref name="token"/>, and reports each invalid escape where it stands.
+    /// </summary>
+    private string DecodeText(string text, int start, int end, bool isInterpolated, IToken token)
     {
-        var eqCount = 0;
-        for (var i = 1; i < s.Length && s[i] == '='; i++) eqCount++;
-        var start = eqCount + 2;
-        var end = s.Length - eqCount - 2;
-        if (start < end && s[start] == '\r') start++;
-        if (start < end && s[start] == '\n') start++;
-        return start < end ? s[start..end] : string.Empty;
-    }
-
-    private string ParseStringValue(NebraParser.StrContext? ctx)
-    {
-        // ctx can be null when ANTLR error-recovery synthesizes a parse tree for
-        // malformed input (e.g. `import { a, b }` without the trailing `from "..."`).
-        // The syntax error has already been reported by the error listener; we just
-        // avoid dereferencing the missing node so we don't crash on top of it.
-        if (ctx == null) return string.Empty;
-        return ctx switch
+        return StringEscapes.Decode(text[start..end], isInterpolated, escape =>
         {
-            NebraParser.DoubleQuotedStrContext => StripQuotes(ctx.GetText()),
-            NebraParser.SingleQuotedStrContext => StripQuotes(ctx.GetText()),
-            NebraParser.LongStrContext => StripLongBrackets(ctx.GetText()),
-            _ => ctx.GetText()
-        };
+            var (line, column) = TextScanner.PositionOf(text, start + escape.Start, token.Line, token.Column);
+            var span = new TextSpan(filename, line, column + 1, line, column + 1 + escape.End - escape.Start);
+            diag.Report(span, DiagnosticCode.ErrInvalidEscape, escape.Message);
+        });
     }
 
     private (string, TextSpan) ParseStringValueWithSpan(NebraParser.StrContext? ctx)
@@ -154,7 +93,7 @@ internal partial class IRVisitor
     private TypeRef? VisitTypeAnnotationOpt(NebraParser.TypeAnnotationContext? ctx)
     {
         if (ctx == null) return null;
-        return (TypeRef)Visit(ctx.typeExpr());
+        return TypeOf(ctx.typeExpr());
     }
 
     private (List<Stmt> body, ReturnStmt? ret) VisitBlockContent(NebraParser.BlockContext ctx)
@@ -206,9 +145,9 @@ internal partial class IRVisitor
                 return null;
             case NebraParser.PredicateReturnContext pr:
                 return new TypePredicateRef(NewNodeID, SpanFromCtx(pr),
-                    NameRefFromTerm(pr.NAME()), (TypeRef)Visit(pr.typeExpr()));
+                    NameRefFromTerm(pr.NAME()), TypeOf(pr.typeExpr()));
             case NebraParser.PlainReturnContext pl:
-                return (TypeRef)Visit(pl.typeExpr());
+                return TypeOf(pl.typeExpr());
             default:
                 return null;
         }
@@ -229,7 +168,7 @@ internal partial class IRVisitor
                         NameRefFromTerm(p.NAME()),
                         VisitTypeAnnotationOpt(p.typeAnnotation()),
                         false,
-                        p.expr() != null ? (Expr)Visit(p.expr()) : null,
+                        p.expr() != null ? ExpressionOf(p.expr()) : null,
                         SpanFromCtx(p));
                     param.Annotations = VisitAnnotationListContent(p.annotationList());
                     return param;
@@ -303,13 +242,13 @@ internal partial class IRVisitor
                         case NebraParser.NamedAnnotationArgContext named:
                             args.Add(new AnnotationArg(
                                 named.NAME().GetText(),
-                                (Expr)Visit(named.expr()),
+                                ExpressionOf(named.expr()),
                                 SpanFromCtx(named)));
                             break;
                         case NebraParser.PositionalAnnotationArgContext positional:
                             args.Add(new AnnotationArg(
                                 null,
-                                (Expr)Visit(positional.expr()),
+                                ExpressionOf(positional.expr()),
                                 SpanFromCtx(positional)));
                             break;
                     }
@@ -325,20 +264,22 @@ internal partial class IRVisitor
         return ctx switch
         {
             NebraParser.ParenArgsContext paren =>
-                paren.exprList()?.expr().Select(e => (Expr)Visit(e)).ToList() ?? [],
+                paren.exprList()?.expr().Select(e => ExpressionOf(e)).ToList() ?? [],
             NebraParser.TableArgsContext table =>
-                [(Expr)Visit(table.tableConstructor())],
+                [ExpressionOf(table.tableConstructor())],
             NebraParser.StringArgsContext str =>
-                [(Expr)Visit(str.str())],
+                [ExpressionOf(str.str())],
             _ => []
         };
     }
 
     private Expr BuildSuffixChain(NebraParser.VarOrExpContext varOrExp, NebraParser.SuffixContext[] suffixes)
     {
-        var result = (Expr)Visit(varOrExp);
+        Descend(suffixes.Length, varOrExp);
+        var result = ExpressionOf(varOrExp);
         foreach (var suffix in suffixes)
             result = WrapWithSuffix(result, suffix);
+        _depth -= suffixes.Length;
         return result;
     }
 
@@ -353,7 +294,7 @@ internal partial class IRVisitor
             NebraParser.OptDotSuffixContext odot =>
                 new DotAccessExpr(NewNodeID, Span(odot), obj, NameRefFromMember(odot.memberName()), isOptional: true),
             NebraParser.IndexSuffixContext idx =>
-                new IndexAccessExpr(NewNodeID, Span(idx), obj, (Expr)Visit(idx.expr())),
+                new IndexAccessExpr(NewNodeID, Span(idx), obj, ExpressionOf(idx.expr())),
             NebraParser.MethodCallSuffixContext mc =>
                 new MethodCallExpr(NewNodeID, Span(mc), obj, NameRefFromMember(mc.memberName()), VisitArgsContent(mc.args())),
             NebraParser.CallSuffixContext call =>
@@ -457,13 +398,13 @@ internal partial class IRVisitor
             var idx = 0;
             if (tp.EXTENDS() != null && typeExprs.Length > idx)
             {
-                extendsBound = (TypeRef)Visit(typeExprs[idx]);
+                extendsBound = TypeOf(typeExprs[idx]);
                 idx++;
             }
             if (tp.IMPLEMENTS() != null)
             {
                 for (; idx < typeExprs.Length; idx++)
-                    implementsBounds.Add((TypeRef)Visit(typeExprs[idx]));
+                    implementsBounds.Add(TypeOf(typeExprs[idx]));
             }
             result.Add(new TypeParamDef(NewNodeID, SpanFromCtx(tp), name, extendsBound, implementsBounds));
         }
@@ -483,7 +424,7 @@ internal partial class IRVisitor
             switch (arg)
             {
                 case NebraParser.ConcreteTypeArgContext cta:
-                    result.Add(new ConcreteTypeArgRef(NewNodeID, SpanFromCtx(cta), (TypeRef)Visit(cta.typeExpr())));
+                    result.Add(new ConcreteTypeArgRef(NewNodeID, SpanFromCtx(cta), TypeOf(cta.typeExpr())));
                     break;
                 case NebraParser.WildcardTypeArgContext wta:
                 {
@@ -492,12 +433,12 @@ internal partial class IRVisitor
                     if (wta.EXTENDS() != null)
                     {
                         kind = WildcardKind.Extends;
-                        bound = (TypeRef)Visit(wta.typeExpr());
+                        bound = TypeOf(wta.typeExpr());
                     }
                     else if (wta.SUPER() != null)
                     {
                         kind = WildcardKind.Super;
-                        bound = (TypeRef)Visit(wta.typeExpr());
+                        bound = TypeOf(wta.typeExpr());
                     }
                     result.Add(new WildcardTypeArgRef(NewNodeID, SpanFromCtx(wta), kind, bound));
                     break;

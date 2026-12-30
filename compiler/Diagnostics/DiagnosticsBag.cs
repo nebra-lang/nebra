@@ -33,38 +33,30 @@ public sealed class DiagnosticsBag
         }
     }
     
-    private readonly ConcurrentBag<Diagnostic> _diagnostics = [];
+    private readonly ConcurrentQueue<Diagnostic> _diagnostics = [];
+
+    private readonly int[] _counts = new int[Enum.GetValues<DiagnosticLevel>().Length];
 
     /// <summary>
-    /// Gets the diagnostics in the bag.
+    /// Gets the diagnostics in the bag in the order of the source: by file, then by position. The
+    /// first error of a file is often the cause of the ones after it.
     /// </summary>
-    public IReadOnlyList<Diagnostic> Diagnostics => _diagnostics.ToList();
-    
+    public IReadOnlyList<Diagnostic> Diagnostics => _diagnostics
+        .OrderBy(diagnostic => diagnostic.Span.File, StringComparer.Ordinal)
+        .ThenBy(diagnostic => diagnostic.Span.StartLn)
+        .ThenBy(diagnostic => diagnostic.Span.StartCol)
+        .ToList();
+
     /// <summary>
     /// Gets a value indicating whether the bag contains any diagnostics with a level of <see cref="DiagnosticLevel.Error"/>.
     /// This is used to determine whether the compilation process should be aborted due to errors.
     /// </summary>
     public bool HasErrors => ErrorCount > 0;
-    
+
     /// <summary>
     /// Gets the number of diagnostics in the bag with a level of <see cref="DiagnosticLevel.Error"/>.
     /// </summary>
-    public int ErrorCount => Diagnostics.Count(d => d.Level == DiagnosticLevel.Error);
-    
-    /// <summary>
-    /// Gets a value indicating whether the bag contains any diagnostics with a level of <see cref="DiagnosticLevel.Warning"/>.
-    /// </summary>
-    public bool HasWarnings => WarningCount > 0;
-    
-    /// <summary>
-    /// Gets the number of diagnostics in the bag with a level of <see cref="DiagnosticLevel.Warning"/>.
-    /// </summary>
-    public int WarningCount => Diagnostics.Count(d => d.Level == DiagnosticLevel.Warning);
-    
-    /// <summary>
-    /// Gets a value indicating whether the bag contains any diagnostics with a level of <see cref="DiagnosticLevel.Info"/>.
-    /// </summary>
-    public int InfoCount => Diagnostics.Count(d => d.Level == DiagnosticLevel.Info);
+    public int ErrorCount => _counts[(int)DiagnosticLevel.Error];
 
     /// <summary>
     /// Reports a diagnostic to the bag. This is used to add a diagnostic to the bag, which can then be retrieved later using the <see cref="Diagnostics"/> property.
@@ -90,6 +82,7 @@ public sealed class DiagnosticsBag
         var message = string.Format(data.Format, args);
         var help = helpOverride ?? (data.Help != null ? string.Format(data.Help, args) : null);
         var diagnostic = new Diagnostic(data.Level, data.Category, code, message, span, help, notes);
-        _diagnostics.Add(diagnostic);
+        _diagnostics.Enqueue(diagnostic);
+        Interlocked.Increment(ref _counts[(int)data.Level]);
     }
 }

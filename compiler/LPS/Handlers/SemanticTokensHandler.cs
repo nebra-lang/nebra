@@ -1,5 +1,6 @@
 using Antlr4.Runtime;
 using Nebra.IR;
+using Nebra.Syntax;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
@@ -100,12 +101,10 @@ public sealed class SemanticTokensHandler(NebraWorkspace workspace) : SemanticTo
     private static void PushInterpolation(SemanticTokensBuilder builder, IToken token, Dictionary<(int Line, int Col), int> semanticOverrides)
     {
         var text = token.Text;
-        foreach (var (start, end) in InterpolatedText.CodeRanges(text))
+        foreach (var part in InterpolatedText.Split(text).Where(part => part.IsCode))
         {
-            var position = InterpolatedText.PositionOf(text, start, token.Line, token.Column);
-            var lexer = new NebraLexer(new AntlrInputStream(text[start..end])) { Line = position.Line, Column = position.Column };
-            lexer.RemoveErrorListeners();
-            var stream = new CommonTokenStream(lexer);
+            var (line, column) = TextScanner.PositionOf(text, part.Start, token.Line, token.Column);
+            var stream = (CommonTokenStream)SourceParser.Create(text[part.Start..part.End], new SyntaxErrorListener(null, null), line, column).TokenStream;
             stream.Fill();
             PushTokens(builder, stream.GetTokens(), semanticOverrides);
         }

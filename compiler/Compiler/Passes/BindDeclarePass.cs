@@ -628,6 +628,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
 
         switch (expr)
         {
+            case MissingExpr:
             case NilLiteralExpr:
             case BoolLiteralExpr:
             case NumberLiteralExpr:
