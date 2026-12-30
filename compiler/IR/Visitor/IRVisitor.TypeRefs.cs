@@ -4,7 +4,7 @@ namespace Nebra.IR;
 
 internal partial class IRVisitor
 {
-    private static readonly Dictionary<string, TypeKind> PrimitiveTypes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, TypeKind> PrimitiveTypes = new(StringComparer.Ordinal)
     {
         { "string", TypeKind.PrimitiveString },
         { "number", TypeKind.PrimitiveNumber },
@@ -95,7 +95,7 @@ internal partial class IRVisitor
         // that returns nothing yields `nil`, and a `nil`/`void` return is exempt from
         // the missing-return check. Modelling true zero-value `none` semantics (distinct
         // from `nil`) is tracked with the return-arity work (variadic returns).
-        if (string.Equals(nameText, "void", StringComparison.OrdinalIgnoreCase))
+        if (nameText == "void")
         {
             return new PrimitiveTypeRef(NewNodeID, SpanFromCtx(context), TypeKind.PrimitiveNil);
         }

@@ -1,0 +1,26 @@
+class Thread
+    name: string = "t"
+end
+class Any
+    size: number = 1
+end
+class Void
+    size: number = 2
+end
+class String<T>
+    value: T
+    constructor(value: T)
+        self.value = value
+    end
+end
+local a: Thread = new Thread()
+local b: Any = new Any()
+local c: Void = new Void()
+local d: String<number> = new String(3)
+print(a.name, b.size, c.size, d.value)    --> t	1	2	3
+local e: string = b.size    --!! E2001
+local f: Number = 1    --!! E1002
+local function g(): Void    --!! E200E
+    print("nothing")
+end
+print(e, f, g())
