@@ -300,6 +300,7 @@ print(new Person():shout(), describe(State.Idle))
 ```
 
 - In interfaces `method` members are called with `:`, `function` members with `.`. Do not write `self` in the signature.
+- A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
 - Enum members without values count from 0. Where the enum type is expected, `Idle` stands for `State.Idle`.
 - An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
@@ -536,6 +537,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4063 | instance member read on the class itself | use an instance, or make it `static` |
 | E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
 | E4065 | two imported modules extend the type with the same name | import only one of them |
+| W4067 | `__gc` method on Lua 5.1 or LuaJIT, which never call it | a method the program calls itself |
 | E5008 | annotation argument is a name or a calculation | write a literal |
 | E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |
