@@ -98,6 +98,28 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
         return new SymbolTarget(id);
     }
 
+    /// <summary>
+    /// Whether <paramref name="expression"/> names a class, an interface or an enum itself, directly
+    /// or through a module imported as a whole, rather than a value of it.
+    /// </summary>
+    public bool IsTypeName(AnalysisResult file, Expr expression)
+    {
+        var id = expression switch
+        {
+            NameExpr name => name.Name.Sym,
+            DotAccessExpr access when ModuleBehind(file, access.Object) is { } module => ExportsOf(module).GetValueOrDefault(access.FieldName.Name, SymID.Invalid),
+            _ => SymID.Invalid,
+        };
+        return snapshot.TryGetSymbol(snapshot.Origin(id), out var symbol) && symbol.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum;
+    }
+
+    /// <summary>The declaration of the class, interface or enum <paramref name="type"/>, or null when it has none.</summary>
+    public Node? DeclarationOf(Type type)
+    {
+        if (Definition(type).DeclaredAt is not { } name || !snapshot.TryGetSymbol(name.Sym, out var symbol)) return null;
+        return snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node) ? node : null;
+    }
+
     /// <summary>The type of the symbol <paramref name="id"/>, or null when it has none.</summary>
     public Type? TypeOf(SymID id)
     {
@@ -119,6 +141,8 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
                 ExportsOf(module).TryGetValue(access.FieldName.Name, out var exported) ? TypeOf(exported) : type,
             DotAccessExpr access when TypeOf(file, access.Object) is { } receiver => MemberType(receiver, access.FieldName.Name) ?? type,
             FunctionCallExpr call when TypeOf(file, call.Callee) is FunctionType function => function.ReturnType,
+            FunctionCallExpr { Callee: DotAccessExpr access } when TypeOf(file, access.Object) is { } receiver =>
+                MemberResolver.FindMethod(receiver, access.FieldName.Name)?.ReturnType ?? type,
             MethodCallExpr call when TypeOf(file, call.Object) is { } receiver => MemberResolver.FindMethod(receiver, call.MethodName.Name)?.ReturnType ?? type,
             ParenExpr paren => TypeOf(file, paren.Inner),
             _ => type,
@@ -410,7 +434,7 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>The module <paramref name="expression"/> holds, when it is the name of an <c>import * as name</c> or <c>import name</c>.</summary>
-    private ResolvedModule? ModuleBehind(AnalysisResult file, Expr expression)
+    public ResolvedModule? ModuleBehind(AnalysisResult file, Expr expression)
     {
         if (expression is not NameExpr name || !snapshot.TryGetSymbol(name.Name.Sym, out var symbol)) return null;
         if (!snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node) || node is not ImportStmt { Alias: { } alias } import) return null;
@@ -470,9 +494,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
 
     private IReadOnlyList<NameRef> EnumMemberDeclarations(EnumType owner, string name)
     {
-        if (owner.DeclaredAt == null || !snapshot.TryGetSymbol(owner.DeclaredAt.Sym, out var symbol)) return [];
-        if (!snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node) || node is not EnumDecl declaration) return [];
-        return declaration.Members.Where(member => member.Name.Name == name).Select(member => member.Name).ToList();
+        return DeclarationOf(owner) is EnumDecl declaration
+            ? declaration.Members.Where(member => member.Name.Name == name).Select(member => member.Name).ToList()
+            : [];
     }
 
     private Type? TypeOf(TypID id) => id != TypID.Invalid && snapshot.Types.GetByID(id, out var type) ? type : null;

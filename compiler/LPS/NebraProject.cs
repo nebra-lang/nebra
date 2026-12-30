@@ -259,6 +259,27 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         }
     }
 
+    /// <summary>
+    /// The view the document at <paramref name="uri"/> would have with the best of
+    /// <paramref name="texts"/> in place of its own, or null when that is no program. For asking the
+    /// compiler about code that is still being typed; nothing of it is kept.
+    /// </summary>
+    public async Task<AnalysisResult?> AnalyzeAsync(string uri, IEnumerable<CompletedSource> texts, CancellationToken cancellationToken = default)
+    {
+        var path = PathOf(uri);
+        if (path == null) return null;
+
+        var config = CreateBuildConfig();
+        config.AnnotationFile = IsAnnotationFile(path);
+        return await Task.Run(() =>
+        {
+            var text = CompletedSource.Best(texts).Text;
+            config.SourceOverrides = new Dictionary<string, string>(config.SourceOverrides, PathComparer) { [path] = text };
+            return WorkspaceSnapshot.Build(Interlocked.Read(ref _version), config, [new SourceDocument(path, text, uri)],
+                new Dictionary<string, string>(), isWorkspace: false, cancellationToken).GetResult(path);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     private WorkspaceSnapshot BuildDocumentSnapshot(string path, long version)
     {
         var config = CreateBuildConfig();
@@ -1304,7 +1325,11 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         return scope == result.Package.Root && result.Scopes.Library is { } library && symbol.Owner == library.Root;
     }
 
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId)
+    /// <summary>
+    /// The symbols a name in the scope <paramref name="scopeId"/> can stand for, those of the inner
+    /// scopes first. A symbol <paramref name="isVisible"/> rules out does not hide the ones around it.
+    /// </summary>
+    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId, Func<Symbol, bool> isVisible)
     {
         var symbols = new List<Symbol>();
         var seen = new HashSet<string>();
@@ -1314,7 +1339,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         {
             foreach (var (id, sym) in result.Syms.Visible)
             {
-                if (IsDeclaredIn(result, sym, currentScope) && seen.Add(sym.Name))
+                if (IsDeclaredIn(result, sym, currentScope) && isVisible(sym) && seen.Add(sym.Name))
                     symbols.Add(sym);
             }
 

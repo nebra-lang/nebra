@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Nebra.IR;
-using Nebra.LPS.Handlers;
 using NebraType = Nebra.IR.Type;
 
 namespace Nebra.LPS;
@@ -26,16 +25,17 @@ public static partial class ExpectedTypeAtCursor
     private static partial Regex MatchedOperand();
 
     /// <summary>
-    /// The expected type at the 1-based <paramref name="line"/> and <paramref name="col"/>, or
-    /// <c>null</c> where no type is expected. <paramref name="visible"/> are the symbols in scope,
-    /// used for names the analysed program does not hold yet.
+    /// The expected type at the 1-based <paramref name="line"/> and <paramref name="col"/> of
+    /// <paramref name="source"/>, or <c>null</c> where no type is expected. <paramref name="result"/>
+    /// is the program of this text or of one completed at the cursor, and <paramref name="visible"/>
+    /// are the symbols in scope, used for names the program does not hold.
     /// </summary>
-    public static NebraType? Find(AnalysisResult result, int line, int col, IReadOnlyList<Symbol> visible)
+    public static NebraType? Find(AnalysisResult result, string source, int line, int col, IReadOnlyList<Symbol> visible)
     {
-        var prefix = LinePrefix(result.SourceText, line, col);
-        if (TableEntryAt(result.SourceText, line, col) is { } entry) return EntryType(result, entry, visible);
+        var prefix = LinePrefix(source, line, col);
+        if (TableEntryAt(source, line, col) is { } entry) return EntryType(result, source, entry, visible);
 
-        if (Regex.IsMatch(prefix, @"\bcase$")) return MatchedType(result, line, col) ?? MatchedTypeFromSource(result, line, visible);
+        if (Regex.IsMatch(prefix, @"\bcase$")) return MatchedType(result, line, col) ?? MatchedTypeFromSource(result, source, line, visible);
         if (Regex.IsMatch(prefix, @"\breturn$")) return DeclaredReturnType(result, line, col);
 
         if (ComparedOperand().Match(prefix) is { Success: true } compared)
@@ -50,7 +50,8 @@ public static partial class ExpectedTypeAtCursor
             return null;
         }
 
-        return ParameterType(result, line, col) ?? ParameterTypeFromSource(result, line, col, visible);
+        if (CodeAtCursor.Read(source, SourceText.Offset(source, line, col)).Argument() is not { } argument) return null;
+        return ParameterType(result, argument.Index, line, col) ?? ParameterTypeFromSource(result, source, argument, visible);
     }
 
     /// <summary>
@@ -185,9 +186,9 @@ public static partial class ExpectedTypeAtCursor
     /// The type of a table entry: the field of the struct, class or interface the table is written
     /// for, the value type of a map, or the element type of a list for a positional entry.
     /// </summary>
-    private static NebraType? EntryType(AnalysisResult result, TableEntry entry, IReadOnlyList<Symbol> visible)
+    private static NebraType? EntryType(AnalysisResult result, string source, TableEntry entry, IReadOnlyList<Symbol> visible)
     {
-        var table = Find(result, entry.BraceLine, entry.BraceCol, visible);
+        var table = Find(result, source, entry.BraceLine, entry.BraceCol, visible);
         var shapes = table is UnionType union ? union.Types.Where(member => member.Kind != TypeKind.PrimitiveNil).ToList() : table != null ? [table] : [];
         if (shapes.Count != 1) return null;
 
@@ -217,9 +218,9 @@ public static partial class ExpectedTypeAtCursor
     /// The type a <c>match</c> tests, read from the source above the cursor when the match being
     /// written is still too unfinished to appear in the analysed program.
     /// </summary>
-    private static NebraType? MatchedTypeFromSource(AnalysisResult result, int line, IReadOnlyList<Symbol> visible)
+    private static NebraType? MatchedTypeFromSource(AnalysisResult result, string source, int line, IReadOnlyList<Symbol> visible)
     {
-        var lines = result.SourceText.Split('\n');
+        var lines = source.Split('\n');
         for (var current = Math.Min(line, lines.Length); current >= 1 && current > line - 200; current--)
         {
             var match = MatchedOperand().Match(lines[current - 1].TrimEnd('\r'));
@@ -287,32 +288,22 @@ public static partial class ExpectedTypeAtCursor
         return symbol != null ? TypeOf(result, symbol.Type) : null;
     }
 
-    private static NebraType? ParameterType(AnalysisResult result, int line, int col)
+    private static NebraType? ParameterType(AnalysisResult result, int index, int line, int col)
     {
-        var call = SignatureHelpHandler.ResolveCall(result, line, col);
+        var call = result.Placeholder is { } placeholder ? CallSignatures.CallAround(result, placeholder) : NodeFinder.FindEnclosingCall(result.Hir, line, col);
         if (call == null) return null;
 
-        var (node, function, _, _) = call.Value;
-        var position = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Position(line - 1, col - 1);
-        var index = SignatureHelpHandler.CountActiveParam(result.SourceText, position);
-        if (node is MethodCallExpr && function.ParamNames.Count > 0 && function.ParamNames[0] == "self") index++;
-
-        if (index < function.ParamTypes.Count) return function.ParamTypes[index];
-        return function.IsVararg ? function.VarargType : null;
+        var signatures = CallSignatures.Of(result, call);
+        return signatures.Count > 0 ? signatures[CallSignatures.Fitting(result, signatures, CallSignatures.ArgumentsOf(call), index)].ArgumentType(index) : null;
     }
 
     /// <summary>
     /// The parameter type of a call read from the source, for a call too unfinished to appear in
-    /// the analysed program: the name before the open <c>(</c>, a function in scope or a method
-    /// or function of a value in scope.
+    /// the analysed program: a function in scope or a method or function of a value in scope.
     /// </summary>
-    private static NebraType? ParameterTypeFromSource(AnalysisResult result, int line, int col, IReadOnlyList<Symbol> visible)
+    private static NebraType? ParameterTypeFromSource(AnalysisResult result, string source, ArgumentAtCursor argument, IReadOnlyList<Symbol> visible)
     {
-        var prefix = LinePrefix(result.SourceText, line, col);
-        var open = OpenBracket(prefix, prefix.Length);
-        if (open < 0 || prefix[open] != '(') return null;
-
-        var callee = Regex.Match(prefix[..open], @"(?<receiver>[A-Za-z_][A-Za-z0-9_]*)\s*(?:(?<separator>[.:])\s*(?<member>[A-Za-z_][A-Za-z0-9_]*))?\s*$");
+        var callee = Regex.Match(source[argument.CalleeStart..argument.Start], @"^(?<receiver>[A-Za-z_][A-Za-z0-9_]*)\s*(?:(?<separator>[.:])\s*(?<member>[A-Za-z_][A-Za-z0-9_]*))?\s*\(");
         if (!callee.Success) return null;
 
         var receiver = visible.FirstOrDefault(symbol => symbol.Name == callee.Groups["receiver"].Value);
@@ -322,14 +313,7 @@ public static partial class ExpectedTypeAtCursor
         var function = callee.Groups["member"].Success
             ? MemberFunction(receiverType, callee.Groups["member"].Value, isMethod)
             : receiverType as FunctionType;
-        if (function == null) return null;
-
-        var position = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Position(line - 1, col - 1);
-        var index = SignatureHelpHandler.CountActiveParam(result.SourceText, position);
-        if (isMethod && function.ParamNames.Count > 0 && function.ParamNames[0] == "self") index++;
-
-        if (index < function.ParamTypes.Count) return function.ParamTypes[index];
-        return function.IsVararg ? function.VarargType : null;
+        return function == null ? null : new CallSignature(function, "", null, isMethod && function.ParamNames is ["self", ..]).ArgumentType(argument.Index);
     }
 
     private static FunctionType? MemberFunction(NebraType receiver, string name, bool isMethod)

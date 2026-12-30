@@ -113,6 +113,9 @@ public sealed class NebraWorkspace
     public Task<AnalysisResult?> GetResultAsync(string uri, CancellationToken cancellationToken = default)
         => ProjectFor(uri).GetResultAsync(uri, cancellationToken);
 
+    public Task<AnalysisResult?> AnalyzeAsync(string uri, IEnumerable<CompletedSource> texts, CancellationToken cancellationToken = default)
+        => ProjectFor(uri).AnalyzeAsync(uri, texts, cancellationToken);
+
     public Task<AnalysisResult?> GetWorkspaceResultAsync(string uri, CancellationToken cancellationToken = default)
         => ProjectFor(uri).GetWorkspaceResultAsync(uri, cancellationToken);
 
@@ -164,8 +167,8 @@ public sealed class NebraWorkspace
 
     public bool CompileFile(string filePath, out string message) => ProjectFor(filePath).CompileFile(filePath, out message);
 
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId)
-        => ProjectFor(result.FilePath).CollectVisibleSymbols(result, scopeId);
+    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId, Func<Symbol, bool> isVisible)
+        => ProjectFor(result.FilePath).CollectVisibleSymbols(result, scopeId, isVisible);
 
     public void ShowMessage(MessageType type, string message)
     {

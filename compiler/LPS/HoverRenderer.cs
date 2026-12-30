@@ -459,12 +459,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         return result.Snapshot.TryGetDeclaration(symbol.DeclaringNode, out var node) ? node : null;
     }
 
-    private Node? DeclarationOf(Type type)
-    {
-        var name = type.DeclaredAt;
-        if (name == null || !result.Snapshot.TryGetSymbol(name.Sym, out var symbol)) return null;
-        return DeclarationOf(symbol);
-    }
+    private Node? DeclarationOf(Type type) => result.Snapshot.Names.DeclarationOf(type);
 
     private Side SideOf(Type type)
     {

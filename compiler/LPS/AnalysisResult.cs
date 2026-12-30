@@ -16,6 +16,7 @@ public sealed class AnalysisResult
     private CommonTokenStream? _tokenStream;
     private string[]? _lines;
     private HashSet<Expr>? _assigned;
+    private WrittenName? _placeholder;
 
     public required string Uri { get; init; }
     public required string FilePath { get; init; }
@@ -36,6 +37,12 @@ public sealed class AnalysisResult
     public SymbolArena Syms => Package.Syms;
     public ScopeGraph Scopes => Package.Scopes;
     public TypeTable Types => Package.Types;
+
+    /// <summary>The name <see cref="CodeAtCursor"/> wrote at the cursor, or null when it is not in the program.</summary>
+    public WrittenName? Placeholder => _placeholder ??= NameWalker.In(Hir)
+        .Where(written => written.Name.Name == CodeAtCursor.Placeholder)
+        .Select(written => (WrittenName?)written)
+        .FirstOrDefault();
 
     /// <summary>The expressions assignments of this file write to.</summary>
     public IReadOnlySet<Expr> AssignedExpressions => _assigned ??= NodeTree.Index(Hir).Values.OfType<AssignStmt>()
