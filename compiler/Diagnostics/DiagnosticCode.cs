@@ -386,7 +386,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Warning)]
     [Category(DiagnosticCategory.Type)]
-    [Format("this comparison is always {2}: a value of type '{0}' never equals one of type '{1}'")]
+    [Format("this comparison {0}")]
     [Help("check the spelling of the value, or widen the type it is compared with")]
     WrnNeverEqual = 0x2030,
 

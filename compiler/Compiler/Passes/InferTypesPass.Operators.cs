@@ -173,10 +173,17 @@ public sealed partial class InferTypesPass
         if (left.Any(one => right.Any(other => CouldBeEqual(pc, one, other)))) return;
         if (!Presence.IsNeverNil(pc.Types, bin.Left, pc.Config.Rules.StrictNil) && !Presence.IsNeverNil(pc.Types, bin.Right, pc.Config.Rules.StrictNil)) return;
 
-        var help = left is [EnumType enumeration] && right is [EnumType] ? $"these are two enums, whose values only agree by chance; compare with a member of '{enumeration.Name}'" : null;
-        pc.Diag.ReportWithHelp(bin.Span, DiagnosticCode.WrnNeverEqual, help, null, NameOf(left), NameOf(right), bin.Op == BinaryOp.Eq ? "false" : "true");
+        if (left is [EnumType enumeration] && right is [EnumType other])
+        {
+            pc.Diag.ReportWithHelp(bin.Span, DiagnosticCode.WrnNeverEqual, $"compare with a member of '{enumeration.Name}'", null,
+                $"tells nothing: '{enumeration.Name}' and '{other.Name}' are two enums, whose values are equal only by chance");
+            return;
+        }
 
-        string NameOf(List<Type> types) => string.Join(" | ", types.Select(FormatTypeName));
+        pc.Diag.Report(bin.Span, DiagnosticCode.WrnNeverEqual,
+            $"is always {(bin.Op == BinaryOp.Eq ? "false" : "true")}: a value of type '{NameOf(left)}' never equals one of type '{NameOf(right)}'");
+
+        static string NameOf(List<Type> types) => string.Join(" | ", types.Select(FormatTypeName));
     }
 
     private bool CouldBeEqual(PassContext pc, Type one, Type other) => (one, other) switch

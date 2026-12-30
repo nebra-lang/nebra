@@ -1,0 +1,4 @@
+enum A X end
+enum B X end
+enum C Y = 5 end
+print(A.X == B.X, A.X ~= C.Y)    --!! W2030 W2030 --> true	true
