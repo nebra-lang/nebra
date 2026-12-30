@@ -1,0 +1,17 @@
+local function endless(): never error("x") end
+local function work(): nil
+    endless()
+    print("never")    --!! E1007
+end
+for a = 1, 2 do
+    for b = 1, 2 do
+        break 2    --!!5.1: E1008
+    end
+end
+defer print("end")    --!! E100C
+class Timer
+    constructor()
+        defer print("end")    --!! E100D
+    end
+end
+print(work, Timer)

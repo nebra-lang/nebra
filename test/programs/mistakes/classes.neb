@@ -1,0 +1,38 @@
+interface Shape
+    method area(factor: number): number
+    method name(...: string): string
+end
+local plain = { x = 1 }
+print(new plain())    --!! E4003
+print(new Shape())    --!! E4003
+class Empty
+end
+print(new Empty(1))    --!! E4004
+class Child extends Empty
+    constructor()
+        super(1)    --!! E4004
+    end
+end
+class FromInterface extends Shape    --!! E4005
+end
+class FromClass implements Empty    --!! E4006
+end
+class Concrete
+    abstract function area(): number    --!! E400F
+end
+class Short implements Shape
+    function area(): number return 1 end    --!! E4013
+    function name(first: string?): string return first ?? "" end    --!! E4016
+end
+local shared = 5
+interface Scaled
+    method scale(by: number = shared): number
+end
+class Scale implements Scaled
+    function scale(by: number): number return by end    --!! E4018
+end
+class First extends Second    --!! E403A
+end
+class Second extends First    --!! E4019
+end
+print(Child, FromInterface, FromClass, Concrete, Short, Scale, First, Second)

@@ -1,0 +1,6 @@
+local mode: "on" | "off" = "on"
+if mode == "of" then print("typo") end    --!! W2030
+local count = 1
+print(tostring(count)++)    --!! E2008
+function isText(value: any): other is string return true end    --!! E2010
+print(isText)

@@ -1,0 +1,10 @@
+class Plain
+end
+enum Level Low = 1 High = 2 end
+local a: string<number> = "x"    --!! E4020
+local b: Plain<number> = new Plain()    --!! E4027
+local c: Level<number> = Level.Low    --!! E4027
+class Pair<T, T>    --!! E4028
+end
+function both<T, T>(value: T): T return value end    --!! E4028
+print(a, b, c, Pair, both)

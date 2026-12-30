@@ -1,0 +1,51 @@
+local waiting = {}
+local function run(): nil
+    while #waiting > 0 do table.remove(waiting, 1)() end
+end
+rawset(_G, "hostDelay", function(text: string, done: (string) -> nil): nil
+    table.insert(waiting, function() done(text .. "!") end)
+end)
+declare async function hostDelay(text: string): string
+
+interface Named
+    name: string
+    async method title(): string
+        return await hostDelay("<" .. self.name .. ">")
+    end
+    async function kind(): string
+        return await hostDelay("kind")
+    end
+end
+
+abstract class Task implements Named
+    name: string
+
+    constructor(name: string)
+        self.name = name
+    end
+
+    abstract async function work(amount: number): number
+    protected abstract async function finish(): string
+
+    async function complete(): string
+        local done = await self:work(3)
+        return `{await self:title()} {done} {await self:finish()}`
+    end
+end
+
+class Double extends Task
+    override async function work(amount: number): number
+        return #(await hostDelay("ab")) * amount
+    end
+
+    protected override async function finish(): string
+        return await hostDelay("end")
+    end
+end
+
+async function main(): nil
+    local task: Task = new Double("t")
+    print(await task:complete(), await Double.kind())
+end
+main()
+run()    --> <t>! 9 end!	kind!

@@ -1,0 +1,17 @@
+class Resource
+    function __close(problem: any): nil end
+end
+async function wait(): nil end
+async function main(): nil
+    do
+        local file <close> = new Resource()
+        await wait()    --!!5.1: E4053
+    end
+end
+do
+    local file <close> = new Resource()
+    goto out    --!!5.2,5.3,jit: E4054 --!!5.1: E1012
+end
+::out::
+main()
+print("end")    --> end

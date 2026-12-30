@@ -1,0 +1,13 @@
+class Vector
+    operator +(one: Vector, two: Vector): Vector return self end    --!! E0003
+    operator #(one: Vector): number return 1 end    --!! E0003
+end
+declare class Host
+    operator []=(key: string): nil    --!! E0003
+end
+declare interface Shape
+end
+extend string
+    operator *(): string return self end    --!! E0003
+end
+print(Vector)

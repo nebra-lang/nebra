@@ -1,0 +1,22 @@
+class A
+    x: number
+    constructor(x: number) self.x = x end
+end
+class B extends A
+    constructor()
+        local r = super(5)    --!! E400B
+        print(r)
+    end
+end
+class C extends A
+    constructor()
+        local r = 1
+        print(super(5))    --!! E400B
+    end
+end
+class D extends A
+    constructor()
+        return super(5)    --!! E2041 E400B
+    end
+end
+print(new B().x, new C().x, new D().x)

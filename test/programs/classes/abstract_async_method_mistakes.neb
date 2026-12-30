@@ -1,0 +1,11 @@
+abstract class Task
+    abstract async function work(amount: number): number
+end
+class Plain extends Task
+    override function work(amount: number): number    --!! E404F
+        return amount
+    end
+end
+class Missing extends Task    --!! E400E
+end
+print(Plain, Missing)

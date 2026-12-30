@@ -31,5 +31,6 @@ declare module "host/tools"
     extend number
         async function wait(): number
         get half(): number
+        operator //(other: string): string
     end
 end

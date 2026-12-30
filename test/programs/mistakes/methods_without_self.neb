@@ -1,0 +1,3 @@
+local tools = { count = function(first: any): string return type(first) end }
+local counted = tools:count("x")    --!! W402C
+print(counted, tools.count("x"))    --> table	string

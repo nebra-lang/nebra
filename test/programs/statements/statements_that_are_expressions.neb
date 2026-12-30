@@ -1,0 +1,21 @@
+class Counter
+    static made: number = 0
+    static last: string = ""
+
+    constructor(first: string, second: number)
+        Counter.made++
+        Counter.last = `{first}{second}`
+    end
+end
+
+;
+new Counter("a", 1);
+new Counter("b", 2)
+print(Counter.made, Counter.last)    --> 2	b2
+;;
+
+local function stop(): nil
+    return;
+end
+local nothing = stop()
+print(nothing)    --> nil

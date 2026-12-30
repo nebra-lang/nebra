@@ -1,0 +1,8 @@
+--! [code]
+--! string_interpolation = false
+--! alt_boolean_operators = false
+local name = "a"
+print(`hello {name}`)    --!! E1006
+print(name && true)    --!! E0006
+print(name || true)    --!! E0006
+print(!name)    --!! E0006
