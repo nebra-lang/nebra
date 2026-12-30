@@ -17,13 +17,17 @@ public sealed class DocModule
 {
     /// <summary>Slash-separated path used as the page slug, e.g. <c>utils/string</c>.</summary>
     public required string Name { get; init; }
+
+    /// <summary><see cref="Name"/> as part of an address.</summary>
+    public string Address => string.Join('/', Name.Split('/').Select(Uri.EscapeDataString));
+
     public required string FilePath { get; init; }
     public DocComment? Doc { get; init; }
     public List<DocSymbol> Symbols { get; init; } = [];
 }
 
-public enum DocSymbolKind { Function, Class, Interface, Enum, Variable }
-public enum DocMemberKind { Field, Method, Constructor, Accessor, EnumMember }
+public enum DocSymbolKind { Function, Class, Interface, Enum, Variable, Extension }
+public enum DocMemberKind { Field, Method, Constructor, Accessor, EnumMember, Operator }
 
 public sealed class DocSymbol
 {
@@ -42,7 +46,21 @@ public sealed class DocMember
     public required DocMemberKind Kind { get; init; }
     public required string Signature { get; init; }
     public DocComment? Doc { get; init; }
-    public bool IsStatic { get; init; }
-    public bool IsProtected { get; init; }
-    public bool IsAbstract { get; init; }
+}
+
+/// <summary>The headings symbols and members are grouped under.</summary>
+internal static class DocHeadings
+{
+    public static string Of(DocSymbolKind kind) => kind switch
+    {
+        DocSymbolKind.Class => "Classes",
+        _ => kind + "s",
+    };
+
+    public static string Of(DocMemberKind kind) => kind switch
+    {
+        DocMemberKind.Constructor => "Constructor",
+        DocMemberKind.EnumMember => "Members",
+        _ => kind + "s",
+    };
 }

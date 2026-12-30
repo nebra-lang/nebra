@@ -176,6 +176,8 @@ internal static class Program
 
         Console.WriteLine($"Build SUCCESS — {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
 
+        if (runScripts && !await WriteConfiguredDocsAsync(config)) return 1;
+
         if (runScripts && !RunScripts(config.Scripts.PostBuild, "post-build"))
             return 1;
 
@@ -217,7 +219,13 @@ internal static class Program
         }
 
         Console.WriteLine($"Types-only project — {declarationFiles.Length} declaration file(s) checked.");
-        return 0;
+        return await WriteConfiguredDocsAsync(config) ? 0 : 1;
+    }
+
+    /// <summary>Writes the docs next to the output of a build when <c>generate_docs</c> asks for them.</summary>
+    private static async Task<bool> WriteConfiguredDocsAsync(Config config)
+    {
+        return !config.GenerateDocs || await WriteDocsAsync(config, Path.Combine(config.Output, "docs"));
     }
 
     /// <summary>
@@ -934,25 +942,31 @@ internal static class Program
     {
         var outDir = "docs";
         var emitHtml = true;
-        var emitMd = true;
+        var emitMarkdown = true;
 
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--out" when i + 1 < args.Length:
+                case "--out" when i + 1 < args.Length && !args[i + 1].StartsWith('-'):
                     outDir = args[++i];
                     break;
+                case "--out":
+                    await Console.Error.WriteLineAsync("error: --out expects a directory.");
+                    return 1;
                 case "--no-html":
                     emitHtml = false;
                     break;
                 case "--no-md":
-                    emitMd = false;
+                    emitMarkdown = false;
                     break;
+                default:
+                    await Console.Error.WriteLineAsync($"error: unexpected argument '{args[i]}'. Usage: nebra docs [--out <dir>] [--no-html] [--no-md]");
+                    return 1;
             }
         }
 
-        if (!emitHtml && !emitMd)
+        if (!emitHtml && !emitMarkdown)
         {
             await Console.Error.WriteLineAsync("error: nothing to emit (both --no-md and --no-html given).");
             return 1;
@@ -961,26 +975,44 @@ internal static class Program
         var configPath = Path.Combine(Environment.CurrentDirectory, "nebra.toml");
         if (!TryLoadProjectConfig(configPath, out var config)) return 1;
 
-        var site = Doc.DocSiteBuilder.Build(config, Environment.CurrentDirectory, out var diagnostics);
-        foreach (var d in diagnostics) await Console.Error.WriteLineAsync(d);
+        return await WriteDocsAsync(config, outDir, emitMarkdown, emitHtml) ? 0 : 1;
+    }
 
-        var fullOut = Path.IsPathRooted(outDir) ? outDir : Path.Combine(Environment.CurrentDirectory, outDir);
-        Directory.CreateDirectory(fullOut);
-
-        if (emitMd)
+    /// <summary>
+    /// Documents the current project in <paramref name="outDir"/>. Returns whether that worked;
+    /// a project with errors or without sources is not documented.
+    /// </summary>
+    private static async Task<bool> WriteDocsAsync(Config config, string outDir, bool emitMarkdown = true, bool emitHtml = true)
+    {
+        var projectRoot = Environment.CurrentDirectory;
+        var sourceDirectory = Path.Combine(projectRoot, config.Source);
+        if (!Directory.Exists(sourceDirectory))
         {
-            var mdRenderer = new Doc.MarkdownDocRenderer();
-            mdRenderer.WriteTo(site, fullOut);
+            await Console.Error.WriteLineAsync($"error: source directory '{config.Source}' not found.");
+            return false;
         }
 
-        if (emitHtml)
+        if (Doc.DocSiteBuilder.SourceFiles(config, sourceDirectory).Count == 0)
         {
-            var htmlRenderer = new Doc.HtmlDocRenderer();
-            htmlRenderer.WriteTo(site, fullOut);
+            await Console.Error.WriteLineAsync($"error: no {(config.TypesOnly ? ".d.neb" : ".neb")} files found in '{config.Source}'.");
+            return false;
         }
+
+        var site = Doc.DocSiteBuilder.Build(config, projectRoot, out var diagnostics);
+        if (site == null)
+        {
+            foreach (var error in diagnostics.Where(diagnostic => diagnostic.Level == Diagnostics.DiagnosticLevel.Error))
+                await Console.Error.WriteLineAsync(Diagnostics.DiagnosticRenderer.Render(error) + "\n");
+            await Console.Error.WriteLineAsync("error: the project has errors, no docs were generated.");
+            return false;
+        }
+
+        var fullOut = Path.Combine(projectRoot, outDir);
+        if (emitMarkdown) new Doc.MarkdownDocRenderer().WriteTo(site, fullOut);
+        if (emitHtml) new Doc.HtmlDocRenderer().WriteTo(site, fullOut);
 
         Console.WriteLine($"Generated docs for {site.Modules.Count} module(s) in '{outDir}'.");
-        return 0;
+        return true;
     }
 
     private static async Task<int> RunTestAsync(string[] args)

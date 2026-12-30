@@ -5,7 +5,7 @@ namespace Nebra.Doc;
 
 /// <summary>
 /// Renders a <see cref="DocSite"/> into a browsable static HTML site:
-/// <c>index.html</c> + one page per module under <c>html/&lt;name&gt;.html</c>,
+/// <c>html/index.html</c> + one page per module under <c>html/modules/&lt;name&gt;.html</c>,
 /// shared CSS in <c>html/assets/style.css</c>. No JS, no external assets.
 /// Source-code blocks keep their <c>nebra</c> language hint for downstream
 /// highlighters that hook the page later.
@@ -45,10 +45,10 @@ public sealed class HtmlDocRenderer
         sb.AppendLine("<ul class=\"module-list\">");
         foreach (var module in site.Modules)
         {
-            sb.Append("<li><a href=\"modules/").Append(Esc(module.Name)).Append(".html\"><code>")
+            sb.Append("<li><a href=\"modules/").Append(Esc(module.Address)).Append(".html\"><code>")
               .Append(Esc(module.Name)).Append("</code></a>");
-            if (module.Doc != null && !string.IsNullOrEmpty(module.Doc.Summary))
-                sb.Append(" <span class=\"summary\">").Append(Esc(SingleLine(module.Doc.Summary))).Append("</span>");
+            if (!string.IsNullOrEmpty(module.Doc?.Headline))
+                sb.Append(" <span class=\"summary\">").Append(MarkdownHtml.RenderInline(module.Doc.Headline)).Append("</span>");
             sb.AppendLine("</li>");
         }
         sb.AppendLine("</ul>");
@@ -59,7 +59,7 @@ public sealed class HtmlDocRenderer
     private static string RenderModule(DocSite site, DocModule module)
     {
         var sb = new StringBuilder();
-        BeginPage(sb, site, module.Name, $"Module {module.Name}", "../");
+        BeginPage(sb, site, module.Name, $"Module {module.Name}", string.Concat(module.Name.Split('/').Select(_ => "../")));
         sb.Append("<h1>Module <code>").Append(Esc(module.Name)).AppendLine("</code></h1>");
 
         if (module.Doc != null)
@@ -75,7 +75,7 @@ public sealed class HtmlDocRenderer
         var groups = module.Symbols.GroupBy(s => s.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in groups)
         {
-            sb.Append("<h2>").Append(Esc(KindHeading(group.Key))).AppendLine("</h2>");
+            sb.Append("<h2>").Append(Esc(DocHeadings.Of(group.Key))).AppendLine("</h2>");
             foreach (var symbol in group.OrderBy(s => s.Name, StringComparer.Ordinal))
             {
                 sb.Append("<section class=\"symbol\" id=\"").Append(Esc(SafeId(symbol.Name))).AppendLine("\">");
@@ -110,18 +110,11 @@ public sealed class HtmlDocRenderer
         var groups = symbol.Members.GroupBy(m => m.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in groups)
         {
-            sb.Append("<h4>").Append(Esc(MemberHeading(group.Key))).AppendLine("</h4>");
+            sb.Append("<h4>").Append(Esc(DocHeadings.Of(group.Key))).AppendLine("</h4>");
             foreach (var member in group)
             {
                 sb.Append("<section class=\"member\" id=\"").Append(Esc(SafeId(symbol.Name + "." + member.Name))).AppendLine("\">");
                 sb.Append("<h5><code>").Append(Esc(member.Name)).AppendLine("</code></h5>");
-
-                var modParts = new List<string>();
-                if (member.IsAbstract) modParts.Add("abstract");
-                if (member.IsStatic) modParts.Add("static");
-                if (member.IsProtected) modParts.Add("protected");
-                if (modParts.Count > 0)
-                    sb.Append("<p class=\"modifiers\">").Append(Esc(string.Join(" ", modParts))).AppendLine("</p>");
 
                 sb.Append("<pre class=\"signature\"><code class=\"language-nebra\">")
                   .Append(Esc(member.Signature))
@@ -140,58 +133,11 @@ public sealed class HtmlDocRenderer
         if (doc.Deprecated)
         {
             sb.Append("<p class=\"deprecated\"><strong>Deprecated</strong>");
-            if (!string.IsNullOrEmpty(doc.DeprecatedReason))
-                sb.Append(" — ").Append(Esc(doc.DeprecatedReason));
+            if (doc.DeprecatedReason != null) sb.Append(" - ").Append(MarkdownHtml.RenderInline(doc.DeprecatedReason));
             sb.AppendLine("</p>");
         }
-        if (!string.IsNullOrEmpty(doc.Summary))
-            sb.Append("<p class=\"summary\">").Append(Esc(doc.Summary)).AppendLine("</p>");
-        if (!string.IsNullOrEmpty(doc.Remarks))
-            sb.Append("<p class=\"remarks\">").Append(Esc(doc.Remarks)).AppendLine("</p>");
 
-        if (doc.Params.Count > 0)
-        {
-            sb.AppendLine("<dl class=\"params\"><dt>Parameters</dt>");
-            foreach (var p in doc.Params)
-            {
-                sb.Append("<dd><code>").Append(Esc(p.Name));
-                if (p.Optional) sb.Append('?');
-                sb.Append("</code>");
-                if (!string.IsNullOrEmpty(p.TypeText)) sb.Append(" <em>(").Append(Esc(p.TypeText!)).Append(")</em>");
-                if (!string.IsNullOrEmpty(p.Description)) sb.Append(" — ").Append(Esc(p.Description));
-                sb.AppendLine("</dd>");
-            }
-            sb.AppendLine("</dl>");
-        }
-
-        if (doc.Returns.Count > 0)
-        {
-            sb.AppendLine("<dl class=\"returns\"><dt>Returns</dt>");
-            foreach (var r in doc.Returns)
-            {
-                sb.Append("<dd>");
-                if (!string.IsNullOrEmpty(r.Name)) sb.Append("<code>").Append(Esc(r.Name!)).Append("</code> ");
-                if (!string.IsNullOrEmpty(r.TypeText)) sb.Append("<em>(").Append(Esc(r.TypeText!)).Append(")</em> ");
-                if (!string.IsNullOrEmpty(r.Description)) sb.Append(Esc(r.Description));
-                sb.AppendLine("</dd>");
-            }
-            sb.AppendLine("</dl>");
-        }
-
-        if (doc.Examples.Count > 0)
-        {
-            sb.AppendLine("<h6>Example</h6>");
-            foreach (var ex in doc.Examples)
-                sb.Append("<pre><code class=\"language-nebra\">").Append(Esc(ex)).AppendLine("</code></pre>");
-        }
-
-        if (!string.IsNullOrEmpty(doc.Since))
-            sb.Append("<p class=\"since\"><em>Since: ").Append(Esc(doc.Since!)).AppendLine("</em></p>");
-
-        if (doc.See.Count > 0)
-            sb.Append("<p class=\"see\"><strong>See also:</strong> ")
-              .Append(string.Join(", ", doc.See.Select(s => $"<code>{Esc(s)}</code>")))
-              .AppendLine("</p>");
+        sb.Append("<div class=\"doc\">\n").Append(MarkdownHtml.Render(DocMarkdown.Render(doc, includeDeprecation: false))).AppendLine("\n</div>");
     }
 
     private static void BeginPage(StringBuilder sb, DocSite site, string? currentSlug, string title, string assetPrefix)
@@ -201,7 +147,7 @@ public sealed class HtmlDocRenderer
         sb.AppendLine("<head>");
         sb.AppendLine("<meta charset=\"utf-8\">");
         sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-        sb.Append("<title>").Append(Esc(title)).Append(" — ").Append(Esc(site.ProjectName)).AppendLine("</title>");
+        sb.Append("<title>").Append(Esc(title)).Append(" - ").Append(Esc(site.ProjectName)).AppendLine("</title>");
         sb.Append("<link rel=\"stylesheet\" href=\"").Append(assetPrefix).AppendLine("assets/style.css\">");
         sb.AppendLine("</head>");
         sb.AppendLine("<body>");
@@ -215,7 +161,7 @@ public sealed class HtmlDocRenderer
         {
             var isCurrent = currentSlug != null && string.Equals(module.Name, currentSlug, StringComparison.Ordinal);
             sb.Append("<li").Append(isCurrent ? " class=\"current\"" : "").Append(">");
-            sb.Append("<a href=\"").Append(assetPrefix).Append("modules/").Append(Esc(module.Name)).Append(".html\">")
+            sb.Append("<a href=\"").Append(assetPrefix).Append("modules/").Append(Esc(module.Address)).Append(".html\">")
               .Append(Esc(module.Name)).Append("</a></li>\n");
         }
         sb.AppendLine("</ul></nav>");
@@ -229,9 +175,6 @@ public sealed class HtmlDocRenderer
         sb.AppendLine("</body></html>");
     }
 
-    private static string SingleLine(string s) =>
-        s.Replace('\n', ' ').Replace('\r', ' ').Trim();
-
     private static string Esc(string s) => WebUtility.HtmlEncode(s);
 
     private static string SafeId(string s)
@@ -239,26 +182,6 @@ public sealed class HtmlDocRenderer
         var arr = s.Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray();
         return new string(arr).Trim('-');
     }
-
-    private static string KindHeading(DocSymbolKind kind) => kind switch
-    {
-        DocSymbolKind.Function => "Functions",
-        DocSymbolKind.Class => "Classes",
-        DocSymbolKind.Interface => "Interfaces",
-        DocSymbolKind.Enum => "Enums",
-        DocSymbolKind.Variable => "Variables",
-        _ => kind.ToString()
-    };
-
-    private static string MemberHeading(DocMemberKind kind) => kind switch
-    {
-        DocMemberKind.Field => "Fields",
-        DocMemberKind.Method => "Methods",
-        DocMemberKind.Constructor => "Constructor",
-        DocMemberKind.Accessor => "Accessors",
-        DocMemberKind.EnumMember => "Members",
-        _ => kind.ToString()
-    };
 
     private const string Css = """
 :root {
@@ -334,14 +257,16 @@ pre code {
     background: transparent;
     padding: 0;
 }
-.summary { font-size: 1.05rem; }
-.remarks { color: var(--fg); }
-.modifiers { font-style: italic; color: var(--muted); margin: 0; }
-.meta, .since, .see { color: var(--muted); font-size: 0.9rem; }
+.doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { margin: 1.25rem 0 0.5rem; border: 0; padding: 0; color: var(--fg); font-size: 1.1rem; text-transform: none; letter-spacing: 0; }
+.doc h1 { font-size: 1.4rem; }
+.doc h2 { font-size: 1.25rem; }
+.doc a { color: var(--accent); }
+.doc img { max-width: 100%; }
+.doc blockquote { margin: 0.75rem 0; padding-left: 1rem; border-left: 3px solid var(--border); color: var(--muted); }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { border: 1px solid var(--border); padding: 0.3rem 0.6rem; text-align: left; }
+.meta { color: var(--muted); font-size: 0.9rem; }
 .deprecated { background: rgba(208, 135, 112, 0.12); border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; }
-dl { margin: 0.75rem 0; }
-dl dt { font-weight: 600; color: var(--accent); margin-bottom: 0.4rem; }
-dl dd { margin-left: 1rem; padding: 0.15rem 0; }
 .module-list { list-style: none; padding: 0; }
 .module-list li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
 .module-list .summary { color: var(--muted); margin-left: 0.5rem; }

@@ -1,367 +1,325 @@
-﻿using Nebra.Compiler;
+using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Configuration;
+using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.LPS;
 
 namespace Nebra.Doc;
 
 /// <summary>
-/// Walks every <c>.neb</c> file under the project's source root, compiles
-/// them through the standard pipeline so doc comments and inferred types
-/// are populated, and produces the format-agnostic <see cref="DocSite"/>
-/// model that the markdown and HTML renderers consume.
+/// Compiles the sources of a project so that doc comments and inferred types are known, and
+/// produces the format-agnostic <see cref="DocSite"/> model that the Markdown and HTML renderers
+/// consume.
 /// </summary>
 public static class DocSiteBuilder
 {
-    public static DocSite Build(Config config, string projectRoot, out List<string> diagnostics)
+    /// <summary>
+    /// Builds the site of the project in <paramref name="projectRoot"/>, or returns null when it
+    /// has errors. <paramref name="diagnostics"/> receives what the compiler reported.
+    /// </summary>
+    public static DocSite? Build(Config config, string projectRoot, out IReadOnlyList<Diagnostic> diagnostics)
     {
-        diagnostics = [];
+        var sourceDirectory = Path.GetFullPath(Path.Combine(projectRoot, config.Source));
+        var compiler = new NebraCompiler { Config = SourceConfig(config) };
+        foreach (var file in SourceFiles(config, sourceDirectory)) compiler.AddSource(file);
 
-        var srcDir = Path.IsPathRooted(config.Source) ? config.Source : Path.Combine(projectRoot, config.Source);
-        if (!Directory.Exists(srcDir))
+        var succeeded = compiler.Compile();
+        diagnostics = compiler.Diagnostics.Diagnostics;
+        if (!succeeded) return null;
+
+        var site = new DocSite { ProjectName = config.Name ?? "nebra project", ProjectVersion = config.Version };
+        foreach (var package in compiler.Packages.Values)
         {
-            diagnostics.Add($"Source directory '{srcDir}' not found.");
-            return new DocSite { ProjectName = config.Name ?? "nebra project", ProjectVersion = config.Version };
-        }
-
-        var compiler = new NebraCompiler { Config = config.Clone() };
-        var files = ProjectFiles.Files(srcDir, "*.neb")
-            .Where(f => !f.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        foreach (var file in files)
-            compiler.AddSource(file);
-
-        compiler.Compile();
-        foreach (var d in compiler.Diagnostics.Diagnostics)
-            if (d.Level == Nebra.Diagnostics.DiagnosticLevel.Error)
-                diagnostics.Add(d.ToString());
-
-        var site = new DocSite
-        {
-            ProjectName = config.Name ?? "nebra project",
-            ProjectVersion = config.Version
-        };
-
-        foreach (var pkg in compiler.Packages.Values)
-        {
-            foreach (var file in pkg.Files)
+            foreach (var file in package.Files.Where(file => IsInside(file.Filename, sourceDirectory)))
             {
-                if (file.IsDeclarationFile) continue;
-                if (file.Filename == null) continue;
-                if (!file.Filename.StartsWith(srcDir, StringComparison.OrdinalIgnoreCase)) continue;
-
-                var module = BuildModule(pkg, file, srcDir);
-                if (module.Symbols.Count > 0 || module.Doc != null)
-                    site.Modules.Add(module);
+                site.Modules.AddRange(BuildModules(package, file, sourceDirectory).Where(module => module.Symbols.Count > 0 || module.Doc != null));
             }
         }
 
-        site.Modules.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        site.Modules.Sort((left, right) => string.CompareOrdinal(left.Name, right.Name));
         return site;
     }
 
-    private static DocModule BuildModule(PackageContext pkg, PreparsedFile file, string srcDir)
+    /// <summary>The files a project is documented from: its sources, or the declarations of a types-only package.</summary>
+    public static IReadOnlyList<string> SourceFiles(Config config, string sourceDirectory)
     {
-        var slug = Path.GetRelativePath(srcDir, file.Filename!).Replace('\\', '/');
-        if (slug.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
-            slug = slug[..^4];
+        if (!Directory.Exists(sourceDirectory)) return [];
 
-        var symbols = new List<DocSymbol>();
-        DocComment? fileDoc = null;
+        return ProjectFiles.Files(sourceDirectory, "*.neb")
+            .Where(file => file.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase) == config.TypesOnly)
+            .OrderBy(file => file, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
-        foreach (var stmt in file.Hir.Body)
+    /// <summary>The configuration without the settings that change what is written in the sources.</summary>
+    private static Config SourceConfig(Config config)
+    {
+        var copy = config.Clone();
+        copy.GenerateDeclarations = false;
+        copy.Minify = false;
+        copy.Mangle = new MangleSection();
+        copy.Code = config.Code.Copy();
+        copy.Code.StripUnused = false;
+        return copy;
+    }
+
+    private static bool IsInside(string? file, string directory)
+    {
+        return file != null && Path.GetFullPath(file).StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    #region Modules
+
+    /// <summary>
+    /// The module <paramref name="file"/> is, or for a declaration file every module it declares
+    /// and one with its globals.
+    /// </summary>
+    private static IEnumerable<DocModule> BuildModules(PackageContext package, PreparsedFile file, string sourceDirectory)
+    {
+        var writer = new SymbolWriter(new DocSignatures(package));
+        var path = Path.GetRelativePath(sourceDirectory, file.Filename!).Replace('\\', '/');
+        if (!file.IsDeclarationFile)
         {
-            if (stmt is ExportStmt export)
-            {
-                var sym = BuildSymbol(pkg, export.Declaration);
-                if (sym != null) symbols.Add(sym);
-            }
-            else if (stmt is Decl topDecl && fileDoc == null && topDecl.Span.StartLn == 1 && topDecl.Doc != null)
-            {
-                fileDoc = topDecl.Doc;
-            }
+            yield return Module(path[..^".neb".Length], file.Hir.Body.SelectMany(writer.Exported));
+            yield break;
         }
 
-        if (fileDoc == null)
-            fileDoc = ExtractFileLevelDoc(file.Content);
-
-        return new DocModule
+        yield return Module(path[..^".d.neb".Length], file.Hir.Body.Where(statement => statement is not DeclareModuleDecl).SelectMany(writer.Declared));
+        foreach (var declared in file.Hir.Body.OfType<DeclareModuleDecl>())
         {
-            Name = slug,
+            yield return new DocModule
+            {
+                Name = declared.ModuleName.Name,
+                FilePath = file.Filename!,
+                Doc = declared.Doc,
+                Symbols = declared.Members.SelectMany(writer.Declared).ToList(),
+            };
+        }
+
+        DocModule Module(string name, IEnumerable<DocSymbol> symbols) => new()
+        {
+            Name = name,
             FilePath = file.Filename!,
-            Doc = fileDoc,
-            Symbols = symbols
+            Doc = file.Hir.Doc,
+            Symbols = symbols.ToList(),
         };
     }
 
-    /// <summary>
-    /// Picks up a documentation comment that sits at the very top of the file,
-    /// before any declaration, treating it as the module-level summary. Without
-    /// this, files where the comment isn't directly attached to a decl (e.g.
-    /// only a heading) would have no module description in the doc site.
-    /// </summary>
-    private static DocComment? ExtractFileLevelDoc(string source)
-    {
-        var lines = source.Split('\n');
-        var collected = new List<string>();
-        foreach (var raw in lines)
-        {
-            var line = raw.TrimEnd('\r').TrimStart();
-            if (line.StartsWith("---"))
-            {
-                var content = line[3..];
-                if (content.Length > 0 && content[0] == ' ') content = content[1..];
-                collected.Add(content);
-                continue;
-            }
-            if (string.IsNullOrWhiteSpace(line)) { if (collected.Count > 0) break; else continue; }
-            break;
-        }
-        return collected.Count > 0 ? DocCommentParser.Parse(collected) : null;
-    }
+    #endregion
 
-    private static DocSymbol? BuildSymbol(PackageContext pkg, Decl decl)
+    /// <summary>Turns declarations into the symbols of a page.</summary>
+    private sealed class SymbolWriter(DocSignatures signatures)
     {
-        switch (decl)
+        public IEnumerable<DocSymbol> Exported(Stmt statement) => statement switch
         {
-            case FunctionDecl fd when fd.NamePath.Count > 0:
-                return new DocSymbol
+            ExportStmt export => Declared(export.Declaration),
+            ExtendDecl { IsExported: true, IsDeclare: false } extension => Declared(extension),
+            _ => [],
+        };
+
+        public IEnumerable<DocSymbol> Declared(Stmt statement)
+        {
+            switch (statement)
+            {
+                case FunctionDecl function:
+                    return [Function(Name(function.NamePath, function.MethodName), function.NamePath[0], function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                case LocalFunctionDecl function:
+                    return [Function(function.Name.Name, function.Name, function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                case DeclareFunctionDecl function:
+                    return [Function(Name(function.NamePath, function.MethodName), function.NamePath[0], function.IsAsync, function.TypeParams, function.Parameters, function.ReturnType, function.Doc)];
+                case LocalDecl local:
+                    return local.Variables.Select(variable => Variable(variable.Name, local.Doc));
+                case DeclareVariableDecl variable:
+                    return [Variable(variable.Name, variable.Doc)];
+                case EnumDecl enumeration:
+                    return [Enumeration(enumeration)];
+                case ClassDecl type:
+                    return [Class(type)];
+                case InterfaceDecl type:
+                    return [Interface(type)];
+                case ExtendDecl extension:
+                    return [Extension(extension)];
+                default:
+                    return [];
+            }
+        }
+
+        private static string Name(List<NameRef> path, NameRef? method)
+        {
+            return string.Join(".", path.Select(part => part.Name)) + (method == null ? "" : ":" + method.Name);
+        }
+
+        private DocSymbol Function(string name, NameRef symbol, bool isAsync, List<TypeParamDef> typeParameters, List<Parameter> parameters, TypeRef? returnType, DocComment? doc)
+        {
+            var returned = signatures.OfReturn(returnType, signatures.TypeOf(symbol) as FunctionType);
+            return new DocSymbol
+            {
+                Name = name,
+                Kind = DocSymbolKind.Function,
+                Signature = $"{(isAsync ? "async " : "")}function {name}{signatures.TypeParameters(typeParameters)}({signatures.Parameters(parameters)}): {returned}",
+                Doc = Typed(doc, parameters, returned),
+            };
+        }
+
+        private DocSymbol Variable(NameRef name, DocComment? doc) => new()
+        {
+            Name = name.Name,
+            Kind = DocSymbolKind.Variable,
+            Signature = $"{name.Name}: {signatures.OfSymbol(name)}",
+            Doc = doc,
+        };
+
+        private DocSymbol Enumeration(EnumDecl enumeration)
+        {
+            var values = (signatures.TypeOf(enumeration.Name) as EnumType)?.Members.DistinctBy(member => member.Name).ToDictionary(member => member.Name, member => member.Value);
+            return new DocSymbol
+            {
+                Name = enumeration.Name.Name,
+                Kind = DocSymbolKind.Enum,
+                Signature = $"enum {enumeration.Name.Name}",
+                Doc = enumeration.Doc,
+                Members = enumeration.Members.Select(member => new DocMember
                 {
-                    Name = string.Join(".", fd.NamePath.Select(n => n.Name)) + (fd.MethodName != null ? ":" + fd.MethodName.Name : ""),
-                    Kind = DocSymbolKind.Function,
-                    Signature = FormatFunctionSignature(pkg, fd.NamePath[0], fd.Parameters, fd.IsAsync),
-                    Doc = fd.Doc
-                };
-            case LocalFunctionDecl lfd:
-                return new DocSymbol
-                {
-                    Name = lfd.Name.Name,
-                    Kind = DocSymbolKind.Function,
-                    Signature = FormatFunctionSignature(pkg, lfd.Name, lfd.Parameters, lfd.IsAsync),
-                    Doc = lfd.Doc
-                };
-            case LocalDecl ld when ld.Variables.Count > 0:
-                var v = ld.Variables[0];
-                return new DocSymbol
-                {
-                    Name = v.Name.Name,
-                    Kind = DocSymbolKind.Variable,
-                    Signature = $"{v.Name.Name}: {FormatSymbolType(pkg, v.Name)}",
-                    Doc = ld.Doc
-                };
-            case EnumDecl ed:
-                return new DocSymbol
-                {
-                    Name = ed.Name.Name,
-                    Kind = DocSymbolKind.Enum,
-                    Signature = $"enum {ed.Name.Name}",
-                    Doc = ed.Doc,
-                    Members = ed.Members.Select(m => new DocMember
+                    Name = member.Name.Name,
+                    Kind = DocMemberKind.EnumMember,
+                    Signature = member.Name.Name + (Literal(values?.GetValueOrDefault(member.Name.Name)) is { } value ? " = " + value : ""),
+                    Doc = member.Doc,
+                }).ToList(),
+            };
+        }
+
+        private static string? Literal(object? value) => value switch
+        {
+            null => null,
+            string text => LuaString.Quote(text),
+            _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        private DocSymbol Class(ClassDecl declaration)
+        {
+            var type = signatures.TypeOf(declaration.Name) as ClassType;
+            var modifiers = (declaration.IsAbstract ? "abstract " : "") + (declaration.IsSealed ? "sealed " : "");
+            return new DocSymbol
+            {
+                Name = declaration.Name.Name,
+                Kind = DocSymbolKind.Class,
+                Signature = $"{modifiers}class {declaration.Name.Name}{signatures.TypeParameters(declaration.TypeParams)}",
+                Doc = declaration.Doc,
+                BaseTypes = declaration.BaseClass == null ? [] : [type?.BaseClass == null ? declaration.BaseClass.Name : signatures.OfType(type.BaseClass)],
+                Implements = type?.Interfaces.Count == declaration.Interfaces.Count
+                    ? type.Interfaces.Select(signatures.OfType).ToList()
+                    : declaration.Interfaces.Select(name => name.Name).ToList(),
+                Members =
+                [
+                    .. declaration.Fields.Where(field => !field.IsLocal).Select(field => Field(field, type)),
+                    .. declaration.Constructors.Where(constructor => !constructor.IsLocal).Select(Constructor),
+                    .. declaration.Methods.Where(method => !method.IsLocal).Select(method => Method(method, type)),
+                    .. declaration.Accessors.Select(accessor => Accessor(accessor, type)),
+                ],
+            };
+        }
+
+        private DocMember Field(ClassFieldNode field, ClassType? type) => new()
+        {
+            Name = field.Name.Name,
+            Kind = DocMemberKind.Field,
+            Signature = $"{(field.IsProtected ? "protected " : "")}{(field.IsStatic ? "static " : "")}{field.Name.Name}: "
+                + signatures.OfMember(field.TypeAnnotation, InferredField(field.Name, type)),
+            Doc = field.Doc,
+        };
+
+        private IR.Type? InferredField(NameRef name, ClassType? type)
+        {
+            return type?.InstanceFields.GetValueOrDefault(name.Name)?.Type ?? signatures.TypeOf(name);
+        }
+
+        private DocMember Constructor(ClassConstructorNode constructor) => new()
+        {
+            Name = "constructor",
+            Kind = DocMemberKind.Constructor,
+            Signature = $"constructor({signatures.Parameters(constructor.Parameters)})",
+            Doc = Typed(constructor.Doc, constructor.Parameters, null),
+        };
+
+        private DocMember Method(ClassMethodNode method, ClassType? type)
+        {
+            var modifiers = string.Concat(
+                method.IsProtected ? "protected " : "", method.IsStatic ? "static " : "", method.IsOverride ? "override " : "",
+                method.IsAbstract ? "abstract " : "", method.IsAsync ? "async " : "");
+            var inferred = (method.IsStatic ? type?.StaticMethods : type?.Methods)?.GetValueOrDefault(method.Name.Name);
+            var name = method.OperatorSymbol ?? method.Name.Name;
+            return Callable(name, method.IsOperator ? DocMemberKind.Operator : DocMemberKind.Method, modifiers + (method.IsOperator ? "operator" : "function"),
+                method.TypeParams, method.Parameters, signatures.OfReturn(method.ReturnType, inferred), method.Doc);
+        }
+
+        private DocMember Accessor(ClassAccessorNode accessor, ClassType? type)
+        {
+            var isGetter = accessor.Kind == AccessorKind.Getter;
+            var returned = isGetter ? signatures.OfReturn(accessor.ReturnType, type?.Getters.GetValueOrDefault(accessor.Name.Name)) : null;
+            return Callable(accessor.Name.Name, DocMemberKind.Accessor, (accessor.IsOverride ? "override " : "") + (isGetter ? "get" : "set"),
+                [], accessor.Parameters, returned, accessor.Doc);
+        }
+
+        private DocSymbol Interface(InterfaceDecl declaration)
+        {
+            var type = signatures.TypeOf(declaration.Name) as InterfaceType;
+            return new DocSymbol
+            {
+                Name = declaration.Name.Name,
+                Kind = DocSymbolKind.Interface,
+                Signature = $"{(declaration.IsContract ? "contract" : "interface")} {declaration.Name.Name}{signatures.TypeParameters(declaration.TypeParams)}",
+                Doc = declaration.Doc,
+                BaseTypes = type?.BaseInterfaces.Count == declaration.BaseInterfaces.Count
+                    ? type.BaseInterfaces.Select(signatures.OfType).ToList()
+                    : declaration.BaseInterfaces.Select(name => name.Name).ToList(),
+                Members =
+                [
+                    .. declaration.Fields.Select(field => new DocMember
                     {
-                        Name = m.Name.Name,
-                        Kind = DocMemberKind.EnumMember,
-                        Signature = m.Name.Name,
-                        Doc = m.Doc
-                    }).ToList()
-                };
-            case ClassDecl cd:
-                return new DocSymbol
-                {
-                    Name = cd.Name.Name,
-                    Kind = DocSymbolKind.Class,
-                    Signature = (cd.IsAbstract ? "abstract " : "") + "class " + cd.Name.Name,
-                    Doc = cd.Doc,
-                    BaseTypes = cd.BaseClass != null ? [cd.BaseClass.Name] : [],
-                    Implements = cd.Interfaces.Select(i => i.Name).ToList(),
-                    Members = BuildClassMembers(pkg, cd)
-                };
-            case InterfaceDecl ifd:
-                return new DocSymbol
-                {
-                    Name = ifd.Name.Name,
-                    Kind = DocSymbolKind.Interface,
-                    Signature = "interface " + ifd.Name.Name,
-                    Doc = ifd.Doc,
-                    BaseTypes = ifd.BaseInterfaces.Select(b => b.Name).ToList(),
-                    Members = BuildInterfaceMembers(pkg, ifd)
-                };
-            default:
-                return null;
-        }
-    }
-
-    private static List<DocMember> BuildClassMembers(PackageContext pkg, ClassDecl cd)
-    {
-        var members = new List<DocMember>();
-        foreach (var f in cd.Fields)
-        {
-            if (f.IsLocal) continue;
-            members.Add(new DocMember
-            {
-                Name = f.Name.Name,
-                Kind = DocMemberKind.Field,
-                Signature = $"{f.Name.Name}: {FormatAnnotatedType(pkg, f.TypeAnnotation, f.Name)}",
-                Doc = f.Doc,
-                IsStatic = f.IsStatic,
-                IsProtected = f.IsProtected
-            });
-        }
-        foreach (var classConstructor in cd.Constructors)
-        {
-            members.Add(new DocMember
-            {
-                Name = "constructor",
-                Kind = DocMemberKind.Constructor,
-                Signature = $"constructor({FormatParams(pkg, classConstructor.Parameters)})",
-                Doc = classConstructor.Doc
-            });
-        }
-        foreach (var m in cd.Methods)
-        {
-            if (m.IsLocal) continue;
-            members.Add(new DocMember
-            {
-                Name = m.Name.Name,
-                Kind = DocMemberKind.Method,
-                Signature = FormatFunctionSignature(pkg, m.Name, m.Parameters, m.IsAsync),
-                Doc = m.Doc,
-                IsStatic = m.IsStatic,
-                IsProtected = m.IsProtected,
-                IsAbstract = m.IsAbstract
-            });
-        }
-        foreach (var a in cd.Accessors)
-        {
-            members.Add(new DocMember
-            {
-                Name = a.Name.Name,
-                Kind = DocMemberKind.Accessor,
-                Signature = (a.Kind == AccessorKind.Getter ? "get " : "set ") + a.Name.Name + "(" + FormatParams(pkg, a.Parameters) + ")",
-            });
-        }
-        return members;
-    }
-
-    private static List<DocMember> BuildInterfaceMembers(PackageContext pkg, InterfaceDecl ifd)
-    {
-        var members = new List<DocMember>();
-        foreach (var f in ifd.Fields)
-        {
-            members.Add(new DocMember
-            {
-                Name = f.Name.Name,
-                Kind = DocMemberKind.Field,
-                Signature = $"{f.Name.Name}: {FormatAnnotatedType(pkg, f.TypeAnnotation, f.Name)}",
-                Doc = f.Doc
-            });
-        }
-        foreach (var m in ifd.Methods)
-        {
-            members.Add(new DocMember
-            {
-                Name = m.Name.Name,
-                Kind = DocMemberKind.Method,
-                Signature = FormatFunctionSignature(pkg, m.Name, m.Parameters, m.IsAsync, m.IsMethod ? "method" : "function"),
-                Doc = m.Doc
-            });
-        }
-        return members;
-    }
-
-    private static string FormatFunctionSignature(PackageContext pkg, NameRef nameRef, List<Parameter> parameters, bool isAsync,
-        string keyword = "function")
-    {
-        var paramStr = FormatParams(pkg, parameters);
-        var ret = "nil";
-        if (nameRef.Sym != SymID.Invalid && pkg.Syms.GetByID(nameRef.Sym, out var sym)
-            && pkg.Types.GetByID(sym.Type, out var t) && t is FunctionType ft)
-        {
-            ret = FormatType(pkg, ft.ReturnType);
-        }
-        var prefix = isAsync ? $"async {keyword} " : $"{keyword} ";
-        return $"{prefix}{nameRef.Name}({paramStr}): {ret}";
-    }
-
-    private static string FormatParams(PackageContext pkg, List<Parameter> parameters)
-    {
-        var parts = new List<string>();
-        foreach (var p in parameters)
-        {
-            if (p.IsVararg)
-            {
-                var t = FormatSymbolType(pkg, p.Name);
-                parts.Add(p.Name.Name == "..." ? $"...: {t}" : $"...{p.Name.Name}: {t}");
-            }
-            else
-            {
-                var t = FormatSymbolType(pkg, p.Name);
-                var part = $"{p.Name.Name}: {t}";
-                if (p.DefaultValue != null) part += " = ...";
-                parts.Add(part);
-            }
-        }
-        return string.Join(", ", parts);
-    }
-
-    /// <summary>
-    /// Renders the type a member was annotated with. A class or interface field is a member rather
-    /// than a scope symbol, so there is no symbol carrying its type; the resolved annotation is what
-    /// holds it. Falls back to the symbol for anything that does have one.
-    /// </summary>
-    private static string FormatAnnotatedType(PackageContext pkg, TypeRef? typeRef, NameRef nameRef)
-    {
-        if (typeRef != null && typeRef.ResolvedType != TypID.Invalid)
-        {
-            return FormatType(pkg, typeRef.ResolvedType);
+                        Name = field.Name.Name,
+                        Kind = DocMemberKind.Field,
+                        Signature = $"{IR.Type.FieldLabel(field.Name.Name)}: {signatures.OfMember(field.TypeAnnotation, null)}",
+                        Doc = field.Doc,
+                    }),
+                    .. declaration.Methods.Select(method => Callable(method.Name.Name, DocMemberKind.Method,
+                        (method.IsAsync ? "async " : "") + (method.IsMethod ? "method" : "function"), method.TypeParams, method.Parameters,
+                        signatures.OfReturn(method.ReturnType, type?.Methods.GetValueOrDefault(method.Name.Name)), method.Doc)),
+                ],
+            };
         }
 
-        return FormatSymbolType(pkg, nameRef);
-    }
-
-    private static string FormatSymbolType(PackageContext pkg, NameRef nameRef)
-    {
-        if (nameRef.Sym == SymID.Invalid) return "any";
-        if (!pkg.Syms.GetByID(nameRef.Sym, out var sym)) return "any";
-        if (sym.Type == TypID.Invalid) return "any";
-        return FormatType(pkg, sym.Type);
-    }
-
-    private static string FormatType(PackageContext pkg, TypID id)
-    {
-        if (!pkg.Types.GetByID(id, out var t)) return "any";
-        return FormatType(pkg, t);
-    }
-
-    private static string FormatType(PackageContext pkg, IR.Type t)
-    {
-        return t switch
+        private DocSymbol Extension(ExtendDecl extension) => new()
         {
-            FunctionType ft => $"({string.Join(", ", ft.ParamTypes.Select(p => FormatType(pkg, p)))}) -> {FormatType(pkg, ft.ReturnType)}",
-            TableArrayType arr => $"{IR.Type.Grouped(arr.ElementType, FormatType(pkg, arr.ElementType))}[]",
-            TableMapType map => $"{{ [{FormatType(pkg, map.KeyType)}]: {FormatType(pkg, map.ValueType)} }}",
-            UnionType union => string.Join(" | ", union.Types.Select(u => IR.Type.Grouped(u, FormatType(pkg, u)))),
-            StructType st => $"{{ {string.Join(", ", st.Fields.Select(f => $"{IR.Type.FieldLabel(f.Name.Name)}: {FormatType(pkg, f.Type)}"))} }}",
-            TupleType tu => $"({string.Join(", ", tu.Fields.Select(f => FormatType(pkg, f.Type)))})",
-            ClassType c => IR.Type.WithTypeArguments(c.Name, c.ShownArguments, t => FormatType(pkg, t)),
-            InterfaceType i => IR.Type.WithTypeArguments(i.Name, i.ShownArguments, t => FormatType(pkg, t)),
-            EnumType e => e.Name,
-            TypeParameterType tp => tp.Name,
-            LiteralType or KeyOfType or IndexedAccessType or UtilityType => IR.Type.FormatComputed(t, type => FormatType(pkg, type))!,
-            _ => t.Kind switch
-            {
-                TypeKind.PrimitiveString => "string",
-                TypeKind.PrimitiveNumber => "number",
-                TypeKind.PrimitiveBool => "boolean",
-                TypeKind.PrimitiveNil => "nil",
-                TypeKind.PrimitiveAny => "any",
-                TypeKind.PrimitiveFunction => "function",
-                TypeKind.PrimitiveThread => "thread",
-                TypeKind.PrimitiveUserdata => "userdata",
-                TypeKind.PrimitiveNever => "never",
-                _ => t.Kind.ToString().ToLowerInvariant()
-            }
+            Name = signatures.OfType(extension.TargetType.ResolvedType),
+            Kind = DocSymbolKind.Extension,
+            Signature = $"extend {signatures.OfType(extension.TargetType.ResolvedType)}",
+            Doc = extension.Doc,
+            Members = extension.Methods.Select(ExtensionMember).ToList(),
         };
+
+        private DocMember ExtensionMember(ExtensionMethodNode method)
+        {
+            var returned = signatures.OfReturn(method.ReturnType, method.Signature);
+            var (kind, keyword, name) = method.Kind switch
+            {
+                ExtensionMemberKind.Getter => (DocMemberKind.Accessor, "get", method.Name.Name),
+                ExtensionMemberKind.Operator => (DocMemberKind.Operator, "operator", InferTypesPass.OperatorSymbol(method.Name.Name)),
+                _ => (DocMemberKind.Method, "function", method.Name.Name),
+            };
+            return Callable(name, kind, (method.IsAsync ? "async " : "") + keyword, method.TypeParams, method.Parameters, returned, method.Doc);
+        }
+
+        private DocMember Callable(string name, DocMemberKind kind, string keyword, List<TypeParamDef> typeParameters, List<Parameter> parameters, string? returned, DocComment? doc) => new()
+        {
+            Name = name,
+            Kind = kind,
+            Signature = $"{keyword} {name}{signatures.TypeParameters(typeParameters)}({signatures.Parameters(parameters)})" + (returned == null ? "" : ": " + returned),
+            Doc = Typed(doc, parameters, returned),
+        };
+
+        private DocComment? Typed(DocComment? doc, List<Parameter> parameters, string? returned) => doc?.WithDeclaredTypes(
+            name => parameters.FirstOrDefault(parameter => parameter.Name.Name == name) is { } declared ? signatures.OfParameter(declared) : null,
+            returned);
     }
 }
