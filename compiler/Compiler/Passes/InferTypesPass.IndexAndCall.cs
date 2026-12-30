@@ -35,10 +35,10 @@ public sealed partial class InferTypesPass
     /// </summary>
     private bool TryNewIndexOperator(PassContext pc, IndexAccessExpr target, TypID value)
     {
-        var objectType = StripNil(pc, SynthesizeExpr(pc, target.Object));
+        var objectType = StripNil(pc, SynthesizeOne(pc, target.Object));
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
-        var key = SynthesizeExpr(pc, target.Index);
+        var key = SynthesizeOne(pc, target.Index);
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
         {
             target.UsesIndexOperator = true;

@@ -243,7 +243,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             CheckFieldDefault(pc, field);
             if (field.TypeAnnotation != null) continue;
 
-            var fieldType = GetType(pc, TypeStartingWith(pc, field.DefaultValue!, field.DefaultValue!.Type));
+            var fieldType = GetType(pc, TypeStartingWith(pc, field.DefaultValue!, FirstValue(pc, field.DefaultValue!.Type)));
             classType.InstanceFields[field.Name.Name] = new StructType.Field(field.Name, fieldType);
             if (field.IsStatic) SetStaticMemberType(pc, cd, field.Name.Name, 0, fieldType);
         }
@@ -263,7 +263,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void CheckFieldDefault(PassContext pc, ClassFieldNode field)
     {
         var annotated = field.TypeAnnotation?.ResolvedType ?? TypID.Invalid;
-        var defaultType = SynthesizeFor(pc, field.DefaultValue!, annotated);
+        var defaultType = SynthesizeOne(pc, field.DefaultValue!, annotated);
         if (annotated == TypID.Invalid || defaultType == TypID.Invalid) return;
 
         if (!IsTypeAssignable(pc, annotated, defaultType)) ReportMismatch(pc, field.DefaultValue!, annotated, defaultType, field.DefaultValue!.Span);
@@ -643,13 +643,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case NumericForStmt nf:
             {
-                var ts = SynthesizeExpr(pc, nf.Start);
+                var ts = SynthesizeOne(pc, nf.Start);
                 EnsureAssignable(pc, nf.Start.Span, pc.Types.PrimNumber.ID, ts);
-                var tl = SynthesizeExpr(pc, nf.Limit);
+                var tl = SynthesizeOne(pc, nf.Limit);
                 EnsureAssignable(pc, nf.Limit.Span, pc.Types.PrimNumber.ID, tl);
                 if (nf.Step != null)
                 {
-                    var tStep = SynthesizeExpr(pc, nf.Step);
+                    var tStep = SynthesizeOne(pc, nf.Step);
                     EnsureAssignable(pc, nf.Step.Span, pc.Types.PrimNumber.ID, tStep);
                 }
 
@@ -923,7 +923,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (field.DefaultValue != null && field.TypeAnnotation == null) CheckFieldDefault(WithoutDiagnostics(pc), field);
             var fieldType = field.TypeAnnotation != null && field.TypeAnnotation.ResolvedType != TypID.Invalid
                 ? GetType(pc, field.TypeAnnotation.ResolvedType)
-                : (field.DefaultValue != null ? GetType(pc, TypeStartingWith(pc, field.DefaultValue, field.DefaultValue.Type)) : pc.Types.PrimAny);
+                : (field.DefaultValue != null ? GetType(pc, TypeStartingWith(pc, field.DefaultValue, FirstValue(pc, field.DefaultValue.Type))) : pc.Types.PrimAny);
             classType.InstanceFields[field.Name.Name] = new StructType.Field(field.Name, fieldType);
             classType.MemberDeclarations.TryAdd(field.Name.Name, field.Name);
             if (field.IsStatic)
@@ -2313,7 +2313,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private bool DeletesMapEntry(PassContext pc, Expr target, TypID value)
     {
         if (value != pc.Types.PrimNil.ID || target is not IndexAccessExpr index) return false;
-        return pc.Pkg!.Types.GetByID(StripNil(pc, SynthesizeExpr(pc, index.Object)), out var container) && container is TableMapType;
+        return pc.Pkg!.Types.GetByID(StripNil(pc, SynthesizeOne(pc, index.Object)), out var container) && container is TableMapType;
     }
 
     /// <summary>
@@ -2326,7 +2326,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         if (target is not DotAccessExpr dot) return;
 
-        var objTyp = SynthesizeExpr(pc, dot.Object);
+        var objTyp = SynthesizeOne(pc, dot.Object);
         if (!pc.Pkg!.Types.GetByID(objTyp, out var objType)) return;
         if (objType is not ClassType classType) return;
 
@@ -2409,6 +2409,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (!pc.Pkg!.Types.GetByID(id, out var type) || type is not TupleType tuple) return CollapseVariadic(pc, id);
         return tuple.Fields.Count == 0 ? pc.Types.PrimNil.ID : FirstValue(pc, tuple.Fields[0].Type.ID);
     }
+
+    /// <summary>Types <paramref name="expression"/> where Lua takes one value, such as a key or the object of a call.</summary>
+    private TypID SynthesizeOne(PassContext pc, Expr expression, TypID? expected = null) =>
+        FirstValue(pc, SynthesizeFor(pc, expression, expected ?? TypID.Invalid));
 
     /// <summary>
     /// Calls and varargs are the only expressions that Lua allows to spread
@@ -3099,7 +3103,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID InferDotAccess(PassContext pc, DotAccessExpr dot)
     {
-        var baseTyp = SynthesizeExpr(pc, dot.Object);
+        var baseTyp = SynthesizeOne(pc, dot.Object);
 
         if (!dot.IsOptional)
         {
@@ -3330,7 +3334,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID InferIndexAccess(PassContext pc, IndexAccessExpr idx)
     {
-        var baseTyp = SynthesizeExpr(pc, idx.Object);
+        var baseTyp = SynthesizeOne(pc, idx.Object);
         EnsureNotNil(pc, idx.Object.Span, baseTyp);
         if (IsNullable(pc, baseTyp))
         {
@@ -3343,7 +3347,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return pc.Types.PrimAny.ID;
         }
 
-        var indexTyp = SynthesizeFor(pc, idx.Index, baseType is TableMapType { KeyType: var keyType } ? keyType.ID : TypID.Invalid);
+        var indexTyp = SynthesizeOne(pc, idx.Index, baseType is TableMapType { KeyType: var keyType } ? keyType.ID : TypID.Invalid);
 
         if (baseType is TypeParameterType)
         {
@@ -3400,7 +3404,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool ReportsMissingColon(PassContext pc, DotAccessExpr callee)
     {
-        if (!pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, callee.Object), out var receiverType)) return false;
+        if (!pc.Pkg!.Types.GetByID(SynthesizeOne(pc, callee.Object), out var receiverType)) return false;
 
         var isClassReference = ClassReference.IsClass(pc.Pkg, callee.Object);
         var name = callee.FieldName.Name;
@@ -3476,7 +3480,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         // the side-appropriate overload at the call site instead of always
         // picking whichever was inserted last in the method table.
         if (call.Callee is DotAccessExpr dotForOverload
-            && pc.Pkg!.Types.GetByID(SynthesizeExpr(pc, dotForOverload.Object), out var receiverTyp))
+            && pc.Pkg!.Types.GetByID(SynthesizeOne(pc, dotForOverload.Object), out var receiverTyp))
         {
             var fname = dotForOverload.FieldName.Name;
             var isClassRef = ClassReference.IsClass(pc.Pkg!, dotForOverload.Object);
@@ -3506,7 +3510,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             return CompleteCall(pc, overload.Function, arguments, isAwaited);
         }
 
-        var calleeTyp = SynthesizeExpr(pc, call.Callee);
+        var calleeTyp = SynthesizeOne(pc, call.Callee);
         if (ReportsMissingInstance(pc, call.Callee, arguments)) return pc.Types.PrimAny.ID;
         if (!call.IsOptional) EnsureNotNil(pc, call.Callee.Span, calleeTyp, "call it with '?()', or check for nil first");
         calleeTyp = ApparentType(pc, StripNil(pc, calleeTyp));
@@ -3587,7 +3591,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID InferCalledMethod(PassContext pc, MethodCallExpr mc, bool isAwaited, out FunctionType? called)
     {
         called = null;
-        var objTyp = SynthesizeExpr(pc, mc.Object);
+        var objTyp = SynthesizeOne(pc, mc.Object);
         EnsureNotNil(pc, mc.Object.Span, objTyp, "check for nil first");
         if (IsNullable(pc, objTyp))
         {

@@ -1,0 +1,8 @@
+local function key(): (string, number) return "a", 2 end
+local function box(): ({ name: string }, number) return { name = "n" }, 1 end
+
+local names: { [number]: string } = {}
+print(names[key()])    --!! E2001
+print(box().size)    --!! E403D
+print(key()(1))    --!! E2001
+for i = key(), 4 do print(i) end    --!! E2001
