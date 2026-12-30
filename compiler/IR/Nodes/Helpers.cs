@@ -197,6 +197,7 @@ public sealed class ExtensionMethodNode(
     public TextSpan Span { get; } = span;
     public List<TypeParamDef> TypeParams { get; set; } = [];
     public List<Annotation> Annotations { get; set; } = [];
+    public Nebra.Doc.DocComment? Doc { get; set; }
 
     /// <summary>Whether this member is a method, a getter or an operator; an operator's name is its metamethod.</summary>
     public ExtensionMemberKind Kind { get; init; } = ExtensionMemberKind.Method;

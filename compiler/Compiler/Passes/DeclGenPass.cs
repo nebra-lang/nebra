@@ -38,6 +38,7 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
 
                 var modulePath = DeriveModulePath(file, sourceRoot);
                 if (hasContent) sb.AppendLine();
+                EmitDoc(sb, "", file.Hir.Doc);
                 EmitModuleDeclaration(sb, context, pkg, modulePath, exports, extensions);
                 hasContent = true;
             }
@@ -165,9 +166,11 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
         if (ed.TargetType == null) return;
         if (!ctx.Types.GetByID(ed.TargetType.ResolvedType, out var target)) return;
 
+        EmitDoc(sb, "    ", ed.Doc);
         sb.AppendLine($"    extend {FormatType(ctx, target)}");
         foreach (var method in ed.Methods)
         {
+            EmitDoc(sb, "        ", method.Doc);
             sb.Append("        ");
             if (method.IsAsync) sb.Append("async ");
             sb.Append(method.Kind switch
@@ -185,75 +188,15 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
     }
 
     /// <summary>
-    /// Re-serialises a parsed <see cref="Doc.DocComment"/> back into LuaCATS
-    /// <c>---</c> lines so generated <c>.d.neb</c> declaration files preserve
-    /// the documentation alongside the types. Called before every emitted
-    /// declaration; a no-op when <paramref name="doc"/> is null/empty.
+    /// Repeats a doc comment as it was written, so a declaration file documents its declarations
+    /// the way their source does.
     /// </summary>
     private static void EmitDoc(StringBuilder sb, string indent, Nebra.Doc.DocComment? doc)
     {
-        if (doc == null || doc.IsEmpty) return;
-
-        void AppendLines(string text)
+        foreach (var line in doc?.Lines ?? [])
         {
-            foreach (var rawLine in text.Split('\n'))
-            {
-                var line = rawLine.TrimEnd('\r');
-                sb.Append(indent).Append("---");
-                if (line.Length > 0) sb.Append(' ').Append(line);
-                sb.AppendLine();
-            }
+            sb.Append(indent).AppendLine(line.Length == 0 || line.StartsWith('@') ? "---" + line : "--- " + line);
         }
-
-        if (!string.IsNullOrEmpty(doc.Summary)) AppendLines(doc.Summary);
-        if (!string.IsNullOrEmpty(doc.Remarks))
-        {
-            sb.Append(indent).AppendLine("---");
-            AppendLines(doc.Remarks);
-        }
-
-        foreach (var p in doc.Params)
-        {
-            sb.Append(indent).Append("---@param ").Append(p.Name);
-            if (p.Optional) sb.Append('?');
-            if (!string.IsNullOrEmpty(p.TypeText)) sb.Append(' ').Append(p.TypeText);
-            if (!string.IsNullOrEmpty(p.Description)) sb.Append(' ').Append(p.Description);
-            sb.AppendLine();
-        }
-
-        foreach (var r in doc.Returns)
-        {
-            sb.Append(indent).Append("---@return ");
-            sb.Append(string.IsNullOrEmpty(r.TypeText) ? "any" : r.TypeText);
-            if (!string.IsNullOrEmpty(r.Name)) sb.Append(' ').Append(r.Name);
-            if (!string.IsNullOrEmpty(r.Description)) sb.Append(" #").Append(r.Description);
-            sb.AppendLine();
-        }
-
-        foreach (var g in doc.Generics)
-        {
-            sb.Append(indent).Append("---@generic ").Append(g.Name);
-            if (!string.IsNullOrEmpty(g.Bound)) sb.Append(": ").Append(g.Bound);
-            sb.AppendLine();
-        }
-
-        foreach (var o in doc.Overloads)
-            sb.Append(indent).Append("---@overload ").AppendLine(o.Raw);
-
-        foreach (var s in doc.See)
-            sb.Append(indent).Append("---@see ").AppendLine(s);
-
-        if (doc.Async) sb.Append(indent).AppendLine("---@async");
-        if (doc.NoDiscard) sb.Append(indent).AppendLine("---@nodiscard");
-        if (!string.IsNullOrEmpty(doc.Since)) sb.Append(indent).Append("---@since ").AppendLine(doc.Since);
-        if (doc.Deprecated)
-        {
-            sb.Append(indent).Append("---@deprecated");
-            if (!string.IsNullOrEmpty(doc.DeprecatedReason)) sb.Append(' ').Append(doc.DeprecatedReason);
-            sb.AppendLine();
-        }
-        if (doc.Visibility != Nebra.Doc.DocVisibility.Default)
-            sb.Append(indent).Append("---@").AppendLine(doc.Visibility.ToString().ToLowerInvariant());
     }
 
     private void EmitEnumDeclaration(StringBuilder sb, PassContext ctx, PackageContext pkg, EnumDecl ed)
@@ -394,6 +337,7 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
 
         foreach (var accessor in cd.Accessors)
         {
+            EmitDoc(sb, "        ", accessor.Doc);
             sb.Append("        ");
             sb.Append(accessor.Kind == AccessorKind.Getter ? "get" : "set");
             sb.Append(' ');

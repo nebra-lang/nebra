@@ -9,109 +9,38 @@ namespace Nebra.Doc;
 /// </summary>
 public static class DocMarkdown
 {
-    public static string Render(DocComment doc, bool includeRemarks = true)
+    /// <param name="doc">The comment to render.</param>
+    /// <param name="includeDeprecation">Whether to begin with the notice of a deprecated declaration.</param>
+    public static string Render(DocComment doc, bool includeDeprecation = true)
     {
-        if (doc == null || doc.IsEmpty) return string.Empty;
+        var markdown = new StringBuilder();
+        if (doc.Deprecated && includeDeprecation)
+            Paragraph(markdown, "**Deprecated**" + (doc.DeprecatedReason == null ? "" : " - " + doc.DeprecatedReason));
 
-        var sb = new StringBuilder();
+        Paragraph(markdown, doc.Summary);
+        Paragraph(markdown, doc.Remarks);
 
-        if (doc.Deprecated)
+        Section(markdown, "Type parameters", doc.Generics.Select(generic =>
+            Described($"`{generic.Name}`" + (generic.Bound == null ? "" : $" extends `{generic.Bound}`"), generic.Description)));
+        Section(markdown, "Fields", doc.Fields.Select(DescribedParam));
+        Section(markdown, "Parameters", doc.Params.Select(DescribedParam));
+        Section(markdown, "Returns", doc.Returns.Select(Returned));
+        Section(markdown, "Throws", doc.Throws);
+        Section(markdown, "Overloads", doc.Overloads.Select(overload => $"`{overload.Raw}`"));
+
+        foreach (var example in doc.Examples)
+            Paragraph(markdown, "**Example:**\n" + (example.Split('\n').Any(MarkdownHtml.IsFence) ? "\n" + example : $"```nebra\n{example}\n```"));
+
+        foreach (var (tag, texts) in doc.Custom)
         {
-            sb.Append("**⚠ Deprecated**");
-            if (!string.IsNullOrEmpty(doc.DeprecatedReason))
-                sb.Append(" — ").Append(doc.DeprecatedReason);
-            sb.AppendLine();
-            sb.AppendLine();
+            foreach (var text in texts)
+                Paragraph(markdown, $"**@{tag}** {text}");
         }
 
-        if (!string.IsNullOrEmpty(doc.Summary))
-        {
-            sb.AppendLine(doc.Summary);
-        }
+        if (doc.Since != null) Paragraph(markdown, $"*Since: {doc.Since}*");
+        if (doc.See.Count > 0) Paragraph(markdown, "**See also:** " + string.Join(", ", doc.See.Select(Reference)));
 
-        if (includeRemarks && !string.IsNullOrEmpty(doc.Remarks))
-        {
-            sb.AppendLine();
-            sb.AppendLine(doc.Remarks);
-        }
-
-        if (doc.Params.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("**Parameters:**");
-            foreach (var p in doc.Params)
-            {
-                sb.Append("- `").Append(p.Name);
-                if (p.Optional) sb.Append('?');
-                sb.Append('`');
-                if (!string.IsNullOrEmpty(p.TypeText))
-                    sb.Append(" *(").Append(p.TypeText).Append(")*");
-                if (!string.IsNullOrEmpty(p.Description))
-                    sb.Append(" — ").Append(p.Description);
-                sb.AppendLine();
-            }
-        }
-
-        if (doc.Returns.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("**Returns:**");
-            foreach (var r in doc.Returns)
-            {
-                sb.Append("- ");
-                if (!string.IsNullOrEmpty(r.Name)) sb.Append('`').Append(r.Name).Append("` ");
-                if (!string.IsNullOrEmpty(r.TypeText)) sb.Append('*').Append('(').Append(r.TypeText).Append(")* ");
-                if (!string.IsNullOrEmpty(r.Description)) sb.Append(r.Description);
-                sb.AppendLine();
-            }
-        }
-
-        if (doc.Generics.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("**Type parameters:**");
-            foreach (var g in doc.Generics)
-            {
-                sb.Append("- `").Append(g.Name).Append('`');
-                if (!string.IsNullOrEmpty(g.Bound)) sb.Append(" extends `").Append(g.Bound).Append('`');
-                sb.AppendLine();
-            }
-        }
-
-        if (doc.Overloads.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("**Overloads:**");
-            foreach (var o in doc.Overloads)
-                sb.Append("- `").Append(o.Raw).AppendLine("`");
-        }
-
-        if (doc.Examples.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("**Example:**");
-            foreach (var ex in doc.Examples)
-            {
-                sb.AppendLine("```nebra");
-                sb.AppendLine(ex);
-                sb.AppendLine("```");
-            }
-        }
-
-        if (!string.IsNullOrEmpty(doc.Since))
-        {
-            sb.AppendLine();
-            sb.Append("*Since: ").Append(doc.Since).AppendLine("*");
-        }
-
-        if (doc.See.Count > 0)
-        {
-            sb.AppendLine();
-            sb.Append("**See also:** ");
-            sb.AppendLine(string.Join(", ", doc.See.Select(s => $"`{s}`")));
-        }
-
-        return sb.ToString().TrimEnd();
+        return markdown.ToString().TrimEnd();
     }
 
     /// <summary>
@@ -120,9 +49,37 @@ public static class DocMarkdown
     /// </summary>
     public static string? ParamDescription(DocComment? doc, string paramName)
     {
-        if (doc == null) return null;
-        var p = doc.Params.FirstOrDefault(p => string.Equals(p.Name, paramName, StringComparison.Ordinal));
-        if (p == null) return null;
-        return string.IsNullOrEmpty(p.Description) ? null : p.Description;
+        var description = doc?.Params.FirstOrDefault(p => string.Equals(p.Name, paramName, StringComparison.Ordinal))?.Description;
+        return string.IsNullOrEmpty(description) ? null : description;
     }
+
+    private static void Paragraph(StringBuilder markdown, string text)
+    {
+        if (text.Length > 0) markdown.Append(text.TrimEnd()).Append("\n\n");
+    }
+
+    private static void Section(StringBuilder markdown, string title, IEnumerable<string> items)
+    {
+        var list = string.Join('\n', items.Select(item => "- " + item.Replace("\n", "\n  ")));
+        if (list.Length > 0) Paragraph(markdown, $"**{title}:**\n{list}");
+    }
+
+    private static string DescribedParam(DocParam param) =>
+        Described($"`{param.Name}{(param.Optional ? "?" : "")}`" + (param.TypeText == null ? "" : $" (`{param.TypeText}`)"), param.Description);
+
+    private static string Returned(DocReturn returned)
+    {
+        var type = returned.TypeText == null ? "" : $"`{returned.TypeText}`";
+        var subject = returned.Name == null ? type : $"`{returned.Name}`" + (type.Length == 0 ? "" : $" ({type})");
+        return Described(subject, returned.Description);
+    }
+
+    private static string Described(string subject, string description)
+    {
+        if (subject.Length == 0) return description;
+        return description.Length == 0 ? subject : $"{subject} - {description}";
+    }
+
+    /// <summary>A name is shown as code; a link or a sentence is Markdown already.</summary>
+    private static string Reference(string text) => text.Contains("://") || text.Contains(' ') ? text : $"`{text}`";
 }

@@ -12,54 +12,66 @@ public static class DocBinder
 {
     public static void Bind(IRScript script, string source)
     {
-        if (string.IsNullOrEmpty(source)) return;
-        var lines = source.Split('\n');
-        foreach (var stmt in script.Body)
-            BindStmt(stmt, lines);
-    }
+        if (!source.Contains("---", StringComparison.Ordinal) && !source.Contains("--[[", StringComparison.Ordinal)) return;
 
-    private static void BindStmt(Stmt stmt, string[] source)
-    {
-        switch (stmt)
+        var comments = new Comments(source.Split('\n'), DocTypeNames.In(script));
+        foreach (var statement in script.Body)
         {
-            case ExportStmt exp:
-                BindDecl(exp.Declaration, source, exp.Span.StartLn);
-                break;
-            case Decl decl:
-                BindDecl(decl, source, decl.Span.StartLn);
-                break;
+            var declaration = statement as Decl ?? (statement as ExportStmt)?.Declaration;
+            if (declaration != null) BindDeclaration(declaration, comments, statement.Span.StartLn);
         }
+
+        script.Doc = ModuleDoc(script, comments);
     }
 
-    private static void BindDecl(Decl decl, string[] source, int decoratedLine)
+    private sealed record Comments(string[] Lines, IReadOnlySet<string> KnownTypes)
     {
-        decl.Doc = DocCommentParser.ExtractAt(source, decoratedLine);
+        public DocComment? Above(int line) => DocCommentParser.ExtractAt(Lines, line, KnownTypes);
+    }
 
-        switch (decl)
+    /// <summary>
+    /// The comment at the top of the file, unless it documents the declaration right below it. A
+    /// local variable there, such as the <c>local M = {}</c> of a Lua module, stands for the module.
+    /// </summary>
+    private static DocComment? ModuleDoc(IRScript script, Comments comments)
+    {
+        if (DocCommentParser.ExtractFirst(comments.Lines, comments.KnownTypes) is not { } first) return null;
+
+        var below = script.Body.FirstOrDefault();
+        var isAttached = below is ExportStmt or (Decl and not LocalDecl) && IsDirectlyBelow(below, first.NextLine, comments.Lines);
+        return isAttached ? null : first.Doc;
+    }
+
+    private static bool IsDirectlyBelow(Stmt statement, int line, string[] lines)
+    {
+        while (line < statement.Span.StartLn && lines[line - 1].TrimStart().StartsWith('@')) line++;
+        return line == statement.Span.StartLn;
+    }
+
+    private static void BindDeclaration(Decl declaration, Comments comments, int line)
+    {
+        declaration.Doc = comments.Above(line);
+
+        switch (declaration)
         {
-            case ClassDecl cd:
-                foreach (var classConstructor in cd.Constructors)
-                    classConstructor.Doc = DocCommentParser.ExtractAt(source, classConstructor.Span.StartLn);
-                foreach (var f in cd.Fields)
-                    f.Doc = DocCommentParser.ExtractAt(source, f.Span.StartLn);
-                foreach (var m in cd.Methods)
-                    m.Doc = DocCommentParser.ExtractAt(source, m.Span.StartLn);
-                foreach (var a in cd.Accessors)
-                    a.Doc = DocCommentParser.ExtractAt(source, a.Span.StartLn);
+            case ClassDecl type:
+                foreach (var constructor in type.Constructors) constructor.Doc = comments.Above(constructor.Span.StartLn);
+                foreach (var field in type.Fields) field.Doc = comments.Above(field.Span.StartLn);
+                foreach (var method in type.Methods) method.Doc = comments.Above(method.Span.StartLn);
+                foreach (var accessor in type.Accessors) accessor.Doc = comments.Above(accessor.Span.StartLn);
                 break;
-            case InterfaceDecl iface:
-                foreach (var f in iface.Fields)
-                    f.Doc = DocCommentParser.ExtractAt(source, f.Span.StartLn);
-                foreach (var m in iface.Methods)
-                    m.Doc = DocCommentParser.ExtractAt(source, m.Span.StartLn);
+            case InterfaceDecl type:
+                foreach (var field in type.Fields) field.Doc = comments.Above(field.Span.StartLn);
+                foreach (var method in type.Methods) method.Doc = comments.Above(method.Span.StartLn);
                 break;
-            case EnumDecl ed:
-                foreach (var m in ed.Members)
-                    m.Doc = DocCommentParser.ExtractAt(source, m.Span.StartLn);
+            case EnumDecl enumeration:
+                foreach (var member in enumeration.Members) member.Doc = comments.Above(member.Span.StartLn);
                 break;
-            case DeclareModuleDecl dmd:
-                foreach (var member in dmd.Members)
-                    BindDecl(member, source, member.Span.StartLn);
+            case ExtendDecl extension:
+                foreach (var method in extension.Methods) method.Doc = comments.Above(method.Span.StartLn);
+                break;
+            case DeclareModuleDecl module:
+                foreach (var member in module.Members) BindDeclaration(member, comments, member.Span.StartLn);
                 break;
         }
     }
