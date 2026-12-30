@@ -134,7 +134,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
-- After 0.5.25 a tuple or `...T` as the type of a variable, parameter, field or element is E2052: only functions have several results.
+- After 0.5.25 a tuple or `...T` as the type of a variable, parameter, field or element is E2052: only functions have several results. `(A, B)?` as a result means `(A?, B?)`, `(A, nil) | (nil, B)` too.
 - After 0.5.25 a function, getter, extension member or default method without a return type has the type of what its body returns, with `nil` under `strict_nil` when the body can end without a value. A `match` expression without an arm for every value gets `nil` in its type then as well.
 - `string.match` captures are `string?`, and `tonumber` accepts them.
 - Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Of several overloads with `...` the one with more fitting parameters in front of it is taken. A call that an `any` argument leaves open has the type covering the results of all overloads, or `any`. Lua code calls the plain name, never `name__number`.

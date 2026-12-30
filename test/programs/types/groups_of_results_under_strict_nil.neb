@@ -1,0 +1,12 @@
+--! [rules]
+--! strict_nil = true
+local function pair(): (string, number)? return nil end
+local function same(): (string?, number?) return pair() end
+local function optional(call: (() -> (string, number))?): (string, number)? return call?() end
+local a, b = same()
+local text: string = a    --!! E2001
+local count: number = b    --!! E2001
+print(#a)    --!! E2006
+if a ~= nil and b ~= nil then print(a:upper(), b + 1) end
+local kept: (string, number)? = nil    --!! E2052
+print(optional(nil))

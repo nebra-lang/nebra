@@ -1109,6 +1109,31 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         return argument is WildcardTypeArgRef { Kind: WildcardKind.Super } ? tt.DeclareType(new SupertypeOf(type)) : type;
     }
 
+    /// <summary>
+    /// The type of a value that has one of the types <paramref name="alternatives"/>. Groups of results
+    /// are joined position by position, so <c>(string, number)?</c> gives a <c>string?</c> and a
+    /// <c>number?</c>.
+    /// </summary>
+    private static Type OneOf(TypeTable tt, List<Type> alternatives)
+    {
+        if (!alternatives.Exists(type => type is TupleType)) return tt.DeclareType(new UnionType(alternatives));
+
+        var groups = alternatives.Select(type => type is TupleType group ? group.Fields.Select(field => field.Type).ToList() : [type]).ToList();
+        var count = groups.Max(group => group.Count(type => type is not VariadicType));
+        var fields = Enumerable.Range(0, count).Select(position => Joined(groups.Select(group => At(group, position)))).ToList();
+        var rest = groups.Select(group => group.LastOrDefault()).OfType<VariadicType>().Select(variadic => variadic.ElementType).ToList();
+        if (rest.Count > 0) fields.Add(tt.DeclareType(new VariadicType(Joined(rest))));
+        return tt.DeclareType(new TupleType(fields.Select(type => new TupleType.Field(type))));
+
+        Type Joined(IEnumerable<Type> types) => types.Distinct().ToList() is [var only] ? only : tt.DeclareType(new UnionType(types));
+
+        Type At(List<Type> group, int position)
+        {
+            if (position < group.Count && group[position] is not VariadicType) return group[position];
+            return group.LastOrDefault() is VariadicType { ElementType: var element } ? tt.DeclareType(new UnionType([element, tt.PrimNil])) : tt.PrimNil;
+        }
+    }
+
     private Type ResolveTypeRef(TypeTable tt, TypeRef tr)
     {
         // Error recovery leaves holes where a type was expected (`local t: = {`), so a reference
@@ -1206,7 +1231,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         if (tr is NullableTypeRef nt)
         {
             var inner = ResolveTypeRef(tt, nt.InnerType);
-            var unionType = tt.DeclareType(new UnionType([inner, tt.PrimNil]));
+            var unionType = OneOf(tt, [inner, tt.PrimNil]);
             tr.ResolvedType = unionType.ID;
             return unionType;
         }
@@ -1272,7 +1297,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             case TypeKind.Union:
             {
                 var t = (UnionTypeRef) tr;
-                result = tt.DeclareType(new UnionType(t.Types.Select(ut => ResolveTypeRef(tt, ut)).ToList()));
+                result = OneOf(tt, t.Types.Select(ut => ResolveTypeRef(tt, ut)).ToList());
                 break;
             }
             case TypeKind.Variadic:

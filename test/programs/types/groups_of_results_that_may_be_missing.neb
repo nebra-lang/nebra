@@ -1,0 +1,30 @@
+local function pair(ok: boolean): (string, number)?
+    if ok then return "a", 1 end
+    return nil
+end
+local a, b = pair(true)
+print(a:upper(), b + 1)    --> A	2
+local text: string, count: number = pair(true)
+print(text, count)    --> a	1
+local first = pair(true)
+print(first:upper(), (pair(true)):upper(), #pair(true))    --> A	A	1
+local function given(text: string?, count: number?) print(text, count) end
+given(pair(true))    --> a	1
+given(pair(false))    --> nil	nil
+a, b = pair(false)
+print(a, b, pair(true) ?? "x")    --> nil	nil	a
+
+local function either(kind: number): (string, number) | (nil, string) | boolean
+    if kind == 1 then return "a", 1 end
+    if kind == 2 then return nil, "failed" end
+    return true
+end
+local value, detail = either(2)
+print(value, detail)    --> nil	failed
+print(either(1))    --> a	1
+print(either(3))    --> true
+
+local function rest(): (string, ...number)? return "a", 1, 2 end
+print(rest())    --> a	1	2
+local handler: () -> (string, number)? = function() return nil end
+print(handler())    --> nil
