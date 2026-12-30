@@ -81,7 +81,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
         return _declaringModule.TryGetValue(declaration.ID, out var module)
             ? module
-            : ReflectionRegistry.Namespace(_ctx, declared.Span.File, pkg.IsLibrary);
+            : ReflectionRegistry.Namespace(_ctx, declared.Span.File, pkg.IsLibrary && PreparsedFile.IsDeclarationPath(declared.Span.File));
     }
 
     /// <summary>

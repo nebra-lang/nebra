@@ -64,7 +64,7 @@ public sealed class CheckReflectionPass() : Pass(PassName, PassScope.PerBuild, n
         var entry = registry.Find(id.Value);
         if (entry == null)
         {
-            context.Diag.Report(id.Span, DiagnosticCode.WarnUnknownReflectionId, id.Value);
+            if (!registry.IsOfDependency(id.Value)) context.Diag.Report(id.Span, DiagnosticCode.WarnUnknownReflectionId, id.Value);
             return;
         }
 

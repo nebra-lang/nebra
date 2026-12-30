@@ -32,4 +32,16 @@ public sealed class PackageSourceTests
 
         Assert.Contains(DiagnosticCode.ErrModuleNotFound, build.Errors.Select(error => error.Code));
     }
+
+    [Fact]
+    public void ReflectionKnowsATypeOfAPackageByTheNameItsOwnBuildRegisters()
+    {
+        var build = ProjectBuild.Run(null,
+            ("nebra_modules/lib/nebra.toml", Manifest),
+            ("nebra_modules/lib/src/model/player.neb", Player),
+            ("src/main.neb", "import { Player } from \"lib/model/player\"\n\nclass Keeper extends Player\nend\n\nprint(new Keeper(), reflect.get(\"model/player::Player\"), reflect.get(\"model/player::Missing\"), reflect.get(\"other::Player\"))\n"));
+
+        Assert.Contains("\"model/player::Player\"", build.Lua("src/main.neb"));
+        Assert.Equal(["No declaration is reflected under 'other::Player'"], build.Compiler.Diagnostics.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
 }
