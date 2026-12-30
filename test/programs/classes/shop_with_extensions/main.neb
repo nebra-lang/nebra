@@ -1,0 +1,44 @@
+import { Money } from "money"
+import { Priced, Listed } from "contracts"
+import { Item, Book, Ebook, Bundle } from "items"
+
+local lua = new Book("Lua", 40.euro, 300)
+local neb = new Ebook("Nebra", new Money("30EUR"), 120)
+print(lua:label())    --> Lua [book] 40 EUR
+print(neb:label())    --> Nebra [book/digital] 15 EUR
+lua:discount({ percent = 10 }):discount({ percent = 50, reason = "old" })
+print(lua:price(), lua.kind, neb.kind)    --> 18 EUR	book	ebook
+
+local both = new Bundle("Both", { lua, neb })
+print(both:label(), #both)    --> Both [bundle] 33 EUR	2
+print(both["Nebra"]?.pages, both["None"] == nil, both.name)    --> 120	true	Both
+print(Item.count, Book.count)    --> 3	3
+
+local function kindOf(value: any): string
+    return match value
+        case b: Bundle then `bundle of {#b}`
+        case e: Ebook then `ebook {e.pages}`
+        case b: Book then `book {b.pages}`
+        case m: Money then "money " .. tostring(m)
+        case p: Priced then "priced"
+        case _ then type(value)
+    end
+end
+print(kindOf(both), kindOf(neb), kindOf(lua), kindOf(5.euro), kindOf(1))    --> bundle of 2	ebook 120	book 300	money 5 EUR	number
+
+print(lua is Listed, lua is Priced, lua instanceof Item, neb instanceof Book, lua is Ebook)    --> true	true	true	true	false
+print(5.euro < 6.euro, 5.euro >= 6.euro, 5.euro == 5.euro, 5.euro ~= (5):dollars())    --> true	false	true	true
+print(-5.euro, (7.euro // 2) .. "!", (0):dollars().isZero)    --> -5 EUR	3 EUR!	true
+print(pcall(function() return 5.euro + (5):dollars() end))    --> false	cannot mix EUR and USD
+print(Money.zero("EUR") == Money.zero("EUR"), rawequal(Money.zero("X"), Money.zero("X")))    --> true	true
+
+local ok, problem = pcall(function() lua:discount({ percent = 101 as any }) end)
+print(ok, problem)    --> true	nil
+
+local sorted: Item[] = { lua, neb, both }
+table.sort(sorted, function(a, b) return a:price() < b:price() end)
+for index, item in ipairs(sorted) do print(index, item.name) end
+--> 0	Lua
+--> 1	Nebra
+--> 2	Both
+print(typeof(both), typeof(neb), Item.sum({ lua, neb }))    --> Bundle	Ebook	15 EUR

@@ -1,0 +1,91 @@
+export class Money
+    local static zeroes: { [string]: Money } = {}
+    static created: number = 0
+    amount: number
+    currency: string
+
+    constructor(amount: number, currency: string = "EUR")
+        self.amount = amount
+        self.currency = currency
+        Money.created = Money.created + 1
+    end
+
+    constructor(text: string)
+        local digits = string.match(text, "^%d+")
+        self.amount = tonumber(digits) ?? 0
+        self.currency = string.sub(text, #(digits ?? "") + 1)
+        Money.created = Money.created + 1
+    end
+
+    static function zero(currency: string): Money
+        local known = Money.zeroes[currency]
+        if known ~= nil then return known end
+        local created = new Money(0, currency)
+        Money.zeroes[currency] = created
+        return created
+    end
+
+    get isZero(): boolean
+        return self.amount == 0
+    end
+
+    operator +(other: Money): Money
+        self:check(other)
+        return new Money(self.amount + other.amount, self.currency)
+    end
+
+    operator -(other: Money): Money
+        self:check(other)
+        return new Money(self.amount - other.amount, self.currency)
+    end
+
+    operator -(): Money
+        return new Money(-self.amount, self.currency)
+    end
+
+    operator *(factor: number): Money
+        return new Money(self.amount * factor, self.currency)
+    end
+
+    operator //(divisor: number): Money
+        return new Money(self.amount // divisor, self.currency)
+    end
+
+    operator ==(other: Money): boolean
+        return self.amount == other.amount and self.currency == other.currency
+    end
+
+    operator <(other: Money): boolean
+        self:check(other)
+        return self.amount < other.amount
+    end
+
+    operator <=(other: Money): boolean
+        self:check(other)
+        return self.amount <= other.amount
+    end
+
+    operator ..(text: string): string
+        return tostring(self) .. text
+    end
+
+    local function check(other: Money): nil
+        if self.currency ~= other.currency then
+            error(`cannot mix {self.currency} and {other.currency}`, 0)
+        end
+    end
+
+    function __tostring(): string
+        return `{string.format("%d", self.amount)} {self.currency}`
+    end
+end
+
+export extend number
+    get euro(): Money
+        return new Money(self, "EUR")
+    end
+
+    function dollars(): Money
+        return new Money(self, "USD")
+    end
+end

@@ -1,0 +1,111 @@
+import { Parser } from "parser"
+import { SyntaxError, Position } from "source"
+import { AssignNode, BinaryNode, BlockNode, NameNode, NumberNode, Scope, Tree, UnaryNode, Visitor } from "tree"
+
+class Evaluator implements Visitor<number>
+    protected scope: Scope
+    static operators: { [string]: (number, number) -> number } = {
+        ["+"] = function(a, b) return a + b end,
+        ["-"] = function(a, b) return a - b end,
+        ["*"] = function(a, b) return a * b end,
+        ["/"] = function(a, b) return a / b end,
+        ["^"] = function(a, b) return a ^ b end,
+    }
+
+    constructor(scope: Scope = new Scope())
+        self.scope = scope
+    end
+
+    function number(node: NumberNode): number return node.value end
+    function name(node: NameNode): number
+        return self.scope[node.name] ?? SyntaxError.raise(`unknown name '{node.name}'`, node.at)
+    end
+    function binary(node: BinaryNode): number
+        return Evaluator.operators[node.symbol](node.left:accept(self), node.right:accept(self))
+    end
+    function unary(node: UnaryNode): number return -node.operand:accept(self) end
+    function assign(node: AssignNode): number
+        local value = node.value:accept(self)
+        self.scope[node.name] = value
+        return value
+    end
+    function block(node: BlockNode): number
+        local mut last = 0
+        for _, statement in ipairs(node.statements) do last = statement:accept(self) end
+        return last
+    end
+end
+
+class Tracer extends Evaluator
+    steps: string[] = {}
+    override function binary(node: BinaryNode): number
+        local result = super:binary(node)
+        table.insert(self.steps, string.format("%s=%g", node.symbol, result))
+        return result
+    end
+end
+
+class Printer implements Visitor<string>
+    local function inner(node: Tree, level: number): string
+        local text = node:accept(self)
+        return node.precedence < level and "(" .. text .. ")" or text
+    end
+    function number(node: NumberNode): string return string.format("%g", node.value) end
+    function name(node: NameNode): string return node.name end
+    function unary(node: UnaryNode): string return "-" .. self:inner(node.operand, node.precedence) end
+    function binary(node: BinaryNode): string
+        local level = node.precedence
+        local right = node.symbol == "^" and level or level + 1
+        return `{self:inner(node.left, level)} {node.symbol} {self:inner(node.right, right)}`
+    end
+    function assign(node: AssignNode): string return `{node.name} = {node.value:accept(self)}` end
+    function block(node: BlockNode): string
+        local parts: string[] = {}
+        for _, statement in ipairs(node.statements) do table.insert(parts, statement:accept(self)) end
+        return table.concat(parts, ", ")
+    end
+end
+
+extend Tree
+    function show(): string
+        return self:accept(new Printer())
+    end
+
+    get size(): number
+        return match self
+            case b: BinaryNode then 1 + b.left.size + b.right.size
+            case u: UnaryNode then 1 + u.operand.size
+            case a: AssignNode then 1 + a.value.size
+            case _ then 1
+        end
+    end
+end
+
+local function run(text: string, scope: Scope? = nil): string
+    local ok, result = pcall(function()
+        local block = new Parser(text):block()
+        local tracer = new Tracer(scope)
+        local value = block:accept(tracer)
+        return string.format("%s -> %g (%s)", block:show(), value, table.concat(tracer.steps, " "))
+    end)
+    if ok then return result as string end
+    if result is SyntaxError then return `error {result}` end
+    return tostring(result)
+end
+
+print(run("1 + 2 * 3"))    --> 1 + 2 * 3 -> 7 (*=6 +=7)
+print(run("(1 + 2) * -3"))    --> (1 + 2) * -3 -> -9 (+=3 *=-9)
+print(run("2 ^ 3 ^ 2 - 10 / 4"))    --> 2 ^ 3 ^ 2 - 10 / 4 -> 509.5 (^=9 ^=512 /=2.5 -=509.5)
+print(run("a = 4,\nb = a * a, b - (a - 1)"))    --> a = 4, b = a * a, b - (a - 1) -> 13 (*=16 -=3 -=13)
+print(run("1 + $"))    --> error 1:5: unexpected '$'
+print(run("1 +\n  (2"))    --> error 2:5: missing ')'
+print(run("x\n+ y"))    --> error 1:1: unknown name 'x'
+print(run("1 2"))    --> error 1:3: expected ',' but found '2'
+
+local outer = new Scope()
+outer["x"] = 20
+local inner = new Scope(outer)
+inner["y"] = 22
+print(run("x + y, z = x", inner), inner["z"], outer["z"])    --> x + y, z = x -> 20 (+=42)	20	nil
+print(new Parser("a * (b + 1) - -c"):expression(0).size)    --> 8
+print(#new Parser("1, 2, 3"):block(), new Position() == new Position(1, 1), new Position(2))    --> 3	true	2:1

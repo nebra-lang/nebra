@@ -1,0 +1,102 @@
+import { Money } from "money"
+import { Listed, Discount } from "contracts"
+
+export abstract class Item implements Listed
+    static count: number = 0
+    name: string
+    tags: string[] = {}
+    protected base: Money
+    local discounts: Discount[] = {}
+
+    constructor(name: string, base: Money)
+        self.name = name
+        self.base = base
+        Item.count = Item.count + 1
+        self:describe()
+    end
+
+    protected abstract function describe(): nil
+
+    get kind(): string
+        return "item"
+    end
+
+    function discount(discount: Discount): Item
+        table.insert(self.discounts, discount)
+        return self
+    end
+
+    function price(): Money
+        local mut total = self.base
+        for _, discount in ipairs(self.discounts) do
+            total = total - (total * discount.percent) // 100
+        end
+        return total
+    end
+
+    static function sum(items: Item[], currency: string = "EUR"): Money
+        local mut total = Money.zero(currency)
+        for _, item in ipairs(items) do total = total + item:price() end
+        return total
+    end
+end
+
+export class Book extends Item
+    pages: number
+
+    constructor(name: string, base: Money, pages: number)
+        super(name, base)
+        self.pages = pages
+    end
+
+    protected override function describe(): nil
+        table.insert(self.tags, "book")
+    end
+
+    override get kind(): string
+        return "book"
+    end
+end
+
+export class Ebook extends Book
+    override function price(): Money
+        return super:price() // 2
+    end
+
+    protected override function describe(): nil
+        super:describe()
+        table.insert(self.tags, "digital")
+    end
+
+    override get kind(): string
+        return "ebook"
+    end
+end
+
+export sealed class Bundle<T extends Item> extends Item
+    parts: T[]
+
+    constructor(name: string, parts: T[])
+        super(name, Item.sum(parts))
+        self.parts = parts
+    end
+
+    protected override function describe(): nil
+        table.insert(self.tags, "bundle")
+    end
+
+    override get kind(): string
+        return "bundle"
+    end
+
+    operator #(): number
+        return #self.parts
+    end
+
+    operator [](name: string): T?
+        for _, part in ipairs(self.parts) do
+            if part.name == name then return part end
+        end
+        return nil
+    end
+end

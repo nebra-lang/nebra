@@ -1,0 +1,18 @@
+class Bundle<T>
+    parts: T[] = {}
+    operator #(): number return 7 end
+    operator //(n: number): number return n end
+    function __pairs(): any return next, { a = 1 }, nil end
+end
+local x: any = new Bundle()
+local text = match x
+    case b: Bundle then `{#b} {b // 3}`
+    case _ then ""
+end
+print(text)    --> 7 3
+if x is Bundle then
+    print(#x, x // 4)    --> 7	4
+    for k, v in pairs(x) do print(k, v) end    --> a	1
+end
+local y = x as Bundle<number>
+print(#y)    --> 7

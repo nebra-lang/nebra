@@ -1,0 +1,104 @@
+import type { Position } from "source"
+
+export class Scope
+    local values: { [string]: number } = {}
+    parent: Scope?
+
+    constructor(parent: Scope? = nil)
+        self.parent = parent
+    end
+
+    operator [](name: string): number?
+        local own = self.values[name]
+        if own ~= nil then return own end
+        local parent = self.parent
+        if parent ~= nil then return parent[name] end
+        return nil
+    end
+
+    operator []=(name: string, value: number)
+        self.values[name] = value
+    end
+end
+
+export interface Visitor<R>
+    method number(node: NumberNode): R
+    method name(node: NameNode): R
+    method binary(node: BinaryNode): R
+    method unary(node: UnaryNode): R
+    method assign(node: AssignNode): R
+    method block(node: BlockNode): R
+end
+
+export abstract class Tree
+    at: Position
+    constructor(at: Position)
+        self.at = at
+    end
+    abstract function accept<R>(visitor: Visitor<R>): R
+    get precedence(): number return 100 end
+end
+
+export class NumberNode extends Tree
+    value: number
+    constructor(at: Position, value: number)
+        super(at)
+        self.value = value
+    end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:number(self) end
+end
+
+export class NameNode extends Tree
+    name: string
+    constructor(at: Position, name: string)
+        super(at)
+        self.name = name
+    end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:name(self) end
+end
+
+export class UnaryNode extends Tree
+    operand: Tree
+    constructor(at: Position, operand: Tree)
+        super(at)
+        self.operand = operand
+    end
+    override get precedence(): number return 3 end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:unary(self) end
+end
+
+export class BinaryNode extends Tree
+    static levels: { [string]: number } = { ["+"] = 1, ["-"] = 1, ["*"] = 2, ["/"] = 2, ["^"] = 4 }
+    symbol: string
+    left: Tree
+    right: Tree
+    constructor(at: Position, symbol: string, left: Tree, right: Tree)
+        super(at)
+        self.symbol = symbol
+        self.left = left
+        self.right = right
+    end
+    override get precedence(): number return BinaryNode.levels[self.symbol] end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:binary(self) end
+end
+
+export class AssignNode extends Tree
+    name: string
+    value: Tree
+    constructor(at: Position, name: string, value: Tree)
+        super(at)
+        self.name = name
+        self.value = value
+    end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:assign(self) end
+end
+
+export class BlockNode extends Tree
+    statements: Tree[]
+    constructor(at: Position, statements: Tree[])
+        super(at)
+        self.statements = statements
+    end
+    operator #(): number return #self.statements end
+    override function accept<R>(visitor: Visitor<R>): R return visitor:block(self) end
+end

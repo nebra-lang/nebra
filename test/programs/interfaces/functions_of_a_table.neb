@@ -1,0 +1,12 @@
+local a = { n = 5 }
+function a:d(x: number): number
+    return self.n + x
+end
+function a.f(x: number): number
+    return x * 2
+end
+print(a:d(3), a.f(4))    --> 8	8
+local M = {}
+function M.f(x: number): number return x end
+function M:g(x: number): number return x + M.f(1) end
+print(M.f(1), M:g(1))    --> 1	2

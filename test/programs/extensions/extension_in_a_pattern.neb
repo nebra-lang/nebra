@@ -1,0 +1,31 @@
+class Tree
+    left: Tree?
+end
+class Leaf extends Tree
+end
+class Two extends Tree
+    a: Tree
+    b: Tree
+    constructor(a: Tree, b: Tree) self.a = a self.b = b end
+end
+extend Tree
+    get size(): number
+        return match self
+            case b: Two then 1 + b.a.size + b.b.size
+            case _ then 1
+        end
+    end
+    function depth(): number
+        if self is Two then return 1 + self.a:depth() + self.b.size end
+        return 1
+    end
+    function other(): number
+        return match self
+            case b: Two then b.a:depth()
+            case _ then 1
+        end
+    end
+end
+print(new Two(new Leaf(), new Leaf()).size)    --> 3
+print(new Two(new Leaf(), new Leaf()):depth())    --> 3
+print(new Two(new Leaf(), new Leaf()):other())    --> 1

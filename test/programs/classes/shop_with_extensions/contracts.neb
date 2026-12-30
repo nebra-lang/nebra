@@ -1,0 +1,28 @@
+import { Money } from "money"
+
+export interface Priced
+    method price(): Money
+    method label(): string
+        return `costs {self:price()}`
+    end
+end
+
+export interface Tagged
+    tags: string[]
+    method tagLine(): string
+        return table.concat(self.tags, "/")
+    end
+end
+
+export interface Listed extends Priced, Tagged
+    name: string
+    method label(): string
+        return `{self.name} [{self:tagLine()}] {self:price()}`
+    end
+end
+
+export contract Discount
+    @range(min = 0, max = 100)
+    percent: number
+    reason: string?
+end

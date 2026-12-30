@@ -1,0 +1,25 @@
+class Dog
+    function speak(): string return "wuff" end
+end
+enum Color
+    Red
+    Blue
+end
+extend number
+    function twice(): number return self * 2 end
+    function quad(): number return self:twice():twice() end
+end
+interface Runner
+    method run(color: Color): nil
+        print(new Dog():speak(), (4):twice(), (4):quad())
+        match color
+        case Red then print("red")
+        case Blue then print("blue")
+        end
+    end
+end
+class Impl implements Runner
+end
+new Impl():run(Color.Red)
+--> wuff	8	16
+--> red

@@ -1,0 +1,16 @@
+--! [rules]
+--! strict_nil = true
+class A
+    n: number
+    constructor(n: number = 5) self.n = n end
+    function m(k: number = 1): number return k end
+    static function s(k: number = 1): number return k end
+end
+class B extends A
+end
+class C extends A
+    constructor(n: number?) super(n) end
+end
+local function f(k: number = 1): number return k end
+local x: number? = nil
+print(f(x), new A(x).n, new B(x).n, new C(x).n, new A():m(x), A.s(x))    --> 1	5	5	5	1	1

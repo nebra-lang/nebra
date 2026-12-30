@@ -1,0 +1,95 @@
+export class Position
+    line: number
+    column: number
+
+    constructor(line: number = 1, column: number = 1)
+        self.line = line
+        self.column = column
+    end
+
+    operator ==(other: Position): boolean
+        return self.line == other.line and self.column == other.column
+    end
+
+    function __tostring(): string
+        return `{self.line}:{self.column}`
+    end
+end
+
+export enum Kind
+    Number
+    Name
+    Symbol
+    End
+end
+
+export class Token
+    kind: Kind
+    text: string
+    at: Position
+
+    constructor(kind: Kind, text: string, at: Position)
+        self.kind = kind
+        self.text = text
+        self.at = at
+    end
+end
+
+export class SyntaxError
+    message: string
+    at: Position
+
+    constructor(message: string, at: Position)
+        self.message = message
+        self.at = at
+    end
+
+    static function raise(message: string, at: Position): never
+        error(new SyntaxError(message, at))
+    end
+
+    function __tostring(): string
+        return `{self.at}: {self.message}`
+    end
+end
+
+export class Lexer
+    local text: string
+    local index: number = 1
+    local line: number = 1
+    local start: number = 1
+
+    constructor(text: string)
+        self.text = text
+    end
+
+    get position(): Position
+        return new Position(self.line, self.index - self.start + 1)
+    end
+
+    local function take(pattern: string): string?
+        local found = string.match(self.text, "^" .. pattern, self.index)
+        if found == nil then return nil end
+        self.index = self.index + #found
+        return found
+    end
+
+    function next(): Token
+        while true do
+            if self:take("[ \t]+") == nil then
+                if self:take("\n") == nil then break end
+                self.line++
+                self.start = self.index
+            end
+        end
+        local at = self.position
+        if self.index > #self.text then return new Token(End, "", at) end
+        local number = self:take("%d+%.?%d*")
+        if number ~= nil then return new Token(Number, number, at) end
+        local name = self:take("%a[%w_]*")
+        if name ~= nil then return new Token(Name, name, at) end
+        local symbol = self:take("[%+%-%*/%^%(%)=,]")
+        if symbol ~= nil then return new Token(Symbol, symbol, at) end
+        SyntaxError.raise(`unexpected '{string.sub(self.text, self.index, self.index)}'`, at)
+    end
+end

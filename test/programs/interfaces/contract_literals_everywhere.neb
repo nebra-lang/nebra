@@ -1,0 +1,19 @@
+contract C
+    @range(min = 0)
+    a: number
+end
+local list: C[] = { { a = -1 } }    --!! E404A
+local map: { [string]: C } = { x = { a = -1 } }    --!! E404A
+local v: C = { a = 1 }
+v = { a = -1 }    --!! E404A
+class K
+    f: C = { a = 1 }
+    constructor()
+        self.f = { a = -2 }    --!! E404A
+    end
+    function m(c: C = { a = -3 }): nil end    --!! E404A
+end
+local function p(c: C = { a = -3 }): nil end    --!! E404A
+local u: C | number = { a = -4 }    --!! E404A
+local n: C = { a = (-1) }    --!! E404A
+local o: C = ({ a = -1 })    --!! E404A
