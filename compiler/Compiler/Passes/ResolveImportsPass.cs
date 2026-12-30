@@ -314,7 +314,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         }
 
         return package.Scopes.EnclosingScope(module.ID, out var moduleScope)
-            ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, module.Members, true))
+            ? new ModuleExports(package, moduleScope, ExportedSymbols(package, moduleScope, package.DeclaredModules[moduleScope].SelectMany(block => block.Members), true))
             : null;
     }
 

@@ -448,10 +448,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             }
             case DeclareModuleDecl declareModuleDecl:
             {
-                DeclareSymbol(ctx, scope, declareModuleDecl.ModuleName.Name, SymbolKind.Variable, declareModuleDecl.ID, declareModuleDecl.ModuleName.Span, SymbolFlags.External);
-                StampSide(ctx, scope, declareModuleDecl.ModuleName.Name, declareModuleDecl.Annotations);
-                var moduleScope = pkg.Scopes.NewScope(scope);
-                pkg.Scopes.BindNode(declareModuleDecl.ID, moduleScope);
+                var moduleScope = BindModule(ctx, declareModuleDecl, scope);
 
                 foreach (var member in declareModuleDecl.Members)
                 {
@@ -861,6 +858,32 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
                && !symbol.Flags.HasFlag(SymbolFlags.Intrinsic);
     }
 
+    /// <summary>
+    /// Gives a <c>declare module</c> its symbol and the scope its members are declared in. The name
+    /// of a module is what an import writes after <c>from</c>, not a variable, so the symbol is in
+    /// no scope. Another block for the same module declares its members beside those of the first.
+    /// </summary>
+    private static ScopeID BindModule(PassContext ctx, DeclareModuleDecl module, ScopeID parent)
+    {
+        var pkg = ctx.Pkg!;
+        module.ModuleName.Sym = pkg.Syms.NewSymbol(SymbolKind.Variable, module.ModuleName.Name, parent, TypID.Invalid, module.ID, SymbolFlags.External);
+        if (pkg.Syms.GetByID(module.ModuleName.Sym, out var symbol)) symbol.Side = SideOf(ctx, module.Annotations);
+
+        var scope = pkg.DeclaredModules
+            .Where(declared => declared.Value[0].ModuleName.Name == module.ModuleName.Name && pkg.Scopes.ParentScope(declared.Key, out var declaredIn) && declaredIn == parent)
+            .Select(declared => declared.Key)
+            .FirstOrDefault(ScopeID.Invalid);
+        if (scope == ScopeID.Invalid)
+        {
+            scope = pkg.Scopes.NewScope(parent);
+            pkg.DeclaredModules[scope] = [];
+        }
+
+        pkg.DeclaredModules[scope].Add(module);
+        pkg.Scopes.BindNode(module.ID, scope);
+        return scope;
+    }
+
     private static void DeclareSymbol(PassContext ctx, ScopeID scope, string name, SymbolKind kind, NodeID decl, params SymbolFlags[] flags)
     {
         DeclareSymbol(ctx, scope, name, kind, decl, null, flags);
@@ -885,10 +908,15 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         var pkg = ctx.Pkg!;
         if (!pkg.Scopes.LookupOnlyCurrent(scope, name, out var symId)) return;
         if (!pkg.Syms.GetByID(symId, out var sym)) return;
-        sym.Side = BuiltinAnnotations.ExtractSide(annotations, (ann, badName) =>
+        sym.Side = SideOf(ctx, annotations);
+    }
+
+    private static Side SideOf(PassContext ctx, List<Annotation> annotations)
+    {
+        return BuiltinAnnotations.ExtractSide(annotations, (annotation, badName) =>
         {
             if (!string.IsNullOrEmpty(badName))
-                ctx.Diag.Report(ann.Span, DiagnosticCode.ErrUnknownSideName, badName);
+                ctx.Diag.Report(annotation.Span, DiagnosticCode.ErrUnknownSideName, badName);
         });
     }
 

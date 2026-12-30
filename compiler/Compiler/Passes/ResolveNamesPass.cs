@@ -315,9 +315,6 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
             }
             case DeclareModuleDecl declareModuleDecl:
             {
-                pkg.Scopes.EnclosingScope(declareModuleDecl.ID, out var scope);
-                ResolveNameRef(pc, declareModuleDecl.ModuleName, scope, pkg);
-
                 foreach (var member in declareModuleDecl.Members)
                 {
                     ResolveDeclNames(pc, member, pkg);
