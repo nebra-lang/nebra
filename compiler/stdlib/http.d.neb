@@ -18,7 +18,7 @@ end
 
 --- Options for an HTTP request; every field is optional.
 declare interface HttpOptions
-    --- Request headers.
+    --- Request headers. A name with characters HTTP does not allow, such as a space, raises an error.
     headers: { [string]: string }?
     --- Query parameters appended to the URL.
     query: { [string]: any }?
@@ -26,7 +26,7 @@ declare interface HttpOptions
     body: string?
     --- A value sent as a JSON body, with the matching Content-Type.
     json: any?
-    --- How long to wait for the response, in seconds, 60 when omitted. A request that takes longer raises an error.
+    --- How long to wait for the response, in seconds, 60 when omitted and `math.huge` for no limit. A request that takes longer raises an error, and so does a value of 0 or less.
     timeout: number?
 end
 
@@ -49,7 +49,7 @@ declare interface HttpLib
     function request(method: string, url: string, options: HttpOptions?): HttpResponse
     --- Sends a POST request with `payload` encoded as a JSON body.
     function postjson(url: string, payload: any): HttpResponse
-    --- Downloads a URL into a file, creating missing directories.
+    --- Downloads a URL into a file, creating missing directories. When that fails, a file that was there before stays as it is.
     --- @return number the number of bytes written
     function download(url: string, path: string): number
     --- Downloads a URL and returns its body, like `HttpResponse.body`.

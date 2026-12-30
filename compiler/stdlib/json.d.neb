@@ -6,7 +6,7 @@ declare interface JsonLib
     --- @param value any the value: a table with the keys 1 to n becomes an array, every other one an object, the empty table too; a value JSON does not know, such as a function, becomes `null`
     --- @param pretty boolean? indent the output
     function encode(value: any, pretty: boolean?): string
-    --- Decodes JSON into values: objects become tables with string keys, arrays become lists starting at 1. Invalid JSON raises an error.
+    --- Decodes JSON into values: objects become tables with string keys, arrays become lists starting at 1. Invalid JSON, or text that is not valid UTF-8, raises an error that names the line and column.
     function decode(text: string): any
     --- Encodes a value as indented JSON.
     function pretty(value: any): string

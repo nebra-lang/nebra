@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Nebra.LPS.Tests.Compiler;
 
 namespace Nebra.LPS.Tests.Tooling;
@@ -105,6 +106,45 @@ public sealed class DocsCommandTests
         var page = site!.Modules.Single(candidate => candidate.Name == "m");
         Assert.Equal(module, page.Doc?.Summary);
         Assert.Equal(documented, page.Symbols.Count(symbol => symbol.Doc != null));
+    }
+
+    [Fact]
+    public void EverySymbolOfAPageHasAnIdOfItsOwn()
+    {
+        using var project = new CommandLineProject(("src/main.neb", """
+            --- One.
+            export function area(a: number): number return a end
+            --- Two.
+            export function area(a: number, b: number): number return a * b end
+            export function area_2(): number return 2 end
+            export function _(): number return 3 end
+            export class Box
+                --- One.
+                function set(a: number): number return a end
+                --- Two.
+                function set(a: string): string return a end
+            end
+            """));
+
+        Assert.Equal((0, ""), (project.Run("docs").ExitCode, project.Run("docs").Errors));
+
+        var ids = Regex.Matches(project.Read("docs/html/modules/main.html"), " id=\"([^\"]*)\"").Select(match => match.Groups[1].Value).ToList();
+        Assert.Equal(["Box", "Box-set", "Box-set-2", "area", "area-2", "area-2-2", "symbol"], ids.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("@own/library", "title: \"@own/library\"")]
+    [InlineData("1.0", "title: \"1.0\"")]
+    [InlineData("no", "title: \"no\"")]
+    [InlineData("a\\\\b", "title: \"a\\\\b\"")]
+    [InlineData("My library", "title: My library")]
+    public void TheTitleIsATextInYaml(string name, string title)
+    {
+        using var project = new CommandLineProject(("nebra.toml", $"name = \"{name}\"\n"), ("src/main.neb", "export local x = 1\n"));
+
+        project.Run("docs");
+
+        Assert.Contains(title, project.Read("docs/index.md").Split('\n').Select(line => line.TrimEnd('\r')));
     }
 
     [Fact]

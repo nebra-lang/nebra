@@ -70,18 +70,39 @@ public sealed class FS
     {
         if (Directory.Exists(source))
         {
-            CopyDirectory(source, destination);
+            DirectoryTree.Of(source).CopyTo(destination);
             return;
         }
+
+        if (IsSameFile(source, destination)) throw new IOException($"'{source}' and '{destination}' are the same file");
         CreateParent(destination);
         File.Copy(source, destination, overwrite: true);
     }
 
+    /// <summary>
+    /// Renames a file or directory. A link is renamed itself, so it may go into the directory it
+    /// leads to, but not take the place of the file it leads to: nothing would be left of that.
+    /// </summary>
     [NebraExport("move")]
     public static void Move(string source, string destination)
     {
-        if (Directory.Exists(source)) Directory.Move(source, destination);
-        else File.Move(source, destination, overwrite: true);
+        var isLink = new FileInfo(Path.TrimEndingDirectorySeparator(source)).LinkTarget != null;
+        if (!Directory.Exists(source))
+        {
+            if (isLink && IsSameFile(source, destination) && new FileInfo(destination).LinkTarget == null)
+                throw new IOException($"'{source}' is a link to '{destination}' and cannot replace it");
+            File.Move(source, destination, overwrite: true);
+            return;
+        }
+
+        if (!isLink && DirectoryTree.IsInside(DirectoryTree.RealPath(destination), DirectoryTree.RealPath(source)))
+            throw new IOException($"the directory '{source}' cannot be moved into itself, to '{destination}'");
+        Directory.Move(source, destination);
+    }
+
+    private static bool IsSameFile(string source, string destination)
+    {
+        return File.Exists(source) && File.Exists(destination) && DirectoryTree.RealPath(source) == DirectoryTree.RealPath(destination);
     }
 
     [NebraExport("listFiles")]
@@ -112,19 +133,4 @@ public sealed class FS
 
     [NebraExport("extname")]
     public static string Extname(string path) => Path.GetExtension(path);
-
-    private static void CopyDirectory(string source, string destination)
-    {
-        Directory.CreateDirectory(destination);
-        foreach (var file in Directory.EnumerateFiles(source))
-        {
-            var target = Path.Combine(destination, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: true);
-        }
-        foreach (var dir in Directory.EnumerateDirectories(source))
-        {
-            var target = Path.Combine(destination, Path.GetFileName(dir));
-            CopyDirectory(dir, target);
-        }
-    }
 }

@@ -28,7 +28,13 @@ internal static class Trampoline
     /// Runs the call in the build <c>nebra use</c> selected, if there is one, and returns its exit
     /// code; <c>null</c> when the call is to be handled here.
     /// </summary>
-    public static int? TryForward(string[] args, string? home = null)
+    /// <param name="args">The arguments of the call.</param>
+    /// <param name="home">The directory the selection is kept in, by default the one of the user.</param>
+    /// <param name="replacesProcess">
+    /// Whether the build takes the place of this process where the system can do that. Whoever ends
+    /// this process ends the build with it then.
+    /// </param>
+    public static int? TryForward(string[] args, string? home = null, bool replacesProcess = false)
     {
         if (args.Length > 0 && LocalCommands.Contains(args[0].ToLowerInvariant())) return null;
         if (Environment.GetEnvironmentVariable(ForwardedVariable) == "1") return null;
@@ -50,6 +56,8 @@ internal static class Trampoline
 
         try
         {
+            if (replacesProcess && !OperatingSystem.IsWindows()) ProcessReplacement.Start(start);
+
             using var process = Process.Start(start)!;
             Console.CancelKeyPress += (_, e) => e.Cancel = true;
             process.WaitForExit();

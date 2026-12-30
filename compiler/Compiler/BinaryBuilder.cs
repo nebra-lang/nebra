@@ -44,12 +44,15 @@ internal sealed class BinaryBuilder(string workingDirectory)
 
     /// <summary>
     /// The path of the file the program starts with, relative to the output directory, or null
-    /// when there is none: the configured entry, or the same names <c>nebra run</c> looks for.
+    /// when there is none: the same one <c>nebra run</c> starts.
     /// </summary>
-    public string? FindEntry(Config config)
+    /// <param name="config">The settings of the project.</param>
+    /// <param name="only">The output of the only source, if there is no more than one.</param>
+    public string? FindEntry(Config config, string? only = null)
     {
-        string[] candidates = OutputLayout.EntryOf(config) is { } entry ? [entry] : ["main.lua", "index.lua", "init.lua"];
-        return candidates.FirstOrDefault(candidate => File.Exists(Path.Combine(OutputDirectory, candidate)));
+        var written = Directory.EnumerateFiles(OutputDirectory, "*.lua", SearchOption.AllDirectories).ToHashSet(SourcePaths.Comparer);
+        var entry = ProgramEntry.Find(config.Entry, OutputDirectory, written, only);
+        return entry == null ? null : Path.GetRelativePath(OutputDirectory, entry).Replace('\\', '/');
     }
 
     /// <summary>

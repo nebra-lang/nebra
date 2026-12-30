@@ -109,9 +109,28 @@ public static class Registry
         var url = EffectiveUrl();
         var json = await Http.GetStringAsync(url);
         var parsed = Parse(json);
-        Directory.CreateDirectory(Path.GetDirectoryName(IndexCachePath)!);
-        await File.WriteAllTextAsync(IndexCachePath, json);
+        await CacheAsync(json);
         return parsed;
+    }
+
+    /// <summary>
+    /// Replaces the cached index in one step, as another <c>nebra</c> may read it now. That it cannot
+    /// be cached is no reason to fail: the index was downloaded.
+    /// </summary>
+    private static async Task CacheAsync(string json)
+    {
+        var unfinished = $"{IndexCachePath}.{Guid.NewGuid():N}";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(IndexCachePath)!);
+            await File.WriteAllTextAsync(unfinished, json);
+            File.Move(unfinished, IndexCachePath, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            await Console.Error.WriteLineAsync($"warning: the registry index could not be cached: {exception.Message}");
+            if (File.Exists(unfinished)) File.Delete(unfinished);
+        }
     }
 
     private static bool TryReadFreshCache(out Dictionary<string, string> result)

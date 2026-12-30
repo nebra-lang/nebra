@@ -102,6 +102,63 @@ public sealed class HttpLibraryTests : IDisposable
         Check("assert(http.get(url, { timeout = math.huge }).status == 200)", _ => { });
     }
 
+    [Theory]
+    [InlineData("timeout = 0", "the timeout has to be a number of seconds above 0, but it is 0")]
+    [InlineData("timeout = -1.5", "the timeout has to be a number of seconds above 0, but it is -1.5")]
+    [InlineData("timeout = 0/0", "the timeout has to be a number of seconds above 0")]
+    [InlineData("timeout = 'soon'", "the timeout has to be a number of seconds above 0, but it is soon")]
+    [InlineData("headers = { ['a b'] = 'x' }", "'a b' is no name of a header")]
+    [InlineData("headers = { [''] = 'x' }", "'' is no name of a header")]
+    [InlineData("headers = { ['X-Ä'] = 'x' }", "'X-Ä' is no name of a header")]
+    [InlineData("headers = { ['X-A:'] = 'x' }", "'X-A:' is no name of a header")]
+    [InlineData("headers = { ['X-A'] = 'x\\r\\nX-B: y' }", "the header 'X-A' holds a line break")]
+    [InlineData("headers = { 'X-A: 1' }", "the option 'headers' has to be a table of names and their values")]
+    [InlineData("query = 'a=1'", "the option 'query' has to be a table of names and their values")]
+    public void OptionsThatCannotBeUsedAreErrors(string options, string message)
+    {
+        var requests = 0;
+        Check($$"""
+            for _, call in ipairs({ http.get, http.post, http.put, http.patch, http.delete }) do
+                local succeeded, message = pcall(call, url, { {{options}} })
+                assert(not succeeded and message:find([[{{message}}]], 1, true), message)
+            end
+            """, _ => requests++);
+        Assert.Equal(0, requests);
+    }
+
+    [Fact]
+    public void HeadersOfTheBodyAndEmptyOptionsAreFine()
+    {
+        Check("""
+            assert(http.get(url, { headers = {}, query = {}, timeout = 5 }).ok)
+            assert(http.get(url, { headers = { ["Content-Type"] = "text/plain", ["x-a.b~1"] = "a\tb" } }).body == "a\tb")
+            assert(http.post(url, { body = "a", headers = { ["Content-Length"] = "17" } }).ok)
+            """, context => Reply(context, Encoding.UTF8.GetBytes(context.Request.Headers["x-a.b~1"] ?? "")));
+    }
+
+    [Fact]
+    public void ADownloadThatBreaksOffKeepsTheFile()
+    {
+        var directory = Directory.CreateTempSubdirectory("nebra-download-test").FullName;
+        var path = Path.Combine(directory, "file.txt");
+        File.WriteAllText(path, "before");
+
+        Check($$"""
+            assert(not pcall(http.download, url .. "broken", [[{{path}}]]))
+            local file = io.open([[{{path}}]]) assert(file:read("a") == "before") file:close()
+            assert(http.download(url, [[{{path}}]]) == 3)
+            """, context =>
+        {
+            context.Response.ContentLength64 = context.Request.Url!.AbsolutePath == "/broken" ? 100 : 3;
+            context.Response.OutputStream.Write("new"u8);
+            context.Response.OutputStream.Flush();
+            if (context.Response.ContentLength64 == 100) context.Response.Abort();
+        });
+
+        Assert.Equal("new", File.ReadAllText(path));
+        Directory.Delete(directory, recursive: true);
+    }
+
     [Fact]
     public void ABodyIsSentAndReceivedUnchanged()
     {

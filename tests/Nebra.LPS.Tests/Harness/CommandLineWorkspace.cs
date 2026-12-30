@@ -113,17 +113,26 @@ internal sealed class CommandLineWorkspace : IDisposable
         return result;
     }
 
-    private Result Start(string program, string directory, string[] arguments)
+    /// <summary>Starts <c>nebra</c> with <paramref name="arguments"/> in <paramref name="directory"/> without waiting for its end.</summary>
+    public RunningCommand Begin(string directory, params string[] arguments)
     {
-        var start = new ProcessStartInfo(program)
-        {
-            WorkingDirectory = PathOf(directory),
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
+        return new RunningCommand(StartInfo("dotnet", directory, [Path.Combine(AppContext.BaseDirectory, "nebra.dll"), .. arguments]));
+    }
+
+    private ProcessStartInfo StartInfo(string program, string directory, string[] arguments)
+    {
+        var start = new ProcessStartInfo(program) { WorkingDirectory = PathOf(directory) };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         foreach (var (name, value) in _environment) start.Environment[name] = value;
+        return start;
+    }
+
+    private Result Start(string program, string directory, string[] arguments)
+    {
+        var start = StartInfo(program, directory, arguments);
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
 
         using var process = Process.Start(start)!;
         process.StandardInput.Close();

@@ -182,8 +182,46 @@ public sealed class InstallTests : IDisposable
         Assert.DoesNotContain("warning", _workspace.Succeed("app", "install").Errors);
 
         WriteManifest("[dependencies]\ncore = \"github:own/core@1.0.0\"\nplugin = \"github:own/plugin\"\n");
-        Assert.Contains("'core' requested twice", _workspace.Succeed("app", "install").Errors);
+        var errors = _workspace.Succeed("app", "install").Errors;
+        Assert.Contains("'core' requested twice", errors);
+        Assert.Contains("The one your project declares is used", errors);
         Assert.Equal("v1.0.0", _workspace.Read("app/nebra_modules/core/version.txt"));
+    }
+
+    [Fact]
+    public void AConflictBetweenPackagesIsDecidedInTheManifest()
+    {
+        Commit("own/core", "v1.0.0", "name = \"core\"\n");
+        Commit("own/core", "v2.0.0", "name = \"core\"\n");
+        Commit("own/first", null, "name = \"first\"\n[dependencies]\ncore = \"github:own/core@^1\"\n");
+        Commit("own/second", null, "name = \"second\"\n[dependencies]\ncore = \"github:own/core@^2\"\n");
+        WriteManifest("[dependencies]\nfirst = \"github:own/first\"\nsecond = \"github:own/second\"\n");
+
+        var errors = _workspace.Succeed("app", "install").Errors;
+
+        Assert.Contains("'github:own/core@^2' in the nebra.toml of 'second'", errors);
+        Assert.Contains("Add 'core' to the dependencies in nebra.toml to choose one", errors);
+    }
+
+    [Fact]
+    public void MissingPeersAreReportedWithoutAnyOtherDependency()
+    {
+        WriteManifest("[peer_dependencies]\ncore = \">=2.0.0\"\n");
+
+        var result = _workspace.Succeed("app", "install");
+
+        Assert.Contains("this project needs 'core' (>=2.0.0), which is not installed", result.Errors);
+        Assert.Contains("No dependencies.", result.Output);
+    }
+
+    [Fact]
+    public void APackageIsNotAddedAsDevelopmentAndPeerDependencyAtOnce()
+    {
+        Commit("own/lib", null, "name = \"lib\"\n");
+        WriteManifest("name = \"app\"\n");
+
+        Assert.Contains("exclude each other", _workspace.Fail("app", "add", "github:own/lib", "--dev", "--peer").Errors);
+        Assert.Equal("name = \"app\"\n", _workspace.Read("app/nebra.toml"));
     }
 
     [Theory]
@@ -248,5 +286,48 @@ public sealed class InstallTests : IDisposable
 
         Assert.True(_workspace.Exists("app/nebra_modules/part/nebra.toml"));
         Assert.Equal(isLinked, new DirectoryInfo(_workspace.PathOf("app/nebra_modules/part")).LinkTarget != null);
+    }
+
+    [Theory]
+    [InlineData("maths", "init.d.neb", "lua-math", true)]
+    [InlineData("maths", "types.d.neb", "lua-math", true)]
+    [InlineData("maths", "types.d.neb", "socket", false)]
+    [InlineData("lua-math", "init.d.neb", "lua-math", false)]
+    [InlineData("lua-math", "init.d.neb", "lua-math/vector", false)]
+    public void TypesDeclaredForAnotherModuleAreReported(string name, string file, string module, bool isReported)
+    {
+        _workspace.Write("math/nebra.toml", "name = \"lua-math\"\n");
+        _workspace.Write("math/init.lua", "return { half = function(x) return x / 2 end }\n");
+        _workspace.Write("math/" + file, $"-- declare module \"other\"\ndeclare module \"{module}\"\n    function half(x: number): number\nend\n");
+        _workspace.Write("app/nebra.toml", $"name = \"app\"\n[dependencies]\n{name} = \"file:../math\"\n");
+
+        var warning = $"warning: the types of 'maths' are declared for the module 'lua-math', which is not found when the program runs. Import it as 'maths', or name the dependency 'lua-math' in nebra.toml.";
+        Assert.Equal(isReported, _workspace.Succeed("app", "install").Errors.Contains(warning, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void APackageUnderAnotherNameIsImportedByIt()
+    {
+        _workspace.Write("math/nebra.toml", "name = \"lua-math\"\n");
+        _workspace.Write("math/init.lua", "return { half = function(x) return x / 2 end }\n");
+        _workspace.Write("math/init.d.neb", "declare module \"lua-math\"\n    function half(x: number): number\nend\n");
+        _workspace.Write("app/nebra.toml", "name = \"app\"\n[dependencies]\nmaths = \"file:../math\"\n");
+        _workspace.Write("app/src/main.neb", "import { half } from \"maths\"\nprint(half(3))\n");
+
+        _workspace.Succeed("app", "install");
+        Assert.Equal("1.5", _workspace.Succeed("app", "run").Output.Trim());
+
+        _workspace.Write("app/src/main.neb", "import { half } from \"maths\"\nprint(half(\"a\"))\n");
+        Assert.Contains("E2001", _workspace.Fail("app", "build").Errors);
+    }
+
+    [Fact]
+    public void ModulesOfTheHostMayHaveAnyName()
+    {
+        _workspace.Write("types/nebra.toml", "name = \"host-types\"\ntypes_only = true\n");
+        _workspace.Write("types/init.d.neb", "declare module \"host\"\n    function stop(): nil\nend\n");
+        _workspace.Write("app/nebra.toml", "name = \"app\"\n[dependencies]\ntypes = \"file:../types\"\n");
+
+        Assert.DoesNotContain("warning", _workspace.Succeed("app", "install").Errors);
     }
 }

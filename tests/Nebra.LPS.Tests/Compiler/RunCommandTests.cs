@@ -16,6 +16,51 @@ public sealed class RunCommandTests
         Assert.Equal((0, "3\ta\nb\t\"\\ä\t\n", ""), (exitCode, output.ReplaceLineEndings("\n"), error));
     }
 
+    [Theory]
+    [InlineData("main", "--verbose", "--", "x")]
+    [InlineData("main", "word", "src/other.neb", "missing.neb")]
+    [InlineData("main", "--config", "data.toml", "--help")]
+    [InlineData("other", "--config", "data.toml", "")]
+    [InlineData("other", "word", "src/main.neb", "--help")]
+    [InlineData("other", "", "--", "missing.toml")]
+    public void WhatFollowsTheFilesIsForTheProgram(string program, params string[] arguments)
+    {
+        const string source = "print(\"PROGRAM\", table.concat(arg, \"|\"))\n";
+        using var project = new CommandLine(("nebra.toml", Settings), ("src/main.neb", source.Replace("PROGRAM", "main")), ("src/other.neb", source.Replace("PROGRAM", "other")));
+        string[] file = program == "other" ? ["src/other.neb"] : [];
+
+        Assert.Equal($"{program}\t{string.Join('|', arguments)}", project.Run(["run", .. file, .. arguments]).Output.TrimEnd('\r', '\n'));
+        Assert.Equal($"{program}\t{string.Join('|', arguments)}", project.Run(["run", .. file, "--", .. arguments]).Output.TrimEnd('\r', '\n'));
+    }
+
+    [Fact]
+    public void WhatAnEarlierBuildLeftIsNotTheProgram()
+    {
+        using var project = new CommandLine(("nebra.toml", Settings), ("src/main.neb", "print(\"old\")\n"));
+        Assert.Equal("old", project.Run("run").Output.Trim());
+
+        File.Move(project.PathOf("src/main.neb"), project.PathOf("src/game.neb"));
+        project.Write("src/game.neb", "print(\"new\")\n");
+        Assert.Equal("new", project.Run("run").Output.Trim());
+
+        project.Write("src/other.neb", "print(\"other\")\n");
+        var undecided = project.Run("run");
+        Assert.Equal((1, ""), (undecided.ExitCode, undecided.Output));
+        Assert.Contains("Set `entry` in nebra.toml, or add a main.neb, index.neb or init.neb to 'src'.", undecided.Error);
+
+        project.Write("nebra.toml", "entry = \"main.neb\"\n" + Settings);
+        Assert.Contains("entry 'main.neb' not found in 'src'", project.Run("run").Error);
+    }
+
+    [Fact]
+    public void AnAssetCanBeTheProgram()
+    {
+        using var project = new CommandLine(("nebra.toml", Settings + "[assets]\n\"start.lua\" = \"main.lua\"\n"),
+            ("start.lua", "print(require('game').name)\n"), ("src/game.neb", "export local name = \"asset\"\n"), ("src/other.neb", ""));
+
+        Assert.Equal("asset", project.Run("run").Output.Trim());
+    }
+
     [Fact]
     public void WithoutArgumentsTheListIsEmpty()
     {

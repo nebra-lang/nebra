@@ -14,6 +14,7 @@ namespace Nebra;
 internal static class Upgrader
 {
     private const string GithubReleasesLatestUrl = "https://api.github.com/repos/nebra-lang/nebra/releases/latest";
+    private const string BuildGuide = "https://nebra-lang.github.io/docs/getting-started/installation#building-from-source";
     private const string UserAgent = "nebra-cli";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan NotifyTimeout = TimeSpan.FromSeconds(2);
@@ -61,14 +62,15 @@ internal static class Upgrader
         if (assetName == null)
         {
             await Console.Error.WriteLineAsync(
-                $"No prebuilt release asset available for {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}). Build from source instead.");
+                $"There is no prebuilt nebra for {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}). Build it from its sources: {BuildGuide}");
             return 1;
         }
 
         var asset = release.Assets?.FirstOrDefault(a => a.Name == assetName);
         if (asset == null)
         {
-            await Console.Error.WriteLineAsync($"Release '{release.TagName}' has no asset named '{assetName}'.");
+            var hint = OperatingSystem.IsMacOS() ? " The archive for macOS can follow later than the release, so try again in a while." : "";
+            await Console.Error.WriteLineAsync($"Release '{release.TagName}' has no asset named '{assetName}'.{hint}");
             return 1;
         }
 
@@ -541,22 +543,19 @@ internal static class Upgrader
 
     private static string? PickAssetForPlatform()
     {
-        var arch = RuntimeInformation.OSArchitecture switch
-        {
-            Architecture.X64 => "x64",
-            Architecture.Arm64 => "arm64",
-            _ => null
-        };
-        if (arch == null) return null;
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-            return $"nebra-linux-{arch}.tar.gz";
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            return arch == "arm64" ? "nebra-osx-arm64.tar.gz" : null;
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            return $"nebra-win-{arch}.zip";
-        return null;
+        var system = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : OperatingSystem.IsLinux() ? "linux" : "";
+        return AssetNameFor(system, RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant());
     }
+
+    /// <summary>
+    /// The archive of a release for a system and its processor, as the runtime identifiers of .NET
+    /// name them, or <c>null</c> when <c>release.yml</c> builds none, as for Macs with an Intel processor.
+    /// </summary>
+    internal static string? AssetNameFor(string system, string processor) => (system, processor) switch
+    {
+        ("linux" or "win", "x64" or "arm64") or ("osx", "arm64") => $"nebra-{system}-{processor}{(system == "win" ? ".zip" : ".tar.gz")}",
+        _ => null,
+    };
 
     private static void ReplaceBinary(string currentPath, string newBinary)
     {

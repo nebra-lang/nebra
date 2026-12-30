@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Unicode;
 using Nebra.Runtime.Bindings;
 
 namespace Nebra.Runtime.Library;
@@ -44,18 +45,65 @@ public sealed class JSON
     /// string keys; arrays become 1-indexed array-tables.
     /// </summary>
     [NebraExport("decode")]
-    public static object? Decode(string json)
+    public static object? Decode(byte[] json)
     {
+        var text = json.AsMemory();
+        while (text.Span.StartsWith(Encoding.UTF8.Preamble)) text = text[Encoding.UTF8.Preamble.Length..];
+        if (FirstInvalidByte(text.Span) is { } invalid) throw new FormatException($"{PlaceOf(text.Span, invalid)}: the text is not valid UTF-8 here");
+
         try
         {
-            using var document = JsonDocument.Parse(json.TrimStart('\uFEFF'), new JsonDocumentOptions { MaxDepth = MaxDecodedDepth });
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = MaxDecodedDepth });
             return ReadElement(document.RootElement);
         }
         catch (JsonException exception)
         {
             throw new FormatException(DescribeSyntaxError(exception));
         }
+        catch (InvalidOperationException) when (FirstUnreadableText(text.Span) is { } unreadable)
+        {
+            throw new FormatException($"{PlaceOf(text.Span, unreadable)}: an escape in this text, such as \\ud83d, is only half of a character");
+        }
     }
+
+    private static int? FirstInvalidByte(ReadOnlySpan<byte> text)
+    {
+        if (Utf8.IsValid(text)) return null;
+
+        var position = 0;
+        while (Rune.DecodeFromUtf8(text[position..], out _, out var length) == OperationStatus.Done) position += length;
+        return position;
+    }
+
+    /// <summary>Where the first name or value begins whose escapes stand for no text, or <c>null</c> when all of them do.</summary>
+    private static int? FirstUnreadableText(ReadOnlySpan<byte> text)
+    {
+        var reader = new Utf8JsonReader(text, new JsonReaderOptions { MaxDepth = MaxDecodedDepth });
+        while (reader.Read())
+        {
+            if (reader.TokenType is not (JsonTokenType.String or JsonTokenType.PropertyName)) continue;
+
+            try
+            {
+                reader.GetString();
+            }
+            catch (InvalidOperationException)
+            {
+                return (int)reader.TokenStartIndex;
+            }
+        }
+
+        return null;
+    }
+
+    private static string PlaceOf(ReadOnlySpan<byte> text, int position)
+    {
+        var before = text[..position];
+        return PlaceOf(before.Count((byte)'\n'), position - before.LastIndexOf((byte)'\n') - 1);
+    }
+
+    /// <summary>Names a place counted from 1, as editors do.</summary>
+    private static string PlaceOf(long? line, long? column) => $"invalid JSON in line {line + 1}, column {column + 1}";
 
     [NebraExport("pretty")]
     public static string Pretty(object? value) => Encode(value, pretty: true);
@@ -131,10 +179,9 @@ public sealed class JSON
         }
     }
 
-    /// <summary>Names the place of a syntax error counted from 1, as editors do.</summary>
     private static string DescribeSyntaxError(JsonException exception)
     {
-        var place = $"invalid JSON in line {exception.LineNumber + 1}, column {exception.BytePositionInLine + 1}";
+        var place = PlaceOf(exception.LineNumber, exception.BytePositionInLine);
         var details = exception.Message.IndexOf(" LineNumber:", StringComparison.Ordinal);
         return $"{place}: {(details < 0 ? exception.Message : exception.Message[..details])}";
     }

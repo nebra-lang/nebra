@@ -120,15 +120,6 @@ public sealed class OutputLayout
     public string? OutputPathOf(string file, string outputDirectory) =>
         SourcePaths.ModuleBelow(BaseDirectory, file) is { } module ? Path.GetFullPath(Path.Combine(outputDirectory, module + ".lua")) : null;
 
-    /// <summary>The Lua file of the <c>entry</c> of <paramref name="config"/>, relative to the output directory, or <c>null</c> without one.</summary>
-    public static string? EntryOf(Config config) => config.Entry switch
-    {
-        null or "" => null,
-        var entry when entry.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) => Path.ChangeExtension(entry, ".lua"),
-        var entry when entry.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) => entry,
-        var entry => entry + ".lua",
-    };
-
     /// <summary>What became of <paramref name="directories"/> in <paramref name="outputDirectory"/>, for those that are written.</summary>
     public IEnumerable<string> WrittenTo(string outputDirectory, params IEnumerable<string> directories) => directories
         .Select(Path.GetFullPath)

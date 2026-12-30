@@ -1,5 +1,6 @@
 -- Console / prompt utilities. Accessible as the global `console`.
 -- Interactive prompts fall back to defaults when stdin/stdout is redirected.
+-- The output has colors only on a terminal, and none when the variable NO_COLOR is set.
 
 --- An animated spinner, as returned by `console.spinner`. Call its methods with `:`.
 declare interface Spinner

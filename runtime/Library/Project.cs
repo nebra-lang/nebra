@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Reflection;
-using System.Text;
 using Nebra.Runtime.Bindings;
 
 namespace Nebra.Runtime.Library;
@@ -63,15 +61,14 @@ public sealed class Project
     }
 
     /// <summary>
-    /// Writes a <c>nebra.toml</c> file from a plain table. Supports scalar keys, nested
-    /// tables, and <c>dependencies</c> / <c>dev_dependencies</c> / <c>peer_dependencies</c>
-    /// which are emitted as dedicated <c>[section]</c> blocks.
+    /// Writes a <c>nebra.toml</c> file from a plain table. A table in it becomes a <c>[section]</c>,
+    /// a list or a setting known to be one, such as <c>globals</c>, a list.
     /// </summary>
     [NebraExport("writeConfig")]
     public static void WriteConfig(string path, IDictionary<string, object?> settings)
     {
         FS.CreateParent(path);
-        File.WriteAllText(path, EmitToml(settings));
+        File.WriteAllText(path, ConfigText.Of(settings));
     }
 
     /// <summary>
@@ -166,79 +163,5 @@ public sealed class Project
             System.Console.Error.WriteLine(exception.Message);
             return ProgramNotFound;
         }
-    }
-
-    private static string EmitToml(IDictionary<string, object?> settings)
-    {
-        var sb = new StringBuilder();
-        var sections = new List<(string Name, IDictionary<string, object?> Values)>();
-
-        foreach (var (key, value) in settings)
-        {
-            if (value is IDictionary<string, object?> subDict)
-            {
-                sections.Add((key, subDict));
-                continue;
-            }
-            EmitKeyValue(sb, key, value);
-        }
-
-        foreach (var (name, values) in sections)
-        {
-            sb.Append('\n');
-            sb.Append('[').Append(EscapeKey(name)).Append(']').Append('\n');
-            foreach (var (key, value) in values)
-                EmitKeyValue(sb, key, value);
-        }
-
-        return sb.ToString();
-    }
-
-    private static void EmitKeyValue(StringBuilder sb, string key, object? value)
-    {
-        sb.Append(EscapeKey(key)).Append(" = ").Append(EmitValue(value)).Append('\n');
-    }
-
-    private static string EmitValue(object? value)
-    {
-        switch (value)
-        {
-            case null: return "\"\"";
-            case bool b: return b ? "true" : "false";
-            case long l: return l.ToString(CultureInfo.InvariantCulture);
-            case int i: return i.ToString(CultureInfo.InvariantCulture);
-            case double d: return d.ToString(CultureInfo.InvariantCulture);
-            case float f: return f.ToString(CultureInfo.InvariantCulture);
-            case string or byte[]: return EscapeString(ValueText.Of(value));
-            case IDictionary<string, object?> dict:
-            {
-                var parts = dict.Select(kv => $"{EscapeKey(kv.Key)} = {EmitValue(kv.Value)}");
-                return "{ " + string.Join(", ", parts) + " }";
-            }
-            case System.Collections.IList list:
-            {
-                var items = new List<string>();
-                foreach (var item in list) items.Add(EmitValue(item));
-                return "[" + string.Join(", ", items) + "]";
-            }
-            default: return EscapeString(ValueText.Of(value));
-        }
-    }
-
-    private static string EscapeKey(string key)
-    {
-        var isBare = key.Length > 0 && key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-');
-        return isBare ? key : EscapeString(key);
-    }
-
-    private static string EscapeString(string value)
-    {
-        var escaped = value
-            .Replace("\\", "\\\\")
-            .Replace("\"", "\\\"")
-            .Replace("\n", "\\n")
-            .Replace("\r", "\\r")
-            .Replace("\t", "\\t");
-        return "\"" + escaped + "\"";
     }
 }

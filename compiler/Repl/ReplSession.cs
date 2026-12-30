@@ -305,6 +305,7 @@ internal sealed partial class ReplSession : IDisposable
 
         var isModule = file.Hir.Return == null;
         var evaluation = _runtime.Evaluate(file.GeneratedLua!, "@" + chunk, isModule ? input.Path : null);
+        _runtime.FinishOutput();
         if (evaluation.Error != null) return new ReplResult([], ["error: " + _locations.Translate(evaluation.Error)]);
 
         Remember(file, input);

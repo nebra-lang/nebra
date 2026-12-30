@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using Nebra.Runtime;
 
 namespace Nebra;
 
@@ -8,7 +8,7 @@ namespace Nebra;
 /// </summary>
 internal sealed class TemporaryDirectory : IDisposable
 {
-    private readonly List<PosixSignalRegistration> _signals = [];
+    private readonly TerminationHandler _termination;
 
     public string Path { get; }
 
@@ -16,16 +16,12 @@ internal sealed class TemporaryDirectory : IDisposable
     public TemporaryDirectory(string prefix)
     {
         Path = Directory.CreateTempSubdirectory(prefix + "-").FullName;
-        foreach (var signal in new[] { PosixSignal.SIGINT, PosixSignal.SIGTERM, PosixSignal.SIGHUP })
-        {
-            _signals.Add(PosixSignalRegistration.Create(signal, _ => Delete()));
-        }
+        _termination = new TerminationHandler(Delete);
     }
 
     public void Dispose()
     {
-        foreach (var signal in _signals) signal.Dispose();
-        _signals.Clear();
+        _termination.Dispose();
         Delete();
     }
 

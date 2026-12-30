@@ -59,7 +59,7 @@ public sealed class Installer
             var lockfile = opts.UpdatedPackages == null ? null : Lockfile.Load(LockfilePath(projectDir));
             RequireKnown(opts.UpdatedPackages ?? [], config, lockfile);
             var graph = await new DependencyResolver(projectDir, lockfile, opts).ResolveAsync(config);
-            return Apply(graph, config, projectDir, opts);
+            return Apply(graph, config, projectDir, opts, () => SaveLockfile(graph, projectDir, opts));
         });
     }
 
@@ -77,16 +77,8 @@ public sealed class Installer
             if (!PackageName.IsValid(name))
                 throw new PackageManagerException($"'{specString}' names itself '{name}', which is not a valid package name");
 
-            var manifestPath = Path.Combine(projectDir, PackageManifest.FileName);
-            var manifest = await File.ReadAllTextAsync(manifestPath);
-            foreach (var other in GroupsReplacedBy(group))
-            {
-                DependenciesOf(config, other).Remove(name);
-                manifest = ManifestEditor.Remove(manifest, name, other) ?? manifest;
-            }
-
+            foreach (var other in GroupsReplacedBy(group)) DependenciesOf(config, other).Remove(name);
             DependenciesOf(config, group)[name] = specString;
-            manifest = ManifestEditor.AddOrUpdate(manifest, group, name, specString);
 
             var updating = new InstallOptions
             {
@@ -96,31 +88,72 @@ public sealed class Installer
                 UpdatedPackages = [name],
             };
             var graph = await new DependencyResolver(projectDir, lockfile, updating).ResolveAsync(config);
-
-            await File.WriteAllTextAsync(manifestPath, manifest);
-            Console.WriteLine($"Added {name} -> {specString}");
-            return Apply(graph, config, projectDir, updating);
+            return Apply(graph, config, projectDir, updating, () =>
+            {
+                ChangeManifest(graph, projectDir, updating, manifest => Added(manifest, name, specString, group));
+                Console.WriteLine($"Added {name} -> {specString}");
+            });
         });
     }
 
-    /// <summary>Removes a dependency from the <c>nebra.toml</c> of the project and from <c>nebra_modules/</c>.</summary>
-    public async Task<int> RemoveAsync(string name, Config config, string projectDir, InstallOptions opts)
+    /// <summary>
+    /// Removes a dependency from the <c>nebra.toml</c> of the project and from <c>nebra_modules/</c>.
+    /// Nothing is changed when that fails.
+    /// </summary>
+    public Task<int> RemoveAsync(string name, Config config, string projectDir, InstallOptions opts)
     {
-        var exitCode = await ReportErrorsAsync(async () =>
+        return ReportErrorsAsync(async () =>
         {
             var key = DependencyNamed(config, name)
                       ?? throw new PackageManagerException($"'{name}' is not a declared dependency.");
-
-            var manifestPath = Path.Combine(projectDir, PackageManifest.FileName);
-            var manifest = ManifestEditor.Remove(await File.ReadAllTextAsync(manifestPath), key, DependencyGroup.Runtime, DependencyGroup.Dev, DependencyGroup.Peer)
-                           ?? throw new PackageManagerException($"'{key}' is declared in a file nebra.toml extends; remove it there.");
-
-            await File.WriteAllTextAsync(manifestPath, manifest);
+            Removed(await File.ReadAllTextAsync(ManifestPath(projectDir)), key);
             foreach (var dependencies in new[] { config.Dependencies, config.DevDependencies, config.PeerDependencies }) dependencies.Remove(key);
-            Console.WriteLine(key == name ? $"Removed {name}" : $"Removed {key} (added as '{name}')");
-            return 0;
+
+            var lockfile = Lockfile.Load(LockfilePath(projectDir));
+            var graph = await new DependencyResolver(projectDir, lockfile, opts).ResolveAsync(config);
+            return Apply(graph, config, projectDir, opts, () =>
+            {
+                ChangeManifest(graph, projectDir, opts, manifest => Removed(manifest, key));
+                Console.WriteLine(key == name ? $"Removed {name}" : $"Removed {key} (added as '{name}')");
+            });
         });
-        return exitCode == 0 ? await InstallAsync(config, projectDir, opts) : exitCode;
+    }
+
+    private static string Added(string manifest, string name, string specifier, DependencyGroup group)
+    {
+        foreach (var other in GroupsReplacedBy(group)) manifest = ManifestEditor.Remove(manifest, name, other) ?? manifest;
+        return ManifestEditor.AddOrUpdate(manifest, group, name, specifier);
+    }
+
+    private static string Removed(string manifest, string name)
+    {
+        return ManifestEditor.Remove(manifest, name, DependencyGroup.Runtime, DependencyGroup.Dev, DependencyGroup.Peer)
+               ?? throw new PackageManagerException($"'{name}' is declared in a file nebra.toml extends; remove it there.");
+    }
+
+    /// <summary>
+    /// Writes <c>nebra.toml</c>, as it is now with <paramref name="change"/>, and the lockfile that
+    /// belongs to it: both of them, or none when one cannot be written.
+    /// </summary>
+    private static void ChangeManifest(DependencyGraph graph, string projectDirectory, InstallOptions options, Func<string, string> change)
+    {
+        var path = ManifestPath(projectDirectory);
+        var before = File.ReadAllText(path);
+        File.WriteAllText(path, change(before));
+        try
+        {
+            SaveLockfile(graph, projectDirectory, options);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            File.WriteAllText(path, before);
+            throw;
+        }
+    }
+
+    private static void SaveLockfile(DependencyGraph graph, string projectDirectory, InstallOptions options)
+    {
+        if (!options.Frozen) graph.Lockfile.Save(LockfilePath(projectDirectory));
     }
 
     private static async Task<int> ReportErrorsAsync(Func<Task<int>> command)
@@ -135,6 +168,8 @@ public sealed class Installer
             return 1;
         }
     }
+
+    private static string ManifestPath(string projectDirectory) => Path.Combine(projectDirectory, PackageManifest.FileName);
 
     private static string LockfilePath(string projectDirectory) => Path.Combine(projectDirectory, Lockfile.FileName);
 
@@ -203,34 +238,38 @@ public sealed class Installer
         }
     }
 
-    /// <summary>Writes the lockfile and makes <c>nebra_modules/</c> hold the packages of <paramref name="graph"/> and no others.</summary>
-    private static int Apply(DependencyGraph graph, Config config, string projectDirectory, InstallOptions options)
+    /// <summary>
+    /// Makes <c>nebra_modules/</c> hold the packages of <paramref name="graph"/> and no others, and
+    /// lets <paramref name="save"/> write what the project declares. When a package cannot be linked
+    /// or one of its scripts fails, nothing is written and <c>nebra_modules/</c> is as it was.
+    /// </summary>
+    private static int Apply(DependencyGraph graph, Config config, string projectDirectory, InstallOptions options, Action save)
     {
-        var modules = new ModulesDirectory(projectDirectory);
-        modules.Prepare();
-        if (!options.Frozen) graph.Lockfile.Save(LockfilePath(projectDirectory));
-        modules.Prune(graph.Packages.Select(package => package.Name));
-        if (graph.Packages.Count == 0)
-        {
-            Console.WriteLine("No dependencies.");
-            return 0;
-        }
-
         var skippedScripts = new List<string>();
-        foreach (var package in graph.Packages)
+        using (var modules = new ModulesDirectory(projectDirectory))
         {
-            if (!Link(package, modules.PathFor(package.Name), config.Install.Linker, options, skippedScripts)) return 1;
+            modules.Prepare();
+            modules.Prune(graph.Packages.Select(package => package.Name));
+            foreach (var package in graph.Packages)
+            {
+                if (Link(package, modules, config.Install.Linker, options, skippedScripts)) continue;
+
+                Console.Error.WriteLine($"error: '{package.Name}' could not be installed, because one of its scripts failed. Nothing was changed.");
+                return 1;
+            }
+
+            modules.Finish(save);
         }
 
-        GitIgnore.Add(projectDirectory, InstalledPackages.ModulesDirName);
+        if (graph.Packages.Count > 0) GitIgnore.Add(projectDirectory, InstalledPackages.ModulesDirName);
         ReportSkippedScripts(skippedScripts, options);
-        foreach (var warning in PeerRequirements.Unfulfilled(config, graph.Packages)) Console.Error.WriteLine($"warning: {warning}");
-        Console.WriteLine($"Installed {graph.Packages.Count} package(s) into nebra_modules/.");
+        foreach (var warning in PeerRequirements.Unfulfilled(config, graph.Packages).Concat(DeclaredModules.UnderOtherNames(config, graph.Packages))) Console.Error.WriteLine($"warning: {warning}");
+        Console.WriteLine(graph.Packages.Count > 0 ? $"Installed {graph.Packages.Count} package(s) into nebra_modules/." : "No dependencies.");
         return 0;
     }
 
     /// <summary>Links one package, with its install scripts before and after when those are allowed.</summary>
-    private static bool Link(ResolvedPackage package, string target, LinkerKind linker, InstallOptions options, List<string> skippedScripts)
+    private static bool Link(ResolvedPackage package, ModulesDirectory modules, LinkerKind linker, InstallOptions options, List<string> skippedScripts)
     {
         var before = package.Manifest?.Scripts.PreInstall ?? [];
         var after = package.Manifest?.Scripts.PostInstall ?? [];
@@ -240,6 +279,7 @@ public sealed class Installer
 
         if (isAllowed && !ShellScript.RunAll(before, $"{package.Name}:pre_install", package.Directory)) return false;
 
+        var target = modules.MakeRoomFor(package.Name);
         using (new Spinner($"Linking {package.Name}..."))
         {
             Linker.Link(package.Directory, target, linker);

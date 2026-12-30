@@ -76,6 +76,9 @@ public sealed record PackageSpec
             throw new PackageManagerException("empty package specifier");
         var s = input.Trim();
 
+        if (s.Equals(FilePrefix, StringComparison.OrdinalIgnoreCase))
+            throw new PackageManagerException($"'{input}' needs the path of a directory, such as 'file:../library'");
+
         if (s.StartsWith(FilePrefix, StringComparison.OrdinalIgnoreCase))
             return new PackageSpec { Kind = SpecKind.File, Raw = input, Path = s[FilePrefix.Length..] };
 

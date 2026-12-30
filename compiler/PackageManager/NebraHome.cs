@@ -32,10 +32,10 @@ public static class NebraHome
     /// <summary>Bare git clones, reused across installs.</summary>
     public static string GitCacheRoot => Path.Combine(CacheRoot, "git");
 
-    /// <summary>Scratch directory for staging extractions before moving into the store.</summary>
+    /// <summary>Where Nebra 0.5.25 and earlier staged extractions. What they left there is only pruned.</summary>
     public static string TmpRoot => Path.Combine(Root, "tmp");
 
-    /// <summary>Global file-lock directory (per-install serialization).</summary>
+    /// <summary>The files several <c>nebra</c> at once lock, see <see cref="HomeLock"/>.</summary>
     public static string LockRoot => Path.Combine(Root, "lock");
 
     /// <summary>

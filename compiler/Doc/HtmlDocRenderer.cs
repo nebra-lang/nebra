@@ -72,13 +72,14 @@ public sealed class HtmlDocRenderer
             return sb.ToString();
         }
 
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         var groups = module.Symbols.GroupBy(s => s.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in groups)
         {
             sb.Append("<h2>").Append(Esc(DocHeadings.Of(group.Key))).AppendLine("</h2>");
             foreach (var symbol in group.OrderBy(s => s.Name, StringComparer.Ordinal))
             {
-                sb.Append("<section class=\"symbol\" id=\"").Append(Esc(SafeId(symbol.Name))).AppendLine("\">");
+                sb.Append("<section class=\"symbol\" id=\"").Append(Esc(UniqueId(symbol.Name, ids))).AppendLine("\">");
                 sb.Append("<h3><code>").Append(Esc(symbol.Name)).AppendLine("</code></h3>");
                 sb.Append("<pre class=\"signature\"><code class=\"language-nebra\">")
                   .Append(Esc(symbol.Signature))
@@ -95,7 +96,7 @@ public sealed class HtmlDocRenderer
 
                 if (symbol.Doc != null) RenderDoc(sb, symbol.Doc);
 
-                if (symbol.Members.Count > 0) RenderMembers(sb, symbol);
+                if (symbol.Members.Count > 0) RenderMembers(sb, symbol, ids);
 
                 sb.AppendLine("</section>");
             }
@@ -105,7 +106,7 @@ public sealed class HtmlDocRenderer
         return sb.ToString();
     }
 
-    private static void RenderMembers(StringBuilder sb, DocSymbol symbol)
+    private static void RenderMembers(StringBuilder sb, DocSymbol symbol, HashSet<string> ids)
     {
         var groups = symbol.Members.GroupBy(m => m.Kind).OrderBy(g => (int)g.Key);
         foreach (var group in groups)
@@ -113,7 +114,7 @@ public sealed class HtmlDocRenderer
             sb.Append("<h4>").Append(Esc(DocHeadings.Of(group.Key))).AppendLine("</h4>");
             foreach (var member in group)
             {
-                sb.Append("<section class=\"member\" id=\"").Append(Esc(SafeId(symbol.Name + "." + member.Name))).AppendLine("\">");
+                sb.Append("<section class=\"member\" id=\"").Append(Esc(UniqueId(symbol.Name + "." + member.Name, ids))).AppendLine("\">");
                 sb.Append("<h5><code>").Append(Esc(member.Name)).AppendLine("</code></h5>");
 
                 sb.Append("<pre class=\"signature\"><code class=\"language-nebra\">")
@@ -176,6 +177,19 @@ public sealed class HtmlDocRenderer
     }
 
     private static string Esc(string s) => WebUtility.HtmlEncode(s);
+
+    /// <summary>
+    /// The id of <paramref name="name"/> on a page, which links lead to. Another one of the same name,
+    /// such as an overload, gets a number: <c>area</c>, <c>area-2</c>. <paramref name="ids"/> holds
+    /// those the page has so far.
+    /// </summary>
+    private static string UniqueId(string name, HashSet<string> ids)
+    {
+        var id = SafeId(name) is { Length: > 0 } safe ? safe : "symbol";
+        var unique = id;
+        for (var number = 2; !ids.Add(unique); number++) unique = $"{id}-{number}";
+        return unique;
+    }
 
     private static string SafeId(string s)
     {

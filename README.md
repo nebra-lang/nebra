@@ -95,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/nebra-lang/nebra/master/scripts/ins
 irm https://raw.githubusercontent.com/nebra-lang/nebra/master/scripts/install.ps1 | iex
 ```
 
-Open a new shell after the script finishes and `nebra version` should resolve. Pin a specific tag with `NEBRA_VERSION=v0.2.0` (bash / fish) or `$env:NEBRA_VERSION = "v0.2.0"` (PowerShell) before running the installer.
+Open a new shell after the script finishes and `nebra version` should resolve. Pin a specific tag with `| NEBRA_VERSION=v0.2.0 bash` (or `fish`) at the end of the line, or with `$env:NEBRA_VERSION = "v0.2.0"` before it in PowerShell. The [installation guide](https://nebra-lang.github.io/docs/getting-started/installation) has more, such as how to uninstall.
 
 ### Manual install
 
@@ -105,7 +105,6 @@ If you prefer to handle PATH yourself, grab the archive for your platform from t
 |-----------------|----------------------------------------|
 | Linux x64       | `nebra-linux-x64.tar.gz`                 |
 | Linux arm64     | `nebra-linux-arm64.tar.gz`               |
-| macOS x64       | `nebra-osx-x64.tar.gz`                   |
 | macOS arm64     | `nebra-osx-arm64.tar.gz` (Apple Silicon) |
 | Windows x64     | `nebra-win-x64.zip`                      |
 | Windows arm64   | `nebra-win-arm64.zip`                    |
@@ -116,7 +115,7 @@ Extract somewhere on your `PATH`:
 
 ```bash
 # Linux / macOS
-tar xzf nebra-linux-x64.tar.gz
+tar xzf nebra-linux-x64.tar.gz ./nebra
 sudo mv nebra /usr/local/bin/
 nebra version
 ```
@@ -188,7 +187,7 @@ and run `nebra install` afterwards.
 | `nebra create <spec>`      | Scaffold from a git template (e.g. `gh:owner/template`)  |
 | `nebra build [files...]`   | Compile the project (or specific files) to Lua           |
 | `nebra watch`              | Recompile `src/**/*.neb` on every change (debounced)     |
-| `nebra run [files...] [-- args]` | Compile and execute via embedded Lua 5.4           |
+| `nebra run [files...] [args]` | Compile and execute via embedded Lua 5.4              |
 | `nebra test [filter]`      | Discover and run unit tests (`*_test.neb`, `tests/`)     |
 | `nebra repl`               | Interactive REPL with persistent runtime state           |
 | `nebra compile`            | Bundle the project into a standalone native binary       |

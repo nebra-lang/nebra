@@ -10,6 +10,9 @@ namespace Nebra.Doc;
 /// </summary>
 public sealed class MarkdownDocRenderer
 {
+    /// <summary>The words that stand for something else than themselves in YAML.</summary>
+    private static readonly HashSet<string> YamlWords = new(StringComparer.OrdinalIgnoreCase) { "true", "false", "yes", "no", "on", "off", "null", "y", "n" };
+
     public IReadOnlyDictionary<string, string> Render(DocSite site)
     {
         var pages = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -132,6 +135,10 @@ public sealed class MarkdownDocRenderer
         }
     }
 
-    private static string EscapeYaml(string s) =>
-        s.Contains(':') || s.Contains('"') ? "\"" + s.Replace("\"", "\\\"") + "\"" : s;
+    /// <summary>Quotes a text unless YAML reads it as one anyway, which it does not for <c>@scope/name</c> or <c>1.0</c>.</summary>
+    private static string EscapeYaml(string s)
+    {
+        var isPlain = s.Length > 0 && !YamlWords.Contains(s) && char.IsLetter(s[0]) && s[^1] != ' ' && s.All(character => char.IsLetterOrDigit(character) || " ._/-".Contains(character));
+        return isPlain ? s : "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    }
 }

@@ -25,7 +25,7 @@ Verified against Nebra 0.5.24 and the version after 0.5.25; the text names what 
 5. Execute it with `nebra test` or `nebra run`. A successful build does not prove correct indexing.
 6. For a target other than 5.4, also run the output with that interpreter, because `nebra run` always uses Lua 5.4.
 
-`nebra build` deletes what earlier builds left in the output directory. Never keep handwritten files there.
+`nebra build` deletes what earlier builds left in the output directory. Never keep handwritten files there. Versions after 0.5.25 leave a directory alone, with a warning, that holds something the project needs, such as `nebra_modules/`, tests or assets.
 
 ## The traps that compile silently
 

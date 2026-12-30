@@ -71,4 +71,76 @@ public sealed class CreateTests : IDisposable
         Assert.Equal("made", _workspace.Read("work/game/made.txt"));
         Assert.False(_workspace.Exists("work/game/setup.neb"));
     }
+
+    [Theory]
+    [InlineData("os.exit(3)", 3)]
+    [InlineData("os.exit(false)", 1)]
+    [InlineData("error(\"no\")", 1)]
+    public void AScriptThatFailsLeavesNothingOfItsProject(string ending, int exitCode)
+    {
+        _workspace.Write("template/setup.neb", $"fs.writeFile(\"some/half.txt\", \"x\")\nfs.mkdir(\"empty\")\n{ending}\n");
+        Directory.CreateDirectory(_workspace.PathOf("work/existing"));
+
+        Assert.Equal(exitCode, _workspace.Run("work", "create", "../template", "game").ExitCode);
+        Assert.Equal(exitCode, _workspace.Run("work", "create", "../template", "existing").ExitCode);
+
+        Assert.False(_workspace.Exists("work/game"));
+        Assert.Empty(Directory.GetFileSystemEntries(_workspace.PathOf("work/existing")));
+    }
+
+    [Theory]
+    [InlineData("os.exit(0)")]
+    [InlineData("os.exit()")]
+    [InlineData("os.exit(true)")]
+    public void AScriptMayEndEarly(string ending)
+    {
+        _workspace.Write("finished/setup.neb", $"fs.writeFile(\"main.neb\", \"x\")\n{ending}\n");
+        _workspace.Write("cancelled/setup.neb", $"{ending}\n");
+
+        _workspace.Succeed("work", "create", "../finished", "game");
+        _workspace.Succeed("work", "create", "../cancelled", "nothing");
+
+        Assert.Equal("x", _workspace.Read("work/game/main.neb"));
+        Assert.False(_workspace.Exists("work/nothing"));
+    }
+
+    [Fact]
+    public void ASignalLeavesNothingOfAnUnfinishedProject()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        _workspace.Write("template/setup.lua", $"fs.writeFile('half.txt', 'x') fs.writeFile('{_workspace.PathOf("work/reached")}', '') while true do end");
+        using var creating = _workspace.Begin("work", "create", "../template", "game");
+        creating.WaitForFile("reached");
+
+        creating.Signal("TERM");
+
+        Assert.NotEqual(0, creating.WaitForExit());
+        Assert.False(_workspace.Exists("work/game"));
+    }
+
+    [Fact]
+    public void LinksOfATemplateStayLinksWhenTheyCannotBeFollowed()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        _workspace.Write("template/docs/text.txt", "text");
+        File.CreateSymbolicLink(_workspace.PathOf("template/docs/up"), "..");
+        File.CreateSymbolicLink(_workspace.PathOf("template/docs/self"), ".");
+        File.CreateSymbolicLink(_workspace.PathOf("template/missing"), "nowhere");
+        File.CreateSymbolicLink(_workspace.PathOf("template/copy.txt"), "docs/text.txt");
+        _workspace.Commit("github.com/own/template", null, ("docs/text.txt", "text"));
+        File.CreateSymbolicLink(_workspace.PathOf("remotes/github.com/own/template.git/docs/up"), "..");
+        _workspace.Commit("github.com/own/template", null);
+
+        _workspace.Succeed("work", "create", "../template", "local");
+        _workspace.Succeed("work", "create", "github:own/template", "fetched");
+
+        Assert.Equal("..", new FileInfo(_workspace.PathOf("work/local/docs/up")).LinkTarget);
+        Assert.Equal(".", new FileInfo(_workspace.PathOf("work/local/docs/self")).LinkTarget);
+        Assert.Equal("nowhere", new FileInfo(_workspace.PathOf("work/local/missing")).LinkTarget);
+        Assert.Null(new FileInfo(_workspace.PathOf("work/local/copy.txt")).LinkTarget);
+        Assert.Equal("text", _workspace.Read("work/local/copy.txt"));
+        Assert.Equal("..", new FileInfo(_workspace.PathOf("work/fetched/docs/up")).LinkTarget);
+    }
 }

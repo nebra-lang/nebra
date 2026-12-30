@@ -18,9 +18,9 @@ declare interface FsLib
     function mkdir(path: string): nil
     --- Deletes a file, or a directory with everything in it.
     function remove(path: string): nil
-    --- Copies a file or directory.
+    --- Copies a file or directory, over what is there. Links are followed, except those that lead back to a directory they are in. Copying a directory into itself raises an error, and nothing is written.
     function copy(source: string, destination: string): nil
-    --- Moves or renames a file or directory.
+    --- Moves or renames a file or directory. A link is moved itself, not what it leads to. Moving a directory into itself raises an error.
     function move(source: string, destination: string): nil
     --- Returns the files directly inside a directory.
     --- @param path string the directory

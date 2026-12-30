@@ -21,26 +21,27 @@ internal sealed class SourceArguments
     /// </summary>
     public string? ConfigPath { get; private set; }
 
-    /// <summary>The arguments before a <c>--</c> that name neither a source file nor a configuration.</summary>
+    /// <summary>
+    /// The arguments that name neither a source file nor a configuration. For <c>nebra run</c>,
+    /// they are the ones of the program: everything from the first such argument on, or after a <c>--</c>.
+    /// </summary>
     public IReadOnlyList<string> Others => _others;
-
-    /// <summary>The arguments after a <c>--</c>, which are for the program.</summary>
-    public IReadOnlyList<string> AfterSeparator { get; private set; } = [];
 
     /// <summary>What is wrong with the files that are named, such as that they do not exist.</summary>
     public IReadOnlyList<string> Errors => _errors;
 
-    /// <summary>Reads <paramref name="arguments"/>, whose paths are relative to <paramref name="directory"/>.</summary>
-    public static SourceArguments Parse(string[] arguments, string directory)
+    /// <summary>
+    /// Reads the <paramref name="arguments"/> of <paramref name="command"/>, whose paths are
+    /// relative to <paramref name="directory"/>.
+    /// </summary>
+    public static SourceArguments Parse(string command, string[] arguments, string directory)
     {
         var parsed = new SourceArguments();
-        var separator = Array.IndexOf(arguments, "--");
-        if (separator >= 0) parsed.AfterSeparator = arguments[(separator + 1)..];
+        var ownCount = command == "run" ? Array.FindIndex(arguments, argument => !NamesFile(argument)) : -1;
+        if (ownCount < 0) ownCount = arguments.Length;
 
-        foreach (var argument in separator < 0 ? arguments : arguments[..separator])
-        {
-            parsed.Read(argument, directory);
-        }
+        foreach (var argument in arguments[..ownCount]) parsed.Read(argument, directory);
+        parsed._others.AddRange(arguments[ownCount..].SkipWhile((argument, index) => index == 0 && argument == "--"));
 
         if (parsed.ConfigPath == null && parsed._files.Count > 0)
         {
@@ -51,10 +52,15 @@ internal sealed class SourceArguments
         return parsed;
     }
 
+    private static bool NamesFile(string argument)
+    {
+        return !argument.StartsWith('-') && (HasExtension(argument, ".toml") || HasExtension(argument, ".neb"));
+    }
+
     private void Read(string argument, string directory)
     {
         var path = Path.GetFullPath(Path.Combine(directory, argument));
-        if (argument.StartsWith('-'))
+        if (!NamesFile(argument))
         {
             _others.Add(argument);
         }
@@ -68,14 +74,13 @@ internal sealed class SourceArguments
         {
             _errors.Add($"'{argument}' only declares types, there is nothing to compile in it. Files with declarations are listed in `globals` in nebra.toml.");
         }
-        else if (HasExtension(argument, ".neb"))
+        else if (!File.Exists(path))
         {
-            if (!File.Exists(path)) _errors.Add($"file not found: {argument}");
-            else if (!_files.Contains(path)) _files.Add(path);
+            _errors.Add($"file not found: {argument}");
         }
-        else
+        else if (!_files.Contains(path))
         {
-            _others.Add(argument);
+            _files.Add(path);
         }
     }
 

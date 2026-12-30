@@ -62,26 +62,21 @@ public sealed class ProjectCreator
 
     /// <summary>
     /// Creates a project with <paramref name="populate"/> in the directory at <paramref name="path"/>,
-    /// which has to be empty or new. A directory that stays empty because that failed is removed again.
+    /// which has to be empty or new, and is so again when that fails.
     /// </summary>
-    private static async Task<int> CreateInAsync(string path, Func<string, Task<int>> populate)
+    private static async Task<int> CreateInAsync(string path, Func<NewProjectDirectory, Task<int>> populate)
     {
-        var targetDir = Path.GetFullPath(path);
-        var existed = Directory.Exists(targetDir);
-        if (!EnsureEmptyDirectory(targetDir, out var problem))
-        {
-            await Console.Error.WriteLineAsync($"error: {problem}");
-            return 1;
-        }
-
-        var result = 1;
         try
         {
-            return result = await populate(targetDir);
+            using var project = new NewProjectDirectory(path);
+            var result = await populate(project);
+            if (result == 0) project.Finish();
+            return result;
         }
-        finally
+        catch (Exception exception) when (exception is PackageManagerException or IOException or UnauthorizedAccessException)
         {
-            if (result != 0 && !existed && !Directory.EnumerateFileSystemEntries(targetDir).Any()) Directory.Delete(targetDir);
+            await Console.Error.WriteLineAsync($"error: {exception.Message}");
+            return 1;
         }
     }
 
@@ -97,15 +92,15 @@ public sealed class ProjectCreator
     private static Task<int> CreateFromLocalScriptAsync(string scriptPath, CreateOptions opts)
     {
         var directory = opts.TargetDirectory ?? Path.GetFileName(Path.GetDirectoryName(scriptPath)) ?? "project";
-        return CreateInAsync(directory, targetDir => RunOrSaveSetupAsync(scriptPath, targetDir, opts));
+        return CreateInAsync(directory, project => RunOrSaveSetupAsync(scriptPath, project, opts));
     }
 
-    private static async Task<int> RunOrSaveSetupAsync(string scriptPath, string targetDir, CreateOptions opts)
+    private static async Task<int> RunOrSaveSetupAsync(string scriptPath, NewProjectDirectory project, CreateOptions opts)
     {
-        if (!opts.SkipSetup) return await RunSetupAsync(scriptPath, targetDir);
+        if (!opts.SkipSetup) return await RunSetupAsync(scriptPath, project);
 
-        File.Copy(scriptPath, Path.Combine(targetDir, Path.GetFileName(scriptPath)));
-        Console.WriteLine($"Setup script saved to '{targetDir}/{Path.GetFileName(scriptPath)}'. Setup skipped.");
+        File.Copy(scriptPath, Path.Combine(project.Path, Path.GetFileName(scriptPath)));
+        Console.WriteLine($"Setup script saved to '{project.Path}/{Path.GetFileName(scriptPath)}'. Setup skipped.");
         return 0;
     }
 
@@ -121,7 +116,7 @@ public sealed class ProjectCreator
             return 1;
         }
 
-        return await CreateInAsync(targetDir, directory => PopulateTargetDirAsync(templateDir, directory, opts, skippedDirectory: Path.Combine(templateDir, "out")));
+        return await CreateInAsync(targetDir, project => PopulateAsync(templateDir, project, opts, skippedDirectory: Path.Combine(templateDir, "out")));
     }
 
     private static bool IsDirectScriptUrl(string spec)
@@ -137,34 +132,26 @@ public sealed class ProjectCreator
 
     private static async Task<int> CreateFromDirectUrlAsync(string url, CreateOptions opts)
     {
-        return await CreateInAsync(opts.TargetDirectory ?? DeriveDirFromUrl(url), targetDir => DownloadSetupAsync(url, targetDir, opts));
+        return await CreateInAsync(opts.TargetDirectory ?? DeriveDirFromUrl(url), project => DownloadSetupAsync(url, project, opts));
     }
 
-    private static async Task<int> DownloadSetupAsync(string url, string targetDir, CreateOptions opts)
+    private static async Task<int> DownloadSetupAsync(string url, NewProjectDirectory project, CreateOptions opts)
     {
         var fileName = Path.GetFileName(new Uri(url).AbsolutePath);
         if (string.IsNullOrEmpty(fileName)) fileName = "setup.neb";
-        var tempDir = Path.Combine(Path.GetTempPath(), "nebra-create-url-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(tempDir);
-        var setupPath = Path.Combine(tempDir, fileName);
-
+        using var download = new TemporaryDirectory("nebra-create-url");
+        var setupPath = Path.Combine(download.Path, fileName);
         try
         {
             Console.WriteLine($"Downloading {url}...");
-            var content = await Http.GetStringAsync(url);
-            await File.WriteAllTextAsync(setupPath, content);
+            await File.WriteAllTextAsync(setupPath, await Http.GetStringAsync(url));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException)
+        {
+            throw new PackageManagerException($"failed to download setup script: {exception.Message}");
+        }
 
-            return await RunOrSaveSetupAsync(setupPath, targetDir, opts);
-        }
-        catch (Exception ex) when (ex is not PackageManagerException)
-        {
-            await Console.Error.WriteLineAsync($"error: failed to download setup script: {ex.Message}");
-            return 1;
-        }
-        finally
-        {
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
-        }
+        return await RunOrSaveSetupAsync(setupPath, project, opts);
     }
 
     private async Task<int> CreateFromPackageSpecAsync(string specString, CreateOptions opts)
@@ -214,41 +201,29 @@ public sealed class ProjectCreator
             return 1;
         }
 
-        return await CreateInAsync(opts.TargetDirectory ?? spec.Repo ?? "template", targetDir => FetchTemplateAsync(spec, targetDir, opts));
+        return await CreateInAsync(opts.TargetDirectory ?? spec.Repo ?? "template", project => FetchTemplateAsync(spec, project, opts));
     }
 
-    private async Task<int> FetchTemplateAsync(PackageSpec spec, string targetDir, CreateOptions opts)
+    private async Task<int> FetchTemplateAsync(PackageSpec spec, NewProjectDirectory project, CreateOptions opts)
     {
-        var stagingDir = Path.Combine(Path.GetTempPath(), "nebra-create-stage-" + Guid.NewGuid().ToString("N")[..8]);
-        try
+        using var staging = new TemporaryDirectory("nebra-create");
+        var template = Path.Combine(staging.Path, "template");
+        Console.WriteLine($"Fetching {spec}...");
+        using (await HomeLock.ForUsingCacheAsync())
         {
-            Directory.CreateDirectory(NebraHome.GitCacheRoot);
+            await _fetcher.ExportAsync(spec, template, opts.Offline);
+        }
 
-            Console.WriteLine($"Fetching {spec}...");
-            var barePath = await _fetcher.EnsureBareCloneAsync(spec, opts.Offline);
-            var (commit, _) = await _fetcher.ResolveSpecAsync(barePath, spec);
-            await _fetcher.EnsureSnapshotAsync(barePath, commit, stagingDir, spec.Subdir, forceFresh: true);
-
-            return await PopulateTargetDirAsync(stagingDir, targetDir, opts);
-        }
-        catch (PackageManagerException ex)
-        {
-            await Console.Error.WriteLineAsync($"error: {ex.Message}");
-            return 1;
-        }
-        finally
-        {
-            try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
-        }
+        return await PopulateAsync(template, project, opts);
     }
 
     /// <summary>
     /// Final step of every `nebra create` flow. Receives the populated staging
     /// dir, decides whether to run a setup script or do a bulk copy, and
-    /// leaves <paramref name="targetDir"/> containing only what the user
+    /// leaves <paramref name="project"/> containing only what the user
     /// actually wants:
     /// <list type="bullet">
-    ///   <item><description>If staging has a <c>setup.neb</c>/<c>setup.lua</c>, run it with CWD=<paramref name="targetDir"/>
+    ///   <item><description>If staging has a <c>setup.neb</c>/<c>setup.lua</c>, run it in the directory of the project
     ///     (which stays empty until the script writes files into it). The template's
     ///     own source files never land in the project.</description></item>
     ///   <item><description>If staging has no setup script, copy staging to target verbatim
@@ -256,41 +231,30 @@ public sealed class ProjectCreator
     ///     a template that is worked on has its build output.</description></item>
     /// </list>
     /// </summary>
-    private static async Task<int> PopulateTargetDirAsync(string stagingDir, string targetDir, CreateOptions opts, string? skippedDirectory = null)
+    private static async Task<int> PopulateAsync(string stagingDir, NewProjectDirectory project, CreateOptions opts, string? skippedDirectory = null)
     {
-        var setupNebra = Path.Combine(stagingDir, "setup.neb");
-        var setupLua = Path.Combine(stagingDir, "setup.lua");
-        string? setupPath = File.Exists(setupNebra) ? setupNebra
-                         : File.Exists(setupLua) ? setupLua
-                         : null;
+        var setupPath = new[] { "setup.neb", "setup.lua" }.Select(name => Path.Combine(stagingDir, name)).FirstOrDefault(File.Exists);
+        if (setupPath != null && !opts.SkipSetup) return await RunSetupAsync(setupPath, project);
 
-        Directory.CreateDirectory(targetDir);
-
-        if (setupPath != null && !opts.SkipSetup)
-        {
-            return await RunSetupAsync(setupPath, targetDir);
-        }
-
-        CopyDirectory(stagingDir, targetDir, skippedDirectory);
-        if (setupPath != null && opts.SkipSetup)
-        {
-            Console.WriteLine($"Template copied to '{targetDir}'. Setup skipped.");
-        }
+        DirectoryTree.Of(stagingDir, directory => Path.GetFileName(directory) is ".git" or "nebra_modules" || directory == skippedDirectory).CopyTo(project.Path);
+        if (setupPath != null) Console.WriteLine($"Template copied to '{project.Path}'. Setup skipped.");
         return 0;
     }
 
     /// <summary>
-    /// Runs a setup script in <paramref name="projectDir"/>, compiling it first when it is written in
-    /// Nebra. It can import modules that lie next to it.
+    /// Runs a setup script in the directory of <paramref name="project"/>, compiling it first when it
+    /// is written in Nebra. It can import modules that lie next to it. The project is made when the
+    /// script comes to its end. One that calls <c>os.exit</c> has made it when it wrote something and
+    /// does not report a failure.
     /// </summary>
-    private static async Task<int> RunSetupAsync(string setupPath, string projectDir)
+    private static async Task<int> RunSetupAsync(string setupPath, NewProjectDirectory project)
     {
         var originalDirectory = Environment.CurrentDirectory;
         var scriptDirectory = Path.GetDirectoryName(setupPath)!;
         using var compiled = new TemporaryDirectory("nebra-setup");
         try
         {
-            Environment.CurrentDirectory = projectDir;
+            Environment.CurrentDirectory = project.Path;
 
             var luaPath = setupPath;
             var locations = new SourceLocations();
@@ -301,13 +265,18 @@ public sealed class ProjectCreator
             }
 
             using var runtime = new NebraRuntime { Command = "nebra create", ErrorTranslator = locations.Translate };
-            runtime.AddPackagePath(projectDir, compiled.Path, scriptDirectory);
+            runtime.AddPackagePath(project.Path, compiled.Path, scriptDirectory);
             runtime.SetArguments([]);
-            runtime.BeforeExit(compiled.Delete);
+            runtime.BeforeExit(succeeded =>
+            {
+                compiled.Delete();
+                if (succeeded && !project.IsEmpty) project.Finish();
+                project.Dispose();
+            });
             if (!runtime.RunFile(luaPath)) return 1;
 
             Console.WriteLine();
-            Console.WriteLine($"\x1b[32m✓\x1b[0m Project created at {projectDir}");
+            Console.WriteLine($"{Terminal.StyleOf(32)}✓{Terminal.StyleOf(0)} Project created at {project.Path}");
             return 0;
         }
         finally
@@ -340,29 +309,6 @@ public sealed class ProjectCreator
         return true;
     }
 
-    private static bool EnsureEmptyDirectory(string path, out string error)
-    {
-        error = "";
-        if (Directory.Exists(path))
-        {
-            if (Directory.EnumerateFileSystemEntries(path).Any())
-            {
-                error = $"target directory '{path}' already exists and is not empty.";
-                return false;
-            }
-            return true;
-        }
-
-        if (File.Exists(path))
-        {
-            error = $"target path '{path}' exists as a file.";
-            return false;
-        }
-
-        Directory.CreateDirectory(path);
-        return true;
-    }
-
     private static string DeriveDirFromUrl(string url)
     {
         try
@@ -381,21 +327,5 @@ public sealed class ProjectCreator
         }
         catch { }
         return "nebra-template";
-    }
-
-    private static void CopyDirectory(string source, string destination, string? skippedDirectory)
-    {
-        Directory.CreateDirectory(destination);
-        foreach (var file in Directory.EnumerateFiles(source))
-        {
-            var target = Path.Combine(destination, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: true);
-        }
-        foreach (var dir in Directory.EnumerateDirectories(source))
-        {
-            var name = Path.GetFileName(dir);
-            if (name is ".git" or "nebra_modules" || dir == skippedDirectory) continue;
-            CopyDirectory(dir, Path.Combine(destination, name), skippedDirectory);
-        }
     }
 }

@@ -46,7 +46,7 @@ public static class DocSiteBuilder
     {
         if (!Directory.Exists(sourceDirectory)) return [];
 
-        return ProjectFiles.Files(sourceDirectory, "*.neb")
+        return ProjectFiles.Files(sourceDirectory, "*.neb", mustBeReadable: true)
             .Where(file => file.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase) == config.TypesOnly)
             .OrderBy(file => file, StringComparer.OrdinalIgnoreCase)
             .ToList();

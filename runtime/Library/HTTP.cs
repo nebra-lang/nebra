@@ -56,20 +56,31 @@ public sealed class HTTP
     }
 
     /// <summary>
-    /// Downloads a file to the given path. Creates intermediate directories.
-    /// Returns the number of bytes written.
+    /// Downloads a file to the given path. Creates intermediate directories. A file at the path is
+    /// only replaced when the download is complete. Returns the number of bytes written.
     /// </summary>
     [NebraExport("download")]
     public static long Download(string url, string path)
     {
-        FS.CreateParent(path);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using var response = Send(request, HttpCompletionOption.ResponseHeadersRead, DefaultTimeout);
         response.EnsureSuccessStatusCode();
         using var input = response.Content.ReadAsStream();
+        using var complete = CreateTemporaryFile();
+        input.CopyTo(complete);
+        complete.Position = 0;
+
+        FS.CreateParent(path);
         using var output = File.Create(path);
-        input.CopyTo(output);
+        complete.CopyTo(output);
         return output.Length;
+    }
+
+    /// <summary>A file that is deleted when it is closed.</summary>
+    private static FileStream CreateTemporaryFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"nebra-download-{Guid.NewGuid():N}");
+        return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
     }
 
     /// <summary>
@@ -102,9 +113,21 @@ public sealed class HTTP
 
     private static double ReadTimeout(IDictionary<string, object?> options)
     {
-        var text = ValueText.Of(options.TryGetValue("timeout", out var value) ? value : null);
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0 ? seconds : DefaultTimeout;
+        if (!options.TryGetValue("timeout", out var value) || value == null) return DefaultTimeout;
+
+        var text = ValueText.Of(value);
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? seconds
+            : throw new ArgumentException($"the timeout has to be a number of seconds above 0, but it is {text}");
     }
+
+    /// <summary>The names and values of the option <paramref name="name"/>, which may be missing.</summary>
+    private static IDictionary<string, object?> ReadTable(IDictionary<string, object?> options, string name) => (options.TryGetValue(name, out var value) ? value : null) switch
+    {
+        null => new Dictionary<string, object?>(),
+        IDictionary<string, object?> table => table,
+        _ => throw new ArgumentException($"the option '{name}' has to be a table of names and their values"),
+    };
 
     private static HttpContent? BuildContent(IDictionary<string, object?> options)
     {
@@ -122,11 +145,11 @@ public sealed class HTTP
     /// </summary>
     private static void AddHeaders(HttpRequestMessage request, IDictionary<string, object?> options)
     {
-        if (!options.TryGetValue("headers", out var value) || value is not IDictionary<string, object?> headers) return;
-
-        foreach (var (name, header) in headers)
+        foreach (var (name, header) in ReadTable(options, "headers"))
         {
             var text = ValueText.Of(header);
+            if (!IsHeaderName(name)) throw new ArgumentException($"'{name}' is no name of a header");
+            if (text.Any(character => char.IsControl(character) && character != '\t')) throw new ArgumentException($"the header '{name}' holds a line break or another control character");
             if (request.Headers.TryAddWithoutValidation(name, text) || request.Content == null) continue;
             if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -135,10 +158,15 @@ public sealed class HTTP
         }
     }
 
+    private static bool IsHeaderName(string name)
+    {
+        return name.Length > 0 && name.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character));
+    }
+
     private static Uri BuildUri(string url, IDictionary<string, object?> options)
     {
-        if (!options.TryGetValue("query", out var value) || value is not IDictionary<string, object?> query)
-            return new Uri(url);
+        var query = ReadTable(options, "query");
+        if (query.Count == 0) return new Uri(url);
 
         var builder = new UriBuilder(url);
         var parameters = query.Select(parameter => $"{Uri.EscapeDataString(parameter.Key)}={Uri.EscapeDataString(ValueText.Of(parameter.Value))}");

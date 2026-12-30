@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
+using Nebra.Configuration;
 using Nebra.Runtime;
 using Nebra.Runtime.Bindings;
 
@@ -138,6 +140,109 @@ public sealed class RuntimeLibraryTests
             bar:increment(nil)
             """);
     }
+
+    [Theory]
+    [InlineData("tree", "tree/sub")]
+    [InlineData("tree", "tree/sub/new/deep")]
+    [InlineData("tree", "tree")]
+    [InlineData("tree/", "other/../tree")]
+    [InlineData("tree/sub/..", "tree/x")]
+    [InlineData("tree", "link/x")]
+    [InlineData("link", "tree/x")]
+    [InlineData("tree", "holder")]
+    public void ADirectoryIsNotCopiedIntoItself(string source, string destination)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        Directory.CreateSymbolicLink(PathOf("link"), "tree");
+        Directory.CreateDirectory(PathOf("holder"));
+        Directory.CreateSymbolicLink(PathOf("holder/sub"), "../tree/sub");
+        var before = Listing();
+
+        Check($"""
+            local succeeded, message = pcall(fs.copy, root .. "/{source}", root .. "/{destination}")
+            assert(not succeeded and message:find("cannot be copied into itself", 1, true), message)
+            """);
+
+        Assert.Equal(before, Listing());
+    }
+
+    [Theory]
+    [InlineData("tree", "tree/sub/x")]
+    [InlineData("tree", "tree/../tree/x")]
+    [InlineData("tree", "link/x")]
+    [InlineData("tree", "tree")]
+    public void ADirectoryIsNotMovedIntoItself(string source, string destination)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        Directory.CreateSymbolicLink(PathOf("link"), "tree");
+        var before = Listing();
+
+        Check($"""
+            local succeeded, message = pcall(fs.move, root .. "/{source}", root .. "/{destination}")
+            assert(not succeeded and message:find("cannot be moved into itself", 1, true), message)
+            """);
+
+        Assert.Equal(before, Listing());
+    }
+
+    [Fact]
+    public void ADirectoryIsCopiedNextToAndOutOfItself()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        Directory.CreateSymbolicLink(PathOf("tree/sub/up"), "..");
+        Directory.CreateSymbolicLink(PathOf("tree/again"), "sub");
+
+        Check("""
+            fs.copy(root .. "/tree", root .. "/tree2")
+            fs.copy(root .. "/tree/sub", root .. "/tree")
+            fs.copy(root .. "/tree2", root .. "/tree2/../new/tree")
+            """);
+
+        Assert.Equal("a", File.ReadAllText(PathOf("tree2/a.txt")));
+        Assert.Equal("b", File.ReadAllText(PathOf("tree2/again/b.txt")));
+        Assert.Equal("..", new FileInfo(PathOf("tree2/sub/up")).LinkTarget);
+        Assert.Equal("b", File.ReadAllText(PathOf("tree/b.txt")));
+        Assert.Equal("b", File.ReadAllText(PathOf("new/tree/sub/b.txt")));
+    }
+
+    [Fact]
+    public void AFileIsNotReplacedByALinkToItself()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        File.CreateSymbolicLink(PathOf("a"), "tree/a.txt");
+
+        Check("""
+            local file, link = root .. "/tree/a.txt", root .. "/a"
+            for _, paths in ipairs({ { file, link }, { link, file }, { file, file } }) do
+                local succeeded, message = pcall(fs.copy, paths[1], paths[2])
+                assert(not succeeded and message:find("are the same file", 1, true), message)
+            end
+            assert(not pcall(fs.move, link, file))
+            fs.move(file, file)
+            fs.move(link, root .. "/tree/link")
+            """);
+
+        Assert.Equal("a", File.ReadAllText(PathOf("tree/a.txt")));
+        Assert.Equal("tree/a.txt", new FileInfo(PathOf("tree/link")).LinkTarget);
+    }
+
+    private void WriteTree()
+    {
+        Directory.CreateDirectory(PathOf("tree/sub"));
+        Directory.CreateDirectory(PathOf("other"));
+        File.WriteAllText(PathOf("tree/a.txt"), "a");
+        File.WriteAllText(PathOf("tree/sub/b.txt"), "b");
+    }
+
+    private string[] Listing() => Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
     public void AnEmptyTableIsAnEmptyList()
@@ -287,6 +392,79 @@ public sealed class RuntimeLibraryTests
         Assert.Contains("name = \"ä \\\"x\\\"\"", lines);
         Assert.Contains("\"schlüssel\" = 1.5", lines);
         Assert.Contains("[code]", lines);
+    }
+
+    [Theory]
+    [InlineData("\"a\\xffb\"", "line 1, column 3: the text is not valid UTF-8 here")]
+    [InlineData("{\\n  \"\\xe4\": 1}", "line 2, column 4: the text is not valid UTF-8 here")]
+    [InlineData("\"\\xc3", "line 1, column 2: the text is not valid UTF-8 here")]
+    [InlineData("[\"a\",\\n\"\\\\ud800\"]", "line 2, column 1: an escape in this text")]
+    [InlineData("{\"\\\\udc00\": 1}", "line 1, column 2: an escape in this text")]
+    [InlineData("[1,\\n", "line 2, column 1")]
+    public void TextThatIsNoJsonIsAnErrorWithItsPlace(string json, string message)
+    {
+        Check($"""
+            local succeeded, message = pcall(json.decode, '{json}')
+            assert(not succeeded and message:find([[invalid JSON in {message}]], 1, true), message)
+            """);
+    }
+
+    /// <summary>Every setting that is a list, as <c>section.key</c> or <c>key</c>.</summary>
+    private static IEnumerable<string> ListSettings()
+    {
+        static string KeyOf(PropertyInfo property) => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name);
+
+        foreach (var property in typeof(Config).GetProperties().Where(property => property.SetMethod != null))
+        {
+            if (property.PropertyType == typeof(List<string>)) yield return KeyOf(property);
+            if (!property.PropertyType.Name.EndsWith("Section", StringComparison.Ordinal)) continue;
+
+            foreach (var setting in property.PropertyType.GetProperties().Where(setting => setting.PropertyType == typeof(List<string>)))
+                yield return $"{KeyOf(property)}.{KeyOf(setting)}";
+        }
+    }
+
+    [Fact]
+    public void EveryListOfAConfigurationMayBeEmpty()
+    {
+        var settings = ListSettings().Append("sides.src/client").ToList();
+        Assert.Contains("globals", settings);
+        Assert.Contains("test.dirs", settings);
+
+        foreach (var setting in settings)
+        {
+            var parts = setting.Split('.', 2);
+            var table = parts.Length == 1 ? $"{setting} = {{}}" : $"{parts[0]} = {{ [\"{parts[1]}\"] = {{}} }}";
+            Check($"project.writeConfig(root .. \"/nebra.toml\", {{ {table} }})");
+
+            var lines = File.ReadAllLines(PathOf("nebra.toml"));
+            Assert.True(lines[^1].EndsWith(" = []", StringComparison.Ordinal), $"{setting}: {string.Join('\n', lines)}");
+            Assert.NotNull(Config.LoadFromFile(PathOf("nebra.toml")));
+        }
+    }
+
+    [Fact]
+    public void AConfigurationIsWrittenAsItIsRead()
+    {
+        Check("""
+            project.writeConfig(root .. "/nebra.toml", {
+                name = "a\0b\27\"\\\n", target = 5.3, version = 2, minify = true, globals = { "types" }, code = { index_base = 1, libs = {} },
+                assets = {}, sides = { ["src/client"] = { "client" }, ["src/x"] = {} }, test = { quiet = true, patterns = { "_t.neb" } },
+                dependencies = { lib = { git = "https://example.com/lib", tag = "v1" }, other = "github:own/other" },
+            })
+            """);
+
+        var config = Config.LoadFromFile(PathOf("nebra.toml"))!;
+
+        Assert.Equal(("a\0b\e\"\\\n", LuaVersion.Lua53, "2", true), (config.Name, config.Target, config.Version, config.Minify));
+        Assert.Equal((1, true), (config.Code.IndexBase, config.Test.Quiet));
+        Assert.Equal(["types"], config.Globals);
+        Assert.Empty(config.Code.Libs);
+        Assert.Equal(["_t.neb"], config.Test.Patterns);
+        Assert.Equal(["client"], config.Sides["src/client"]);
+        Assert.Equal(["lib", "other"], config.Dependencies.Keys);
+        Assert.Equal(["name = \"a\\u0000b\\u001B\\\"\\\\\\n\"", "version = \"2\"", "target = \"5.3\"", "globals = [\"types\"]", "minify = true", "", "[assets]"],
+            File.ReadAllLines(PathOf("nebra.toml")).Take(7));
     }
 
     [Fact]

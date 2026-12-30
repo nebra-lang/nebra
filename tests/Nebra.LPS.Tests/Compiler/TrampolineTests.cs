@@ -1,3 +1,5 @@
+using Nebra.LPS.Tests.Harness;
+
 namespace Nebra.LPS.Tests.Compiler;
 
 public sealed class TrampolineTests
@@ -107,5 +109,66 @@ public sealed class TrampolineTests
         File.WriteAllText(Path.Combine(home, "override"), target);
 
         Assert.Equal(1, Trampoline.TryForward(["build"], home));
+    }
+
+    /// <summary>Selects a script that answers as Nebra does and runs <paramref name="script"/> for every other command.</summary>
+    private static void UseScript(CommandLineWorkspace workspace, string script)
+    {
+        workspace.Write("build/nebra", $"#!/bin/sh\n[ \"$1\" = version ] && echo nebra 1.0.0 && exit\n{script}\n");
+        File.SetUnixFileMode(workspace.PathOf("build/nebra"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        workspace.Write("home/override", workspace.PathOf("build/nebra"));
+        Directory.CreateDirectory(workspace.PathOf("app"));
+    }
+
+    [Theory]
+    [InlineData("TERM", 143)]
+    [InlineData("HUP", 129)]
+    [InlineData("INT", 130)]
+    [InlineData("KILL", 137)]
+    public void EndingTheCallEndsTheSelectedBuild(string signal, int exitCode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var workspace = new CommandLineWorkspace();
+        UseScript(workspace, "echo $$ > ../process; exec sleep 60");
+        using var command = workspace.Begin("app", "watch");
+        command.WaitUntil(() => workspace.Exists("process") && workspace.Read("process").EndsWith('\n'), "the build to start");
+
+        command.Signal(signal);
+
+        Assert.Equal(exitCode, command.WaitForExit());
+        var build = int.Parse(workspace.Read("process"));
+        command.WaitUntil(() => System.Diagnostics.Process.GetProcesses().All(process => process.Id != build), "the build to end");
+    }
+
+    [Fact]
+    public void TheSelectedBuildDecidesWhatHappensOnASignal()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var workspace = new CommandLineWorkspace();
+        UseScript(workspace, "trap 'echo bye; exit 3' TERM; echo ready; while true; do sleep 0.05; done");
+        using var command = workspace.Begin("app", "watch");
+        command.WaitForText("ready");
+
+        command.Signal("TERM");
+
+        Assert.Equal(3, command.WaitForExit());
+        Assert.Contains("bye", command.Output);
+    }
+
+    [Theory]
+    [InlineData("exit 7", 7)]
+    [InlineData("kill -9 $$", 137)]
+    public void TheExitCodeAndTheArgumentsPassThrough(string script, int exitCode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var workspace = new CommandLineWorkspace();
+        UseScript(workspace, "printf '%s|' \"$@\"; pwd; " + script);
+
+        var result = workspace.Run("app", "run", "a b", "", "\u00e4");
+
+        Assert.Equal((exitCode, $"run|a b||\u00e4|{workspace.PathOf("app")}\n"), (result.ExitCode, result.Output));
     }
 }

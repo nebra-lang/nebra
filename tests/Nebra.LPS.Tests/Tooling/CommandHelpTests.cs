@@ -42,6 +42,8 @@ public sealed class CommandHelpTests
         using var project = new CommandLineProject(("src/main.neb", "print(\"ran\")\n"));
 
         Assert.EndsWith("ran\n", project.Run("run", "--", "--help").Output);
+        Assert.EndsWith("ran\n", project.Run("run", "src/main.neb", "--help").Output);
+        Assert.StartsWith("Usage: nebra run", project.Run("run", "--help").Output);
     }
 
     [Theory]
@@ -70,6 +72,7 @@ public sealed class CommandHelpTests
     {
         using var project = new CommandLineProject();
 
+        Assert.Equal("Unknown command: --bild\nRun 'nebra help' for available commands.\n", project.Run("help", "--bild").Errors);
         Assert.Equal("Unknown command: bild\nRun 'nebra help' for available commands.\n", project.Run("bild", "--help").Errors);
         Assert.Equal("Unknown command: bild\nRun 'nebra help' for available commands.\n", project.Run("help", "bild").Errors);
     }

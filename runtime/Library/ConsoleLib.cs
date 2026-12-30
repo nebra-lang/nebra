@@ -13,14 +13,14 @@ namespace Nebra.Runtime.Library;
 [NebraExport("console", WritesOutput = true)]
 public sealed class ConsoleLib
 {
-    private const string Reset = "\x1b[0m";
-    private const string Dim = "\x1b[2m";
-    private const string Bold = "\x1b[1m";
-    private const string Cyan = "\x1b[36m";
-    private const string Green = "\x1b[32m";
-    private const string Yellow = "\x1b[33m";
-    private const string Red = "\x1b[31m";
-    private const string Magenta = "\x1b[35m";
+    internal static readonly string Reset = Terminal.StyleOf(0);
+    internal static readonly string Cyan = Terminal.StyleOf(36);
+    internal static readonly string Green = Terminal.StyleOf(32);
+    internal static readonly string Red = Terminal.StyleOf(31);
+    private static readonly string Dim = Terminal.StyleOf(2);
+    private static readonly string Bold = Terminal.StyleOf(1);
+    private static readonly string Yellow = Terminal.StyleOf(33);
+    private static readonly string Magenta = Terminal.StyleOf(35);
 
     private static bool IsInteractive => !SysConsole.IsInputRedirected && !SysConsole.IsOutputRedirected;
 
@@ -158,33 +158,21 @@ public sealed class ConsoleLib
         }
 
         SysConsole.WriteLine($"{Cyan}?{Reset} {prompt} {Dim}(↑/↓, Enter){Reset}");
-        RenderSelect(opts, current, null);
-        SysConsole.CursorVisible = false;
+        using var display = new LiveDisplay(Below(opts), hidesCursor: true);
+        display.Draw(SelectText(opts, current));
 
-        try
+        while (true)
         {
-            while (true)
+            var key = SysConsole.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.UpArrow && current > 0) current--;
+            else if (key.Key == ConsoleKey.DownArrow && current < opts.Count - 1) current++;
+            else if (key.Key is ConsoleKey.Enter or ConsoleKey.Escape)
             {
-                var key = SysConsole.ReadKey(intercept: true);
-                if (key.Key == ConsoleKey.UpArrow && current > 0) { current--; RenderSelect(opts, current, null); }
-                else if (key.Key == ConsoleKey.DownArrow && current < opts.Count - 1) { current++; RenderSelect(opts, current, null); }
-                else if (key.Key == ConsoleKey.Enter)
-                {
-                    MoveCursorDown(opts.Count);
-                    SysConsole.WriteLine($"  {Dim}→ {opts[current]}{Reset}");
-                    return opts[current];
-                }
-                else if (key.Key == ConsoleKey.Escape)
-                {
-                    MoveCursorDown(opts.Count);
-                    SysConsole.WriteLine($"  {Dim}→ {opts[current]}{Reset}");
-                    return opts[current];
-                }
+                display.Finish($"{Below(opts)}  {Dim}→ {opts[current]}{Reset}\n");
+                return opts[current];
             }
-        }
-        finally
-        {
-            SysConsole.CursorVisible = true;
+
+            display.Draw(SelectText(opts, current));
         }
     }
 
@@ -217,39 +205,31 @@ public sealed class ConsoleLib
 
         var current = 0;
         SysConsole.WriteLine($"{Cyan}?{Reset} {prompt} {Dim}(Space toggle, Enter confirm){Reset}");
-        RenderMulti(opts, selected, current);
-        SysConsole.CursorVisible = false;
+        using var display = new LiveDisplay(Below(opts), hidesCursor: true);
+        display.Draw(MultiSelectText(opts, selected, current));
 
-        try
+        while (true)
         {
-            while (true)
+            var key = SysConsole.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.UpArrow && current > 0) current--;
+            else if (key.Key == ConsoleKey.DownArrow && current < opts.Count - 1) current++;
+            else if (key.Key == ConsoleKey.Spacebar)
             {
-                var key = SysConsole.ReadKey(intercept: true);
-                if (key.Key == ConsoleKey.UpArrow && current > 0) { current--; RenderMulti(opts, selected, current); }
-                else if (key.Key == ConsoleKey.DownArrow && current < opts.Count - 1) { current++; RenderMulti(opts, selected, current); }
-                else if (key.Key == ConsoleKey.Spacebar)
-                {
-                    if (!selected.Add(current)) selected.Remove(current);
-                    RenderMulti(opts, selected, current);
-                }
-                else if (key.Key == ConsoleKey.A && (key.Modifiers & ConsoleModifiers.Control) != 0)
-                {
-                    if (selected.Count == opts.Count) selected.Clear();
-                    else for (var i = 0; i < opts.Count; i++) selected.Add(i);
-                    RenderMulti(opts, selected, current);
-                }
-                else if (key.Key == ConsoleKey.Enter)
-                {
-                    MoveCursorDown(opts.Count);
-                    var picks = selected.OrderBy(i => i).Select(i => (object?)opts[i]).ToList();
-                    SysConsole.WriteLine($"  {Dim}→ [{string.Join(", ", picks)}]{Reset}");
-                    return picks;
-                }
+                if (!selected.Add(current)) selected.Remove(current);
             }
-        }
-        finally
-        {
-            SysConsole.CursorVisible = true;
+            else if (key.Key == ConsoleKey.A && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            {
+                if (selected.Count == opts.Count) selected.Clear();
+                else selected.UnionWith(Enumerable.Range(0, opts.Count));
+            }
+            else if (key.Key == ConsoleKey.Enter)
+            {
+                var picks = selected.OrderBy(i => i).Select(i => (object?)opts[i]).ToList();
+                display.Finish($"{Below(opts)}  {Dim}→ [{string.Join(", ", picks)}]{Reset}\n");
+                return picks;
+            }
+
+            display.Draw(MultiSelectText(opts, selected, current));
         }
     }
 
@@ -269,7 +249,7 @@ public sealed class ConsoleLib
     public static ProgressBar StartProgress(long total, string? message = null)
         => new(total, message ?? "", IsInteractive);
 
-    private static void RenderSelect(List<string> opts, int current, int? _)
+    private static string SelectText(List<string> opts, int current)
     {
         var buf = new StringBuilder();
         for (var i = 0; i < opts.Count; i++)
@@ -280,10 +260,10 @@ public sealed class ConsoleLib
             buf.Append('\n');
         }
         buf.Append($"\x1b[{opts.Count}A");
-        SysConsole.Write(buf);
+        return buf.ToString();
     }
 
-    private static void RenderMulti(List<string> opts, HashSet<int> selected, int current)
+    private static string MultiSelectText(List<string> opts, HashSet<int> selected, int current)
     {
         var buf = new StringBuilder();
         for (var i = 0; i < opts.Count; i++)
@@ -295,13 +275,11 @@ public sealed class ConsoleLib
             buf.Append($"{pointer} {mark} {label}\n");
         }
         buf.Append($"\x1b[{opts.Count}A");
-        SysConsole.Write(buf);
+        return buf.ToString();
     }
 
-    private static void MoveCursorDown(int lines)
-    {
-        SysConsole.Write($"\x1b[{lines}B\r");
-    }
+    /// <summary>Moves from the first of <paramref name="opts"/>, where drawing them ends, to the line below the last.</summary>
+    private static string Below(List<string> opts) => $"\x1b[{opts.Count}B\r";
 }
 
 /// <summary>
@@ -320,21 +298,20 @@ public sealed class Spinner
     private readonly Thread? _thread;
     private readonly CancellationTokenSource _cts = new();
     private volatile string _message;
-    private readonly bool _interactive;
+    private readonly LiveDisplay? _display;
     private int _stopped;
 
     internal Spinner(string message, bool interactive)
     {
         _message = message;
-        _interactive = interactive;
 
         if (!interactive)
         {
-            SysConsole.WriteLine($"\x1b[36m…\x1b[0m {message}");
+            SysConsole.WriteLine($"{ConsoleLib.Cyan}…{ConsoleLib.Reset} {message}");
             return;
         }
 
-        SysConsole.CursorVisible = false;
+        _display = new LiveDisplay("\n", hidesCursor: true);
         _thread = new Thread(Run) { IsBackground = true };
         _thread.Start();
     }
@@ -354,19 +331,17 @@ public sealed class Spinner
     private void Finalize(bool success, string? message)
     {
         if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
-        var finalMessage = message ?? _message;
-        if (!_interactive)
+        var marker = success ? $"{ConsoleLib.Green}✓{ConsoleLib.Reset}" : $"{ConsoleLib.Red}✗{ConsoleLib.Reset}";
+        var line = $"{marker} {message ?? _message}";
+        if (_display == null)
         {
-            var tag = success ? "\x1b[32m✓\x1b[0m" : "\x1b[31m✗\x1b[0m";
-            SysConsole.WriteLine($"{tag} {finalMessage}");
+            SysConsole.WriteLine(line);
             return;
         }
 
         _cts.Cancel();
         _thread?.Join();
-        var marker = success ? "\x1b[32m✓\x1b[0m" : "\x1b[31m✗\x1b[0m";
-        SysConsole.Write($"\r\x1b[2K{marker} {finalMessage}\n");
-        SysConsole.CursorVisible = true;
+        _display.Finish($"\r\x1b[2K{line}\n");
     }
 
     private void Run()
@@ -375,7 +350,7 @@ public sealed class Spinner
         while (!_cts.IsCancellationRequested)
         {
             var frame = Frames[i++ % Frames.Length];
-            SysConsole.Write($"\r\x1b[2K\x1b[36m{frame}\x1b[0m {_message}");
+            _display!.Draw($"\r\x1b[2K{ConsoleLib.Cyan}{frame}{ConsoleLib.Reset} {_message}");
             try { Thread.Sleep(80); } catch { break; }
         }
     }
@@ -391,14 +366,14 @@ public sealed class ProgressBar
     private readonly long _total;
     private long _current;
     private string _message;
-    private readonly bool _interactive;
+    private readonly LiveDisplay? _display;
     private int _finished;
 
     internal ProgressBar(long total, string message, bool interactive)
     {
         _total = total <= 0 ? 1 : total;
         _message = message;
-        _interactive = interactive;
+        if (interactive) _display = new LiveDisplay("\n", hidesCursor: false);
         Render();
     }
 
@@ -440,15 +415,18 @@ public sealed class ProgressBar
         var filled = (int)Math.Round(ratio * width);
         var bar = new string('█', filled) + new string('░', width - filled);
         var pct = (int)Math.Round(ratio * 100);
-        var line = $"\x1b[36m{bar}\x1b[0m {pct,3}% {_message}";
-        if (_interactive)
+        var line = $"{ConsoleLib.Cyan}{bar}{ConsoleLib.Reset} {pct,3}% {_message}";
+        if (_display == null)
         {
-            SysConsole.Write($"\r\x1b[2K{line}");
-            if (final) SysConsole.WriteLine();
+            if (final) SysConsole.WriteLine(line);
         }
         else if (final)
         {
-            SysConsole.WriteLine(line);
+            _display.Finish($"\r\x1b[2K{line}\n");
+        }
+        else
+        {
+            _display.Draw($"\r\x1b[2K{line}");
         }
     }
 }

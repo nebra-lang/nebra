@@ -69,7 +69,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
         }
 
         var repository = spec.Kind == SpecKind.Alias ? await Registry.FindAsync(spec, options.NoRegistryCache, options.Offline) : spec;
-        var (commit, _) = await FindCommitAsync(repository);
+        var (commit, _) = await _fetcher.FindCommitAsync(repository, options.Offline);
         var package = await _fetcher.EnsurePackageAsync(repository, commit, options.Offline);
         return NameIn(PackageManifest.Load(package)) ?? spec.AliasName ?? NebraHome.NormalizeSubdir(repository.Subdir)?.Split('/')[^1] ?? repository.Repo!;
     }
@@ -101,12 +101,13 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     {
         var packages = new List<ResolvedPackage>();
         var byName = new Dictionary<string, ResolvedPackage>(StringComparer.Ordinal);
+        var declared = roots.Select(root => root.Name).Concat(excluded.Keys).ToHashSet(StringComparer.Ordinal);
         var pending = new Queue<DependencyRequest>(roots);
         while (pending.TryDequeue(out var request))
         {
             if (byName.TryGetValue(request.Name, out var present))
             {
-                WarnAboutConflict(request, present);
+                WarnAboutConflict(request, present, declared.Contains(request.Name));
                 continue;
             }
 
@@ -123,13 +124,19 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
         return packages;
     }
 
-    private static void WarnAboutConflict(DependencyRequest request, ResolvedPackage present)
+    /// <summary>
+    /// Says which of two specifiers of a package is used. The one of the project always is, so then
+    /// the advice is about the version it asks for.
+    /// </summary>
+    private static void WarnAboutConflict(DependencyRequest request, ResolvedPackage present, bool isDeclaredByProject)
     {
         if (request.Spec.Raw == present.Entry.Spec || IsSatisfiedBy(request, present)) return;
 
+        var advice = isDeclaredByProject
+            ? $"The one your project declares is used. Change it in your nebra.toml if that does not work."
+            : $"Keeping the first. Add '{request.Name}' to the dependencies in nebra.toml to choose one.";
         Console.Error.WriteLine(
-            $"warning: '{request.Name}' requested twice with different specs ('{present.Entry.Spec}' vs '{request.Spec.Raw}'). " +
-            $"Keeping first. Add '{request.Name}' to the dependencies in nebra.toml to choose one.");
+            $"warning: '{request.Name}' requested twice with different specs ('{present.Entry.Spec}' vs '{request.Spec.Raw}' in {request.RequiredBy}). {advice}");
     }
 
     /// <summary>Whether the package that was picked for another request is one <paramref name="request"/> accepts as well.</summary>
@@ -257,7 +264,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
 
         var version = entry?.Version;
         commit ??= entry?.Commit;
-        if (commit == null) (commit, version) = await FindCommitAsync(repository);
+        if (commit == null) (commit, version) = await _fetcher.FindCommitAsync(repository, options.Offline);
 
         var directory = await _fetcher.EnsurePackageAsync(repository, commit, options.Offline);
         var manifest = PackageManifest.Load(directory);
@@ -273,12 +280,6 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
             Subdir = NebraHome.NormalizeSubdir(repository.Subdir),
         };
         return new ResolvedPackage(package, request.Spec, new DependencyOrigin(directory, repository, commit), manifest);
-    }
-
-    private async Task<(string Commit, string? Version)> FindCommitAsync(PackageSpec repository)
-    {
-        var barePath = await _fetcher.EnsureBareCloneAsync(repository, options.Offline);
-        return await _fetcher.ResolveSpecAsync(barePath, repository);
     }
 
     /// <summary>

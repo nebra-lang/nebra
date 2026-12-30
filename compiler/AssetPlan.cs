@@ -1,5 +1,6 @@
 using Nebra.Compiler;
 using Nebra.Configuration;
+using Nebra.Runtime;
 
 namespace Nebra;
 
@@ -40,6 +41,9 @@ internal sealed class AssetPlan
         return plan;
     }
 
+    /// <summary>The files the assets put into the output.</summary>
+    public IEnumerable<string> Files => _entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Destination);
+
     /// <summary>Copies every asset that has none of the <see cref="Problems"/>.</summary>
     public void Copy()
     {
@@ -68,7 +72,18 @@ internal sealed class AssetPlan
         }
 
         if (!isDirectory && IsDirectoryTarget(target)) destination = Path.Combine(destination, Path.GetFileName(source));
-        var entries = isDirectory ? EntriesOf(source, destination).ToList() : [new Entry(source, destination, IsDirectory: false)];
+        var entries = isDirectory ? [] : new List<Entry> { new(source, destination, IsDirectory: false) };
+        try
+        {
+            if (isDirectory) entries.AddRange(EntriesOf(source, destination));
+            foreach (var entry in entries.Where(entry => !entry.IsDirectory)) File.OpenHandle(entry.Source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Problems.Add($"asset '{asset}' cannot be read: {exception.Message.TrimEnd('.')}");
+            return;
+        }
+
         if (entries.Select(entry => ProblemOf(entry, asset, target, isDirectory)).FirstOrDefault(problem => problem != null) is { } found)
         {
             Problems.Add(found);
@@ -123,21 +138,18 @@ internal sealed class AssetPlan
         return Path.EndsInDirectorySeparator(target) || target.Length == 0 || Path.GetFileName(target) is "." or "..";
     }
 
+    /// <summary>
+    /// The files and directories of an asset without the output, which may lie in it, and without
+    /// links that lead back to a directory they are in. A link to nothing cannot be read.
+    /// </summary>
     private IEnumerable<Entry> EntriesOf(string source, string destination)
     {
         yield return new Entry(source, destination, IsDirectory: true);
-        foreach (var file in Directory.GetFiles(source)) yield return new Entry(file, Path.Combine(destination, Path.GetFileName(file)), IsDirectory: false);
-
-        foreach (var directory in Directory.GetDirectories(source).Where(directory => directory != _output && !LeadsBack(directory)))
+        foreach (var entry in DirectoryTree.Of(source, directory => directory == _output).Entries)
         {
-            foreach (var entry in EntriesOf(directory, Path.Combine(destination, Path.GetFileName(directory)))) yield return entry;
+            if (entry.Kind != TreeEntryKind.Link) yield return new Entry(entry.Path, Path.Combine(destination, entry.Name), entry.Kind == TreeEntryKind.Directory);
+            else if (!Directory.Exists(entry.Path)) throw new IOException($"'{entry.Name}' is a link to a file that does not exist");
         }
-    }
-
-    private static bool LeadsBack(string directory)
-    {
-        var target = new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true);
-        return target != null && SourcePaths.IsInside(directory, target.FullName);
     }
 
     private static void CopyFile(string source, string destination)

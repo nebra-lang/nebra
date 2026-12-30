@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Nebra.Runtime;
 using Nebra.Syntax;
 
 namespace Nebra.Diagnostics;
@@ -12,8 +13,7 @@ namespace Nebra.Diagnostics;
 /// </summary>
 public static class DiagnosticRenderer
 {
-    private static readonly bool UseColor =
-        Environment.GetEnvironmentVariable("NO_COLOR") == null && !Console.IsErrorRedirected;
+    private static readonly bool UseColor = Terminal.ErrorsHaveColors;
 
     /// <summary>The lines of the files quoted so far, each with the time the file had been written then.</summary>
     private static readonly ConcurrentDictionary<string, (DateTime Written, string[] Lines)> QuotedFiles = new();

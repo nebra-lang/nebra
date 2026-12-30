@@ -7,7 +7,7 @@ declare interface ProjectLib
     --- @param path string the file, or the directory it belongs in: one that exists, or a path ending in `/`
     --- @param extra string[]? further lines to add
     function writeGitignore(path: string, extra: string[]?): nil
-    --- Writes a `nebra.toml` from a table; `dependencies`, `dev_dependencies` and `peer_dependencies` become their own sections.
+    --- Writes a `nebra.toml` from a table. A table in it becomes a section, and an empty one a list where `nebra.toml` has a list, such as `globals`.
     function writeConfig(path: string, settings: { [string]: any }): nil
     --- Writes a text file, creating missing parent directories.
     function writeFile(path: string, contents: string): nil

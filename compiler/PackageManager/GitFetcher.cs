@@ -17,7 +17,31 @@ public sealed class GitFetcher
     /// </summary>
     private static readonly string[] MirrorRefspecs = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"];
 
+    /// <summary>Keeps git from tidying up a repository in the background, where no lock of Nebra covers it.</summary>
+    private static readonly string[] InForeground = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"];
+
+    private const string UnfinishedMark = ".unfinished-";
+
     private readonly HashSet<string> _refreshed = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The commit <paramref name="spec"/> stands for now, and the version when that is a tag of one.
+    /// In <paramref name="offline"/> mode the cached clone is used exactly as it stands.
+    /// </summary>
+    public async Task<(string Commit, string? Version)> FindCommitAsync(PackageSpec spec, bool offline = false)
+    {
+        using var repository = await HomeLock.ForRepositoryAsync(spec);
+        return await ResolveSpecAsync(await EnsureBareCloneAsync(spec, offline), spec);
+    }
+
+    /// <summary>Puts the files <paramref name="spec"/> stands for now into <paramref name="directory"/>, which must not exist yet.</summary>
+    public async Task ExportAsync(PackageSpec spec, string directory, bool offline = false)
+    {
+        using var repository = await HomeLock.ForRepositoryAsync(spec);
+        var barePath = await EnsureBareCloneAsync(spec, offline);
+        var (commit, _) = await ResolveSpecAsync(barePath, spec);
+        await EnsureSnapshotAsync(barePath, commit, directory, spec.Subdir);
+    }
 
     /// <summary>
     /// Ensures a bare clone exists in the cache and is up to date, fetching it once at most.
@@ -25,7 +49,7 @@ public sealed class GitFetcher
     /// it stands: an entry that is there is neither refreshed nor re-cloned, and one that is
     /// missing is an error rather than a silent network fetch.
     /// </summary>
-    public async Task<string> EnsureBareCloneAsync(PackageSpec spec, bool offline = false)
+    private async Task<string> EnsureBareCloneAsync(PackageSpec spec, bool offline)
     {
         if (spec.Kind != SpecKind.Git)
             throw new InvalidOperationException("EnsureBareCloneAsync requires a git spec");
@@ -41,7 +65,7 @@ public sealed class GitFetcher
                 $"offline mode: {spec.CloneUrl} is not in the cache, so it cannot be fetched");
         }
 
-        if (isCached) await FetchAsync(barePath, spec);
+        if (isCached && !WasInterrupted(barePath)) await FetchAsync(barePath, spec);
         else await CloneAsync(barePath, spec);
 
         _refreshed.Add(barePath);
@@ -50,19 +74,64 @@ public sealed class GitFetcher
 
     private static async Task FetchAsync(string barePath, PackageSpec spec)
     {
-        var (exitCode, _, errors) = await GitRunner.RunAsync(barePath, ["fetch", "--quiet", "--prune", "origin", .. MirrorRefspecs]);
+        var (exitCode, _, errors) = await GitRunner.RunAsync(barePath, [.. InForeground, "fetch", "--quiet", "--prune", "origin", .. MirrorRefspecs]);
         if (exitCode != 0) throw new PackageManagerException($"git fetch failed for {spec.CloneUrl}: {errors.Trim()}");
 
         if (string.IsNullOrEmpty(spec.Ref)) await FollowDefaultBranchAsync(barePath);
     }
 
+    /// <summary>
+    /// Clones next to the cache entry and replaces it once the clone is complete, so one that is
+    /// interrupted leaves no half of an entry behind.
+    /// </summary>
     private static async Task CloneAsync(string barePath, PackageSpec spec)
     {
-        if (Directory.Exists(barePath)) Directory.Delete(barePath, recursive: true);
+        DeleteUnfinished(barePath);
         Directory.CreateDirectory(Path.GetDirectoryName(barePath)!);
 
-        var (exitCode, _, errors) = await GitRunner.RunAsync(null, "clone", "--bare", "--quiet", "--", spec.CloneUrl!, barePath);
-        if (exitCode != 0) throw new PackageManagerException($"git clone failed for {spec.CloneUrl}: {errors.Trim()}");
+        var unfinished = UnfinishedPath(barePath);
+        try
+        {
+            var (exitCode, _, errors) = await GitRunner.RunAsync(null, "clone", "--bare", "--quiet", "--", spec.CloneUrl!, unfinished);
+            if (exitCode != 0) throw new PackageManagerException($"git clone failed for {spec.CloneUrl}: {errors.Trim()}");
+
+            if (Directory.Exists(barePath)) Directory.Delete(barePath, recursive: true);
+            Directory.Move(unfinished, barePath);
+        }
+        finally
+        {
+            DeleteUnfinished(barePath);
+        }
+    }
+
+    /// <summary>
+    /// Whether git was stopped while it changed the cache entry at <paramref name="barePath"/>. The
+    /// lock files it leaves then would make every later fetch fail.
+    /// </summary>
+    private static bool WasInterrupted(string barePath)
+    {
+        return Directory.EnumerateFiles(barePath, "*.lock", SearchOption.AllDirectories).Any();
+    }
+
+    /// <summary>A path next to <paramref name="path"/>, on the same volume, for what is moved there when it is complete.</summary>
+    private static string UnfinishedPath(string path) => $"{path}{UnfinishedMark}{Guid.NewGuid():N}";
+
+    /// <summary>Deletes what was not completed for <paramref name="path"/>, in this run or in one that was killed.</summary>
+    private static void DeleteUnfinished(string path)
+    {
+        var parent = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(parent)) return;
+
+        foreach (var directory in Directory.GetDirectories(parent, Path.GetFileName(path) + UnfinishedMark + "*"))
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     /// <summary>Whether the cache entry at <paramref name="barePath"/> exists and was cloned from <paramref name="cloneUrl"/>.</summary>
@@ -94,23 +163,30 @@ public sealed class GitFetcher
     public async Task<string> EnsurePackageAsync(PackageSpec spec, string commit, bool offline = false)
     {
         var storePath = NebraHome.PackagePath(spec.Host!, spec.Owner!, spec.Repo!, commit, spec.Subdir);
-        if (Directory.Exists(storePath) && Directory.EnumerateFileSystemEntries(storePath).Any()) return storePath;
+        if (HasFiles(storePath)) return storePath;
+
+        using var repository = await HomeLock.ForRepositoryAsync(spec);
+        if (HasFiles(storePath)) return storePath;
 
         var barePath = NebraHome.BareClonePath(spec.Host!, spec.Owner!, spec.Repo!);
         if (!Directory.Exists(barePath) || !await CommitExistsAsync(barePath, commit))
         {
             barePath = await EnsureBareCloneAsync(spec, offline);
             if (!offline && !await CommitExistsAsync(barePath, commit))
-                await GitRunner.RunAsync(barePath, "fetch", "--quiet", "origin", commit);
+                await GitRunner.RunAsync(barePath, [.. InForeground, "fetch", "--quiet", "origin", commit]);
             if (!await CommitExistsAsync(barePath, commit))
                 throw new PackageManagerException(offline
                     ? $"offline mode: commit {commit[..8]} of {spec.CloneUrl} is not in the cache"
                     : $"commit {commit[..8]} is no longer in {spec.CloneUrl}. Run `nebra pm update` with the name of the package to move to another one.");
         }
 
-        await EnsureSnapshotAsync(barePath, commit, storePath, spec.Subdir);
-        await File.WriteAllTextAsync(IntegrityPath(storePath), ComputeIntegrity(storePath));
+        await EnsureSnapshotAsync(barePath, commit, storePath, spec.Subdir, recordsIntegrity: true);
         return storePath;
+    }
+
+    private static bool HasFiles(string directory)
+    {
+        return Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any();
     }
 
     /// <summary>
@@ -213,69 +289,36 @@ public sealed class GitFetcher
     }
 
     /// <summary>
-    /// Extracts a commit snapshot from the bare clone into <paramref name="destDir"/>. With a
-    /// <paramref name="subdir"/>, only that directory's tree is archived, so its contents land in
-    /// <paramref name="destDir"/> itself rather than below a folder of the subdirectory's name.
-    /// Idempotent by default - if the destination already exists and is non-empty,
-    /// returns immediately. Pass <paramref name="forceFresh"/> to wipe the destination
-    /// first (used by <c>nebra create</c> so the target staging dir always reflects the
-    /// just-fetched commit, never a leftover from a prior run).
+    /// Extracts a commit snapshot from the bare clone into <paramref name="destDir"/>, unless that
+    /// has files already. With a <paramref name="subdir"/>, only that directory's tree is archived,
+    /// so its contents land in <paramref name="destDir"/> itself rather than below a folder of the
+    /// subdirectory's name. The directory appears with everything in it, after its integrity was
+    /// written next to it when <paramref name="recordsIntegrity"/> is set.
     /// </summary>
-    public async Task EnsureSnapshotAsync(string barePath, string commit, string destDir, string? subdir = null, bool forceFresh = false)
+    public async Task EnsureSnapshotAsync(string barePath, string commit, string destDir, string? subdir = null, bool recordsIntegrity = false)
     {
-        if (forceFresh && Directory.Exists(destDir))
-        {
-            try { Directory.Delete(destDir, recursive: true); } catch { /* best effort */ }
-        }
+        if (HasFiles(destDir)) return;
 
-        if (!forceFresh && Directory.Exists(destDir) && Directory.EnumerateFileSystemEntries(destDir).Any())
-            return;
-
-        Directory.CreateDirectory(NebraHome.TmpRoot);
-        var tarPath = Path.Combine(NebraHome.TmpRoot, $"nebra-{Guid.NewGuid():N}.tar");
-        var stageDir = Path.Combine(NebraHome.TmpRoot, $"nebra-stage-{Guid.NewGuid():N}");
-
+        DeleteUnfinished(destDir);
+        var unfinished = UnfinishedPath(destDir);
         try
         {
+            var archive = Path.Combine(unfinished, "archive.tar");
+            var files = Path.Combine(unfinished, "files");
+            Directory.CreateDirectory(files);
+
             var tree = NebraHome.NormalizeSubdir(subdir) is { } folder ? $"{commit}:{folder}" : commit;
-            var args = new List<string> { "archive", "--format=tar", "-o", tarPath, tree };
+            var (exitCode, _, errors) = await GitRunner.RunAsync(barePath, "archive", "--format=tar", "-o", archive, tree);
+            if (exitCode != 0) throw new PackageManagerException($"git archive failed: {errors.Trim()}");
 
-            var (ec, _, err) = await GitRunner.RunAsync(barePath, args.ToArray());
-            if (ec != 0) throw new PackageManagerException($"git archive failed: {err.Trim()}");
-
-            Directory.CreateDirectory(stageDir);
-            Extract(tarPath, stageDir);
-
-            // Move into destination atomically. If destDir exists (empty), place contents into it.
-            var destParent = Path.GetDirectoryName(destDir)!;
-            Directory.CreateDirectory(destParent);
-
-            if (Directory.Exists(destDir))
-            {
-                foreach (var entry in Directory.EnumerateFileSystemEntries(stageDir))
-                {
-                    var targetPath = Path.Combine(destDir, Path.GetFileName(entry));
-                    if (Directory.Exists(entry)) MoveDirectory(entry, targetPath);
-                    else MoveOrCopyFile(entry, targetPath);
-                }
-            }
-            else
-            {
-                try
-                {
-                    Directory.Move(stageDir, destDir);
-                    stageDir = null!;
-                }
-                catch (IOException)
-                {
-                    CopyDirectoryContents(stageDir, destDir);
-                }
-            }
+            Extract(archive, files);
+            if (recordsIntegrity) await File.WriteAllTextAsync(IntegrityPath(destDir), ComputeIntegrity(files));
+            if (Directory.Exists(destDir)) Directory.Delete(destDir);
+            Directory.Move(files, destDir);
         }
         finally
         {
-            try { if (File.Exists(tarPath)) File.Delete(tarPath); } catch { }
-            try { if (stageDir != null && Directory.Exists(stageDir)) Directory.Delete(stageDir, recursive: true); } catch { }
+            DeleteUnfinished(destDir);
         }
     }
 
@@ -329,58 +372,5 @@ public sealed class GitFetcher
 
         sha.TransformFinalBlock([], 0, 0);
         return "sha256-" + Convert.ToHexString(sha.Hash!).ToLowerInvariant();
-    }
-
-    private static void MoveDirectory(string source, string target)
-    {
-        if (!Directory.Exists(target))
-        {
-            try
-            {
-                Directory.Move(source, target);
-                return;
-            }
-            catch (IOException)
-            {
-                Directory.CreateDirectory(target);
-            }
-        }
-        foreach (var dir in Directory.GetDirectories(source))
-        {
-            var name = Path.GetFileName(dir);
-            MoveDirectory(dir, Path.Combine(target, name));
-        }
-        foreach (var file in Directory.GetFiles(source))
-        {
-            var name = Path.GetFileName(file);
-            MoveOrCopyFile(file, Path.Combine(target, name));
-        }
-        try { Directory.Delete(source, recursive: false); } catch { }
-    }
-
-    private static void MoveOrCopyFile(string source, string target)
-    {
-        try
-        {
-            File.Move(source, target, overwrite: true);
-        }
-        catch (IOException)
-        {
-            File.Copy(source, target, overwrite: true);
-            try { File.Delete(source); } catch { }
-        }
-    }
-
-    private static void CopyDirectoryContents(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var dir in Directory.GetDirectories(source))
-        {
-            CopyDirectoryContents(dir, Path.Combine(target, Path.GetFileName(dir)));
-        }
-        foreach (var file in Directory.GetFiles(source))
-        {
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
-        }
     }
 }

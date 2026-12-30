@@ -49,7 +49,8 @@ public sealed partial class NebraRuntime : IDisposable
     private const string BeforeExitSource = """
         local before, exit = ..., os.exit
         os.exit = function(...)
-            before()
+            local code = ...
+            before(code == nil or code == true or code == 0)
             return exit(...)
         end
         """;
@@ -126,6 +127,7 @@ public sealed partial class NebraRuntime : IDisposable
 
         _flushOutput = LoadHelper(FlushOutputSource);
         LoadNebraLibrary();
+        BeforeExit(_ => LiveDisplay.LeaveAll());
     }
 
     /// <summary>Runs a chunk that returns a function and returns the reference the function is kept under.</summary>
@@ -154,11 +156,25 @@ public sealed partial class NebraRuntime : IDisposable
         if (State.PCall(0, 0, 0) != LuaStatus.OK) State.Pop(1);
     }
 
+    /// <summary>
+    /// Leaves the terminal the way the next message can be written to it: below what the script has
+    /// written so far, on a line of its own.
+    /// </summary>
+    public void FinishOutput()
+    {
+        FlushOutput();
+        LiveDisplay.LeaveAll();
+        Terminal.StartLine();
+    }
+
     /// <summary>Hands the script its command line as the global list <c>arg</c>, empty without arguments.</summary>
     public void SetArguments(IEnumerable<string> arguments) => this.SetGlobal("arg", arguments.ToList());
 
-    /// <summary>Runs <paramref name="action"/> when the script ends the process with <c>os.exit</c>.</summary>
-    public void BeforeExit(Action action)
+    /// <summary>
+    /// Runs <paramref name="action"/> when the script ends the process with <c>os.exit</c>, with
+    /// whether that reports a success.
+    /// </summary>
+    public void BeforeExit(Action<bool> action)
     {
         if (State.LoadString(BeforeExitSource, HelperName) != LuaStatus.OK) throw new InvalidOperationException(PopError());
         NebraMarshal.Push(this, State, action);
@@ -194,7 +210,7 @@ public sealed partial class NebraRuntime : IDisposable
     private void ReportError(string kind)
     {
         var error = Translated(PopError());
-        FlushOutput();
+        FinishOutput();
         Console.Error.WriteLine($"{Command}: {kind}: {error}");
     }
 
@@ -506,6 +522,7 @@ public sealed partial class NebraRuntime : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        LiveDisplay.LeaveAll();
         State.Dispose();
     }
 }

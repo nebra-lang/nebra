@@ -3,28 +3,35 @@ using Nebra.LPS;
 namespace Nebra;
 
 /// <summary>
-/// The source files of a directory at one moment, to find out what has changed since. Events of
-/// the file system only tell that something happened: a directory moved into the tree arrives as a
-/// single event that does not name the files in it.
+/// The <c>nebra.toml</c> and the source files of a project at one moment, to find out what has
+/// changed since. Events of the file system only tell that something happened: a directory moved
+/// into the tree arrives as a single event that does not name the files in it.
 /// </summary>
 internal sealed class SourceSnapshot
 {
-    private readonly string _directory;
-    private readonly Dictionary<string, (DateTime Written, long Length)> _files = [];
+    private readonly (DateTime Written, long Length)? _configuration;
+    private readonly Dictionary<string, (DateTime Written, long Length)> _files = new(StringComparer.Ordinal);
 
-    public SourceSnapshot(string directory)
+    /// <summary>Looks at the project now.</summary>
+    /// <exception cref="UnauthorizedAccessException">A directory may not be read, so nobody knows what is in it.</exception>
+    public SourceSnapshot(string configurationPath, string sourceDirectory)
     {
-        _directory = directory;
-        foreach (var path in ProjectFiles.Files(directory, "*.neb"))
+        _configuration = StateOf(configurationPath);
+        HasSourceDirectory = Directory.Exists(sourceDirectory);
+        if (!HasSourceDirectory) return;
+
+        foreach (var path in ProjectFiles.Files(sourceDirectory, "*.neb", mustBeReadable: true))
         {
-            var file = new FileInfo(path);
-            if (file.Exists) _files[path] = (file.LastWriteTimeUtc, file.Length);
+            if (StateOf(path) is { } state) _files[Path.GetRelativePath(sourceDirectory, path).Replace('\\', '/')] = state;
         }
     }
 
-    /// <summary>The paths of the files that existed in <paramref name="earlier"/> and are gone, relative to the directory.</summary>
-    public IEnumerable<string> RemovedSince(SourceSnapshot earlier) =>
-        earlier._files.Keys.Where(path => !_files.ContainsKey(path)).Select(Relative);
+    public bool HasConfiguration => _configuration != null;
+
+    public bool HasSourceDirectory { get; }
+
+    /// <summary>The source files, relative to the source directory.</summary>
+    public IEnumerable<string> Files => _files.Keys;
 
     /// <summary>
     /// Describes what is different from <paramref name="earlier"/>, such as <c>main.neb changed</c>,
@@ -32,11 +39,13 @@ internal sealed class SourceSnapshot
     /// </summary>
     public string? ChangesSince(SourceSnapshot earlier)
     {
-        var changes = _files
-            .Where(file => !earlier._files.TryGetValue(file.Key, out var before) || before != file.Value)
-            .Select(file => Relative(file.Key) + (earlier._files.ContainsKey(file.Key) ? " changed" : " created"))
-            .Concat(RemovedSince(earlier).Select(path => path + " deleted"))
+        if (_configuration != earlier._configuration) return "nebra.toml " + ChangeOf(earlier.HasConfiguration, HasConfiguration);
+        if (HasSourceDirectory != earlier.HasSourceDirectory) return "the source directory was " + ChangeOf(earlier.HasSourceDirectory, HasSourceDirectory);
+
+        var changes = _files.Keys.Union(earlier._files.Keys)
+            .Where(file => StateIn(_files, file) != StateIn(earlier._files, file))
             .Order(StringComparer.Ordinal)
+            .Select(file => $"{file} {ChangeOf(earlier._files.ContainsKey(file), _files.ContainsKey(file))}")
             .ToList();
 
         return changes.Count switch
@@ -47,5 +56,21 @@ internal sealed class SourceSnapshot
         };
     }
 
-    private string Relative(string path) => Path.GetRelativePath(_directory, path).Replace('\\', '/');
+    private static string ChangeOf(bool existed, bool exists) => (existed, exists) switch
+    {
+        (false, _) => "created",
+        (_, false) => "deleted",
+        _ => "changed",
+    };
+
+    private static (DateTime Written, long Length)? StateIn(Dictionary<string, (DateTime Written, long Length)> files, string file)
+    {
+        return files.TryGetValue(file, out var state) ? state : null;
+    }
+
+    private static (DateTime Written, long Length)? StateOf(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? (file.LastWriteTimeUtc, file.Length) : null;
+    }
 }

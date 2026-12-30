@@ -18,12 +18,12 @@ internal static class CommandHelp
         new("create", "<spec> [dir]", "Create a project from a template: a git repository, a setup script or a directory",
             ("--skip-setup", "Copy the template without running its setup script"),
             ("--offline", "Use only what is cached"),
-            ("--no-cache", "Fetch the template and the registry again")),
+            ("--no-cache", "Read the registry again")),
         new("build", "[files...]", "Compile the project, or the given .neb files, to Lua",
             ("--no-clean", "Keep files of earlier builds in the output directory")),
-        new("watch", "", "Compile the project whenever a .neb file changes",
+        new("watch", "", "Compile the project whenever a .neb file or nebra.toml changes",
             ("--debounce <ms>", "Wait this long after a change (default 300)")),
-        new("run", "[files...] [-- args...]", "Compile and run the project, or the given .neb files, with Lua 5.4"),
+        new("run", "[files...] [arguments...]", "Compile and run the project, or the given .neb files, with Lua 5.4. What follows them, or a --, is for the program"),
         new("test", "[files...] [filter]", "Run the tests whose name contains the filter, or all of them, of the project or the given .neb files",
             ("-q, --quiet", "Print only the summary and what failed")),
         new("repl", "", "Start an interactive session (:quit or Ctrl+D ends it)"),
@@ -73,20 +73,21 @@ internal static class CommandHelp
     ];
 
     /// <summary>
-    /// Commands that take nothing and used to ignore what they were given. The language server is
-    /// not among them, as editors pass flags of their own to it.
+    /// Commands that take nothing. The language server is not among them, as editors pass flags of
+    /// their own to it, which it ignores.
     /// </summary>
-    private static readonly HashSet<string> WithoutArguments = ["init", "login", "logout", "whoami", "unuse", "check", "version"];
+    private static readonly HashSet<string> WithoutArguments = ["init", "login", "logout", "whoami", "unuse", "check", "version", "repl"];
 
     /// <summary>
-    /// Answers a call that asks for help or gives arguments to a command that takes none, and
-    /// returns its exit code; <c>null</c> when the command is to be run.
+    /// Answers a call that asks for help, gives arguments to a command that takes none or gives an
+    /// empty one, and returns its exit code; <c>null</c> when the command is to be run.
     /// </summary>
     public static int? TryAnswer(string command, string[] arguments)
     {
         if (command is "help" or "--help" or "-h")
         {
-            if (command != "help" || arguments.Length == 0 || arguments[0].StartsWith('-')) return PrintOverview();
+            if (arguments.Length > 1) return Report($"unexpected argument '{arguments[1]}'. Usage: nebra help [command]");
+            if (arguments.Length == 0 || arguments[0] is "--help" or "-h") return PrintOverview();
             if (Find(arguments[0]) is { } topic) return Print(topic);
 
             Console.Error.WriteLine($"Unknown command: {arguments[0]}");
@@ -95,12 +96,44 @@ internal static class CommandHelp
         }
 
         if (Find(command) is not { } description) return null;
-        if (arguments.TakeWhile(argument => argument != "--").Any(argument => argument is "--help" or "-h")) return Print(description);
-        if (arguments.Length == 0 || !WithoutArguments.Contains(command)) return null;
+        if (AsksForHelp(command, arguments)) return Print(description);
+        if (arguments.Length > 0 && WithoutArguments.Contains(command)) return Report($"'nebra {command}' takes no arguments, but got '{arguments[0]}'.");
 
-        Console.Error.WriteLine($"error: 'nebra {command}' takes no arguments, but got '{arguments[0]}'.");
+        var empty = EmptyArgument(command, arguments);
+        if (empty < 0) return null;
+
+        var place = empty > 0 ? $" after '{arguments[empty - 1]}'" : "";
+        return Report($"'nebra {command}' got an empty argument{place}. Run 'nebra {command} --help' for what it takes.");
+    }
+
+    private static int Report(string error)
+    {
+        Console.Error.WriteLine($"error: {error}");
         return 1;
     }
+
+    /// <summary>
+    /// Whether the arguments ask what the command does. Those of <c>nebra run</c> may be for the
+    /// program, except for the first one.
+    /// </summary>
+    private static bool AsksForHelp(string command, string[] arguments)
+    {
+        var own = command == "run" ? arguments.Take(1) : arguments.TakeWhile(argument => argument != "--");
+        return own.Any(argument => argument is "--help" or "-h");
+    }
+
+    /// <summary>
+    /// The position of an argument with nothing in it, as a variable of a script that was never set
+    /// gives one, or -1. A program may have a use for one, so of <c>nebra run</c> only the first
+    /// argument counts, and the filter of <c>nebra test</c> may be a space.
+    /// </summary>
+    private static int EmptyArgument(string command, string[] arguments) => command switch
+    {
+        "lps" => -1,
+        "run" => arguments.Length > 0 && string.IsNullOrWhiteSpace(arguments[0]) ? 0 : -1,
+        "test" => Array.IndexOf(arguments, ""),
+        _ => Array.FindIndex(arguments, string.IsNullOrWhiteSpace),
+    };
 
     private static CommandDescription? Find(string name)
     {

@@ -35,6 +35,7 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
         var error = runtime.Evaluate(ModuleOf(_files[entry])).Error;
         if (error == null) return 0;
 
+        runtime.FinishOutput();
         errors.WriteLine($"{name}: {locations.Translate(error)}");
         return 1;
     }

@@ -18,9 +18,11 @@ public sealed class OutputCleanerTests
         return full;
     }
 
-    private string? Clean(string output = "out", string source = "src")
+    private string? Clean(string output = "out", string source = "src", Action<Config>? configure = null)
     {
-        return OutputCleaner.Clean(new Config { Output = output, Source = source }, _root, Now);
+        var config = new Config { Output = output, Source = source };
+        configure?.Invoke(config);
+        return OutputCleaner.Clean(config, _root, Now);
     }
 
     private string Old(string path)
@@ -132,5 +134,75 @@ public sealed class OutputCleanerTests
         Assert.True(File.Exists(kept));
         Assert.All(removed, path => Assert.False(File.Exists(path)));
         Assert.False(Directory.Exists(Path.Combine(_root, "out/other")));
+    }
+
+    [Theory]
+    [InlineData("nebra_modules", "nebra_modules/lib/init.lua")]
+    [InlineData("nebra_modules/lib", "nebra_modules/lib/init.lua")]
+    [InlineData(".git", ".git/objects/pack")]
+    [InlineData(".git/hooks", ".git/hooks/pre-commit")]
+    [InlineData("assets", "assets/logo.png")]
+    [InlineData("assets/images", "assets/images/logo.png")]
+    [InlineData("static", "static/logo.png")]
+    [InlineData("annotations", "annotations/logged.neb")]
+    [InlineData("types", "types/host.d.neb")]
+    [InlineData("libs", "libs/host.d.neb")]
+    [InlineData("tests", "tests/first_test.neb")]
+    [InlineData("config", "config/base.toml")]
+    [InlineData("src/game", "src/game/player.neb")]
+    [InlineData("./src/../assets/", "assets/logo.png")]
+    public void WhatABuildNeedsIsLeftAlone(string output, string file)
+    {
+        var kept = Old(file);
+        Directory.CreateDirectory(Path.Combine(_root, "src"));
+
+        Assert.NotNull(Clean(output, configure: config =>
+        {
+            config.Assets["assets"] = "assets";
+            config.Assets["static/logo.png"] = "logo.png";
+            config.Annotations = ["annotations/logged.neb"];
+            config.Globals = ["types"];
+            config.Code.Libs = ["libs"];
+            config.Test.Dirs = ["tests"];
+            config.Extends = ["config/base.toml"];
+        }));
+        Assert.True(File.Exists(kept));
+    }
+
+    [Theory]
+    [InlineData("out", ".")]
+    [InlineData("src/out", "src")]
+    [InlineData(".build", "src")]
+    [InlineData("assets/../out", "src")]
+    public void ADirectoryNextToWhatABuildNeedsIsCleared(string output, string source)
+    {
+        var stale = Old(Path.Combine(output, "stale.lua"));
+        Old(Path.Combine(output, "game.d.neb"));
+        Directory.CreateDirectory(Path.Combine(_root, "assets"));
+
+        Assert.Null(Clean(output, source, config =>
+        {
+            config.Assets["assets"] = "assets";
+            config.Assets["."] = "project";
+        }));
+        Assert.False(File.Exists(stale));
+    }
+
+    [Fact]
+    public void ALinkOnTheWayToTheDirectoryIsNotFollowedOutOfTheProject()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var elsewhere = Directory.CreateTempSubdirectory("nebra-clean-elsewhere").FullName;
+        File.WriteAllText(Path.Combine(elsewhere, "keep.lua"), "x");
+        File.SetLastWriteTimeUtc(Path.Combine(elsewhere, "keep.lua"), Now.AddHours(-1));
+        Directory.CreateSymbolicLink(Path.Combine(_root, "link"), Path.GetDirectoryName(elsewhere)!);
+        var source = Old("src/main.lua");
+        Directory.CreateSymbolicLink(Path.Combine(_root, "here"), ".");
+
+        Assert.NotNull(Clean("link/" + Path.GetFileName(elsewhere)));
+        Assert.NotNull(Clean("here/src"));
+        Assert.True(File.Exists(Path.Combine(elsewhere, "keep.lua")));
+        Assert.True(File.Exists(source));
     }
 }

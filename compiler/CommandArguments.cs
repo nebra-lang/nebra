@@ -55,7 +55,9 @@ internal sealed class CommandArguments
             }
             else if (name != argument && syntax.SwitchesWithList.Contains(name))
             {
-                _options[name] = argument[(name.Length + 1)..];
+                var list = argument[(name.Length + 1)..];
+                if (list.All(character => character is ',' or ' ')) return $"{name}= needs a value, or leave out the '='.";
+                _options[name] = list;
             }
             else
             {

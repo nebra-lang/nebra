@@ -364,6 +364,7 @@ function M.expect(value)
 end
 
 function M.__start(options)
+    if not options.colors then GREEN, RED, YELLOW, DIM, RESET = "", "", "", "", "" end
     state.filter = options.filter
     state.quiet = options.quiet
     state.errorText = options.errorText

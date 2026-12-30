@@ -53,7 +53,7 @@ internal static class ProjectDirectory
         if (ProjectCommands.Contains(command)) return Find(StartedIn);
         if (command is not ("build" or "run")) return null;
 
-        var sources = SourceArguments.Parse(arguments, StartedIn);
+        var sources = SourceArguments.Parse(command, arguments, StartedIn);
         if (sources.ConfigPath != null) return File.Exists(sources.ConfigPath) ? Path.GetDirectoryName(sources.ConfigPath) : null;
         return sources.Files.Count == 0 ? Find(StartedIn) : null;
     }
@@ -84,7 +84,7 @@ internal static class ProjectDirectory
     {
         var prefix = argument.StartsWith(PackageSpec.FilePrefix, StringComparison.OrdinalIgnoreCase) ? argument[..PackageSpec.FilePrefix.Length] : "";
         var path = argument[prefix.Length..];
-        if (Path.IsPathRooted(path)) return argument;
+        if (path.Length == 0 || Path.IsPathRooted(path)) return argument;
 
         return prefix + Path.GetRelativePath(to, Path.GetFullPath(Path.Combine(from, path))).Replace('\\', '/');
     }
