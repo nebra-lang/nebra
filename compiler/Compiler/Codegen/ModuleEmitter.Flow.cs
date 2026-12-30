@@ -595,8 +595,16 @@ internal sealed partial class ModuleEmitter
         }
 
         var start = marker != null ? $"return {marker}, " : "return ";
+        var isOneValue = _function.ReturnsOneValue;
+        if (isOneValue && values.Count > 1 && !EffectsOf(values.Skip(1)).RunsCode) values = values[..1];
         if (values.Count == 0)
         {
+            if (isOneValue)
+            {
+                EmitJump(start + "nil");
+                return;
+            }
+
             EmitJump(marker != null ? "return " + marker : "return");
             return;
         }
@@ -607,7 +615,7 @@ internal sealed partial class ModuleEmitter
             if (values is [var value])
             {
                 var destination = Destination.Returning(start);
-                codes = [Lower(value, destination, isOpen: true)];
+                codes = [isOneValue ? LowerAsOneValue(value, destination, isOpen: true) : Lower(value, destination, isOpen: true)];
                 if (destination.IsUsed)
                 {
                     if (destination.IsComplete) return;
@@ -617,6 +625,7 @@ internal sealed partial class ModuleEmitter
             else
             {
                 codes = LowerInOrder(OpenList(values));
+                if (isOneValue) codes = [FirstOf(codes)];
             }
 
             if (!endsBlock) _gen.Write("do ");
@@ -624,6 +633,14 @@ internal sealed partial class ModuleEmitter
             WriteList(codes);
             if (!endsBlock) _gen.Write(" end");
         }, keepsScope: true);
+    }
+
+    /// <summary>Evaluates all <paramref name="codes"/> before the expression being written and returns a variable holding the first value.</summary>
+    private LuaCode FirstOf(LuaCode[] codes)
+    {
+        var name = _gen.FreshTemp();
+        _gen.DeclareBefore(name, new LuaCode(string.Join(", ", codes), Precedence.Literal));
+        return name;
     }
 
     #endregion

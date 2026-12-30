@@ -63,11 +63,11 @@ internal sealed partial class ModuleEmitter
     /// Writes the body of a function. The body of an async one runs as a coroutine, which an
     /// await suspends.
     /// </summary>
-    private void EmitFunctionBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement, bool isAsync)
+    private void EmitFunctionBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement, bool isAsync, ExtensionMethodNode? extension = null)
     {
         if (!isAsync)
         {
-            EmitPlainBody(parameters, body, returnStatement);
+            EmitPlainBody(parameters, body, returnStatement, extension);
             return;
         }
 
@@ -82,19 +82,21 @@ internal sealed partial class ModuleEmitter
     /// Writes the statements of a function body. A body with a <c>defer</c> keeps a list of the
     /// calls deferred while it runs and runs it in reverse on every way out: the statements run in
     /// a <c>pcall</c>, so the list also runs when they raise an error, which is raised again after.
+    /// An <paramref name="extension"/> whose uses are one value returns one on every way out.
     /// </summary>
-    private void EmitPlainBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement)
+    private void EmitPlainBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement, ExtensionMethodNode? extension = null)
     {
         EmitParameterPreamble(parameters);
-        EmitPlainBody(parameters.Any(parameter => parameter.IsVararg), body, returnStatement);
+        EmitPlainBody(parameters.Any(parameter => parameter.IsVararg), body, returnStatement, extension);
     }
 
-    private void EmitPlainBody(bool hasVarargs, List<Stmt> body, ReturnStmt? returnStatement)
+    private void EmitPlainBody(bool hasVarargs, List<Stmt> body, ReturnStmt? returnStatement, ExtensionMethodNode? extension = null)
     {
+        var isOneValue = extension is { GivesOneValue: true };
+        var needsNil = isOneValue && extension!.ReachesEnd;
         if (!DeferStmt.AnyIn(body))
         {
-            _function = new FunctionContext();
-            EmitStatements(body, returnStatement);
+            EmitOwnStatements(null);
             return;
         }
 
@@ -104,11 +106,17 @@ internal sealed partial class ModuleEmitter
         _gen.Write($"return {_gen.GetDeferFinishHelper()}({list}, {_gen.Global("pcall")}(function");
         WriteFunction(varargs, () =>
         {
-            _function = new FunctionContext { DeferList = list };
-            EmitStatements(body, returnStatement);
+            EmitOwnStatements(list);
         });
         _gen.Write(varargs.Length > 0 ? ", ...))" : "))");
         _gen.EndStatement();
+
+        void EmitOwnStatements(string? deferList)
+        {
+            _function = new FunctionContext { DeferList = deferList, ReturnsOneValue = isOneValue };
+            EmitStatements(body, returnStatement, isFollowed: needsNil);
+            if (needsNil) _gen.WriteStatement("return nil");
+        }
     }
 
     private static bool UsesVarargs(List<Stmt> body, ReturnStmt? returnStatement) =>
@@ -297,7 +305,7 @@ internal sealed partial class ModuleEmitter
             _gen.Write("function");
             WriteFunction(string.Join(", ", parameters), () =>
             {
-                _function = new FunctionContext { ReturnMarker = returnMarker, ReturnsSelf = enclosing.ReturnsSelf, DeferList = enclosing.DeferList };
+                _function = new FunctionContext { ReturnMarker = returnMarker, ReturnsSelf = enclosing.ReturnsSelf, ReturnsOneValue = enclosing.ReturnsOneValue, DeferList = enclosing.DeferList };
                 EmitStatements(block);
             });
         }
@@ -351,6 +359,7 @@ internal sealed partial class ModuleEmitter
                 {
                     ReturnMarker = _gen.GetReturnMarker(),
                     ReturnsSelf = enclosing.ReturnsSelf,
+                    ReturnsOneValue = enclosing.ReturnsOneValue,
                     DeferList = enclosing.DeferList,
                     Jumps = jumps,
                     DepthAtLoopEnd = depthAtLoopEnd,

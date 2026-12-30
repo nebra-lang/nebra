@@ -1,0 +1,83 @@
+local log = ""
+function note(name: string): string
+    log = log .. name
+    return name
+end
+function several() return 1, "a" end
+class V x: number = 1 end
+extend V
+    get several() return several() end
+    get constants() return 1, "a" end
+    get noted() return note("a"), note("b"), several() end
+    get maybe() if self.x == 2 then return 1 end end
+    get early(): number? if self.x == 1 then return end return 1 end
+    get chosen() if self.x == 1 then return (several()) else return 2 end end
+    get matched() return match self.x case 1 then several()! case _ then 2 end end
+    get guarded() guard self.x == 2 else note("c") return 1 end
+    get tried()
+        try
+            if self.x == 1 then return several() end
+        catch (problem)
+            return note("d"), 2
+        finally
+            note("f")
+        end
+    end
+    get caught()
+        try
+            error("no")
+        catch (problem)
+            return note("d"), 2
+        end
+    end
+    get deferred()
+        defer note("g")
+        return several()
+    end
+    get unfinished()
+        defer note("h")
+        if self.x == 2 then return 1 end
+    end
+    get closed()
+        local handle <close> = setmetatable({}, { __close = function() note("i") end })
+        if self.x == 1 then return several() end
+    end
+    operator +(o: V) return several() end
+    operator -() if self.x == 2 then return 1 end end
+    operator [](k: number) if k == 0 then return 5, 6 end end
+    operator ()(k: number) return several() end
+    operator #() return 3, 4 end
+    operator ..(o: any) return "joined", 4 end
+    function plain() return several() end
+end
+local v = new V()
+print(v.several)    --> 1
+print(v.constants)    --> 1
+print(v.noted, log)    --> a	ab
+print(v.maybe)    --> nil
+print(tostring(v.maybe), tostring(v.early))    --> nil	nil
+print(v.early)    --> nil
+print(v.chosen)    --> 1
+print(v.matched)    --> 1
+print(v.guarded, log)    --> c	abc
+print(v.tried, log)    --> 1	abcf
+print(v.tried)    --> 1
+print(v.caught)    --> d
+log = ""
+print(v.deferred, log)    --> 1	g
+print(tostring(v.unfinished), log)    --> nil	gh
+print(v.closed, log)    --> 1	ghi
+print(v?.several)    --> 1
+print(v + v)    --> 1
+print(-v)    --> nil
+print(v[0])    --> 5
+print(v[1])    --> nil
+print(#v)    --> 3
+print(v(1))    --> 1	a
+print(v:plain())    --> 1	a
+print(#{ v.several, v.constants }, #{ v + v })    --> 2	1
+local function pass(...: any): number return select("#", ...) end
+print(pass(v.several), pass(v.maybe), pass(-v), pass(v[1]))    --> 1	1	1	1
+local text: string = v.noted
+local count: number = v.several
+print(text, count)    --> a	1

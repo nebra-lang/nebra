@@ -1348,7 +1348,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             using (FixTypeParams(method.TypeParams))
             {
                 if (method.ReturnType == null && ReturnsValue(method.Body!, method.ReturnStmt))
-                    AdoptReturnType(pc, id, method, ResolveBodyForResult(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync));
+                    AdoptReturnType(pc, id, method, ResolveBodyForResult(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync, out _));
                 else
                     ResolveMethodBody(pc, method.Parameters, method.Body!, method.ReturnStmt, method.IsAsync, returnType, method.ReturnType?.Span ?? method.Name.Span);
             }
@@ -1442,14 +1442,15 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Type-checks a method body and its return paths against <paramref name="returnType"/>. Runs
     /// after every member of the owning type has been registered, so the body may call members
-    /// declared after it.
+    /// declared after it. Returns whether the body can be left at its end, without a <c>return</c>.
     /// </summary>
-    private void ResolveMethodBody(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
+    private bool ResolveMethodBody(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
         Diagnostics.TextSpan returnSpan)
     {
         using var function = EnterFunction(isAsync);
         var reachesEnd = ResolveFunctionBody(pc, parameters, body, returnStmt, returnType.ID);
         CheckReturnFlow(pc, returnType.ID, body, returnStmt, reachesEnd, returnSpan);
+        return reachesEnd;
     }
 
     private Type? ResolveExtendTarget(PassContext pc, ExtendDecl ed)
@@ -1480,13 +1481,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             CheckDefaultValues(pc, method.Parameters);
             if (method.ReturnType == null && ReturnsValue(method.Body, method.ReturnStmt))
             {
-                var inferred = ResolveBodyForResult(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync);
-                if (method is { Kind: ExtensionMemberKind.Operator, Name.Name: not "__op_call" }) inferred = GetType(pc, FirstValue(pc, inferred.ID));
+                var inferred = ResolveBodyForResult(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, out var reachesEnd);
+                method.ReachesEnd = reachesEnd;
+                if (method.GivesOneValue) inferred = GetType(pc, FirstValue(pc, inferred.ID));
                 if (method.Signature != null) method.Signature = WithReturnType(pc, method.Signature, inferred);
                 continue;
             }
 
-            ResolveMethodBody(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
+            method.ReachesEnd = ResolveMethodBody(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
         }
     }
 

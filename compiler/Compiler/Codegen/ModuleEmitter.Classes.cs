@@ -622,7 +622,9 @@ internal sealed partial class ModuleEmitter
         foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
         {
             _gen.MarkSourceLine(member.Span.StartLn);
-            EmitFunction(Binding(member, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
+            _gen.Write(Binding(member, "function "));
+            WriteFunction(member.Parameters, member.IsAsync, () => EmitFunctionBody(member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, member), hasSelf: true);
+            _gen.EndStatement();
         }
     }
 

@@ -21,6 +21,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         /// <summary>Whether the function is a constructor, which returns the instance on every way out.</summary>
         public bool ReturnsSelf { get; init; }
 
+        /// <summary>Whether every <c>return</c> gives one value, as in the getters and operators of an extension, whose uses are calls.</summary>
+        public bool ReturnsOneValue { get; init; }
+
         /// <summary>The variable holding the calls the function deferred, if it defers any.</summary>
         public string? DeferList { get; init; }
 

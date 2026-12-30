@@ -65,7 +65,7 @@ public sealed partial class InferTypesPass
             return;
         }
 
-        var inferred = ResolveBodyForResult(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync);
+        var inferred = ResolveBodyForResult(pc, method.Parameters, method.Body, method.ReturnStmt, method.IsAsync, out _);
         var isSingle = method.IsOperator && method.Name.Name != "__op_call";
         AdoptReturnType(pc, cd, classType, method, isSingle ? GetType(pc, FirstValue(pc, inferred.ID)) : inferred);
     }
@@ -77,16 +77,16 @@ public sealed partial class InferTypesPass
         if (PromisesValue(pc, inherited))
             ResolveMethodBody(pc, getter.Parameters, getter.Body, getter.ReturnStmt, isAsync: false, inherited!, getter.Name.Span);
         else
-            inherited = GetType(pc, FirstValue(pc, ResolveBodyForResult(pc, getter.Parameters, getter.Body, getter.ReturnStmt, isAsync: false).ID));
+            inherited = GetType(pc, FirstValue(pc, ResolveBodyForResult(pc, getter.Parameters, getter.Body, getter.ReturnStmt, isAsync: false, out _).ID));
 
         classType.Getters[getter.Name.Name] = WithReturnType(pc, classType.Getters[getter.Name.Name], inherited!);
     }
 
     /// <summary>Resolves the body of a function without a return type and gives the type of what it returns.</summary>
-    private Type ResolveBodyForResult(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync)
+    private Type ResolveBodyForResult(PassContext pc, List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, out bool reachesEnd)
     {
         using var function = EnterFunction(isAsync);
-        var reachesEnd = ResolveFunctionBody(pc, parameters, body, returnStmt);
+        reachesEnd = ResolveFunctionBody(pc, parameters, body, returnStmt);
         return InferReturnType(pc, body, returnStmt, reachesEnd);
     }
 

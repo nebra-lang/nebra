@@ -222,6 +222,12 @@ public sealed class ExtensionMethodNode(
     /// <summary>Whether this member is a method, a getter or an operator; an operator's name is its metamethod.</summary>
     public ExtensionMemberKind Kind { get; init; } = ExtensionMemberKind.Method;
 
+    /// <summary>Whether a use of this member is one value, as with a getter and every operator but <c>()</c>.</summary>
+    public bool GivesOneValue => Kind == ExtensionMemberKind.Getter || Kind == ExtensionMemberKind.Operator && Name.Name != "__op_call";
+
+    /// <summary>Whether the end of the body can be reached without a <c>return</c>, set by type inference.</summary>
+    public bool ReachesEnd { get; set; }
+
     /// <summary>
     /// The name of the Lua function holding this member, set by type inference once the extended
     /// type is known.
