@@ -24,7 +24,7 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
         var uri = request.TextDocument.Uri.ToString();
         var result = await workspace.GetResultAsync(uri, ct);
 
-        if (result != null)
+        if (result != null && !result.Snapshot.IsStale(result.FilePath))
         {
             CollectImportFixes(result, await workspace.ProjectFor(result.FilePath).GetSnapshotAsync(ct), request, actions);
             CollectImplementMembersFixes(result, request, actions);
@@ -53,13 +53,16 @@ public sealed class CodeActionHandler(NebraWorkspace workspace) : CodeActionHand
     public override Task<CodeAction> Handle(CodeAction request, CancellationToken ct)
         => Task.FromResult(request);
 
-    private void CollectRefactorings(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
+    private static void CollectRefactorings(AnalysisResult result, CodeActionParams request, List<CommandOrCodeAction> actions)
     {
+        var context = RefactoringContext.Of(result);
+        if (!context.ReadsNamesCorrectly()) return;
+
         CodeAction?[] refactorings =
         [
-            ExtractVariable.Offer(result, request.Range),
-            ExtractFunction.Offer(workspace, result, request.Range),
-            InlineVariable.Offer(result, request.Range.Start)
+            ExtractVariable.Offer(context, request.Range),
+            ExtractFunction.Offer(context, request.Range),
+            InlineVariable.Offer(context, request.Range.Start)
         ];
 
         actions.AddRange(refactorings.OfType<CodeAction>().Select(action => new CommandOrCodeAction(action)));

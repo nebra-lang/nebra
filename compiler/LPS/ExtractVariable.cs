@@ -1,5 +1,5 @@
+using Nebra.Compiler.Codegen;
 using Nebra.IR;
-using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
@@ -8,103 +8,93 @@ namespace Nebra.LPS;
 
 /// <summary>
 /// Moves the selected expression into a local declared right before the statement that uses it.
-/// Offered only where evaluating the expression earlier cannot change what the program does: not
-/// in loop or <c>elseif</c> conditions, which run repeatedly or conditionally, nor in defaults and
-/// deferred blocks, and not on a line the statement shares with code before it.
+/// Offered only when that cannot change what the program does: the statement evaluates the
+/// expression exactly once and evaluates nothing before it that depends on it or that it depends
+/// on, or the expression gives the same value everywhere.
 /// </summary>
 public static class ExtractVariable
 {
-    public static CodeAction? Offer(AnalysisResult result, Range selection)
+    public static CodeAction? Offer(RefactoringContext context, Range selection)
     {
-        var text = result.SourceText;
-        var (start, end) = Trimmed(text, selection);
+        var (start, end) = context.Trimmed(selection);
         if (start >= end) return null;
 
-        var nodes = NodeFinder.BuildNodeRegistry(result.Hir).Values.ToList();
-        var expression = nodes.OfType<Expr>().FirstOrDefault(candidate => Covers(text, candidate.Span, start, end));
-        if (expression is null or NameExpr or VarargExpr || IsAssignmentTarget(nodes, expression)) return null;
+        var expression = context.Nodes.OfType<Expr>().FirstOrDefault(candidate => context.Start(candidate) == start && context.End(candidate) == end);
+        if (expression is null or NameExpr or VarargExpr || IsReflectFunction(expression) || !GivesValue(context, expression)) return null;
+        if (Find(context, expression) is not { } place || !CanHoist(context, place.Block[place.Index], expression)) return null;
 
-        var statement = nodes.OfType<Stmt>()
-            .Where(candidate => Encloses(candidate.Span, expression.Span))
-            .OrderBy(candidate => candidate.Span.EndLn - candidate.Span.StartLn)
-            .ThenBy(candidate => candidate.Span.EndCol - candidate.Span.StartCol)
-            .FirstOrDefault();
-        if (statement == null || !CanHoist(statement, expression) || !StartsItsLine(text, statement)) return null;
+        var statementStart = context.Start(place.Block[place.Index]);
+        if (!context.CanChangeLocalsOf(place.Block) || !context.StartsLine(statementStart) || context.ContinuesStatement(statementStart)) return null;
+        if (place.Block.Skip(place.Index + 1).Any(statement => statement is LabelStmt)) return null;
 
-        var name = UniqueName(result, "value");
-        var line = statement.Span.StartLn - 1;
-        var declaration = $"{SourceText.Indent(text, line)}local {name} = {SourceText.Slice(text, expression.Span)}\n";
+        var name = context.UniqueName("value");
+        var line = SourceText.LineStart(context.Text, statementStart);
+        var declaration = $"{context.Text[line..statementStart]}local {name} = {context.Text[start..end]}{SourceText.LineBreak(context.Text)}";
+        var edit = new SourceEdit(context.Result).Insert(context.LineAbove(statementStart), declaration).Replace(start, end, name);
+        if (!EditCheck.KeepsMeaning(context.Result, edit)) return null;
 
         return new CodeAction
         {
             Title = "Extract to a local variable",
             Kind = CodeActionKind.RefactorExtract,
-            Edit = new WorkspaceEdit
-            {
-                Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>>
-                {
-                    [DocumentUri.Parse(result.Uri)] =
-                    [
-                        SourceText.Insert(new Position(line, 0), declaration),
-                        SourceText.Replace(expression.Span, name)
-                    ]
-                }
-            }
+            Edit = edit.ToWorkspaceEdit()
         };
     }
 
-    /// <summary>A name built from <paramref name="stem"/> that no name in the file uses yet.</summary>
-    public static string UniqueName(AnalysisResult result, string stem)
+    /// <summary>The innermost statement of a block that holds <paramref name="expression"/>.</summary>
+    private static (List<Stmt> Block, int Index)? Find(RefactoringContext context, Expr expression)
     {
-        var taken = NodeFinder.CollectAllNames(result.Hir).Select(name => name.Name).ToHashSet(StringComparer.Ordinal);
-        if (!taken.Contains(stem)) return stem;
-
-        var suffix = 2;
-        while (taken.Contains(stem + suffix)) suffix++;
-        return stem + suffix;
+        var (start, end) = (context.Start(expression), context.End(expression));
+        return context.Blocks
+            .Select(block => (Block: block, Index: block.FindIndex(statement => context.Start(statement) <= start && end <= context.End(statement))))
+            .Where(place => place.Index >= 0)
+            .OrderBy(place => context.End(place.Block[place.Index]) - context.Start(place.Block[place.Index]))
+            .Select(place => ((List<Stmt>, int)?)place)
+            .FirstOrDefault();
     }
 
-    private static bool CanHoist(Stmt statement, Expr expression)
+    /// <summary>Whether a local can hold what the expression gives, which has to be one value.</summary>
+    private static bool GivesValue(RefactoringContext context, Expr expression)
     {
-        return statement switch
-        {
-            ExprStmt or LocalDecl or ReturnStmt or NumericForStmt or GenericForStmt => true,
-            AssignStmt assignment => assignment.Values.Any(value => Encloses(value.Span, expression.Span)),
-            IfStmt branch => Encloses(branch.Condition.Span, expression.Span),
-            _ => false
-        };
+        if (context.Result.Types.GetByID(expression.Type, out var type) && type.Kind is TypeKind.PrimitiveNil or TypeKind.PrimitiveNever)
+            return expression is NilLiteralExpr;
+
+        return !context.Order.MayGiveSeveralValues(expression) || !EvaluationOrder.TakesEveryValue(context.Nodes, expression);
     }
 
-    private static bool IsAssignmentTarget(IEnumerable<Node> nodes, Expr expression)
+    private static bool CanHoist(RefactoringContext context, Stmt statement, Expr expression)
     {
-        return nodes.OfType<AssignStmt>().Any(assignment => assignment.Targets.Contains(expression));
+        if ((statement is ExportStmt export ? export.Declaration : statement) is Decl and not LocalDecl) return false;
+        if (statement is ExprStmt { Expression: var whole } && ReferenceEquals(whole, expression)) return false;
+        if (UsesNamesOf(context, statement, expression) || IsAssigned(context, expression)) return false;
+        if (context.Order.IsSettled(expression)) return true;
+
+        return context.Order.EvaluatedBefore(statement, expression) is { } before && context.Order.CanSwap(expression, before);
     }
 
-    private static bool StartsItsLine(string text, Stmt statement)
+    /// <summary>Whether the expression refers to something the statement around it declares, such as the variable of a loop.</summary>
+    private static bool UsesNamesOf(RefactoringContext context, Stmt statement, Expr expression)
     {
-        var lineStart = SourceText.Offset(text, statement.Span.StartLn, 1);
-        var start = SourceText.Offset(text, statement.Span.StartLn, statement.Span.StartCol);
-        return string.IsNullOrWhiteSpace(text[lineStart..start]);
+        var (start, end) = (context.Start(expression), context.End(expression));
+        var used = context.NamesIn(start, end).Where(name => name.Symbol != SymID.Invalid).Select(name => name.Symbol).ToHashSet();
+        return NodeTree.Index(statement).Values
+            .SelectMany(VariableUsage.NamesBoundBy)
+            .Any(name => used.Contains(name.Sym) && !IsBetween(context, name, start, end));
     }
 
-    private static (int Start, int End) Trimmed(string text, Range selection)
+    private static bool IsBetween(RefactoringContext context, NameRef name, int start, int end)
     {
-        var start = SourceText.Offset(text, selection.Start.Line + 1, selection.Start.Character + 1);
-        var end = SourceText.Offset(text, selection.End.Line + 1, selection.End.Character + 1);
-        while (start < end && char.IsWhiteSpace(text[start])) start++;
-        while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
-        return (start, end);
+        var offset = context.Start(name.Span);
+        return start <= offset && offset < end;
     }
 
-    private static bool Covers(string text, Diagnostics.TextSpan span, int start, int end)
-    {
-        return SourceText.Offset(text, span.StartLn, span.StartCol) == start && SourceText.Offset(text, span.EndLn, span.EndCol) == end;
-    }
+    /// <summary>Whether the expression is a function of <c>reflect</c>, some of which the compiler replaces where they are called.</summary>
+    private static bool IsReflectFunction(Expr expression) => expression is DotAccessExpr { Object: NameExpr { Name.Name: "reflect" } };
 
-    public static bool Encloses(Diagnostics.TextSpan outer, Diagnostics.TextSpan inner)
+    /// <summary>Whether the expression names a place that is written to rather than a value.</summary>
+    private static bool IsAssigned(RefactoringContext context, Expr expression)
     {
-        var startsBefore = outer.StartLn < inner.StartLn || (outer.StartLn == inner.StartLn && outer.StartCol <= inner.StartCol);
-        var endsAfter = outer.EndLn > inner.EndLn || (outer.EndLn == inner.EndLn && outer.EndCol >= inner.EndCol);
-        return startsBefore && endsAfter;
+        return context.Nodes.Any(node => node is AssignStmt assignment && assignment.Targets.Contains(expression)
+            || node is IncDecExpr incDec && ReferenceEquals(incDec.Target, expression));
     }
 }

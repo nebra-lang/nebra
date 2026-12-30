@@ -613,7 +613,7 @@ public sealed class LspSession : IAsyncDisposable
 
     private static string ApplyEdits(string text, IEnumerable<TextEdit> edits)
     {
-        foreach (var edit in edits.OrderByDescending(e => e.Range.Start.Line).ThenByDescending(e => e.Range.Start.Character))
+        foreach (var edit in edits.OrderBy(e => e.Range.Start.Line).ThenBy(e => e.Range.Start.Character).Reverse())
         {
             var start = Offset(text, edit.Range.Start);
             var end = Offset(text, edit.Range.End);

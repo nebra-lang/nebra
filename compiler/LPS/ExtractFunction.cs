@@ -1,6 +1,6 @@
 using System.Text;
+using Nebra.Compiler.Codegen;
 using Nebra.IR;
-using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
@@ -9,155 +9,262 @@ namespace Nebra.LPS;
 
 /// <summary>
 /// Moves the selected statements into a new local function placed before the top-level
-/// statement that contains them. Locals from around the selection become parameters, and a local
-/// declared in it and still needed afterwards is returned. Offered only when the move keeps the
-/// behaviour: the selection is a run of whole statements in one block, it does not leave its
-/// surroundings through <c>return</c>, <c>break</c>, <c>continue</c> or <c>goto</c>, does not use
-/// <c>self</c>, <c>...</c> or <c>await</c>, does not reassign a variable it would receive as a
-/// parameter, and leaves at most one local behind for the code after it.
+/// statement that contains them. Variables from around the selection become parameters, and a
+/// local declared in it and still needed afterwards is returned. Offered only when the move keeps
+/// what the program does: the selection is a run of whole statements that have their lines to
+/// themselves, control neither leaves nor enters it, nothing in it ends together with its block or
+/// its function, and no variable it would receive as a copy is assigned while both exist.
 /// </summary>
 public static class ExtractFunction
 {
-    private const string IndentUnit = "    ";
-
-    public static CodeAction? Offer(NebraWorkspace workspace, AnalysisResult result, Range selection)
+    public static CodeAction? Offer(RefactoringContext context, Range selection)
     {
-        var text = result.SourceText;
-        var start = SourceText.Offset(text, selection.Start.Line + 1, selection.Start.Character + 1);
-        var end = SourceText.Offset(text, selection.End.Line + 1, selection.End.Character + 1);
-        while (start < end && char.IsWhiteSpace(text[start])) start++;
-        while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
-        if (start >= end) return null;
+        if (Selected(context, selection) is not { } selected || !IsSelfContained(context, selected)) return null;
 
-        var selected = SelectedStatements(result, start, end);
-        if (selected == null || !IsSelfContained(selected)) return null;
+        var top = context.Blocks[0];
+        if (!context.CanChangeLocalsOf(top)) return null;
 
-        var insertion = result.Hir.Body.Contains(selected[0])
-            ? selected[0]
-            : result.Hir.Body.FirstOrDefault(statement => ExtractVariable.Encloses(statement.Span, selected[0].Span));
-        if (insertion == null) return null;
+        var insertion = top.FindIndex(statement => context.Start(statement) <= selected.Start && selected.End <= context.End(statement));
+        var isTopLevel = top.Contains(selected.Statements[0]);
+        if (isTopLevel) insertion = top.IndexOf(selected.Statements[0]);
+        if (insertion < 0 || top.Skip(insertion).Any(statement => statement is LabelStmt)) return null;
 
-        var insertionOffset = SourceText.Offset(text, insertion.Span.StartLn, 1);
-        var (parameters, declaredInside) = Classify(result, selected, insertionOffset, start, end);
-        if (parameters == null) return null;
+        var insertionOffset = isTopLevel ? selected.FirstLine : context.LineAbove(context.Start(top[insertion]));
+        if (!isTopLevel && !context.StartsLine(context.Start(top[insertion]))) return null;
+        if (Parameters(context, selected, insertionOffset) is not { } parameters || Outputs(context, selected) is not { } outputs) return null;
 
-        var outputs = declaredInside
-            .Where(symbol => NodeFinder.CollectAllNames(result.Hir).Any(name => name.Sym == symbol.Id && Start(text, name) >= end))
-            .ToList();
-        if (outputs.Count > 1) return null;
-
-        var name = ExtractVariable.UniqueName(result, "extracted");
-        var output = outputs.FirstOrDefault();
-        var function = BuildFunction(workspace, result, selected, insertion, name, parameters, output);
+        var name = context.UniqueName("extracted");
         var call = $"{name}({string.Join(", ", parameters.Select(parameter => parameter.Name))})";
-        var callLine = SourceText.Indent(text, selected[0].Span.StartLn - 1)
-            + (output == null ? call : $"local {(output.IsMutable ? "mut " : "")}{output.Name} = {call}") + "\n";
+        var firstStatement = context.Start(selected.Statements[0]);
+        var indent = context.Text[SourceText.LineStart(context.Text, firstStatement)..firstStatement];
+        var callLine = outputs is [var output] ? $"{indent}local {(output.IsMutable ? "mut " : "")}{output.Name}{output.Attribute} = {call}" : indent + call;
 
-        var selectedLines = new Range(selected[0].Span.StartLn - 1, 0, selected[^1].Span.EndLn, 0);
-        var edits = ReferenceEquals(insertion, selected[0])
-            ? new List<TextEdit> { new() { Range = selectedLines, NewText = function + callLine } }
-            : [SourceText.Insert(new Position(insertion.Span.StartLn - 1, 0), function), new TextEdit { Range = selectedLines, NewText = callLine }];
+        var function = FunctionText(context, selected, isTopLevel ? indent : "", name, parameters, outputs);
+        var edit = new SourceEdit(context.Result);
+        if (isTopLevel) edit.Replace(selected.FirstLine, selected.LastLineEnd, function + callLine);
+        else edit.Insert(insertionOffset, function).Replace(selected.FirstLine, selected.LastLineEnd, callLine);
+        if (!EditCheck.KeepsMeaning(context.Result, edit, name)) return null;
 
         return new CodeAction
         {
             Title = "Extract to a local function",
             Kind = CodeActionKind.RefactorExtract,
-            Edit = new WorkspaceEdit
-            {
-                Changes = new Dictionary<DocumentUri, IEnumerable<TextEdit>> { [DocumentUri.Parse(result.Uri)] = edits }
-            }
+            Edit = edit.ToWorkspaceEdit()
         };
     }
 
-    private sealed record Variable(SymID Id, string Name, TypID Type, bool IsMutable);
+    /// <summary>The selected statements, the offsets they cover and those of the lines they are on.</summary>
+    private sealed record Selection(List<Stmt> Statements, int Start, int End, int FirstLine, int LastLineEnd);
 
-    /// <summary>The run of whole statements of one block that the selection covers exactly, or null.</summary>
-    private static List<Stmt>? SelectedStatements(AnalysisResult result, int start, int end)
+    private sealed record Variable(string Name, string Type, bool IsMutable = false, string Attribute = "");
+
+    /// <summary>
+    /// The run of whole statements of one block that the selection covers, comments around them
+    /// allowed, or null when it covers something else or shares a line with other code.
+    /// </summary>
+    private static Selection? Selected(RefactoringContext context, Range selection)
     {
-        var text = result.SourceText;
-        foreach (var list in StatementLists.All(result.Hir))
+        var (start, end) = context.Trimmed(selection);
+        var tokens = context.Tokens.Where(token => token.Start >= start && token.End <= end).ToList();
+        var code = tokens.Where(token => !token.IsComment && token.Type != NebraLexer.SEMI).ToList();
+        if (code.Count == 0 || tokens[0].Start != start || tokens[^1].End != end) return null;
+
+        foreach (var block in context.Blocks)
         {
-            var first = list.FindIndex(statement => Start(text, statement) == start);
-            var last = list.FindIndex(statement => End(text, statement) == end);
-            if (first >= 0 && last >= first) return list.GetRange(first, last - first + 1);
+            var first = block.FindIndex(statement => context.Start(statement) == code[0].Start);
+            var last = block.FindIndex(statement => context.End(statement) == code[^1].End);
+            if (first < 0 || last < first) continue;
+
+            var lines = (Start: SourceText.LineStart(context.Text, start), End: SourceText.LineEnd(context.Text, end));
+            var others = context.Tokens.Where(token => token.End > lines.Start && token.Start < lines.End && !token.IsComment && token.Type != NebraLexer.SEMI);
+            var ownsLines = others.All(token => token.Start >= code[0].Start && token.End <= code[^1].End);
+            return ownsLines ? new Selection(block.GetRange(first, last - first + 1), code[0].Start, code[^1].End, lines.Start, lines.End) : null;
         }
 
         return null;
     }
 
-    /// <summary>Whether the statements can run as a function of their own without changing where control goes.</summary>
-    private static bool IsSelfContained(List<Stmt> selected)
+    /// <summary>Whether the statements can run as a function of their own without changing where control goes and when things end.</summary>
+    private static bool IsSelfContained(RefactoringContext context, Selection selected)
     {
-        var nodes = selected.SelectMany(NodeFinder.Subtree).ToList();
-        var nestedFunctions = nodes.Where(node => node is FunctionDefExpr or LocalFunctionDecl or FunctionDecl).Select(node => node.Span).ToList();
-        bool InNestedFunction(Node node) => nestedFunctions.Any(span => !ReferenceEquals(span, node.Span) && ExtractVariable.Encloses(span, node.Span));
+        if (context.ContinuesStatement(selected.LastLineEnd)) return false;
+        if (selected.Statements.Any(statement => statement is ImportStmt or ExportStmt or Decl and not (LocalDecl or LocalFunctionDecl))) return false;
+        if (selected.Statements.OfType<LocalDecl>().Any(local => local.Variables.Any(variable => variable.IsClosed))) return false;
+        if (context.NamesIn(selected.Start, selected.End).Any(name => name.Name is "self" or "super" or "debug" or "getfenv" or "setfenv")) return false;
+        if (context.Tokens.Any(token => token.Type == NebraLexer.SUPER && token.Start >= selected.Start && token.End <= selected.End)) return false;
+        return selected.Statements.All(statement => StaysInside(statement, 0));
+    }
 
-        var leaves = nodes.Any(node => node is ReturnStmt or BreakStmt or ContinueStmt or GotoStmt or LabelStmt && !InNestedFunction(node));
-        var forbidden = nodes.Any(node => node is VarargExpr or AwaitExpr || node is NameExpr { Name.Name: "self" });
-        return !leaves && !forbidden;
+    /// <summary>Whether nothing in the statement refers to the function around it or to one of the loops around the <paramref name="loops"/> it is in.</summary>
+    private static bool StaysInside(Node node, int loops)
+    {
+        switch (node)
+        {
+            case ReturnStmt or GuardStmt or DeferStmt or GotoStmt or LabelStmt or VarargExpr or AwaitExpr:
+            case FunctionCallExpr { Callee: NameExpr { Name.Name: "error" }, Arguments.Count: > 1 }:
+                return false;
+            case BreakStmt leave:
+                return leave.Depth <= loops;
+            case ContinueStmt:
+                return loops > 0;
+        }
+
+        if (VariableUsage.IsFunction(node)) return true;
+
+        var inner = node is WhileStmt or RepeatStmt or NumericForStmt or GenericForStmt ? loops + 1 : loops;
+        return NodeTree.Children(node).All(child => StaysInside(child, inner));
     }
 
     /// <summary>
-    /// Splits the variables the selection uses into those it needs passed in - declared between
-    /// the insertion point and the selection - and those it declares itself. Returns no
-    /// parameters when the selection reassigns one of them.
+    /// The variables the statements need passed in: those declared between the place of the new
+    /// function and the selection. Null when one of them cannot be a parameter.
     /// </summary>
-    private static (List<Variable>? Parameters, List<Variable> DeclaredInside) Classify(AnalysisResult result, List<Stmt> selected,
-        int insertionOffset, int start, int end)
+    private static List<Variable>? Parameters(RefactoringContext context, Selection selected, int insertion)
     {
-        var text = result.SourceText;
-        var snapshot = result.Snapshot;
+        var bindings = Bindings(context);
         var parameters = new List<Variable>();
-        var declaredInside = new List<Variable>();
+        var known = new HashSet<SymID>();
 
-        foreach (var name in selected.SelectMany(NodeFinder.CollectNames))
+        foreach (var name in context.NamesIn(selected.Start, selected.End))
         {
-            if (name.Sym == SymID.Invalid || parameters.Concat(declaredInside).Any(known => known.Id == name.Sym)) continue;
-            if (!snapshot.TryGetSymbol(name.Sym, out var symbol) || !snapshot.TryGetNode(symbol.DeclaringNode, out var node, out var file)) continue;
-            if (!string.Equals(file, result.FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Symbol == SymID.Invalid || !known.Add(name.Symbol)) continue;
+            if (!context.Result.Syms.GetByID(name.Symbol, out var symbol)) return null;
 
-            var declaration = NodeFinder.DeclaredNameSpan(node, symbol.Name);
-            var declarationOffset = SourceText.Offset(text, declaration.StartLn, declaration.StartCol);
-            var variable = new Variable(symbol.ID, symbol.Name, symbol.Type, node is LocalDecl { IsMutable: true });
+            if (!bindings.TryGetValue(name.Symbol, out var binding))
+            {
+                if (symbol.Kind == IR.SymbolKind.TypeParam && !IsDeclaredIn(context, symbol, selected)) return null;
+                continue;
+            }
 
-            if (declarationOffset >= start && declarationOffset < end) declaredInside.Add(variable);
-            else if (declarationOffset >= insertionOffset && declarationOffset < start) parameters.Add(variable);
+            if (binding.Offset < insertion || binding.Offset >= selected.Start && binding.Offset < selected.End || IsTopLevel(context, binding.Node)) continue;
+            if (binding.Offset >= selected.End || binding.Node is LocalFunctionDecl or FunctionDecl or ClassDecl or EnumDecl or ImportStmt) return null;
+            if (!CanCopy(context, selected, binding.Name) || TypeIn(context, selected, name.Symbol, symbol.Type) is not { } type) return null;
+
+            parameters.Add(new Variable(symbol.Name, type));
         }
 
-        var reassigned = selected.SelectMany(NodeFinder.Subtree).OfType<AssignStmt>()
-            .SelectMany(assignment => assignment.Targets).OfType<NameExpr>()
-            .Any(target => parameters.Any(parameter => parameter.Id == target.Name.Sym));
-
-        return (reassigned ? null : parameters, declaredInside);
+        return parameters;
     }
 
-    private static string BuildFunction(NebraWorkspace workspace, AnalysisResult result, List<Stmt> selected, Stmt insertion,
-        string name, List<Variable> parameters, Variable? output)
+    /// <summary>
+    /// The variables declared in the selection that the code after it reads, at most one. Null when
+    /// there are more or when it cannot be handed out.
+    /// </summary>
+    private static List<Variable>? Outputs(RefactoringContext context, Selection selected)
     {
-        var text = result.SourceText;
-        var indent = SourceText.Indent(text, insertion.Span.StartLn - 1);
-        var signature = string.Join(", ", parameters.Select(parameter => $"{parameter.Name}: {workspace.FormatType(result.Types, parameter.Type)}"));
-        var returns = output == null ? string.Empty : ": " + workspace.FormatType(result.Types, output.Type);
+        var after = context.NamesIn(selected.End, context.Text.Length).Select(name => name.Symbol).ToHashSet();
+        var outputs = Bindings(context).Values
+            .Where(binding => binding.Offset >= selected.Start && binding.Offset < selected.End && after.Contains(binding.Name.Sym))
+            .ToList();
+        if (outputs.Count == 0) return [];
+        if (outputs is not [{ Node: LocalDecl local, Name: var name }] || !selected.Statements.Contains(local)) return null;
 
-        var builder = new StringBuilder();
-        builder.Append($"{indent}local function {name}({signature}){returns}\n");
-        foreach (var line in Reindented(text, selected, indent + IndentUnit)) builder.Append(line).Append('\n');
-        if (output != null) builder.Append($"{indent}{IndentUnit}return {output.Name}\n");
-        builder.Append($"{indent}end\n\n");
-        return builder.ToString();
+        var isCaptured = NamesInFunctions(selected.Statements).Any(captured => captured.Sym == name.Sym);
+        if (isCaptured && !context.Usage.IsConstant(name)) return null;
+        if (!context.Result.Syms.GetByID(name.Sym, out var symbol) || !context.Result.Types.GetByID(symbol.Type, out var type)) return null;
+
+        var attribute = local.Variables.First(variable => variable.Name == name).Attribute;
+        return TypeSyntax.Of(type) is { } written ? [new Variable(name.Name, written, local.IsMutable, attribute == null ? "" : $" <{attribute}>")] : null;
     }
 
-    /// <summary>The lines of the selected statements, with their common indentation replaced by <paramref name="indent"/>.</summary>
-    private static IEnumerable<string> Reindented(string text, List<Stmt> selected, string indent)
+    /// <summary>Every variable the file declares, with the node declaring it and where its name stands.</summary>
+    private static Dictionary<SymID, (NameRef Name, Node Node, int Offset)> Bindings(RefactoringContext context)
     {
-        var lines = text.Split('\n')[(selected[0].Span.StartLn - 1)..selected[^1].Span.EndLn].Select(line => line.TrimEnd('\r')).ToList();
-        var common = lines.Where(line => line.Trim().Length > 0).Select(line => line.Length - line.TrimStart().Length).DefaultIfEmpty(0).Min();
-        return lines.Select(line => line.Trim().Length == 0 ? string.Empty : indent + line[common..]);
+        return context.Nodes
+            .SelectMany(node => VariableUsage.NamesBoundBy(node).Select(name => (Name: name, Node: node, Offset: context.Start(name.Span))))
+            .Where(binding => binding.Name.Sym != SymID.Invalid)
+            .DistinctBy(binding => binding.Name.Sym)
+            .ToDictionary(binding => binding.Name.Sym);
     }
 
-    private static int Start(string text, Node node) => SourceText.Offset(text, node.Span.StartLn, node.Span.StartCol);
+    private static bool IsTopLevel(RefactoringContext context, Node node)
+    {
+        return node is Decl or ImportStmt && context.Blocks[0].Any(statement => ReferenceEquals(statement is ExportStmt export ? export.Declaration : statement, node));
+    }
 
-    private static int Start(string text, NameRef name) => SourceText.Offset(text, name.Span.StartLn, name.Span.StartCol);
+    private static bool IsDeclaredIn(RefactoringContext context, Symbol symbol, Selection selected)
+    {
+        return context.NamesIn(selected.Start, selected.End).Any(name => name.Role == NameRole.TypeParameter && name.Name == symbol.Name);
+    }
 
-    private static int End(string text, Node node) => SourceText.Offset(text, node.Span.EndLn, node.Span.EndCol);
+    /// <summary>
+    /// Whether a parameter holding the value <paramref name="variable"/> has when the function is
+    /// called stands in for the variable itself: nothing assigns it while the function runs, and
+    /// no function created there keeps looking at it later.
+    /// </summary>
+    private static bool CanCopy(RefactoringContext context, Selection selected, NameRef variable)
+    {
+        if (context.Usage.IsConstant(variable)) return true;
+
+        var isAssigned = selected.Statements.SelectMany(statement => NodeTree.Index(statement).Values).SelectMany(AssignedBy).Any(name => name.Sym == variable.Sym);
+        return !isAssigned && !NamesInFunctions(selected.Statements).Any(name => name.Sym == variable.Sym) && !context.Usage.IsShared(variable);
+    }
+
+    private static IEnumerable<NameRef> AssignedBy(Node node) => node switch
+    {
+        AssignStmt assignment => assignment.Targets.OfType<NameExpr>().Select(target => target.Name),
+        IncDecExpr { Target: NameExpr target } => [target.Name],
+        FunctionDecl { NamePath: [var name] } => [name],
+        _ => []
+    };
+
+    /// <summary>The names read or assigned in the functions the statements create.</summary>
+    private static IEnumerable<NameRef> NamesInFunctions(List<Stmt> statements)
+    {
+        return statements
+            .SelectMany(VariableUsage.OwnNodes)
+            .Where(VariableUsage.IsFunction)
+            .SelectMany(function => NodeTree.Index(function).Values)
+            .OfType<NameExpr>()
+            .Select(name => name.Name);
+    }
+
+    /// <summary>
+    /// The type a variable has in the selection as written in source: what a check around the
+    /// selection narrowed it to when every use there agrees, otherwise the type it is declared with.
+    /// </summary>
+    private static string? TypeIn(RefactoringContext context, Selection selected, SymID symbol, TypID declared)
+    {
+        var used = selected.Statements
+            .SelectMany(statement => NodeTree.Index(statement).Values)
+            .OfType<NameExpr>()
+            .Where(name => name.Name.Sym == symbol)
+            .Select(name => name.Type)
+            .Distinct()
+            .ToList();
+        return context.Result.Types.GetByID(used is [var narrowed] ? narrowed : declared, out var type) ? TypeSyntax.Of(type) : null;
+    }
+
+    private static string FunctionText(RefactoringContext context, Selection selected, string indent, string name, List<Variable> parameters, List<Variable> outputs)
+    {
+        var lineBreak = SourceText.LineBreak(context.Text);
+        var inner = indent + SourceText.IndentUnit(context.Text);
+        var signature = string.Join(", ", parameters.Select(parameter => $"{parameter.Name}: {parameter.Type}"));
+
+        var text = new StringBuilder();
+        text.Append($"{indent}local function {name}({signature}){(outputs is [var output] ? ": " + output.Type : "")}{lineBreak}");
+        text.Append(Reindented(context, selected, inner)).Append(lineBreak);
+        if (outputs.Count > 0) text.Append($"{inner}return {outputs[0].Name}{lineBreak}");
+        return text.Append($"{indent}end{lineBreak}{lineBreak}").ToString();
+    }
+
+    /// <summary>
+    /// The lines of the selection with their common indentation replaced by <paramref name="indent"/>.
+    /// A line that starts inside of a string is part of its text and stays as it is.
+    /// </summary>
+    private static string Reindented(RefactoringContext context, Selection selected, string indent)
+    {
+        var strings = context.Tokens.Where(token => !token.IsComment && token.Text.Contains('\n')).ToList();
+        var lines = new List<(string Text, bool IsText)>();
+        for (var start = selected.FirstLine; start < selected.LastLineEnd; start = SourceText.NextLine(context.Text, start))
+        {
+            var end = Math.Min(SourceText.NextLine(context.Text, start), selected.LastLineEnd);
+            lines.Add((context.Text[start..end], strings.Any(token => token.Start < start && start < token.End)));
+        }
+
+        var common = lines
+            .Where(line => !line.IsText && line.Text.Trim().Length > 0)
+            .Min(line => line.Text.Length - line.Text.TrimStart(' ', '\t').Length);
+        return string.Concat(lines.Select(line => line.IsText || line.Text.Trim().Length == 0 ? line.Text : indent + line.Text[common..]));
+    }
 }

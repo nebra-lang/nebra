@@ -31,6 +31,54 @@ public static class SourceText
         return end > start ? text[start..end] : string.Empty;
     }
 
+    /// <summary>The offsets a span covers. A token of several lines counts its columns on from the first, so only offsets give its end.</summary>
+    public static (int Start, int End) Range(string text, TextSpan span)
+    {
+        return (Offset(text, span.StartLn, span.StartCol), Offset(text, span.EndLn, span.EndCol));
+    }
+
+    /// <summary>The offset of the first character of the line <paramref name="offset"/> is on.</summary>
+    public static int LineStart(string text, int offset)
+    {
+        return offset == 0 ? 0 : text.LastIndexOf('\n', offset - 1) + 1;
+    }
+
+    /// <summary>The offset of the end of the line <paramref name="offset"/> is on, before its line break.</summary>
+    public static int LineEnd(string text, int offset)
+    {
+        var end = text.IndexOf('\n', offset);
+        if (end < 0) return text.Length;
+        return end > offset && text[end - 1] == '\r' ? end - 1 : end;
+    }
+
+    /// <summary>The offset of the start of the line after the one <paramref name="offset"/> is on, or the end of the text.</summary>
+    public static int NextLine(string text, int offset)
+    {
+        var end = text.IndexOf('\n', offset);
+        return end < 0 ? text.Length : end + 1;
+    }
+
+    /// <summary>The line break the text uses.</summary>
+    public static string LineBreak(string text)
+    {
+        var end = text.IndexOf('\n');
+        return end > 0 && text[end - 1] == '\r' ? "\r\n" : "\n";
+    }
+
+    /// <summary>The whitespace one level of indentation takes in the text: that of its first indented line, four spaces if there is none.</summary>
+    public static string IndentUnit(string text)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            if (line.StartsWith('\t')) return "\t";
+
+            var width = line.Length - line.TrimStart(' ').Length;
+            if (width is >= 2 and <= 8 && line.Trim().Length > 0) return new string(' ', width);
+        }
+
+        return "    ";
+    }
+
     /// <summary>The zero-based position of the character <paramref name="offset"/> characters into <paramref name="text"/>.</summary>
     public static Position PositionAt(string text, int offset)
     {
@@ -46,13 +94,13 @@ public static class SourceText
         return new Position(line, offset - lineStart);
     }
 
-    /// <summary>The leading whitespace of the zero-based <paramref name="line"/>.</summary>
-    public static string Indent(string text, int line)
+    /// <summary>The whitespace the line <paramref name="offset"/> is on starts with.</summary>
+    public static string Indentation(string text, int offset)
     {
-        var lines = text.Split('\n');
-        if (line < 0 || line >= lines.Length) return string.Empty;
-        var content = lines[line];
-        return content[..(content.Length - content.TrimStart(' ', '\t').Length)];
+        var start = LineStart(text, offset);
+        var end = start;
+        while (end < text.Length && text[end] is ' ' or '\t') end++;
+        return text[start..end];
     }
 
     public static TextEdit Insert(Position position, string newText)

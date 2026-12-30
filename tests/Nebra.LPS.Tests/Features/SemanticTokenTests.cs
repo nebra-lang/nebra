@@ -64,7 +64,7 @@ public sealed class SemanticTokenTests
     {
         const string source =
             "import { Shape, draw } from \"lib\"\n" +
-            "enum Color Red, Blue end\n" +
+            "enum Color Red Blue end\n" +
             "class Point implements Shape\n" +
             "    x: number = 1\n" +
             "    get size(): number return self.x end\n" +
