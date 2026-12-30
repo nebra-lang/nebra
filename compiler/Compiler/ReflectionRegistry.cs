@@ -173,12 +173,16 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
 
     private const string Fallback = "main";
 
-    /// <summary>The path of <paramref name="file"/> from <paramref name="directory"/>, without its extension; null when it lies outside.</summary>
+    /// <summary>
+    /// The path of <paramref name="file"/> from <paramref name="directory"/>, without its extension; null when it lies outside
+    /// or in a package installed there.
+    /// </summary>
     private static string? ModulePath(string file, string directory)
     {
         if (!SourcePaths.IsInside(file, directory)) return null;
 
-        return Path.ChangeExtension(Path.GetRelativePath(Path.GetFullPath(directory), file), null).Replace('\\', '/');
+        var path = Path.ChangeExtension(Path.GetRelativePath(Path.GetFullPath(directory), file), null).Replace('\\', '/');
+        return SourcePaths.IsInstalled(path) ? null : path;
     }
 
     /// <summary>Whether the configured mode records a declaration carrying <paramref name="annotations"/>.</summary>
