@@ -1,0 +1,17 @@
+declare interface Q x: number method size(): number method go(): nil end
+declare interface Q
+    x: string    --!! E40B5
+    y: string
+    method size(): string    --!! E40B5
+    method size(unit: string): string
+    method go(): nil
+    method go(speed: number): string
+end
+declare interface Wide v: number | string end
+declare interface Wide v: number end
+declare interface Named name: string end
+declare interface Named name: string method hello(): nil end
+interface Twice
+    name: string
+    name: number    --!! E4052
+end

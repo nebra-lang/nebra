@@ -1345,6 +1345,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         DeclareInterfaceMembers(pc, id);
         if (!_pendingDefaultBodies.Remove(id.ID, out var defaultBodies)) return;
 
+        CheckExtendedMembers(pc, id);
         using var interfaceTypeParams = FixTypeParams(id.TypeParams);
         foreach (var method in id.Methods)
         {
@@ -1411,6 +1412,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         {
             var fType = field.TypeAnnotation != null && field.TypeAnnotation.ResolvedType != TypID.Invalid
                 ? GetType(pc, field.TypeAnnotation.ResolvedType) : pc.Types.PrimAny;
+            if (id.Fields.Find(first => first.Name.Name == field.Name.Name) == field) CheckMergedField(pc, ifaceType, field.Name, fType);
             ifaceType.Fields[field.Name.Name] = new StructType.Field(field.Name, fType);
             ifaceType.MemberDeclarations.TryAdd(field.Name.Name, field.Name);
             StampMemberSide(field.Annotations, ifaceType.FieldSides, field.Name.Name);
@@ -1425,6 +1427,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ? GetType(pc, method.ReturnType.ResolvedType) : UnannotatedReturnType(pc, method.Body, method.ReturnStmt);
             var ifaceFt = parameters.Returning(pc, retType, method.TypeParams, method.IsAsync, BuildPredicate(pc, method.ReturnType, method.Parameters));
             var methodSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(method.Annotations);
+            CheckMergedMethod(pc, ifaceType, id, method, ifaceFt);
             AppendOverload(ifaceType.Methods, ifaceType.MethodOverloads,
                 ifaceType.MethodOverloadSides, method.Name.Name, ifaceFt, methodSide);
             ifaceType.MethodNodes[method.Name.Name] = method;

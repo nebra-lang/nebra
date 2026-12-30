@@ -826,6 +826,12 @@ public enum DiagnosticCode
     ErrTooManyLevels = 0x40B0,
 
     [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' is '{1}' in {2}, but '{3}' in {4}")]
+    [Help("one object has to fit both, so give the member a type that does, or do not extend both")]
+    ErrContradictingMember = 0x40B5,
+
+    [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("'{0}' is {1}, which only exists as a type and has no value")]
     [Help("a type is written where one is expected, such as after ':' or 'is'; use a class or a table for something that exists while the program runs")]

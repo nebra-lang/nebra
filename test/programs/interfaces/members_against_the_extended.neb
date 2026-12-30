@@ -1,0 +1,41 @@
+interface A x: string method m(): string end
+interface B extends A
+    x: number    --!! E40B5
+    method m(): number    --!! E40B5
+end
+class K implements B x: number = 1 function m(): number return 1 end end
+interface P x: number end
+interface Q x: string end
+interface R extends P, Q end    --!! E40B5
+interface Walks method go(): nil end
+interface Moves function go(): nil end
+interface Travels extends Walks, Moves end    --!! E40B5
+contract C x: string end
+contract D extends C
+    x: number    --!! E40B5
+end
+interface Kind kind: string method size(): number | string end
+interface Circle extends Kind
+    kind: "circle"
+    method size(): number
+    method size(unit: string): string
+end
+class Round implements Circle
+    kind: "circle" = "circle"
+    function size(): number return 3 end
+    function size(unit: string): string return "3" + unit end
+end
+interface Both extends Circle, Kind end
+interface Holder<T> value: T end
+interface Texts extends Holder<string> value: string end
+interface Numbers extends Holder<number>
+    value: string    --!! E40B5
+end
+interface Text method text(): string end
+class Two implements P, Q
+    x: number = 1    --!! E4017
+end
+class Traveller implements Walks, Moves
+    function go(): nil end    --!! E4062
+end
+print(new Round():size(), new Round():size("cm"))    --> 3	3cm

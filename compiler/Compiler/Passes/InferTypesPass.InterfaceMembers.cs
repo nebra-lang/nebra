@@ -162,17 +162,23 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void CheckInterfaceImplementation(PassContext pc, ClassDecl cd, ClassType classType)
     {
-        var seen = new HashSet<(string Name, string? Parameters)>();
-        foreach (var contract in ContractsOf(classType))
+        var seen = new HashSet<(string Name, string? Parameters, bool HasSelf, TypID Type)>();
+        var contracts = ContractsOf(classType).ToList();
+        foreach (var contract in contracts)
         {
+            var extending = contracts.FindAll(other => other != contract && ReachesThroughBaseInterfaces(other, contract));
+            var declaredAgain = extending.SelectMany(MethodsOf).Select(method => (method.Name, OverloadSignature.Key(method.Signature, false), method.HasSelf)).ToHashSet();
             foreach (var method in MethodsOf(contract))
             {
-                if (seen.Add((method.Name, OverloadSignature.Key(method.Signature, false)))) CheckImplementedMethod(pc, cd, classType, method);
+                var parameters = OverloadSignature.Key(method.Signature, false);
+                if (!declaredAgain.Contains((method.Name, parameters, method.HasSelf)) && seen.Add((method.Name, parameters, method.HasSelf, method.Signature.ReturnType.ID)))
+                    CheckImplementedMethod(pc, cd, classType, method);
             }
 
             foreach (var (name, field) in contract.Fields)
             {
-                if (seen.Add((name, null))) CheckImplementedField(pc, cd, classType, contract, name, field.Type);
+                if (!extending.Exists(other => other.Fields.ContainsKey(name)) && seen.Add((name, null, false, field.Type.ID)))
+                    CheckImplementedField(pc, cd, classType, contract, name, field.Type);
             }
         }
     }

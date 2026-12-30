@@ -584,6 +584,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4052 | member declared twice in an interface or struct type | remove one |
 | E4060 | member clashes with an inherited one of another kind, or is private there | rename it |
 | E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |
+| E40B5 (versions after 0.5.25) | an interface or contract declares a member with another type than the one it extends, or two extended or merged ones disagree | a type that fits both |
 | E4062 | interface `function` implemented by an instance method | write `method` in the interface |
 | E4063 | instance member, or one of an `extend` block, read on the class itself, also through a variable holding the class | use an instance, or make it `static` |
 | E407A | static field assigned through an object (warning) | assign it through the class: `Counter.total = 1` |
