@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Nebra.Compiler;
+using Nebra.Compiler.Passes;
 using Nebra.Configuration;
 using Nebra.LPS;
 using Nebra.PackageManager;
@@ -538,8 +539,7 @@ internal static class Program
 
         if (compiler.Cache.TryGetValue("GeneratedDeclarations", out var declObj) && declObj is string declContent)
         {
-            var declName = config.Name ?? "index";
-            var declPath = Path.Combine(outDir, declName + ".d.neb");
+            var declPath = Path.Combine(outDir, DeclGenPass.FileNameOf(config));
             await File.WriteAllTextAsync(declPath, declContent);
         }
         
