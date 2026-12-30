@@ -1,0 +1,9 @@
+local function first<T extends string, N extends number>(text: T, count: N): boolean
+    return #text > count and text < "m" and text .. count ~= "" and -count < count * 2
+end
+print(first("abc", 2))    --> true
+
+local function longest<T extends { [string]: number } | string>(a: T, b: T): boolean
+    return #a > #b
+end
+print(longest("abc", "ab"))    --> true

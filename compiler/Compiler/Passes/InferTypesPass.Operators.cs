@@ -15,15 +15,16 @@ public sealed partial class InferTypesPass
     private static bool HoldsConcat(BinaryExpr concat) =>
         concat.Left is BinaryExpr { Op: BinaryOp.Concat } || concat.Right is BinaryExpr { Op: BinaryOp.Concat };
 
-    /// <summary>The types an operand of <paramref name="type"/> has, with those of literals and enums as what they are made of and without <c>nil</c>.</summary>
+    /// <summary>The types an operand of <paramref name="type"/> has, with literals and enums as what they are made of, type parameters as their bound, and without <c>nil</c>.</summary>
     private List<Type> OperandsOf(PassContext pc, TypID type)
     {
         return MembersOf(pc, ApparentType(pc, StripNil(pc, type)))
-            .Select(member => member switch
+            .SelectMany(member => member switch
             {
-                LiteralType literal => literal.BaseType,
-                EnumType enumeration => enumeration.BaseType,
-                _ => member,
+                LiteralType literal => [literal.BaseType],
+                EnumType enumeration => MembersOf(pc, enumeration.BaseType),
+                TypeParameterType { ExtendsBound: { } bound } => OperandsOf(pc, bound),
+                _ => [member],
             })
             .ToList();
     }

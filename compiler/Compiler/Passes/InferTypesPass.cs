@@ -2861,7 +2861,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case UnaryOp.Length:
                 EnsureNotNil(pc, un.Operand.Span, t);
                 t = StripNil(pc, t);
-                if (!MembersOf(pc, t).All(member => IsStringLike(pc, member.ID) || IsTableLike(pc, member.ID)))
+                if (!OperandsOf(pc, t).All(operand => IsStringLike(pc, operand.ID) || IsTableLike(pc, operand.ID)))
                 {
                     pc.Diag.Report(un.Operand.Span, DiagnosticCode.ErrTypeMismatch, "string or table", TypeName(pc, t));
                 }

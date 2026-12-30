@@ -1,0 +1,27 @@
+enum Color
+    Red
+    Green
+end
+
+enum Mode
+    Fast = "fast"
+    Slow = "slow"
+end
+
+local color: Color = Color.Green
+local mode: Mode = Mode.Fast
+print(color < Color.Green, color >= Color.Red, color > 0)    --> false	true	true
+print(mode < "z", mode <= Mode.Slow, "a" > mode)    --> true	true	false
+print(#mode, #Mode.Slow, mode .. "!", color + 1)    --> 4	4	fast!	2
+
+local function describe(value: Mode | string, size: Color | number): string
+    return #value .. ":" .. tostring(size < 1) .. ":" .. tostring(value < "m")
+end
+
+print(describe(Mode.Slow, Color.Red), describe("abc", 3))    --> 4:true:false	3:false:true
+
+local function first<T extends Mode>(value: T): number
+    return #value
+end
+
+print(first(Mode.Fast))    --> 4
