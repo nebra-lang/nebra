@@ -38,6 +38,7 @@ public sealed partial class IRLuaCodec
         nameof(Node.ID),
         nameof(Node.Span),
         "Type",
+        nameof(Expr.HeldType),
         "Sym",
         "Overloads",
         "OverloadName",

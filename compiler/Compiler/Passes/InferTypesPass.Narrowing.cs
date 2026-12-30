@@ -60,18 +60,22 @@ public sealed partial class InferTypesPass
     /// <summary>What is known about the type of the place <paramref name="path"/>, at least what it is declared with.</summary>
     private TypID ResolveAccessPathType(PassContext pc, AccessPath path)
     {
-        if (_narrowed.TryGetValue(path, out var narrowed)) return narrowed;
+        return _narrowed.TryGetValue(path, out var narrowed) ? narrowed : TypeOfPlace(pc, path, ResolveAccessPathType);
+    }
 
+    /// <summary>The type the place <paramref name="path"/> is declared with, in an object whose type <paramref name="typeOf"/> gives.</summary>
+    private TypID TypeOfPlace(PassContext pc, AccessPath path, Func<PassContext, AccessPath, TypID> typeOf)
+    {
         switch (path)
         {
             case SymPath variable:
                 return pc.Pkg!.Syms.GetByID(variable.Sym, out var symbol) ? TypeOfSymbol(pc, symbol) : pc.Types.PrimAny.ID;
             case FieldPath field:
-                return FieldOf(pc, ResolveAccessPathType(pc, field.Base), field.Field)?.ID ?? pc.Types.PrimAny.ID;
+                return FieldOf(pc, typeOf(pc, field.Base), field.Field)?.ID ?? pc.Types.PrimAny.ID;
             case MatchedPath matched:
                 return matched.Declared;
             case IndexPath entry:
-                return ElementOf(pc, ResolveAccessPathType(pc, entry.Base))?.ID ?? pc.Types.PrimAny.ID;
+                return ElementOf(pc, typeOf(pc, entry.Base))?.ID ?? pc.Types.PrimAny.ID;
             default:
                 return pc.Types.PrimAny.ID;
         }
@@ -100,6 +104,9 @@ public sealed partial class InferTypesPass
     /// </summary>
     private (Expr Condition, ImmutableDictionary<AccessPath, TypID> Known, Outcome Outcome)? _leftOfChain;
 
+    /// <summary>The <c>and</c> and <c>or</c> whose right side runs code that may change what the left side has told.</summary>
+    private readonly HashSet<BinaryExpr> _runOtherCodeRight = new(ReferenceEqualityComparer.Instance);
+
     private Outcome AnalyzeLeftOfChain(PassContext pc, Expr left)
     {
         var outcome = AnalyzeCondition(pc, left);
@@ -126,13 +133,13 @@ public sealed partial class InferTypesPass
             case BinaryExpr { Op: BinaryOp.And } both:
             {
                 var left = AnalyzeCondition(pc, both.Left);
-                var right = Knowing(left.True, () => AnalyzeCondition(pc, both.Right));
+                var right = Knowing(left.True, () => AnalyzeRight(pc, both));
                 return new Outcome(right.True, CanBeFalsy(pc, FirstValue(pc, both.Right.Type)) ? Meet(pc, left.False, right.False) : left.False);
             }
             case BinaryExpr { Op: BinaryOp.Or } either:
             {
                 var left = AnalyzeCondition(pc, either.Left);
-                var right = Knowing(left.False, () => AnalyzeCondition(pc, either.Right));
+                var right = Knowing(left.False, () => AnalyzeRight(pc, either));
                 return new Outcome(Meet(pc, left.True, right.True), right.False);
             }
             case TypeCheckExpr check when check.TargetType.ResolvedType != TypID.Invalid:
@@ -151,10 +158,16 @@ public sealed partial class InferTypesPass
         }
     }
 
+    private Outcome AnalyzeRight(PassContext pc, BinaryExpr chained)
+    {
+        var outcome = AnalyzeCondition(pc, chained.Right);
+        return _runOtherCodeRight.Contains(chained) ? new Outcome(WithoutHeld(outcome.True), WithoutHeld(outcome.False)) : outcome;
+    }
+
     /// <summary>Runs <paramref name="action"/> with <paramref name="known"/> in place of what is known now.</summary>
     private T Knowing<T>(ImmutableDictionary<AccessPath, TypID> known, Func<T> action)
     {
-        var enclosing = _narrowed;
+        var (enclosing, runs) = (_narrowed, _otherCodeRuns);
         _narrowed = known;
         try
         {
@@ -162,7 +175,7 @@ public sealed partial class InferTypesPass
         }
         finally
         {
-            _narrowed = enclosing;
+            _narrowed = runs == _otherCodeRuns ? enclosing : WithoutHeld(enclosing);
         }
     }
 
@@ -449,7 +462,8 @@ public sealed partial class InferTypesPass
 
         var held = union.Types.Where(member => values.Any(value => IsTypeAssignable(pc, member.ID, value.ID))).ToList();
         if (values.Any(value => !held.Any(member => IsTypeAssignable(pc, member.ID, value.ID)))) return;
-        _narrowed = With(_narrowed, path, declared, held.Count == 1 ? held[0].ID : pc.Types.UnionOf(held));
+        var known = held.Count == 1 ? held[0].ID : pc.Types.UnionOf(held);
+        _narrowed = Holding(pc, With(_narrowed, path, declared, known), path, known);
     }
 
     private static ImmutableDictionary<AccessPath, TypID> Without(ImmutableDictionary<AccessPath, TypID> known, AccessPath assigned) =>
@@ -460,17 +474,20 @@ public sealed partial class InferTypesPass
     {
         FieldPath field => DependsOn(field.Base, other),
         IndexPath entry => DependsOn(entry.Base, other) || entry.Key is AccessPath key && DependsOn(key, other),
+        HeldPath held => DependsOn(held.Place, other),
         _ => false,
     };
 
     /// <summary>
     /// Forgets what is known about the places <paramref name="nodes"/> assign: at the start of a
-    /// loop it may have run before, and at a handler it may have stopped anywhere.
+    /// loop it may have run before, and at a handler it may have stopped anywhere. The calls among them may have
+    /// changed others.
     /// </summary>
     private void ForgetAssignedIn(IEnumerable<Node?> nodes)
     {
         if (_narrowed.IsEmpty) return;
         foreach (var path in nodes.OfType<Node>().SelectMany(AssignedIn)) _narrowed = Without(_narrowed, path);
+        _narrowed = WithoutHeld(_narrowed);
     }
 
     /// <summary>The places assigned beneath a statement, of the statements already asked for.</summary>
@@ -624,7 +641,7 @@ public sealed partial class InferTypesPass
     private TypID InferMatchExpr(PassContext pc, MatchExpr match)
     {
         var scrutinee = FirstValue(pc, SynthesizeExpr(pc, match.Scrutinee));
-        var enclosing = _narrowed;
+        var (enclosing, runs) = (_narrowed, _otherCodeRuns);
         var expected = ExpectedTypeOf(match);
         var values = new List<Type>();
         foreach (var arm in match.Arms)
@@ -634,7 +651,7 @@ public sealed partial class InferTypesPass
             _narrowed = next;
         }
 
-        _narrowed = enclosing;
+        _narrowed = runs == _otherCodeRuns ? enclosing : WithoutHeld(enclosing);
         if (!CheckExhaustiveMatch(pc, match) && pc.Config.Rules.StrictNil) values.Add(pc.Types.PrimNil);
 
         var given = values.Where(value => value.Kind != TypeKind.PrimitiveNever).DistinctBy(value => value.ID).ToList();
@@ -662,8 +679,10 @@ public sealed partial class InferTypesPass
             : outcome.True;
         if (guard != null)
         {
+            var runs = _otherCodeRuns;
             SynthesizeExpr(pc, guard);
             _narrowed = AnalyzeCondition(pc, guard).True;
+            if (runs != _otherCodeRuns) next = WithoutHeld(next);
         }
         else if (failing != null)
         {

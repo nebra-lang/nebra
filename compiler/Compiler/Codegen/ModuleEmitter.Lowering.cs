@@ -364,7 +364,7 @@ internal sealed partial class ModuleEmitter
 
     #region Static Types
 
-    private IR.Type? TypeOf(Expr expression) => pkg.Types.GetByID(expression.Type, out var type) ? type : null;
+    private IR.Type? TypeOf(Expr expression) => pkg.Types.GetByID(expression.HeldType == TypID.Invalid ? expression.Type : expression.HeldType, out var type) ? type : null;
 
     /// <summary>Whether a value of <paramref name="type"/> may be <c>false</c>, which <c>and</c> and <c>or</c> take for a missing one.</summary>
     private static bool MayBeFalse(IR.Type? type) => type switch

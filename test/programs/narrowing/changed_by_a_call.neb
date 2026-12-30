@@ -1,0 +1,154 @@
+local done: boolean? = nil
+local function run(): nil done = false end
+if done == nil then
+    run()
+    print(done ?? "never ran")    --> false
+end
+
+local value: string | number = 5
+local function change(): nil value = "a" end
+local function show(v: string): string return "text " .. v end
+local function show(v: number): string return "number " .. v end
+if value is number then
+    print(show(value))    --> number 5
+    change()
+    print(show(value), typeof value)    --> text a	string
+end
+
+local cache: string? = nil
+local function load(): nil cache = "loaded" end
+if cache == nil then
+    load()
+    print(cache, typeof cache)    --> loaded	string
+end
+
+local names = { "first", "second" }
+local key: string | number = 1
+local function rename(): nil key = "a" end
+local entries: { [string | number]: string } = { a = "by name", [1] = "by number" }
+if key is number then
+    print(names[key], entries[key])    --> second	by number
+    rename()
+    print(entries[key])    --> by name
+end
+
+class Task
+    ok: boolean? = nil
+    size: string | number = 1
+    next: Task? = nil
+
+    function run(): nil
+        self.ok = false
+        self.size = "big"
+    end
+
+    get state(): string
+        self.ok = false
+        return "read"
+    end
+
+    set state(text: string)
+        self.ok = false
+    end
+
+    operator +(other: Task): Task
+        self.ok = false
+        return self
+    end
+
+    function report(): nil
+        if self.ok == nil and self.size is number then
+            print(self.ok ?? "never ran", show(self.size))    --> never ran	number 1
+            self:run()
+            print(self.ok ?? "never ran", show(self.size))    --> false	text big
+        end
+    end
+
+    function reset(): Task
+        self.ok = nil
+        self.size = 1
+        return self
+    end
+end
+
+local task = new Task()
+task:report()
+task:reset()
+if task.ok == nil then
+    local text = task.state
+    print(text, task.ok ?? "never ran")    --> read	false
+end
+task:reset()
+if task.ok == nil then
+    task.state = "written"
+    print(task.ok ?? "never ran")    --> false
+end
+task:reset()
+if task.ok == nil then
+    local sum = task + task
+    print(sum == task, task.ok ?? "never ran")    --> true	false
+end
+
+local alias = task:reset()
+if task.ok == nil then
+    alias.size = 2
+    print(task.ok ?? "still not")    --> still not
+    alias.ok = false
+    print(task.ok ?? "never ran")    --> false
+end
+
+local seen: boolean? = nil
+local function see(): boolean
+    seen = false
+    return true
+end
+if seen == nil and see() then print(seen ?? "not seen") end    --> false
+seen = nil
+print(seen == nil and see() and (seen ?? "not seen"))    --> false
+seen = nil
+local chosen = match seen case nil when see() then (seen ?? "not seen") case _ then "other" end
+print(chosen)    --> false
+
+seen = nil
+if seen == nil then
+    for i in 1..2 do
+        print(seen ?? "not seen", i)
+        see()
+    end
+end
+--> not seen	1
+--> false	2
+seen = nil
+if seen == nil then
+    if task != nil then see() end
+    print(seen ?? "not seen")    --> false
+end
+seen = nil
+if seen == nil then
+    try
+        see()
+        error("stop")
+    catch (problem)
+        print(seen ?? "not seen")    --> false
+    end
+end
+seen = nil
+seen = true
+see()
+print(seen ?? "not seen", (seen) ?? "not seen", seen! ?? "not seen")    --> false	false	false
+
+if seen == false then
+    local function later() return seen ?? "gone" end
+    seen = nil
+    print(later())    --> gone
+end
+
+local waited: boolean? = nil
+async function wait(): nil waited = false end
+async function start(): nil
+    if waited == nil then
+        await wait()
+        print(waited ?? "not waited")    --> false
+    end
+end
+start()

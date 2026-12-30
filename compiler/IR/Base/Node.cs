@@ -36,6 +36,12 @@ public abstract class Expr(NodeID id, TextSpan span, TypID? type = null) : Node(
     /// The type of the expression. This is assigned when the expression is created and can be used to reference the type from other nodes or from external code.
     /// </summary>
     public TypID Type { get; set; } = type ?? TypID.Invalid;
+
+    /// <summary>
+    /// The type the value surely has at runtime, set by type inference where that is less than what <see cref="Type"/> tells:
+    /// a call may have changed a variable or field since it was tested. Invalid when both are the same.
+    /// </summary>
+    public TypID HeldType { get; set; } = TypID.Invalid;
 }
 
 /// <summary>

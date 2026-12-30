@@ -1666,6 +1666,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var assigned = i < valueTypes.Count ? FirstValue(pc, valueTypes[i]) : pc.Types.PrimNil.ID;
             var place = GetAccessPath(target);
             if (place != null) _narrowed = Without(_narrowed, place);
+            if (target is DotAccessExpr or IndexAccessExpr) NoteWrite((target as DotAccessExpr)?.FieldName.Name);
 
             if (ReportsReplacement(pc, target, target.Span)) continue;
             if (!TrySynthesizeTarget(pc, target, value, ref assigned, out var targetType)) continue;
@@ -1680,6 +1681,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         SynthesizeWaiting(pc, stmt.Values);
+        if (stmt.Targets.Exists(target => target is DotAccessExpr access && IsAccessor(pc, access, type => type.Setters) || RunsOtherCode(pc, target))) NoteOtherCode();
     }
 
     /// <summary>
@@ -2025,6 +2027,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         result = Evaluate(pc, result);
         expr.Type = result;
+        if (RunsOtherCode(pc, expr)) NoteOtherCode();
+        expr.HeldType = HeldTypeOf(pc, expr);
         return result;
     }
 
@@ -2036,7 +2040,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private TypID SynthesizeShortCircuitRight(PassContext pc, BinaryExpr bin, TypID expected)
     {
         var left = AnalyzeLeftOfChain(pc, bin.Left);
-        return Knowing(bin.Op == BinaryOp.And ? left.True : left.False, () => SynthesizeFor(pc, bin.Right, expected));
+        var runs = _otherCodeRuns;
+        var right = Knowing(bin.Op == BinaryOp.And ? left.True : left.False, () => SynthesizeFor(pc, bin.Right, expected));
+        if (runs != _otherCodeRuns) _runOtherCodeRight.Add(bin);
+        return right;
     }
 
     /// <summary>
@@ -2398,6 +2405,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (callee is not DotAccessExpr member) return SynthesizeExpr(pc, callee);
 
         member.Type = Evaluate(pc, InferDotAccess(pc, member, receiver));
+        member.HeldType = HeldTypeOf(pc, member);
         return member.Type;
     }
 
@@ -2866,7 +2874,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var passed = passesSelf ? arguments.WithReceiver(objTyp) : arguments;
             if (PickMethod(pc, objType, mc.MethodName, mcFns, mcSides, passed, isAwaited) is { } picked)
             {
-                if (picked.IsCertain && objType is ClassType overloadReceiver)
+                if (picked.IsCertain && mc.Object.HeldType == TypID.Invalid && objType is ClassType overloadReceiver)
                     mc.OverloadName = OverloadNameOf(overloadReceiver, mc.MethodName.Name, picked.Index, isStatic: false);
                 return CompleteCall(pc, picked, passed, isAwaited, out called);
             }

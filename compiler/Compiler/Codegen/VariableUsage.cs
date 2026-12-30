@@ -58,6 +58,20 @@ public sealed class VariableUsage
             || IsGlobalVariable(symbol);
     }
 
+    /// <summary>Whether the variable is assigned after its declaration.</summary>
+    public bool IsAssigned(SymID variable) => _assigned.Contains(variable);
+
+    /// <summary>Whether a call may change the variable: another function or file assigns it, or could.</summary>
+    public bool ChangesInCalls(SymID variable)
+    {
+        if (!_package.Syms.GetByID(variable, out var symbol)) return true;
+        if (symbol.Kind != SymbolKind.Variable) return false;
+        return symbol.ImportedFrom != SymID.Invalid
+            || _assigned.Contains(variable) && _shared.Contains(variable)
+            || symbol.Flags.HasFlag(SymbolFlags.Static)
+            || IsGlobalVariable(symbol);
+    }
+
     /// <summary>
     /// Whether <paramref name="symbol"/> is a global other files may assign as well, which a
     /// declared function, class or module such as <c>print</c> or <c>math</c> is not taken for.

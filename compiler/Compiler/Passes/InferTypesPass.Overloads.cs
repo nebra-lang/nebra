@@ -23,6 +23,14 @@ public sealed partial class InferTypesPass
     /// </summary>
     private PickedOverload? PickOverload(PassContext pc, IReadOnlyList<FunctionType> declared, IReadOnlyList<Side> sides, CallArguments arguments, bool isAwaited = false)
     {
+        var picked = PickFitting(pc, declared, sides, arguments, isAwaited);
+        return picked is { IsCertain: true } certain && MayTakeAnother(pc, certain, arguments, changed => PickFitting(pc, declared, sides, changed, isAwaited))
+            ? certain with { IsCertain = false }
+            : picked;
+    }
+
+    private PickedOverload? PickFitting(PassContext pc, IReadOnlyList<FunctionType> declared, IReadOnlyList<Side> sides, CallArguments arguments, bool isAwaited)
+    {
         var overloads = declared.Select(overload => AsCalled(pc, overload, arguments, isAwaited)).ToList();
         var mask = ResolveFileSideMask(pc);
         var reachable = Enumerable.Range(0, overloads.Count).Where(index => index >= sides.Count || sides[index].IsAccessibleFrom(mask)).ToList();

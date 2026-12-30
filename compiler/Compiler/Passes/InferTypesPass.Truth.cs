@@ -6,9 +6,6 @@ namespace Nebra.Compiler.Passes;
 /// <summary>What the values of a type are to <c>and</c> and <c>or</c>, which go by <c>nil</c> and <c>false</c>.</summary>
 public sealed partial class InferTypesPass
 {
-    /// <summary>The variables assigned after their declaration, of the file asked for last.</summary>
-    private (PreparsedFile File, HashSet<SymID> Variables)? _assignedVariables;
-
     /// <summary>
     /// The part of <paramref name="type"/> that is <c>nil</c> or <c>false</c>, which <c>and</c> gives instead of its right
     /// side: only <c>false</c> of <c>boolean</c>. Empty for a type whose values are all truthy.
@@ -60,20 +57,10 @@ public sealed partial class InferTypesPass
     {
         if (!MembersOf(pc, type).Any(IsTruthValue) || !pc.Config.ReplMode && !IsAssignedAgain(pc, name.Sym)) return type;
 
-        _narrowed = _narrowed.SetItem(new SymPath(name.Sym), type);
+        var place = new SymPath(name.Sym);
+        _narrowed = Holding(pc, _narrowed.SetItem(place, type), place, type);
         return UnionOfValues(pc, MembersOf(pc, type).Select(member => IsTruthValue(member) ? pc.Types.PrimBool : member));
     }
 
-    private bool IsAssignedAgain(PassContext pc, SymID variable)
-    {
-        if (_assignedVariables is not var (file, variables) || file != pc.File)
-        {
-            var hir = pc.File!.Hir;
-            IEnumerable<Node> nodes = hir.Return == null ? hir.Body : [.. hir.Body, hir.Return];
-            variables = nodes.SelectMany(AssignedIn).OfType<SymPath>().Select(path => path.Sym).ToHashSet();
-            _assignedVariables = (pc.File, variables);
-        }
-
-        return variables.Contains(variable);
-    }
+    private bool IsAssignedAgain(PassContext pc, SymID variable) => UsageOf(pc).IsAssigned(variable);
 }
