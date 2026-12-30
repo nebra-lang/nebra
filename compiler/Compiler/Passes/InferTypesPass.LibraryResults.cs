@@ -1,0 +1,102 @@
+using Nebra.IR;
+using Type = Nebra.IR.Type;
+
+namespace Nebra.Compiler.Passes;
+
+public sealed partial class InferTypesPass
+{
+    /// <summary>
+    /// The type of a call to a function of the standard library whose results depend on its
+    /// arguments in a way its declaration cannot say, such as the element <c>table.remove(list)</c>
+    /// returns. <paramref name="declared"/>, what the declaration says, for every other call.
+    /// </summary>
+    private TypID LibraryResult(PassContext pc, FunctionCallExpr call, TypID declared)
+    {
+        if (call.Arguments.Count == 0 || LibraryNameOf(pc, call.Callee) is not { } name) return declared;
+
+        return name switch
+        {
+            "assert" => AssertedValues(pc, call),
+            "select" => SelectedValues(pc, call),
+            "next" when EntryTypes(pc, call.Arguments[0]) is var (key, value) =>
+                pc.Types.DeclareType(new TupleType([new TupleType.Field(null, GetType(pc, MakeNullable(pc, key))), new TupleType.Field(null, GetType(pc, MakeNullable(pc, value)))])).ID,
+            "unpack" or "table.unpack" when ElementType(pc, call.Arguments[0]) is { } element => pc.Types.DeclareType(new VariadicType(element)).ID,
+            "table.remove" when ElementType(pc, call.Arguments[0]) is { } element => element.ID,
+            "string.match" or "string.gmatch" when call.Arguments.Count > 1 && CapturesPosition(call.Arguments[1]) => pc.Types.PrimAny.ID,
+            _ => declared,
+        };
+    }
+
+    /// <summary>
+    /// The name of the global of the standard library <paramref name="callee"/> refers to, with the
+    /// table it is in; <c>null</c> for a function of the program itself.
+    /// </summary>
+    private static string? LibraryNameOf(PassContext pc, Expr callee) => callee switch
+    {
+        NameExpr name when pc.Pkg!.Syms.GetByID(name.Name.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.External) => name.Name.Name,
+        DotAccessExpr { Object: NameExpr } member when LibraryNameOf(pc, member.Object) is { } library => $"{library}.{member.FieldName.Name}",
+        _ => null,
+    };
+
+    /// <summary>What <c>assert(value, ...)</c> returns: its arguments, the first of them neither nil nor false.</summary>
+    private TypID AssertedValues(PassContext pc, FunctionCallExpr call)
+    {
+        var (values, further) = PassedValues(pc, call, 0);
+        if (values.Count == 0) return further ?? pc.Types.PrimAny.ID;
+
+        values[0] = Split(pc, values[0], Truthiness(pc)).Passing ?? pc.Types.PrimNever.ID;
+        return SeveralValues(pc, values, further);
+    }
+
+    /// <summary>What <c>select(n, ...)</c> returns: the number of values for <c>"#"</c>, otherwise some of them.</summary>
+    private TypID SelectedValues(PassContext pc, FunctionCallExpr call)
+    {
+        if (call.Arguments[0] is StringLiteralExpr { Value: "#" }) return pc.Types.PrimNumber.ID;
+
+        var (values, further) = PassedValues(pc, call, 1);
+        var types = (further is { } rest ? values.Append(rest) : values).ToList();
+        return types.Count == 0 ? pc.Types.PrimAny.ID : pc.Types.DeclareType(new VariadicType(GetType(pc, CommonType(pc, types)))).ID;
+    }
+
+    /// <summary>The types of the values passed to <paramref name="call"/> after the first <paramref name="skipped"/> arguments.</summary>
+    private (List<TypID> Values, TypID? Further) PassedValues(PassContext pc, FunctionCallExpr call, int skipped)
+    {
+        if (call.Arguments.Count <= skipped) return ([], null);
+
+        var single = call.Arguments.Skip(skipped).SkipLast(1).Select(argument => FirstValue(pc, argument.Type));
+        var (last, further) = ValuesOf(pc, call.Arguments[^1], call.Arguments[^1].Type);
+        return (single.Concat(last).ToList(), further);
+    }
+
+    private TypID SeveralValues(PassContext pc, List<TypID> values, TypID? further)
+    {
+        if (values.Count == 1 && (further == null || further == values[0])) return values[0];
+
+        var fields = values.Select(value => new TupleType.Field(null, GetType(pc, value))).ToList();
+        if (further is { } rest) fields.Add(new TupleType.Field(null, pc.Types.DeclareType(new VariadicType(GetType(pc, rest)))));
+        return pc.Types.DeclareType(new TupleType(fields)).ID;
+    }
+
+    private (TypID Key, TypID Value)? EntryTypes(PassContext pc, Expr table) => GetType(pc, StripNil(pc, FirstValue(pc, table.Type))) switch
+    {
+        TableArrayType list => (pc.Types.PrimNumber.ID, list.ElementType.ID),
+        TableMapType { IsTable: false } map => (map.KeyType.ID, map.ValueType.ID),
+        _ => null,
+    };
+
+    private Type? ElementType(PassContext pc, Expr list) =>
+        GetType(pc, StripNil(pc, FirstValue(pc, list.Type))) is TableArrayType { ElementType: var element } ? element : null;
+
+    /// <summary>Whether <paramref name="pattern"/> has a <c>()</c>, which captures a position, a number, instead of text.</summary>
+    private static bool CapturesPosition(Expr pattern) => Unparen(pattern) is StringLiteralExpr literal && literal.Value.Contains("()", StringComparison.Ordinal);
+
+    /// <summary>
+    /// What is known after <paramref name="statement"/>: a call of <c>assert</c> only returns when
+    /// its first argument holds, so what follows sees it like the body of an <c>if</c>.
+    /// </summary>
+    private void NoteAssertion(PassContext pc, Expr statement)
+    {
+        if (statement is FunctionCallExpr { Arguments: [var condition, ..] } call && LibraryNameOf(pc, call.Callee) == "assert")
+            _narrowed = AnalyzeCondition(pc, condition).True;
+    }
+}

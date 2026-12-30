@@ -1,0 +1,13 @@
+--! [rules]
+--! strict_nil = true
+for key, value in pairs(5) do print(key, value) end    --!! E2001
+local list: number[]? = nil
+for index, value in ipairs(list) do print(index, value) end    --!! E2006
+print(#table.concat("a"))    --!! E2001
+local names = { "a", "b" }
+local first = next(names)
+print(first + 1)    --!! E2006
+table.sort(names, function(a, b) return a.name < b.name end)    --!! E2012 E2012
+local file = io.open("a")
+print(file:read())    --!! E2006
+print(assert(file):read("a") * 2)    --!! E2001

@@ -68,7 +68,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         }
 
         var owner = MemberResolver.FindOwner(receiver, name);
-        if (owner == null)
+        if (owner == null || owner == Type.MethodLibraryOf(receiver) && Type.ResolveExtension(receiver, name, result.Types.PrimFunction).Item1 != null)
         {
             return ForExtension(receiver, name);
         }
@@ -149,12 +149,12 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
             var keyword = classType.PrivateMembers.Contains(name) ? "local function"
                 : classType.ProtectedMembers.Contains(name) ? "protected function"
                 : "function";
-            return Render(new HoverText(Signature(keyword, $"{ownerName}:{name}", method, null, skipSelf: true), side, doc, method.ReturnType));
+            return Render(new HoverText(Signatures(classType.MethodOverloads, keyword, $"{ownerName}:{name}", method, null, skipSelf: true), side, doc, method.ReturnType));
         }
 
         if (classType.StaticMethods.TryGetValue(name, out var staticMethod))
         {
-            return Render(new HoverText(Signature("static function", $"{ownerName}.{name}", staticMethod, null, skipSelf: false), side, doc, staticMethod.ReturnType));
+            return Render(new HoverText(Signatures(classType.StaticMethodOverloads, "static function", $"{ownerName}.{name}", staticMethod, null, skipSelf: false), side, doc, staticMethod.ReturnType));
         }
 
         if (classType.Setters.TryGetValue(name, out var setter))
@@ -176,9 +176,18 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
         var isMethod = interfaceType.MethodNodes.TryGetValue(name, out var node) && node.IsMethod;
         var code = isMethod
-            ? Signature("method", $"{ownerName}:{name}", method, node?.Parameters, skipSelf: false)
-            : Signature("function", $"{ownerName}.{name}", method, node?.Parameters, skipSelf: false);
+            ? Signatures(interfaceType.MethodOverloads, "method", $"{ownerName}:{name}", method, node?.Parameters, skipSelf: false)
+            : Signatures(interfaceType.MethodOverloads, "function", $"{ownerName}.{name}", method, node?.Parameters, skipSelf: false);
         return Render(new HoverText(code, side, doc, method.ReturnType));
+    }
+
+    /// <summary>The signature of a member, or of each of its <paramref name="overloads"/> in a line of its own.</summary>
+    private string Signatures(Dictionary<string, List<FunctionType>> overloads, string keyword, string name, FunctionType function,
+        List<Parameter>? parameters, bool skipSelf)
+    {
+        return overloads.TryGetValue(name[(name.LastIndexOfAny(['.', ':']) + 1)..], out var all) && all.Count > 1
+            ? string.Join('\n', all.Select(overload => Signature(keyword, name, overload, null, skipSelf)))
+            : Signature(keyword, name, function, parameters, skipSelf);
     }
 
     private string? ForEnumMember(EnumType enumType, string name)

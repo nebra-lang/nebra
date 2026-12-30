@@ -341,14 +341,14 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// the bounds from the type universe (used for assignability and the
     /// generic-constraint validator).
     /// </summary>
-    private static void PopulateTypeParamBounds(TypeTable tt, List<TypeParamDef> defs)
+    private void PopulateTypeParamBounds(TypeTable tt, List<TypeParamDef> defs)
     {
         foreach (var def in defs)
         {
             if (def.ResolvedType == TypID.Invalid) continue;
             if (!tt.GetByID(def.ResolvedType, out var t) || t is not TypeParameterType tpType) continue;
 
-            if (def.ExtendsBound != null && def.ExtendsBound.ResolvedType != TypID.Invalid)
+            if (def.ExtendsBound != null && def.ExtendsBound.ResolvedType != TypID.Invalid && !IsOwnBound(tt, tpType, def.ExtendsBound))
                 tpType.ExtendsBound = def.ExtendsBound.ResolvedType;
 
             foreach (var ib in def.ImplementsBounds)
@@ -358,6 +358,28 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                     tpType.ImplementsBounds.Add(ib.ResolvedType);
             }
         }
+    }
+
+    /// <summary>The bounds that lead back to their own type parameter and are reported already, since those of a class are resolved twice.</summary>
+    private readonly HashSet<TypeRef> _cyclicBounds = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Whether <paramref name="bound"/> leads back to <paramref name="typeParameter"/>, as in
+    /// <c>&lt;T extends U, U extends T&gt;</c>, which is reported: it says nothing about either.
+    /// </summary>
+    private bool IsOwnBound(TypeTable tt, TypeParameterType typeParameter, TypeRef bound)
+    {
+        if (!LeadsBack(bound.ResolvedType)) return false;
+
+        if (_cyclicBounds.Add(bound)) _ctx.Diag.Report(bound.Span, DiagnosticCode.ErrCyclicBound, typeParameter.Name);
+        return true;
+
+        bool LeadsBack(TypID id) => tt.GetByID(id, out var type) && type switch
+        {
+            TypeParameterType next => next == typeParameter || next.ExtendsBound is { } further && LeadsBack(further),
+            UnionType union => union.Types.Any(member => LeadsBack(member.ID)),
+            _ => false,
+        };
     }
 
     private void DeclareEnumType(PackageContext pkg, EnumDecl decl)

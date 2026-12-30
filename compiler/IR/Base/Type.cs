@@ -345,14 +345,20 @@ public class Type(TypeKind kind)
     /// The functions values of <paramref name="type"/> have as methods because a library declares
     /// them, by name; see <see cref="MethodLibrary"/>.
     /// </summary>
-    public static IEnumerable<KeyValuePair<string, FunctionType>> LibraryMethodsOf(Type type) => type switch
+    public static IEnumerable<KeyValuePair<string, FunctionType>> LibraryMethodsOf(Type type) => MethodLibraryOf(type) switch
     {
-        LiteralType literal => LibraryMethodsOf(literal.BaseType),
-        EnumType enumeration => LibraryMethodsOf(enumeration.BaseType),
-        { MethodLibrary: InterfaceType library } => library.Methods,
-        { MethodLibrary: StructType library } => library.Fields.Where(field => field.Type is FunctionType)
+        InterfaceType library => library.Methods,
+        StructType library => library.Fields.Where(field => field.Type is FunctionType)
             .Select(field => KeyValuePair.Create(field.Name.Name, (FunctionType)field.Type)),
         _ => [],
+    };
+
+    /// <summary>The library with the methods of the values of <paramref name="type"/>, a string literal or enum included.</summary>
+    public static Type? MethodLibraryOf(Type type) => type switch
+    {
+        LiteralType literal => literal.BaseType.MethodLibrary,
+        EnumType enumeration => enumeration.BaseType.MethodLibrary,
+        _ => type.MethodLibrary,
     };
 
     /// <summary>The type of the field <paramref name="name"/> of a struct, class or interface, inherited ones included.</summary>
@@ -712,6 +718,10 @@ public sealed class FunctionType : Type
         DefaultParams = AddImplicitTrailingNullableDefaults(ParamTypes, defaultParams);
         IsAsync = isAsync;
     }
+
+    /// <summary>This function as a method whose receiver is passed as the first argument, which a call does not write.</summary>
+    public FunctionType WithoutReceiver() => new(ParamTypes.Skip(1), ParamNames.Skip(1).ToList(), ReturnType, IsVararg, VarargType,
+        DefaultParams.Where(index => index > 0).Select(index => index - 1).ToList(), IsAsync);
 
     /// <summary>The function the overloaded name of <paramref name="overloads"/> stands for as a value.</summary>
     public static FunctionType Overloaded(IReadOnlyList<FunctionType> overloads)

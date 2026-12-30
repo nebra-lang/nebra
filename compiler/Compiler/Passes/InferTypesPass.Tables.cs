@@ -56,7 +56,7 @@ public sealed partial class InferTypesPass
         return shapes.FirstOrDefault(shape => CouldBuild(pc, table, shape)) ?? shapes.FirstOrDefault(shape => HasLiteralsOf(pc, table, shape));
     }
 
-    private static bool IsTableShape(Type type) => type is TableArrayType or TableMapType || Type.FieldNamesOf(type) != null;
+    private static bool IsTableShape(Type type) => type is TableArrayType or TableMapType { IsTable: false } || Type.FieldNamesOf(type) != null;
 
     /// <summary>
     /// Whether the fields of <paramref name="table"/> written as literals fit the literal types

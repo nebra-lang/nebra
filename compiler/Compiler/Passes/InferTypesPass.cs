@@ -596,6 +596,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case ExprStmt exprStmt:
                 SynthesizeExpr(pc, exprStmt.Expression);
+                NoteAssertion(pc, exprStmt.Expression);
                 break;
             case BreakStmt breakStmt:
                 if (_tryDepth > 0 && breakStmt.Depth > _loopDepth)
@@ -678,6 +679,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 {
                     gf.ChecksIteratorAtRuntime = gf.Iterators.Count == 1 && iterTypes[0] == pc.Types.PrimAny.ID
                         && gf.Iterators[0] is not (FunctionCallExpr or MethodCallExpr or VarargExpr);
+                    CheckIterated(pc, gf, iterTypes[0]);
                     InferGenericForVarTypes(pc, gf, iterTypes);
                 }
 
@@ -2461,9 +2463,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 case FunctionType ft:
                 {
-                    var produced = ft.ReturnType is TupleType tuple ? tuple.Fields.Select(field => field.Type).ToList() : [ft.ReturnType];
-                    for (var i = 0; i < varCount && i < produced.Count; i++)
-                        inferred[i] = produced[i].ID;
+                    for (var i = 0; i < varCount; i++) inferred[i] = ReturnedAt(pc, ft.ReturnType.ID, i) is var value && value != TypID.Invalid ? value : tt.PrimAny.ID;
                     if (varCount >= 1) inferred[0] = StripNil(pc, inferred[0]);
                     break;
                 }
@@ -2477,7 +2477,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     break;
                 case EnumType enumType:
                     if (varCount >= 1) inferred[0] = tt.PrimString.ID;
-                    if (varCount >= 2) inferred[1] = enumType.BaseType.ID;
+                    if (varCount >= 2) inferred[1] = enumType.ID;
                     break;
             }
         }
@@ -2502,7 +2502,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         table = StripNil(pc, argument.Type);
         var isList = pc.Types.GetByID(table, out var type) && type is TableArrayType;
-        return callee.Name.Name == "pairs" ? isList || type is TableMapType : isList;
+        return callee.Name.Name == "pairs" ? isList || type is TableMapType or EnumType : isList;
     }
 
     /// <summary>
@@ -2649,12 +2649,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Infers the type of a binary expression. For the short-circuiting operators a <c>never</c>
-    /// operand is special: a diverging left side takes the whole expression with it, while a
-    /// diverging right side contributes no value, so the result is the surviving operand — and for
-    /// <c>or</c>, reaching the result means the left side was truthy, which rules its nil out.
-    /// </summary>
-    /// <summary>
     /// Types the right side of <c>and</c> or <c>or</c>, which only runs when the left side was
     /// truthy or falsy respectively. In <c>x == nil or x &lt; 1</c> the comparison sees <c>x</c>
     /// as not nil.
@@ -2676,6 +2670,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return LiteralValue.Of(bin.Right) == null && CouldFit(pc, bin.Right, StripNil(pc, left)) ? StripNil(pc, left) : TypID.Invalid;
     }
 
+    /// <summary>
+    /// Infers the type of a binary expression. For the short-circuiting operators a <c>never</c>
+    /// operand is special: a diverging left side takes the whole expression with it, while a
+    /// diverging right side contributes no value, so the result is the surviving operand - and for
+    /// <c>or</c>, reaching the result means the left side was truthy, which rules its nil out.
+    /// </summary>
     private TypID InferBinary(PassContext pc, BinaryExpr bin)
     {
         var tt = pc.Types;
@@ -3426,6 +3426,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     {
         var result = InferCallee(pc, call, isAwaited, out called);
         SynthesizeWaiting(pc, call.Arguments);
+        result = LibraryResult(pc, call, result);
         return call.IsOptional ? MakeNullable(pc, result) : result;
     }
 
@@ -3619,7 +3620,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (LibraryMethodOf(objType, mc.MethodName.Name) is { } libraryMethod)
             {
                 called = libraryMethod;
-                return CompleteCall(pc, libraryMethod, arguments.WithReceiver(objTyp), isAwaited);
+                var returned = CompleteCall(pc, libraryMethod, arguments.WithReceiver(objTyp), isAwaited);
+                return mc.MethodName.Name is "match" or "gmatch" && mc.Arguments is [var pattern, ..] && CapturesPosition(pattern) ? pc.Types.PrimAny.ID : returned;
             }
 
             if (objType is UnionType union && MethodsOfEveryMember(pc, union, mc.MethodName.Name) is { } memberMethods)
@@ -4056,6 +4058,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>Checks the values of a <c>return</c> against what the function is declared to return, each on its own where there are several.</summary>
     private void CheckReturned(PassContext pc, TypID declared, TypID type, ReturnStmt statement)
     {
+        if (statement.Values is [FunctionCallExpr or MethodCallExpr]) type = WithoutSurplus(pc, declared, type);
         if (IsTypeAssignable(pc, declared, type)) return;
 
         if (statement.Values.Count == 1 || !pc.Pkg!.Types.GetByID(declared, out var expected) || expected is not (TupleType or VariadicType))
@@ -4075,6 +4078,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         CheckValue(pc, null, statement.Span, declared, type);
+    }
+
+    /// <summary>
+    /// The results <paramref name="returned"/> of a call without those that go beyond what a
+    /// function is <paramref name="declared"/> to return, which its caller does not see:
+    /// <c>return text:gsub("a", "b")</c> gives a <c>string</c> where one is declared.
+    /// </summary>
+    private TypID WithoutSurplus(PassContext pc, TypID declared, TypID returned)
+    {
+        if (!pc.Pkg!.Types.GetByID(returned, out var type) || type is not TupleType given || !pc.Pkg.Types.GetByID(declared, out var expected)) return returned;
+        if (expected is VariadicType or TupleType { Fields: [.., { Type: VariadicType }] } || expected.Kind == TypeKind.PrimitiveAny) return returned;
+
+        var count = expected is TupleType tuple ? tuple.Fields.Count : 1;
+        if (given.Fields.Count <= count) return returned;
+        return count == 1 ? FirstValue(pc, returned) : pc.Types.TupleOf(given.Fields.Take(count));
     }
 
     /// <summary>
@@ -4576,7 +4594,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
-        return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
+        return IsTypeAssignable(pc, dst.ReturnType.ID, WithoutSurplus(pc, dst.ReturnType.ID, src.ReturnType.ID));
 
         bool MayBeLeftOut(int index) => src.DefaultParams.Contains(index) || TakesNil(pc, src.ParamTypes[index].ID);
     }

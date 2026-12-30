@@ -355,6 +355,18 @@ public enum DiagnosticCode
     [Help("check the spelling of the value, or widen the type it is compared with")]
     WrnNeverEqual = 0x2030,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("cannot loop over a value of type '{0}'")]
+    [Help("loop over 'pairs(table)', 'ipairs(list)', a range such as '1..10', an iterator function, or a value with an 'iterator()' method")]
+    ErrNotIterable = 0x2031,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("the bound of type parameter '{0}' leads back to '{0}' itself")]
+    [Help("bound it by a type, or leave the bound out")]
+    ErrCyclicBound = 0x2032,
+
     #endregion
 
     #region Module

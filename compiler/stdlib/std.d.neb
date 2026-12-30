@@ -42,23 +42,23 @@ declare function tostring(v: any): string
 --- @return number? the number, or nil
 declare function tonumber(v: any, base: number?): number?
 --- Iterates over the array part of a table in order, from index 1 up to the first nil.
---- @param t any the table to iterate
+--- @param t table the table to iterate
 --- @return any an iterator yielding index and value
-declare function ipairs(t: any): any
+declare function ipairs(t: table): any
 --- Iterates over every key and value of a table, in no particular order.
---- @param t any the table to iterate
+--- @param t table the table to iterate
 --- @return any an iterator yielding key and value
-declare function pairs(t: any): any
+declare function pairs(t: table): any
 --- Returns the key following `key` in a table together with its value; the first entry when `key` is nil.
---- @param t any the table to traverse
+--- @param t table the table to traverse
 --- @param key any? the current key
 --- @return any the next key and its value, or nil at the end
-declare function next(t: any, key: any?): any
+declare function next(t: table, key: any?): (any, any)
 --- Returns every argument after the `n`-th one, or the number of extra arguments when `n` is `"#"`.
 --- @param n any an index, negative to count from the end, or `"#"`
 --- @param ... any the arguments to select from
---- @return any the selected arguments or their count
-declare function select(n: any, ...: any): any
+--- @return ...any the selected arguments or their count
+declare function select(n: number | string, ...: any): ...any
 --- Raises an error with `message`. Never returns.
 --- @param message any? the error value, usually a string
 --- @param level number? which caller the error position points at: 1 is the caller of `error` (default), 0 adds no position
@@ -66,48 +66,50 @@ declare function error(message: any?, level: number?): never
 --- Raises an error when `v` is false or nil; otherwise returns all its arguments.
 --- @param v any the value to check
 --- @param message any? the error message, `"assertion failed!"` when omitted
---- @return any its arguments
-declare function assert(v: any, message: any?): any
+--- @return any its arguments, the first of them neither nil nor false
+declare function assert(v: any, message: any?, ...: any): any
 --- Calls `f` in protected mode: an error inside it is caught instead of propagated.
 --- @param f any the function to call
 --- @param ... any the arguments to pass
---- @return any `true` followed by the results of `f`, or `false` and the error
-declare function pcall(f: any, ...: any): any
+--- @return boolean whether `f` ran without an error
+--- @return ...any the results of `f`, or the error
+declare function pcall(f: any, ...: any): (boolean, ...any)
 --- Like `pcall`, but passes an error to `handler` first, which can add a traceback.
 --- @param f any the function to call
 --- @param handler any called with the error; its result is returned in its place
 --- @param ... any the arguments to pass
---- @return any `true` followed by the results of `f`, or `false` and the handler's result
-declare function xpcall(f: any, handler: any, ...: any): any
+--- @return boolean whether `f` ran without an error
+--- @return ...any the results of `f`, or the result of the handler
+declare function xpcall(f: any, handler: any, ...: any): (boolean, ...any)
 --- Returns the elements of a list from `i` to `j` as separate values (Lua 5.1; `table.unpack` since 5.2).
---- @param list any the list to unpack
+--- @param list table the list to unpack
 --- @param i number? the first index, 1 when omitted
 --- @param j number? the last index, the length of the list when omitted
 --- @return ...any the elements
-declare function unpack(list: any, i: number?, j: number?): ...any
+declare function unpack(list: table, i: number?, j: number?): ...any
 --- Reads `t[key]` without invoking the `__index` metamethod.
---- @param t any the table
+--- @param t table the table
 --- @param key any the key
 --- @return any the stored value
-declare function rawget(t: any, key: any): any
+declare function rawget(t: table, key: any): any
 --- Sets `t[key] = v` without invoking the `__newindex` metamethod.
---- @param t any the table
+--- @param t table the table
 --- @param key any the key
 --- @param v any the value to store
 --- @return any the table
-declare function rawset(t: any, key: any, v: any): any
+declare function rawset(t: table, key: any, v: any): any
 --- Compares two values without invoking the `__eq` metamethod.
 --- @return boolean whether they are primitively equal
 declare function rawequal(a: any, b: any): boolean
 --- Returns the length of a table or string without invoking the `__len` metamethod (Lua 5.2+).
---- @param t any the table or string
+--- @param t table | string the table or string
 --- @return number its length
-declare function rawlen(t: any): number
+declare function rawlen(t: table | string): number
 --- Sets or removes the metatable of a table.
---- @param t any the table
---- @param mt any? the new metatable, or nil to remove it
+--- @param t table the table
+--- @param mt table? the new metatable, or nil to remove it
 --- @return any the table
-declare function setmetatable(t: any, mt: any?): any
+declare function setmetatable(t: table, mt: table?): any
 --- Returns the metatable of a value, or its `__metatable` field when the metatable has one.
 --- @param t any the value
 --- @return any the metatable, or nil
@@ -124,20 +126,23 @@ declare function dofile(filename: string?): any
 --- @param filename string? the file to load; standard input when omitted
 --- @param mode string? `"b"`, `"t"` or `"bt"`: whether binary and/or text chunks are allowed
 --- @param env any? the environment the chunk runs in
---- @return any the compiled function, or nil and an error message
-declare function loadfile(filename: string?, mode: string?, env: any?): any
+--- @return function? the compiled function, nil when it cannot be compiled
+--- @return string? the error message then
+declare function loadfile(filename: string?, mode: string?, env: any?): (function?, string?)
 --- Compiles a chunk given as a string, or produced by repeatedly calling a function, without running it.
 --- @param chunk any the source string, or a function returning pieces of it
 --- @param chunkname string? the name used in error messages
 --- @param mode string? `"b"`, `"t"` or `"bt"`: whether binary and/or text chunks are allowed
 --- @param env any? the environment the chunk runs in
---- @return any the compiled function, or nil and an error message
-declare function load(chunk: any, chunkname: string?, mode: string?, env: any?): any
+--- @return function? the compiled function, nil when it cannot be compiled
+--- @return string? the error message then
+declare function load(chunk: any, chunkname: string?, mode: string?, env: any?): (function?, string?)
 --- Compiles a string into a function without running it (Lua 5.1; `load` since 5.2).
 --- @param s string the source
 --- @param chunkname string? the name used in error messages
---- @return any the compiled function, or nil and an error message
-declare function loadstring(s: string, chunkname: string?): any
+--- @return function? the compiled function, nil when it cannot be compiled
+--- @return string? the error message then
+declare function loadstring(s: string, chunkname: string?): (function?, string?)
 --- Controls the garbage collector.
 --- @param opt string? `"collect"` (default) for a full cycle, `"count"` for the memory in use in KB, or `"step"`, `"stop"`, `"restart"`, `"incremental"`, `"generational"`, `"isrunning"`
 --- @param ... any the arguments of the chosen option, such as the step size, or the pause, step multiplier and step size of `"incremental"`
@@ -166,7 +171,7 @@ declare function gcinfo(): number
 
 -- --- string ----------------------------------------------------------------
 
---- String manipulation: searching, formatting, substitution and binary packing. The string is always an argument, as in `string.upper(s)`.
+--- String manipulation: searching, formatting, substitution and binary packing. Every string has these functions as methods: `s:upper()` is `string.upper(s)`.
 declare interface StringLib
     --- Returns the numeric codes of the characters from `i` to `j`. A position outside of the string has none, so its code is nil.
     --- @param s string the string
@@ -190,7 +195,8 @@ declare interface StringLib
     --- @param plain boolean? search for the pattern as plain text
     --- @return number? the start of the match, or nil when there is none
     --- @return number? the end of the match
-    function find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)
+    --- @return ...any the captures of the pattern
+    function find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?, ...any)
     --- Formats its arguments following a printf-style format string: `%d`, `%s`, `%q`, `%f`, `%x` and so on.
     --- @param fmt string the format string
     --- @param ... any the values to format
@@ -200,13 +206,13 @@ declare interface StringLib
     --- @param s string the string to search
     --- @param pattern string a Lua pattern
     --- @param init number? where to start searching, negative to count from the end (Lua 5.4)
-    --- @return any an iterator over the matches
-    function gmatch(s: string, pattern: string, init: number?): any
+    --- @return () -> ...string an iterator over the matches
+    function gmatch(s: string, pattern: string, init: number?): () -> ...string
     --- The former name of `gmatch` (Lua 5.1, not LuaJIT).
     --- @param s string the string to search
     --- @param pattern string a Lua pattern
-    --- @return any an iterator over the matches
-    function gfind(s: string, pattern: string): any
+    --- @return () -> ...string an iterator over the matches
+    function gfind(s: string, pattern: string): () -> ...string
     --- Replaces matches of a pattern and returns the result together with how many were replaced.
     --- @param s string the string to search
     --- @param pattern string a Lua pattern
@@ -263,7 +269,7 @@ declare interface StringLib
     --- @param s string the packed bytes
     --- @param pos number? where to start reading, 1 when omitted
     --- @return any the values, followed by the position after the last one read
-    function unpack(fmt: string, s: string, pos: number?): any
+    function unpack(fmt: string, s: string, pos: number?): ...any
 end
 
 --- String manipulation: searching, formatting, substitution and binary packing.
@@ -274,62 +280,66 @@ declare string: StringLib
 --- Functions for lists and tables: inserting, removing, sorting and joining.
 declare interface TableLib
     --- Joins the elements of a list of strings or numbers.
-    --- @param list any the list
+    --- @param list table the list
     --- @param sep string? the separator, empty when omitted
     --- @param i number? the first index, 1 when omitted
     --- @param j number? the last index, the length of the list when omitted
     --- @return string the joined string
-    function concat(list: any, sep: string?, i: number?, j: number?): string
+    function concat(list: table, sep: string?, i: number?, j: number?): string
     --- Appends a value to a list, or inserts it at a position and shifts the rest up.
-    --- @param list any the list
+    --- @param list table the list
     --- @param posOrValue any the value to append, or the position to insert at when `value` is given
     --- @param value any? the value to insert at `posOrValue`
-    function insert(list: any, posOrValue: any, value: any?): nil
+    function insert(list: table, posOrValue: any, value: any?): nil
     --- Removes an element from a list, shifting the rest down, and returns it.
-    --- @param list any the list
+    --- @param list table the list
     --- @param pos number? the position to remove, the last element when omitted
     --- @return any the removed element
-    function remove(list: any, pos: number?): any
+    function remove(list: table, pos: number?): any
     --- Sorts a list in place.
-    --- @param list any the list
+    --- @param list T[] the list
+    --- @param comp ((a: T, b: T) -> any)? returns whether `a` goes before `b`; `<` when omitted
+    function sort<T>(list: T[], comp: ((a: T, b: T) -> any)?): nil
+    --- Sorts a list in place.
+    --- @param list table the list
     --- @param comp any? a function `(a, b) -> boolean` returning whether `a` goes before `b`; `<` when omitted
-    function sort(list: any, comp: any?): nil
+    function sort(list: table, comp: any?): nil
     --- Returns the elements of a list from `i` to `j` as separate values (Lua 5.2+).
-    --- @param list any the list
+    --- @param list table the list
     --- @param i number? the first index, 1 when omitted
     --- @param j number? the last index, the length of the list when omitted
     --- @return ...any the elements
-    function unpack(list: any, i: number?, j: number?): ...any
+    function unpack(list: table, i: number?, j: number?): ...any
     --- Packs its arguments into a list whose field `n` holds how many there were (Lua 5.2+).
     --- @param ... any the values
     --- @return any the list
     function pack(...: any): any
     --- Copies `a1[f..e]` into `a2` (or `a1`) starting at index `t`, handling overlapping ranges (Lua 5.3+ and LuaJIT).
-    --- @param a1 any the source list
+    --- @param a1 table the source list
     --- @param f number the first index to copy
     --- @param e number the last index to copy
     --- @param t number where the copy starts in the destination
-    --- @param a2 any? the destination, `a1` when omitted
+    --- @param a2 table? the destination, `a1` when omitted
     --- @return any the destination
-    function move(a1: any, f: number, e: number, t: number, a2: any?): any
+    function move(a1: table, f: number, e: number, t: number, a2: table?): any
     --- Returns the largest positive numeric key of a table (Lua 5.1 and 5.2).
-    --- @param list any the table
+    --- @param list table the table
     --- @return number the largest numeric key, 0 when there is none
-    function maxn(list: any): number
+    function maxn(list: table): number
     --- Returns the length of a list (Lua 5.1; the `#` operator works everywhere).
-    --- @param list any the list
+    --- @param list table the list
     --- @return number its length
-    function getn(list: any): number
+    function getn(list: table): number
     --- Calls a function with every key and value of a table, until it returns something other than nil (Lua 5.1; `pairs` works everywhere).
-    --- @param t any the table
+    --- @param t table the table
     --- @param f any called with the key and the value
     --- @return any what the last call returned
-    function foreach(t: any, f: any): any
+    function foreach(t: table, f: any): any
     --- Calls a function with every index and value of a list, until it returns something other than nil (Lua 5.1; `ipairs` works everywhere).
-    --- @param list any the list
+    --- @param list table the list
     --- @param f any called with the index and the value
     --- @return any what the last call returned
-    function foreachi(list: any, f: any): any
+    function foreachi(list: table, f: any): any
 end
 
 --- Functions for lists and tables: inserting, removing, sorting and joining.
@@ -442,13 +452,26 @@ declare interface IoFile
     method close(): boolean?
     --- Writes any buffered data to the file.
     method flush(): any
-    --- Iterates over the file, reading with the given formats each time; line by line when none are given.
+    --- Iterates over the lines of the file.
+    method lines(): () -> string
+    --- Iterates over the file, reading with the given formats each time.
     --- @param ... any read formats, as for `file:read`
     method lines(...: any): any
     --- Reads from the file following formats: `"l"` a line, `"L"` a line with its newline, `"n"` a number, `"a"` everything, or a number of bytes.
     --- @param ... any the formats, `"l"` when omitted
     --- @return any what was read for each format, nil at the end of the file
     method read(...: any): any
+    --- Reads a line from the file, without its newline.
+    --- @return string? the line, nil at the end of the file
+    method read(): string?
+    --- Reads everything that is left from the file.
+    method read(format: "a" | "*a"): string
+    --- Reads a line from the file, with `"L"` including its newline, or as many bytes as given.
+    --- @return string? what was read, nil at the end of the file
+    method read(format: "l" | "*l" | "L" | "*L" | number): string?
+    --- Reads a number from the file.
+    --- @return number? the number, nil when there is none
+    method read(format: "n" | "*n"): number?
     --- Gets or sets the file position.
     --- @param whence string? `"set"` from the start, `"cur"` from the current position (default) or `"end"` from the end
     --- @param offset number? the offset, 0 when omitted
@@ -477,7 +500,9 @@ declare interface IoLib
     --- @param filename string the path
     --- @param mode string? `"r"` read (default), `"w"` write, `"a"` append, with `"+"` for update and `"b"` for binary
     --- @return IoFile? the file, or nil when it cannot be opened
-    function open(filename: string, mode: string?): IoFile?
+    --- @return string? the error message then
+    --- @return number? the number of the error
+    function open(filename: string, mode: string?): (IoFile?, string?, number?)
     --- Closes a file, or the default output file when none is given.
     function close(file: any?): any
     --- Writes any buffered data of the default output file.
@@ -488,10 +513,24 @@ declare interface IoLib
     function output(file: any?): IoFile
     --- Iterates over the lines of a file, closing it at the end; over standard input when no name is given.
     --- @param filename string? the file to read
+    function lines(filename: string?): () -> string
+    --- Iterates over a file, reading with the given formats each time and closing it at the end.
+    --- @param filename string? the file to read
     --- @param ... any read formats, as for `file:read`
     function lines(filename: string?, ...: any): any
     --- Reads from the default input file, as `io.input():read(...)`.
     function read(...: any): any
+    --- Reads a line from the default input file, without its newline.
+    --- @return string? the line, nil at the end of the file
+    function read(): string?
+    --- Reads everything that is left from the default input file.
+    function read(format: "a" | "*a"): string
+    --- Reads a line from the default input file, with `"L"` including its newline, or as many bytes as given.
+    --- @return string? what was read, nil at the end of the file
+    function read(format: "l" | "*l" | "L" | "*L" | number): string?
+    --- Reads a number from the default input file.
+    --- @return number? the number, nil when there is none
+    function read(format: "n" | "*n"): number?
     --- Writes to the default output file, as `io.output():write(...)`.
     function write(...: any): any
     --- Runs a program and returns a file connected to its output or input.
@@ -510,14 +549,34 @@ declare io: IoLib
 
 -- --- os --------------------------------------------------------------------
 
+--- The parts of a time, as `os.date("*t")` returns them and `os.time` takes them.
+declare interface OsDate
+    year: number
+    month: number
+    day: number
+    hour: number
+    min: number
+    sec: number
+    --- The day of the week, 1 for Sunday.
+    wday: number
+    --- The day of the year, 1 for the first of January.
+    yday: number
+    --- Whether daylight saving time is in effect.
+    isdst: boolean
+end
+
 --- Operating system facilities: time, environment, processes and files.
 declare interface OsLib
     --- Returns the CPU time used by the program, in seconds.
     function clock(): number
-    --- Formats a time as a string, or as a table with `"*t"`.
-    --- @param format string? a strftime-style format; `"!"` at the start means UTC, `"*t"` returns a table
+    --- Formats a time as a string.
+    --- @param format string? a strftime-style format; `"!"` at the start means UTC
     --- @param time number? the time to format, now when omitted
-    function date(format: string?, time: number?): any
+    function date(format: string?, time: number?): string
+    --- Returns the parts of a time as a table.
+    --- @param format "*t" | "!*t" `"*t"` for local time, `"!*t"` for UTC
+    --- @param time number? the time to take apart, now when omitted
+    function date(format: "*t" | "!*t", time: number?): OsDate
     --- Returns the number of seconds from `t1` to `t2`.
     function difftime(t2: number, t1: number): number
     --- Runs a shell command.
@@ -532,10 +591,10 @@ declare interface OsLib
     function getenv(varname: string): string?
     --- Deletes a file or an empty directory.
     --- @return boolean? true, or nil, an error message and its number
-    function remove(filename: string): boolean?
+    function remove(filename: string): (boolean?, string?, number?)
     --- Renames or moves a file.
     --- @return boolean? true, or nil, an error message and its number
-    function rename(oldname: string, newname: string): boolean?
+    function rename(oldname: string, newname: string): (boolean?, string?, number?)
     --- Sets or queries the current locale.
     --- @param locale string? the locale, nil to query
     --- @param category string? `"all"` (default), `"collate"`, `"ctype"`, `"monetary"`, `"numeric"` or `"time"`

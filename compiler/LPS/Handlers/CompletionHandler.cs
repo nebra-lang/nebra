@@ -761,6 +761,12 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
                 });
             }
             extItems.AddRange(ExtensionGetterItems(finalType, result, extSeen));
+            extItems.AddRange(Nebra.IR.Type.LibraryMethodsOf(finalType).Where(method => extSeen.Add(method.Key)).Select(method => new CompletionItem
+            {
+                Label = method.Key,
+                Kind = CompletionItemKind.Method,
+                Detail = workspace.FormatType(result.Types, method.Value.WithoutReceiver())
+            }));
             return extItems;
         }
 

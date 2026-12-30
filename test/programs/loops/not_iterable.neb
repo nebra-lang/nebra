@@ -1,0 +1,32 @@
+local list = { 10, 20 }
+for value in list do print(value) end    --!! E2031
+for value in 5 do print(value) end    --!! E2031
+for key, value in { a = 1 } do print(key, value) end    --!! E2031
+enum Color
+    Red
+end
+for name in Color do print(name) end    --!! E2031
+for character in "text" do print(character) end    --!! E2031
+class Bag
+end
+for item in new Bag() do print(item) end    --!! E2031
+class List
+    function iterator(): () -> number?
+        return function(): number? return nil end
+    end
+end
+for item in new List() do print(item) end
+class Caller
+    operator ()(): number?
+        return nil
+    end
+end
+for item in new Caller() do print(item) end
+local function loop(iterator: function, other: table, maybe: (() -> number)?)
+    for value in iterator do print(value) end
+    for value in other do print(value) end
+    for value in maybe do print(value) end
+end
+print(loop)
+local untyped: any = nil
+for value in untyped do print(value) end

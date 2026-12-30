@@ -227,7 +227,7 @@ public sealed class SignatureHelpHandler(NebraWorkspace workspace) : SignatureHe
             var field = st.Fields.FirstOrDefault(f => f.Name.Name == name);
             return field?.Type as FunctionType;
         }
-        return null;
+        return MemberResolver.FindMethod(rt, name);
     }
 
     /// <summary>
