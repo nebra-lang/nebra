@@ -105,11 +105,15 @@ internal sealed partial class ModuleEmitter
         return path == "init" ? exported : $"{path}.{exported}";
     }
 
-    /// <summary>The module at <paramref name="path"/> as an expression a member can be read from.</summary>
+    /// <summary>
+    /// The module at <paramref name="path"/> as an expression a member can be read from. An <c>import_statement</c> may
+    /// end in a comment, which reaches up to the end of its line.
+    /// </summary>
     private string Loaded(string path)
     {
         var loaded = _gen.ImportExpression(path, HostGlobal);
-        return IsCall(loaded) ? loaded : $"({loaded})";
+        if (IsCall(loaded)) return loaded;
+        return loaded.Contains("--", StringComparison.Ordinal) ? $"({loaded}\n)" : $"({loaded})";
     }
 
     /// <summary>

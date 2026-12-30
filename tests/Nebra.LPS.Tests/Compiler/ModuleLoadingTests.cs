@@ -129,6 +129,18 @@ public sealed class ModuleLoadingTests : IDisposable
         Assert.Equal($"local _mod0 = {loaded}\nlocal value = _mod0.value\nlocal _mod1 = {loaded}\nprint(value)\n", build.Lua("src/main.neb"));
     }
 
+    [Fact]
+    public void AStatementThatEndsInACommentLoadsTheModuleOfADefaultMethod()
+    {
+        var build = ProjectBuild.Run(config => config.Code.ImportStatement = "require(%s) -- loaded",
+            ("src/shown.neb", "local word = \"shown\"\nexport interface Shown\n    method show(): string return word end\nend\n"),
+            ("src/main.neb", "import type { Shown } from \"shown\"\nclass Box implements Shown end\nprint(new Box():show())\n"));
+
+        Assert.Empty(build.Errors);
+        Assert.Contains("return (require(\"shown\") -- loaded\n).", build.Lua("src/main.neb"));
+        Assert.DoesNotContain("loaded)", build.Lua("src/main.neb"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
