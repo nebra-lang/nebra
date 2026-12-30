@@ -532,6 +532,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
 | E2011 | unknown method, often `s:upper()` | `string.upper(s)` |
 | E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
+| E2043 | value of an async function used without `await` | `await` it, or pass a function taking the result |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |
