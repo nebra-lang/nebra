@@ -136,7 +136,30 @@ public sealed partial class InferTypesPass
                 Bind(pc, parameter, argument, bindings);
         }
 
+        for (var position = 0; position < arguments.Types.Count; position++)
+        {
+            if (arguments.WrittenAt(position) is { } written && _waiting.Contains(written)) continue;
+            if (ParameterAt(function, position) is UtilityType utility)
+                BindThroughUtility(pc, utility, GetType(pc, arguments.Types[position]), bindings);
+        }
+
         return bindings;
+    }
+
+    /// <summary>
+    /// Fills in what only an argument for <c>Partial&lt;T&gt;</c>, <c>Required&lt;T&gt;</c> or <c>Pick&lt;T, K&gt;</c> can
+    /// tell: <c>T</c> is what has those fields then, and <c>K</c> their names.
+    /// </summary>
+    private void BindThroughUtility(PassContext pc, UtilityType utility, Type argument, Dictionary<TypID, Type> bindings)
+    {
+        if (Type.FieldNamesOf(argument) is not { Count: > 0 } names) return;
+
+        if (utility.Utility is UtilityKind.Partial or UtilityKind.Required && utility.Target is TypeParameterType target)
+            bindings.TryAdd(target.ID, argument);
+        if (utility.Utility is not UtilityKind.Pick || utility.Keys is not TypeParameterType keys) return;
+
+        var known = Type.FieldNamesOf(pc.Pkg!.Types.Substitute(utility.Target, bindings))?.Intersect(names).ToList();
+        if (known is { Count: > 0 }) bindings.TryAdd(keys.ID, GetType(pc, JoinTypes(pc, known.Select(name => pc.Types.LiteralOf(LiteralValue.Of(name))))));
     }
 
     /// <summary>
