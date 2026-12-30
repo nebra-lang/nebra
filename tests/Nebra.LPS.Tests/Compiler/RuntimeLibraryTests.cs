@@ -1,5 +1,8 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Reflection;
 using Nebra.Runtime;
+using Nebra.Runtime.Bindings;
 
 namespace Nebra.LPS.Tests.Compiler;
 
@@ -359,5 +362,16 @@ public sealed class RuntimeLibraryTests
         {
             CultureInfo.CurrentCulture = culture;
         }
+    }
+
+    /// <summary>A program compiled ahead of time holds only what is known to be used, which reflection does not show.</summary>
+    [Fact]
+    public void TheMembersOfALibraryAreKeptWhenAProgramIsTrimmed()
+    {
+        var type = typeof(NebraClass).GetMethods().Single(method => method is { Name: nameof(NebraClass.FromReflection), IsGenericMethod: true }).GetGenericArguments()[0];
+
+        var kept = type.GetCustomAttribute<DynamicallyAccessedMembersAttribute>()?.MemberTypes;
+
+        Assert.Equal(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicConstructors, kept);
     }
 }

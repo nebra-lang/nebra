@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using KeraLua;
 
@@ -21,6 +22,9 @@ public class NebraClass : NebraValue
 
     /// <summary>The CLR type backing this class, or null for purely Lua-side classes.</summary>
     public Type? ClrType { get; }
+
+    private const DynamicallyAccessedMemberTypes ExportedMembers =
+        DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicConstructors;
 
     private CtorEntry? _constructor;
     private bool _flushesOutput;
@@ -77,11 +81,11 @@ public class NebraClass : NebraValue
     /// attribute themselves are. The constructor is picked the same way (preferring
     /// an attributed ctor), and falls back to the parameterless ctor when present.
     /// </summary>
-    public static NebraClass FromReflection<T>(string? name = null) where T : class
+    public static NebraClass FromReflection<[DynamicallyAccessedMembers(ExportedMembers)] T>(string? name = null) where T : class
         => FromReflection(typeof(T), name);
 
     /// <summary>Non-generic variant of <see cref="FromReflection{T}"/>.</summary>
-    public static NebraClass FromReflection(Type type, string? name = null)
+    public static NebraClass FromReflection([DynamicallyAccessedMembers(ExportedMembers)] Type type, string? name = null)
     {
         var classAttr = type.GetCustomAttribute<NebraExportAttribute>();
         var implicitMode = classAttr != null;
@@ -170,7 +174,7 @@ public class NebraClass : NebraValue
         }
     }
 
-    private static ConstructorInfo? PickConstructor(Type type, bool implicitMode)
+    private static ConstructorInfo? PickConstructor([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, bool implicitMode)
     {
         var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
         var attributed = ctors.FirstOrDefault(c => c.GetCustomAttribute<NebraExportAttribute>() != null);
