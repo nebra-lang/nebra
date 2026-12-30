@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Nebra.Compiler.Codegen;
 using Nebra.Configuration;
 using Nebra.IR;
 
@@ -27,8 +28,9 @@ public sealed partial class ManglePass() : Pass(PassName, PassScope.PerFile, tru
         var taken = package.Files.SelectMany(file => Identifier().Matches(file.Content)).Select(match => match.Value)
             .Concat(context.Pkgs.SelectMany(other => other.Syms.ByID.Values).Where(IsFixed).Select(symbol => symbol.Name))
             .ToHashSet(StringComparer.Ordinal);
+        var features = LuaFeatureSet.For(context.Config.Target);
         var number = 0;
-        foreach (var symbol in package.Syms.ByID.Values.Where(symbol => IsMangled(symbol, fileScopes.Contains(symbol.Owner), settings)).OrderBy(symbol => symbol.ID.Value))
+        foreach (var symbol in package.Syms.ByID.Values.Where(symbol => !LuaEnvironment.IsVariable(symbol.Name, features) && IsMangled(symbol, fileScopes.Contains(symbol.Owner), settings)).OrderBy(symbol => symbol.ID.Value))
         {
             string name;
             do name = NameOf(number++);

@@ -1,0 +1,8 @@
+if not table.unpack then table.unpack = unpack end
+if not unpack then unpack = table.unpack end
+
+export function wrap(): nil
+    local original = unpack
+    unpack = function(list, first, last) return "wrapped", original(list, first, last) end
+    table.unpack = unpack
+end

@@ -327,6 +327,9 @@ public sealed partial class InferTypesPass
         };
     }
 
+    /// <summary>What helps with a key of a table type that names no field at all.</summary>
+    private const string NoFieldsHelp = "it has no fields; a table that gets them later needs a type, such as 'local value: { name: string? } = {}'";
+
     /// <summary>
     /// The type of <c>value["name"]</c> on a struct, class or interface: the type of the field the
     /// literal key names, as <c>events["user:login"]</c> reads a field whose name is no identifier.
@@ -348,7 +351,7 @@ public sealed partial class InferTypesPass
                     ?? FieldBehindIndex(pc, table)) is { } inherited)
                 return inherited;
 
-            pc.Diag.Report(idx.Index.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseType.ID), LiteralValue.Of(missing).Text,
+            pc.Diag.ReportWithHelp(idx.Index.Span, DiagnosticCode.ErrNoSuchKey, names.Count == 0 ? NoFieldsHelp : null, null, TypeName(pc, baseType.ID), LiteralValue.Of(missing).Text,
                 string.Join(", ", names.Select(name => LiteralValue.Of(name).Text)));
             return pc.Types.PrimAny.ID;
         }

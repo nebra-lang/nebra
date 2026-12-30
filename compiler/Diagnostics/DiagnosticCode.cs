@@ -1092,7 +1092,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Annotation '@{0}' does not accept argument '{1}'")]
+    [Format("Annotation '@{0}' does not accept {1}")]
     ErrAnnotationArgUnknown = 0x500A,
 
     [Level(DiagnosticLevel.Error)]

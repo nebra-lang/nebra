@@ -476,7 +476,7 @@ internal sealed partial class ModuleEmitter
         var loop = NewLoop(statement.Body);
         var names = statement.VarNames.Select(ResolveName).ToList();
         var shift = "";
-        if (_gen.IndexBase != 1 && statement.Iterators is [FunctionCallExpr { IsOptional: false, Extension: null } call] && IsIpairs(call.Callee))
+        if (_gen.IndexBase != 1 && statement.Iterators is [FunctionCallExpr { IsOptional: false, Extension: null } call] && IsIpairsOfLua(call.Callee))
         {
             if (_usage.IsUsed(statement.VarNames[0]))
             {
@@ -509,7 +509,7 @@ internal sealed partial class ModuleEmitter
                 return [LuaCode.Join(Precedence.Prefix, Lower(only).AtLeast(Precedence.Prefix), ":iterator()")];
             if (statement.ChecksIteratorAtRuntime)
                 return [LuaCode.Join(Precedence.Prefix, _gen.GetIterateHelper(), "(", Lower(only), ")")];
-            if (only is FunctionCallExpr { IsOptional: false, Extension: null } call && IsIpairs(call.Callee))
+            if (only is FunctionCallExpr { IsOptional: false, Extension: null } call && IsIpairsOfLua(call.Callee))
                 return [Call(_gen.Global("ipairs"), LowerInOrder(OpenList(call.Arguments)))];
         }
 
@@ -517,6 +517,15 @@ internal sealed partial class ModuleEmitter
     }
 
     private bool IsIpairs(Expr callee) => callee is NameExpr { Name: { Name: "ipairs" } name } && (IsExternal(name) || name.Sym == SymID.Invalid);
+
+    /// <summary>
+    /// Whether <paramref name="callee"/> is the <c>ipairs</c> that comes with Lua. In a file that
+    /// assigns the name it can be anything, and counts from the configured index base like the one it
+    /// replaces.
+    /// </summary>
+    private bool IsIpairsOfLua(Expr callee) => IsIpairs(callee) && !IsReplacedHere(((NameExpr)callee).Name);
+
+    private bool IsReplacedHere(NameRef name) => name.Sym != SymID.Invalid && !_usage.IsConstant(name);
 
     private void EmitBreak(BreakStmt statement)
     {

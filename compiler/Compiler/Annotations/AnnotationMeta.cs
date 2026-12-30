@@ -52,9 +52,10 @@ public sealed class AnnotationMeta
 
     private void ReadTable(TableConstructorExpr table)
     {
+        CheckEntries(table, "the `annotation` table", ["targets", "target", "params"]);
         foreach (var field in table.Fields)
         {
-            switch (field.Name?.Name)
+            switch (AnnotationArguments.NameOf(field))
             {
                 case "target" or "targets":
                     ReadTargets(field.Value);
@@ -102,7 +103,7 @@ public sealed class AnnotationMeta
 
     private void ReadParameter(TableField field)
     {
-        if (field.Name?.Name is not { } name || field.Value is not TableConstructorExpr declared)
+        if (AnnotationArguments.NameOf(field) is not { } name || field.Value is not TableConstructorExpr declared)
         {
             Report(field.Value, "a parameter is declared as `name = { type = \"string\" }`");
             return;
@@ -110,6 +111,7 @@ public sealed class AnnotationMeta
 
         if (Parameters.Any(parameter => parameter.Name == name)) Report(field.Value, $"the parameter '{name}' is declared twice");
 
+        CheckEntries(declared, $"the parameter '{name}'", ["type", "default", "required"]);
         var type = ReadType(name, declared);
         var defaultValue = ReadDefault(name, type, declared);
         var required = ReadRequired(name, declared) && ValueOf(declared, "default") == null;
@@ -147,7 +149,22 @@ public sealed class AnnotationMeta
         return true;
     }
 
-    private static Expr? ValueOf(TableConstructorExpr table, string name) => table.Fields.FirstOrDefault(field => field.Name?.Name == name)?.Value;
+    /// <summary>Reports the entries of <paramref name="table"/> that mean nothing: only those in <paramref name="known"/> do, each once.</summary>
+    private void CheckEntries(TableConstructorExpr table, string owner, string[] known)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in table.Fields)
+        {
+            var name = AnnotationArguments.NameOf(field);
+            if (name == null) _problems.Add((PlaceOf(field), $"every entry of {owner} needs one of the names `{string.Join("`, `", known)}`"));
+            else if (!known.Contains(name)) _problems.Add((PlaceOf(field), $"{owner} has no entry `{name}`; it takes `{string.Join("`, `", known)}`"));
+            else if (!seen.Add(name)) _problems.Add((PlaceOf(field), $"{owner} has the entry `{name}` twice"));
+        }
+    }
+
+    private static TextSpan PlaceOf(TableField field) => field.Name?.Span ?? field.Key?.Span ?? field.Value.Span;
+
+    private static Expr? ValueOf(TableConstructorExpr table, string name) => table.Fields.FirstOrDefault(field => AnnotationArguments.NameOf(field) == name)?.Value;
 
     private void Report(Expr value, string problem) => _problems.Add((value.Span, problem));
 }

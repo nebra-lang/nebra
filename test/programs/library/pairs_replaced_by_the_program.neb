@@ -1,0 +1,14 @@
+class Bag
+    items: { [string]: number } = { x = 1 }
+
+    function __pairs(): (any, any, any) return next, self.items, nil end
+end
+
+local original = pairs
+pairs = function(value)
+    print("asked")
+    return original(value is Bag and value.items or value)
+end
+
+for key, value in pairs(new Bag()) do print(key, value) end    --> asked
+--> x	1

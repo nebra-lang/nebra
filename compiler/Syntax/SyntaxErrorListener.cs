@@ -57,8 +57,8 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         if (isConsequence && mistake.Correction == null) return;
 
         _lastImport = import;
-        _lastLine = line;
         var token = mistake.Token ?? offendingSymbol;
+        _lastLine = mistake.IsPassed ? token.Line : line;
         if (token == _lastMistaken) return;
 
         _lastMistaken = token;

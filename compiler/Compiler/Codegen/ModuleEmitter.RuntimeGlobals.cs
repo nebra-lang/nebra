@@ -65,7 +65,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>The module at <paramref name="path"/> as an expression a member can be read from.</summary>
     private string Loaded(string path)
     {
-        var loaded = _gen.ImportExpression(path);
+        var loaded = _gen.ImportExpression(path, _gen.Global("require"));
         return IsCall(loaded) ? loaded : $"({loaded})";
     }
 

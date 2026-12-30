@@ -1,0 +1,6 @@
+local out = print
+local change = setfenv
+local function show(value: boolean | number): string return `{value}` end
+
+if change ~= nil then setfenv(show, {}) end
+out(show(true))    --> true

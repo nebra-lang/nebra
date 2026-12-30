@@ -25,7 +25,7 @@ public static class AnnotationArguments
             var parameter = argument.Name != null ? parameters.FirstOrDefault(candidate => candidate.Name == argument.Name) : parameters.ElementAtOrDefault(position++);
             if (parameter == null)
             {
-                diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgUnknown, name, argument.Name ?? $"<positional #{position}>");
+                ReportUnknown(diagnostics, annotation, argument, parameters.Select(known => known.Name).ToList());
                 return null;
             }
 
@@ -65,6 +65,48 @@ public static class AnnotationArguments
 
         return values;
     }
+
+    /// <summary>Reports an argument that none of the <paramref name="parameters"/> takes.</summary>
+    public static void ReportUnknown(DiagnosticsBag diagnostics, Annotation annotation, AnnotationArg argument, IReadOnlyList<string> parameters)
+    {
+        var refused = argument.Name != null ? $"argument '{argument.Name}'"
+            : parameters.Count == 0 ? "arguments"
+            : parameters.Count == 1 ? "more than one argument"
+            : $"more than {parameters.Count} arguments";
+        var help = argument.Name == null ? null
+            : parameters.Count == 0 ? "it takes no arguments"
+            : $"it takes '{string.Join("', '", parameters)}'";
+        diagnostics.ReportWithHelp(argument.Span, DiagnosticCode.ErrAnnotationArgUnknown, help, null, annotation.Name.Name, refused);
+    }
+
+    /// <summary>
+    /// Reports what gives <paramref name="annotation"/> an argument none of the
+    /// <paramref name="parameters"/> takes, or one of them for the second time, and returns whether
+    /// there is something of that kind.
+    /// </summary>
+    public static bool ReportMisplaced(DiagnosticsBag diagnostics, Annotation annotation, IReadOnlyList<string> parameters)
+    {
+        var given = new HashSet<string>(StringComparer.Ordinal);
+        var position = 0;
+        foreach (var argument in annotation.Args)
+        {
+            var parameter = argument.Name ?? parameters.ElementAtOrDefault(position++);
+            if (parameter == null || !parameters.Contains(parameter)) ReportUnknown(diagnostics, annotation, argument, parameters);
+            else if (!given.Add(parameter)) diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgRepeated, annotation.Name.Name, parameter);
+            else continue;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The value given for the parameter <paramref name="name"/>, the one at <paramref name="position"/>, by its name or its place.</summary>
+    public static Expr? ValueOf(Annotation annotation, string name, int position) =>
+        (annotation.Args.FirstOrDefault(argument => argument.Name == name) ?? annotation.Args.Where(argument => argument.Name == null).ElementAtOrDefault(position))?.Value;
+
+    /// <summary>The name of an entry in a table of literals, written as <c>name = value</c> or <c>["name"] = value</c>.</summary>
+    public static string? NameOf(TableField field) => field.Name?.Name ?? (field.Key as StringLiteralExpr)?.Value;
 
     /// <summary>Whether <paramref name="value"/> may be given for a parameter of the type <paramref name="typeName"/>; <c>nil</c> leaves it out.</summary>
     public static bool Fits(string typeName, object? value) => value == null || typeName == "any" || typeName == LuaTypeOf(value);
@@ -137,6 +179,4 @@ public static class AnnotationArguments
         for (var index = 0; index < values.Count; index++) entries[names[index]!] = values[index];
         return entries;
     }
-
-    private static string? NameOf(TableField field) => field.Name?.Name ?? (field.Key as StringLiteralExpr)?.Value;
 }

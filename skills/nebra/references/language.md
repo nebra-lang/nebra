@@ -129,7 +129,7 @@ local quotient, remainder = divide(7, 2)
 print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 ```
 
-- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. After 0.5.25 `...: number` gives `...` that type in the body as well, so `{ ... }` is a `number[]`, and parameters without a type may be left out (not with `allow_any = false`). A default value may only read the parameters in front of it.
+- Passing too few arguments is an error, and so are extra ones, unless the last parameter is `any`, has no type or is `...`. A function without parameters takes none. After 0.5.25 `...: number` gives `...` that type in the body as well, so `{ ... }` is a `number[]`, and parameters without a type may be left out (not with `allow_any = false`). A default value may only read the parameters in front of it.
 - A call as the last argument or list entry gives all of its values: `f(pair())`, `{ pair() }`. In parentheses or before others it gives the first.
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
@@ -591,7 +591,9 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E406C | `declare type` with a name of your own; there are no type aliases | `declare interface`, or write the type out |
 | E4078 | overloads whose parameter types are the same at runtime | different names, or one parameter with a union |
 | E4079 | member named like the Lua function of an overload of the library class it extends | rename the member |
+| E5003 | mistake in the `annotation` table of an annotation file, after 0.5.25 also an entry it does not have | only `targets` or `target` and `params`; a parameter has `type`, `default`, `required` |
 | E5008 | annotation argument is a name or a calculation | write a literal |
+| E500A, E4066 | annotation argument that is not declared, or given twice, after 0.5.25 also in rules such as `@range(5, min = 2)` | give each argument once, by place or name |
 | E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |
 

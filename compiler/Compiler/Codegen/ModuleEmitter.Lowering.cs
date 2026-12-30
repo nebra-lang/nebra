@@ -292,7 +292,7 @@ internal sealed partial class ModuleEmitter
         return Unwrap(target) switch
         {
             NameExpr name => new Place([], _ => Lower(name)),
-            DotAccessExpr { IsOptional: false, Extension: null } access when !IsUnpack(access) => new Place(
+            DotAccessExpr { IsOptional: false, Extension: null } access => new Place(
                 [new Operand(access.Object, Precedence.Prefix)],
                 codes => LuaCode.Join(Precedence.Prefix, codes[0], ".", access.OverloadName ?? access.FieldName.Name)),
             IndexAccessExpr { Extension: null } access => PlaceOfElement(access),
@@ -306,7 +306,7 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>The function a call reaches. Looking a member up is left to the call itself, after its arguments.</summary>
     private Place CalleeOf(Expr callee) =>
-        callee is DotAccessExpr or IndexAccessExpr ? PlaceOf(callee) : new Place([new Operand(callee, Precedence.Prefix)], codes => codes[0]);
+        callee is DotAccessExpr or IndexAccessExpr && UnpackMissingHere(callee) == null ? PlaceOf(callee) : new Place([new Operand(callee, Precedence.Prefix)], codes => codes[0]);
 
     /// <summary>Whether evaluating <paramref name="expression"/> twice in a row gives the same value and changes nothing.</summary>
     private bool IsRepeatable(Expr expression)

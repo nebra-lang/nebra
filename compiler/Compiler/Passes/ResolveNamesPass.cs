@@ -1,3 +1,4 @@
+using Nebra.Compiler.Codegen;
 using Nebra.Diagnostics;
 using Nebra.IR;
 
@@ -183,7 +184,25 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
             return;
         }
 
+        if (OwnEnvironmentAt(place, context) is { } environment)
+        {
+            context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol,
+                $"Lua looks it up in the '{environment.Name}' of line {environment.Span.StartLn}; write '{environment.Name}.{name.Name}'", null, name.Name);
+            return;
+        }
+
         context.Diag.Report(name.Span, DiagnosticCode.ErrUndeclaredSymbol, name.Name);
+    }
+
+    /// <summary>The variable of the program that Lua looks up globals in at <paramref name="place"/>, if it is not the one every file has.</summary>
+    private static Symbol? OwnEnvironmentAt(NodeID place, PassContext context)
+    {
+        if (!LuaFeatureSet.For(context.Config.Target).HasEnvironmentVariable) return null;
+
+        var package = context.Pkg!;
+        return package.Scopes.LookupAt(place, LuaEnvironment.Variable, package.Syms) is [var id, ..] && package.Syms.GetByID(id, out var symbol) && !symbol.Flags.HasFlag(SymbolFlags.External)
+            ? symbol
+            : null;
     }
 
     /// <summary>

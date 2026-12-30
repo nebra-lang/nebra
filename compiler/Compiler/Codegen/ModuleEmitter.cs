@@ -39,6 +39,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         public int? DepthAtLoopEnd { get; init; }
     }
 
+    private readonly ReplacedFunctions _replaced = ReplacedFunctions.Of(ctx);
+    private readonly LuaEnvironment _environment = new(pkg, file, LuaFeatureSet.For(ctx.Config.Target));
     private readonly LuaGenerator _gen = new(ctx.Config);
     private ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
     private VariableUsage _usage = new(pkg, file.Hir);
@@ -84,6 +86,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         identifiers.UnionWith(declared);
         identifiers.UnionWith(copied.SelectMany(VariableUsage.NamesUsedBy).Select(name => name.Name));
         _gen.ReserveUserNames(identifiers, declared);
+        _gen.HasOtherGlobals = _environment.IsReplaced;
+        _gen.KeepsUnpack = _replaced.Contains(ReplacedFunctions.Unpack) || _replaced.Contains(ReplacedFunctions.TableUnpack);
         RenameHidingVariables();
 
         var body = file.Hir.Body;
@@ -94,6 +98,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         _exports = exports;
         EmitStatements(body, file.Hir.Return, exports.Count > 0);
         EmitExports();
+        if (_environment.IsAssigned) _gen.SeparateEnvironment();
 
         file.GeneratedLua = _gen.Finish();
         file.GeneratedLineSources = _gen.SourceLineMap();
@@ -455,7 +460,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (specifiers.Count == 0 && import.Specifiers.Count > 0) return;
 
         var runtimeGlobal = RuntimeGlobalOf(import);
-        var module = runtimeGlobal ?? _gen.ImportExpression(_names.PathOf(import, ResolvedImport(import), file.Filename!));
+        var module = runtimeGlobal ?? _gen.ImportExpression(_names.PathOf(import, ResolvedImport(import), file.Filename!), RequireFor(import));
         var extensions = ImportedExtensions(import).Select(extension => new ImportedName(Binding(extension), extension.LuaName, () => true)).ToList();
         var keepsAll = !ctx.Config.Code.StripUnused || import.IsReExport || _defaultExports.Count > 0;
         var isWhole = import.Kind is ImportKind.Default or ImportKind.Namespace;
@@ -473,7 +478,18 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshName("_mod") : null,
         });
 
-        bool IsUsed(NameRef name) => keepsAll || _reExported.Contains(name.Sym) || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
+        bool IsUsed(NameRef name) => keepsAll || IsEnvironment(name) || _reExported.Contains(name.Sym) || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
+    }
+
+    /// <summary>
+    /// What <paramref name="import"/> calls to load its module. The imports a file starts with run
+    /// before it can change the globals.
+    /// </summary>
+    private string RequireFor(ImportStmt import)
+    {
+        const string require = "require";
+        var isLeading = file.Hir.Body.TakeWhile(statement => statement is ImportStmt).Contains(import);
+        return isLeading && !_gen.IsDeclared(require) ? require : _gen.Global(require);
     }
 
     /// <summary>Writes the imports of a block in front of the code that followed them, from the last to the first so each still finds its place.</summary>
@@ -599,7 +615,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// <summary>The name <paramref name="name"/> carries in the generated code.</summary>
     private string EmittedName(NameRef name)
     {
-        if (name.Sym == SymID.Invalid) return name.Name;
+        if (name.Sym == SymID.Invalid || (IsEnvironment(name) && StaticMemberTable(name.Sym) == null)) return name.Name;
         if (_renamed.TryGetValue(name.Sym, out var renamed)) return renamed;
         if (StaticMemberTable(name.Sym) is { } table) return $"{table}.{name.Name}";
 
@@ -609,6 +625,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
         return _renamed[name.Sym] = _gen.FreshName(emitted + "_");
     }
+
+    private bool IsEnvironment(NameRef name) => LuaEnvironment.IsVariable(name.Name, _gen.Features);
 
     /// <summary>
     /// The emitted name of the class table a static member is stored on, when <paramref name="sym"/>

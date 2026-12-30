@@ -1,0 +1,14 @@
+local out = print
+local isVariable = _VERSION ~= "Lua 5.1"
+
+local function own(): any
+    local _ENV = { unpack = function(list): any return "own" end }
+    return (unpack({ 1 }))
+end
+out((own() == "own") == isVariable)    --> true
+
+local function inherited(_ENV): any
+    return (unpack({ 7 }))
+end
+out(inherited(setmetatable({}, { __index = _G })))    --> 7
+out((unpack({ 8 })))    --> 8

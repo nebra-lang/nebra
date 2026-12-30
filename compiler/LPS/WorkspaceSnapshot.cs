@@ -488,14 +488,27 @@ public sealed class WorkspaceSnapshot
         return symbols;
     }
 
+    private static bool IsSyntaxError(Diagnostic diagnostic) => diagnostic is { Category: DiagnosticCategory.Syntax, Level: DiagnosticLevel.Error };
+
+    /// <summary>
+    /// The diagnostics of each file. In a line that cannot be read, only the syntax error is one: the
+    /// names and values the others are about are what the parser made of it.
+    /// </summary>
     private static Dictionary<string, List<Diagnostic>> GroupDiagnostics(DiagnosticsBag bag, HashSet<string> staleFiles)
     {
         var grouped = new Dictionary<string, List<Diagnostic>>(PathComparer);
+        var diagnostics = bag.Diagnostics;
+        var unreadable = diagnostics.Where(IsSyntaxError).Select(error => (error.Span.File, error.Span.StartLn)).ToHashSet();
 
-        foreach (var diagnostic in bag.Diagnostics)
+        foreach (var diagnostic in diagnostics)
         {
             var file = diagnostic.Span.File;
             if (string.IsNullOrEmpty(file) || !Path.IsPathRooted(file))
+            {
+                continue;
+            }
+
+            if (!IsSyntaxError(diagnostic) && unreadable.Contains((file, diagnostic.Span.StartLn)))
             {
                 continue;
             }

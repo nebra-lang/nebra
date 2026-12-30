@@ -7,10 +7,13 @@ using Nebra.Diagnostics;
 namespace Nebra.Syntax;
 
 /// <summary>What is wrong at a token the parser did not expect, in words for the author of the code.</summary>
-internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string? Help)
+internal sealed partial record SyntaxMistake(DiagnosticCode Code, string Message, string? Help)
 {
     /// <summary>The token to underline, if the mistake is not at the one the parser stopped at.</summary>
     public IToken? Token { get; private init; }
+
+    /// <summary>Whether the parser stopped behind the mistake, at code there may be nothing wrong with.</summary>
+    public bool IsPassed { get; private init; }
 
     /// <summary>What to change about the tokens to read on as if the mistake was not there, if it is clear what was meant.</summary>
     public Action<IList<IToken>>? Correction { get; private init; }
@@ -33,6 +36,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         [NebraParser.HEX] = "a number",
         [NebraParser.FLOAT] = "a number",
         [NebraParser.HEX_FLOAT] = "a number",
+        [NebraParser.LUAJIT_NUMBER] = "a number",
+        [NebraParser.MALFORMED_NUMBER] = "a number",
         [NebraParser.NORMAL_STRING] = "a string",
         [NebraParser.CHAR_STRING] = "a string",
         [NebraParser.LONG_STRING] = "a string",
@@ -121,7 +126,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         var previous = PreviousToken(parser, token);
         if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
             ?? OperatorModifier(parser, token) ?? UnknownOperator(parser, token, previous) ?? AccessorModifier(parser, token) ?? MethodWithoutFunction(parser, token) ?? InterfaceModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)
-            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token)) is { } mistake) return mistake;
+            ?? IncrementOfValue(parser, token) ?? StatementsOfGuard(parser, token) ?? ElementByNumber(parser, token) ?? StrayNumber(parser) ?? ValueAsStatement(parser, token, error)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var firstLine = token.Text.Split('\n')[0].TrimEnd('\r');
@@ -140,10 +145,11 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
 
         if (previous != null && error is NoViableAltException && OperatorsInFrontOfValue.Contains(previous.Type))
             return Unexpected($"unexpected {found}", "expected an expression here");
+        if (previous?.Type is NebraParser.DOT or NebraParser.QDOT) return Unexpected($"unexpected {found}", $"expected a name behind `{previous.Text}`");
 
         var description = expected.Count == 1 && expected.Contains(TokenConstants.EOF) && end != null ? $"`{end}`" : Describe(expected);
         if (description == null || startsLine && ClosesOnlyBracket(expected))
-            return Unexpected($"unexpected {found}", HintForOpenBracket(parser, error as NoViableAltException));
+            return Unexpected($"unexpected {found}", HintForOpenBracket(parser, token, previous, error as NoViableAltException));
 
         return message.StartsWith("missing", StringComparison.Ordinal)
             ? Unexpected($"missing {description}", $"insert {description} before {found}")
@@ -387,7 +393,7 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         string? help;
         if (previous == null) help = "an expression is missing here";
-        else if (Unfinished.Contains(previous.Type)) help = $"the code after `{previous.Text}` is missing";
+        else if (Unfinished.Contains(previous.Type)) help = CodeMissingBehind(previous);
         else if (BracketOpenAhead(parser, error) is { } bracket) help = NotClosed(bracket);
         else help = FindOpen(parser.Context);
 
@@ -395,6 +401,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
             ? new SyntaxMistake(DiagnosticCode.ErrUnexpectedEOF, "", help)
             : Unexpected($"unexpected `{end}`", help);
     }
+
+    private static string CodeMissingBehind(IToken token) => $"the code after `{token.Text}` is missing";
 
     private static string NotClosed(IToken bracket) => $"the `{bracket.Text}` in line {bracket.Line} is not closed";
 
@@ -524,14 +532,16 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
 
     private static bool ClosesOnlyBracket(IntervalSet expected) => expected.Count == 1 && ClosingBrackets.ContainsValue(expected.MinElement);
 
-    /// <summary>Names the bracket that is open where the parser stopped.</summary>
-    private static string? HintForOpenBracket(Parser parser, NoViableAltException? error)
+    /// <summary>Names the bracket that is open where the parser stopped, or what is missing in front of the one that closes it.</summary>
+    private static string? HintForOpenBracket(Parser parser, IToken token, IToken? previous, NoViableAltException? error)
     {
         var bracket = BracketOpenAhead(parser, error);
         for (var context = parser.Context; bracket == null && context is not (null or NebraParser.BlockContext); context = context.Parent as ParserRuleContext)
             bracket = OpenBracket(context);
 
-        return bracket == null ? null : $"{NotClosed(bracket)}, or a `,` is missing";
+        if (bracket == null) return null;
+        var isClosed = ClosingBrackets[bracket.Type] == token.Type && previous != null && (previous == bracket || Unfinished.Contains(previous.Type));
+        return isClosed ? CodeMissingBehind(previous!) : $"{NotClosed(bracket)}, or a `,` is missing";
     }
 
     /// <summary>The open bracket among the tokens the parser had looked at when it stopped looking ahead.</summary>

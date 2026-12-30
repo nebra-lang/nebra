@@ -1,0 +1,6 @@
+import { first, firstOfTable } from "early"    --> 1	2
+import { wrap } from "compatibility"
+
+print(first({ 3 }), firstOfTable({ 4 }))    --> 3	4
+wrap()
+print(first({ 5 }), firstOfTable({ 6 }))    --> wrapped	wrapped

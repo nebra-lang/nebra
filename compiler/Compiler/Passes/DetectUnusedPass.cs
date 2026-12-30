@@ -23,7 +23,8 @@ public sealed class DetectUnusedPass() : Pass(PassName, PassScope.PerBuild)
             .ToList();
         var isInspected = ReflectionRegistry.IsRecorded(context.Config, [])
             && files.Any(file => ReflectLibrary.IsUsedBy(file.Nodes, file.Package));
-        foreach (var file in files) new Search(file.Package, isInspected).Run(file.Script, file.Nodes);
+        var features = LuaFeatureSet.For(context.Config.Target);
+        foreach (var file in files) new Search(file.Package, features, isInspected).Run(file.Script, file.Nodes);
         return true;
     }
 
@@ -31,7 +32,7 @@ public sealed class DetectUnusedPass() : Pass(PassName, PassScope.PerBuild)
     /// The search of one file. <paramref name="isInspected"/> tells that code of the build may find
     /// the top-level declarations by reflection.
     /// </summary>
-    private sealed class Search(PackageContext package, bool isInspected)
+    private sealed class Search(PackageContext package, LuaFeatureSet features, bool isInspected)
     {
         private readonly HashSet<SymID> _used = [];
         private readonly Dictionary<SymID, Stmt> _unreached = [];
@@ -83,7 +84,7 @@ public sealed class DetectUnusedPass() : Pass(PassName, PassScope.PerBuild)
             if (!isRemovable || annotations.Count > 0 || (isTopLevel && isInspected)) return null;
 
             var names = VariableUsage.NamesBoundBy(statement).ToList();
-            return names.All(name => name.Sym != SymID.Invalid) ? names : null;
+            return names.All(name => name.Sym != SymID.Invalid && !LuaEnvironment.IsVariable(name.Name, features)) ? names : null;
         }
 
         /// <summary>Whether evaluating <paramref name="expression"/> neither runs other code nor can fail.</summary>

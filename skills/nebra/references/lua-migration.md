@@ -66,6 +66,9 @@ These compile. Search for each one.
 | `goto continue` with `::continue::` | `continue` is a keyword | the `continue` statement |
 | `s:upper()`, `("%d"):format(x)` | no string methods on `string` up to 0.5.25 | `string.upper(s)`, `string.format("%d", x)` |
 | `f(1)` for `function f(a, b)` | missing argument, up to 0.5.25 also where `b` has no type | `b: T?` or a default |
+| `f(1)` for `function f()` | too many arguments; Lua drops them | remove the argument, or `function f(...)` |
+| `function string.trim(s)`, `math.round = ...` | a library table has no such member (E4045) | a function of your own module, or declare the member, see below |
+| `x = 1` beneath `local _ENV = t` | undeclared global | `_ENV.x = 1` |
 | `return true` for `(boolean, string?)` | missing return value | `return true, nil` |
 | `return nil, message` or `return key, value` | checking `key` does not narrow `value` | return `(Result?, string?)` with an interface `Result` |
 | `text * 1`, `text - 0` | arithmetic on `string` | `tonumber(text)` |
@@ -83,6 +86,16 @@ These compile. Search for each one.
 | `& \| ~ << >>` on target 5.1 | not available | a library or arithmetic |
 
 A plain `local function f(a, b)` is typed `any` throughout. That is fine for the first step.
+
+Code that adds to a library table keeps working once a `.d.neb` file in `globals` declares what it adds. The interfaces are named `StringLib`, `TableLib`, `MathLib` and so on, as the message says:
+
+```text
+declare interface StringLib
+    function trim(text: string): string
+end
+```
+
+Replacing what the library has, such as `if not table.unpack then table.unpack = unpack end`, works as it is after 0.5.25. Up to then an assigned `unpack` or `table.unpack` was not read anywhere, and `local _ENV` could disappear.
 
 ## 4. Converting patterns
 

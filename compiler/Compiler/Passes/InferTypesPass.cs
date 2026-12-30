@@ -877,7 +877,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         foreach (var method in cd.Methods)
         {
-            if (method.IsAbstract && !cd.IsAbstract)
+            if (method is { IsAbstract: true, Name.IsMissing: false } && !cd.IsAbstract)
                 pc.Diag.Report(method.Span, Diagnostics.DiagnosticCode.ErrAbstractInNonAbstractClass, method.Name.Name);
 
             using var function = EnterFunction(method.IsAsync);
@@ -2506,8 +2506,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                         break;
                     }
 
-                    pc.Diag.Report(dot.FieldName.Span, DiagnosticCode.ErrNoSuchKey, TypeName(pc, baseTyp), $"'{dot.FieldName.Name}'",
-                        string.Join(", ", st.Fields.Where(candidate => !candidate.IsMeta).Select(candidate => $"'{candidate.Name.Name}'")));
+                    var fields = st.Fields.Where(candidate => !candidate.IsMeta).Select(candidate => $"'{candidate.Name.Name}'").ToList();
+                    pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchKey, fields.Count == 0 ? NoFieldsHelp : null, null, TypeName(pc, baseTyp), $"'{dot.FieldName.Name}'",
+                        string.Join(", ", fields));
                     return pc.Types.PrimAny.ID;
                 }
 

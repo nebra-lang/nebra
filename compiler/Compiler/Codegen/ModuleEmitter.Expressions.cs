@@ -101,21 +101,34 @@ internal sealed partial class ModuleEmitter
             return variant;
         }
 
-        if (IsUnpack(name)) return _gen.GetUnpackHelper();
+        if (UnpackMissingHere(name) is { } unpack) return unpack;
         if (_gen.IndexBase != 1 && IsIpairs(name)) return _gen.GetIpairsHelper();
         return ResolveName(name.Name);
     }
 
     /// <summary>
-    /// Whether <paramref name="expression"/> is either spelling of unpack, of which each version of
-    /// Lua has only one. Both are replaced by a local bound at the top of the chunk.
+    /// What stands for unpack where <paramref name="expression"/> is the spelling of it that the
+    /// target does not have, as each version of Lua has only one: a local bound at the top of the
+    /// chunk. A file that assigns this spelling itself reads what it assigned, and so do the other
+    /// files of the program as soon as there is something. <c>null</c> where the code stays as it is.
     /// </summary>
-    private bool IsUnpack(Expr expression) => expression switch
+    private LuaCode? UnpackMissingHere(Expr expression)
     {
-        NameExpr { Name: { Name: "unpack" } name } => IsExternal(name),
-        DotAccessExpr { IsOptional: false, FieldName.Name: "unpack", Object: NameExpr { Name: { Name: "table" } owner } } => IsExternal(owner),
-        _ => false,
-    };
+        var hasMember = _gen.Features.HasTableUnpack;
+        var isMissing = expression switch
+        {
+            NameExpr { Name: { Name: "unpack" } name } => hasMember && IsExternal(name),
+            DotAccessExpr { IsOptional: false, FieldName.Name: "unpack", Object: NameExpr { Name: { Name: "table" } owner } } => !hasMember && IsExternal(owner),
+            _ => false,
+        };
+        var written = hasMember ? ReplacedFunctions.Unpack : ReplacedFunctions.TableUnpack;
+        if (!isMissing || _replaced.IsAssignedIn(file, written)) return null;
+        if (hasMember && _environment.IsReplaced) return $"({ReplacedFunctions.Unpack} or {_gen.GetUnpackHelper()})";
+        if (!_replaced.Contains(written)) return _gen.GetUnpackHelper();
+
+        var (function, member) = (_gen.Global("unpack"), $"{_gen.Global("table")}.unpack");
+        return hasMember ? $"({function} or {member})" : $"({member} or {function})";
+    }
 
     /// <summary>
     /// Keeps the parentheses of the source where they matter to Lua: around an operator, for whose
@@ -149,7 +162,7 @@ internal sealed partial class ModuleEmitter
     {
         if (access.IsOptional) return LowerOptionalAccess(access, destination);
         if (access.Extension != null) return Call(ResolveExtension(access.Extension), LowerInOrder(new Operand(access.Object)));
-        if (IsUnpack(access)) return _gen.GetUnpackHelper();
+        if (UnpackMissingHere(access) is { } unpack) return unpack;
 
         var place = PlaceOf(access);
         return place.Write(LowerInOrder(place.Operands));
@@ -283,7 +296,7 @@ internal sealed partial class ModuleEmitter
             return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. ArgumentsOfCall(call.Arguments, call.CallbackPosition)]));
 
         if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
-            && !_gen.Features.HasPairsMetamethod && IsExternal(name) && DeclaresOperator(iterated, "__pairs"))
+            && !_gen.Features.HasPairsMetamethod && IsExternal(name) && !_replaced.Contains(ReplacedFunctions.Pairs) && DeclaresOperator(iterated, "__pairs"))
             return Call(_gen.GetPairsHelper(), LowerInOrder(new Operand(iterated)));
 
         var callee = CalleeOf(call.Callee);

@@ -1,0 +1,35 @@
+local original = table.unpack or unpack
+
+if not table.unpack then table.unpack = unpack end
+print(rawget(table, "unpack") ~= nil, table.unpack({ 1, 2 }))    --> true	1	2
+
+unpack = function(list, first, last) return "wrapped", original(list, first, last) end
+print(unpack({ 1, 2 }))    --> wrapped	1	2
+print(rawget(_G, "unpack") == unpack)    --> true
+
+table.unpack = function(list) return "custom" end
+local library = table
+print(table.unpack({ 1 }), library.unpack({ 1 }))    --> custom	custom
+print(original({ 3, 4 }))    --> 3	4
+
+local function pair(): (number, number)
+    try
+        return 5, 6
+    catch (problem)
+        print(problem)
+    end
+    return 0, 0
+end
+print(pair())    --> 5	6
+
+function table.unpack(list) return "declared" end
+print(table.unpack({ 1 }))    --> declared
+
+rawset(_G, "unpack", function(list) return "raw" end)
+print(unpack({ 1 }))    --> raw
+
+local function shadowed(unpack: (any) -> string): string return unpack({ 1 }) end
+print(shadowed(function(list) return "parameter" end))    --> parameter
+
+function _G.unpack(list) return "member" end
+print(unpack({ 1 }))    --> member

@@ -120,6 +120,9 @@ public static class ContractRules
     public const string NonEmpty = "nonEmpty";
     public const string Pattern = "pattern";
 
+    private const string Minimum = "min";
+    private const string Maximum = "max";
+
     private const string PatternCheck = "function matches(text, pattern) return string.find(text, pattern) ~= nil end";
 
     /// <summary>The rule <paramref name="annotation"/> stands for, or <c>null</c> with the <paramref name="problem"/> in how it is written.</summary>
@@ -144,6 +147,14 @@ public static class ContractRules
                 return null;
         }
     }
+
+    /// <summary>The names the arguments of <paramref name="annotation"/> can be given by, or <c>null</c> where it takes none.</summary>
+    public static IReadOnlyList<string>? ParametersOf(Annotation annotation) => annotation.Name.Name switch
+    {
+        Range or Length => [Minimum, Maximum],
+        Pattern => [Pattern],
+        _ => null,
+    };
 
     /// <summary>Whether <paramref name="text"/> matches a Lua pattern; <c>null</c> when the pattern is malformed.</summary>
     public static bool? Matches(string text, string pattern)
@@ -175,10 +186,9 @@ public static class ContractRules
 
     private static ContractRule? ParseBounds(Annotation annotation, ContractRuleKind kind, out string? problem)
     {
-        var positional = annotation.Args.Where(argument => argument.Name == null).ToList();
-        var minimum = Bound(annotation, "min", positional, 0);
-        var maximum = Bound(annotation, "max", positional, 1);
-        var exact = kind == ContractRuleKind.Length && annotation.Args.Count == 1 && positional.Count == 1;
+        var minimum = Bound(annotation, Minimum, 0);
+        var maximum = Bound(annotation, Maximum, 1);
+        var exact = kind == ContractRuleKind.Length && annotation.Args is [{ Name: null }];
         if (exact) maximum = minimum;
 
         problem = BoundsProblem(annotation, minimum, maximum) ?? (kind == ContractRuleKind.Length ? LengthProblem(minimum, maximum) : null);
@@ -187,8 +197,7 @@ public static class ContractRules
 
     private static string? BoundsProblem(Annotation annotation, double? minimum, double? maximum)
     {
-        var known = annotation.Args.All(argument => argument.Name is null or "min" or "max" && LiteralNumber(argument.Value) != null);
-        if (!known || annotation.Args.Count is 0 or > 2 || (minimum == null && maximum == null)) return "takes a minimum and a maximum number";
+        if (annotation.Args.Count == 0 || annotation.Args.Any(argument => LiteralNumber(argument.Value) == null)) return "takes a minimum and a maximum number";
 
         return minimum > maximum ? "has a minimum above its maximum" : null;
     }
@@ -196,12 +205,8 @@ public static class ContractRules
     private static string? LengthProblem(double? minimum, double? maximum) =>
         new[] { minimum, maximum }.Any(bound => bound is { } length && (length < 0 || length % 1 != 0)) ? "takes whole numbers from 0 on, as a length is one" : null;
 
-    private static double? Bound(Annotation annotation, string name, List<AnnotationArg> positional, int index)
-    {
-        var argument = annotation.Args.FirstOrDefault(candidate => candidate.Name == name)
-                       ?? (index < positional.Count ? positional[index] : null);
-        return argument == null ? null : LiteralNumber(argument.Value);
-    }
+    private static double? Bound(Annotation annotation, string name, int position) =>
+        AnnotationArguments.ValueOf(annotation, name, position) is { } value ? LiteralNumber(value) : null;
 
     private static double? LiteralNumber(Expr value)
     {

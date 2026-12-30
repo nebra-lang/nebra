@@ -1,0 +1,34 @@
+--! [mangle]
+--! enabled = true
+--! mangle_top_level = true
+local out = print
+local isVariable = _VERSION ~= "Lua 5.1"
+
+do
+    local _ENV = { x = 1 }
+    out((os == nil) == isVariable, _ENV.x)    --> true	1
+end
+out(os ~= nil)    --> true
+
+local function read(_ENV): any
+    return (os == nil) == isVariable and _ENV.x
+end
+out(read({ x = 2 }))    --> 2
+
+local function unused(): boolean
+    local _ENV: any = {}
+    return (type == nil) == isVariable
+end
+out(unused())    --> true
+
+local function inner(): () -> boolean
+    local _ENV = { hidden = true }
+    return function() return (string == nil) == isVariable end
+end
+out(inner()())    --> true
+
+for _, _ENV in ipairs({ { x = 3 }, { x = 4 } }) do out(_ENV.x, (os == nil) == isVariable) end    --> 3	true
+--> 4	true
+
+local plain = _ENV
+out((plain ~= nil) == isVariable)    --> true

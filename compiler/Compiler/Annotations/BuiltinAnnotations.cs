@@ -52,6 +52,8 @@ public static class BuiltinAnnotations
     /// </summary>
     public const string Returned = "returns";
 
+    private const string Template = "template";
+
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal) { Side, OverrideCtor, OverrideInherit, OverrideIs, Reflectable, Compiled };
 
     public static bool IsBuiltin(string name) => Names.Contains(name);
@@ -65,9 +67,9 @@ public static class BuiltinAnnotations
     /// <summary>The builtin annotations with fixed targets and parameters.</summary>
     private static readonly Dictionary<string, (HashSet<AnnotationTargetKind> Targets, AnnotationParamSpec[] Parameters)> Signatures = new(StringComparer.Ordinal)
     {
-        [OverrideCtor] = ([AnnotationTargetKind.Class], [Text("template")]),
-        [OverrideInherit] = ([AnnotationTargetKind.Class], [Text("template"), Text("index", required: false), Text("newindex", required: false)]),
-        [OverrideIs] = ([AnnotationTargetKind.Class, AnnotationTargetKind.Interface], [Text("template")]),
+        [OverrideCtor] = ([AnnotationTargetKind.Class], [Text(Template)]),
+        [OverrideInherit] = ([AnnotationTargetKind.Class], [Text(Template), Text("index", required: false), Text("newindex", required: false)]),
+        [OverrideIs] = ([AnnotationTargetKind.Class, AnnotationTargetKind.Interface], [Text(Template)]),
         [Reflectable] = (Recorded, []),
     };
 
@@ -84,6 +86,8 @@ public static class BuiltinAnnotations
             diagnostics.ReportWithHelp(annotation.Span, DiagnosticCode.ErrAnnotationTargetMismatch, "a contract is tested by its fields and their rules", null, annotation.Name.Name, "contracts");
         else if (kind is not { } known || !signature.Targets.Contains(known))
             diagnostics.Report(annotation.Span, DiagnosticCode.ErrAnnotationTargetMismatch, annotation.Name.Name, AnnotationTargets.Describe(kind));
+        else if (signature.Parameters.Length > 0 && !ReferenceEquals(target.Annotations.Find(first => first.Name.Name == annotation.Name.Name), annotation))
+            diagnostics.ReportWithHelp(annotation.Span, DiagnosticCode.ErrAnnotationArgRepeated, "only one of these annotations can be written on a declaration", null, annotation.Name.Name, Template);
         else
             AnnotationArguments.Read(diagnostics, annotation, signature.Parameters);
     }
@@ -93,7 +97,7 @@ public static class BuiltinAnnotations
         if (annotation.Args.Count == 0) diagnostics.Report(annotation.Span, DiagnosticCode.ErrAnnotationArgMissing, Side, "client, server or shared");
         foreach (var argument in annotation.Args)
         {
-            if (argument.Name != null) diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgUnknown, Side, argument.Name);
+            if (argument.Name != null) diagnostics.ReportWithHelp(argument.Span, DiagnosticCode.ErrAnnotationArgUnknown, "write the side alone, such as '@side(client)'", null, Side, $"argument '{argument.Name}'");
             else if (ExtractNameLiteral(argument.Value) is not { } name)
                 diagnostics.Report(argument.Span, DiagnosticCode.ErrAnnotationArgTypeMismatch, Side, "side", "client, server or shared", AnnotationArguments.Describe(argument.Value));
             else if (SideExtensions.ParseSideName(name) == Configuration.Side.None) diagnostics.Report(argument.Span, DiagnosticCode.ErrUnknownSideName, name);
@@ -157,11 +161,7 @@ public static class BuiltinAnnotations
     /// </summary>
     public static string? ExtractInheritHook(List<Annotation>? annotations, string hook)
     {
-        if (annotations == null) return null;
-
-        var inherit = annotations.FirstOrDefault(annotation => annotation.Name.Name == OverrideInherit);
-        var argument = inherit?.Args.FirstOrDefault(candidate => candidate.Name == hook);
-        return argument?.Value is StringLiteralExpr literal ? literal.Value : null;
+        return ExtractText(annotations, OverrideInherit, hook);
     }
 
     /// <summary>
@@ -202,13 +202,15 @@ public static class BuiltinAnnotations
 
     private static string? ExtractTemplate(List<Annotation>? annotations, string annotationName)
     {
-        if (annotations == null || annotations.Count == 0) return null;
-        foreach (var ann in annotations)
-        {
-            if (ann.Name.Name != annotationName) continue;
-            if (ann.Args.Count == 0) continue;
-            if (ann.Args[0].Value is StringLiteralExpr sl) return sl.Value;
-        }
-        return null;
+        return ExtractText(annotations, annotationName, Template);
+    }
+
+    /// <summary>The string that the first <c>@</c><paramref name="annotationName"/> gives for <paramref name="parameter"/>, by its name or its place.</summary>
+    private static string? ExtractText(List<Annotation>? annotations, string annotationName, string parameter)
+    {
+        if (annotations?.FirstOrDefault(annotation => annotation.Name.Name == annotationName) is not { } annotation) return null;
+
+        var position = Array.FindIndex(Signatures[annotationName].Parameters, declared => declared.Name == parameter);
+        return AnnotationArguments.ValueOf(annotation, parameter, position) is StringLiteralExpr text ? text.Value : null;
     }
 }

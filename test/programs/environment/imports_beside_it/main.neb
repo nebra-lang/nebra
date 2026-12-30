@@ -1,0 +1,13 @@
+local out = print
+
+do
+    local _ENV = {}
+    import { value } from "value"
+    out(value())    --> 5
+end
+
+local function require(name: string): string return "own " .. name end
+do
+    import * as other from "value"
+    out(other.value(), require("value"))    --> 5	own value
+end

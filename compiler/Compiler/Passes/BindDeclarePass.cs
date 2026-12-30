@@ -439,17 +439,18 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     #region Functions and expressions
 
     /// <summary>
-    /// Binds a function in a scope of its own: its type parameters, <c>self</c> where it is a
-    /// method declared by <paramref name="selfOwner"/>, its parameters, whose default values may
-    /// use each other, and its body.
+    /// Binds a function in a scope of its own: <c>self</c> where it is a method declared by
+    /// <paramref name="selfOwner"/>, its type parameters, its parameters, whose default values may
+    /// use each other, and its body. As <c>self</c> is written nowhere, it comes before every name
+    /// that can clash with it.
     /// </summary>
     private void BindFunction(NodeID? function, ScopeID parent, List<TypeParamDef> typeParams, List<Parameter> parameters, TypeRef? returnType,
         List<Stmt>? body = null, ReturnStmt? returnStatement = null, NodeID? selfOwner = null)
     {
         var scope = _package.Scopes.NewScope(parent);
         if (function is { } id) _package.Scopes.BindNode(id, scope);
-        DeclareTypeParams(scope, typeParams);
         if (selfOwner is { } owner) Declare(scope, new NameRef("self", TextSpan.Empty), SymbolKind.Variable, owner, SymbolFlags.Parameter);
+        DeclareTypeParams(scope, typeParams);
 
         foreach (var parameter in parameters) Declare(scope, parameter.Name, SymbolKind.Variable, parameter.ID, SymbolFlags.Parameter);
         foreach (var parameter in parameters)

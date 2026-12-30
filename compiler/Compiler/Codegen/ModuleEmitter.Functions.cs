@@ -514,7 +514,7 @@ internal sealed partial class ModuleEmitter
 
         if (target is not NameExpr name) return false;
 
-        var variable = ResolveName(name.Name);
+        var variable = _gen.IndexBase != 1 && IsIpairs(name) ? _gen.GetIpairsHelper() : ResolveName(name.Name);
         var destination = Destination.Variable(variable, _usage.IsShared(name.Name));
         var code = Lower(value, destination);
         if (!destination.IsUsed) _gen.Write(destination.Store(code));

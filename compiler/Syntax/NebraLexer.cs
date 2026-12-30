@@ -40,6 +40,34 @@ public partial class NebraLexer
         }
     }
 
+    /// <summary>
+    /// Creates the token just read. The dot behind a hexadecimal number belongs to it as little as
+    /// behind a decimal one when it starts something else. A number runs on over a second dot with
+    /// digits behind it, so <c>1.5.2</c> is one malformed number as in Lua and not two that stand
+    /// beside each other.
+    /// </summary>
+    public override IToken Emit()
+    {
+        if (Type == HEX_FLOAT && InputStream.LA(-1) == '.' && !IsNumberDot())
+        {
+            Type = HEX;
+            InputStream.Seek(Position - 1);
+            Column--;
+        }
+
+        if (Type is FLOAT or HEX_FLOAT or LUAJIT_NUMBER or MALFORMED_NUMBER)
+        {
+            while (InputStream.LA(1) == '.' && char.IsAsciiDigit((char)InputStream.LA(2)))
+            {
+                Type = MALFORMED_NUMBER;
+                Interpreter.Consume((ICharStream)InputStream);
+                while ((char)InputStream.LA(1) is '_' or (>= '0' and <= '9') or (>= 'a' and <= 'z') or (>= 'A' and <= 'Z')) Interpreter.Consume((ICharStream)InputStream);
+            }
+        }
+
+        return base.Emit();
+    }
+
     private void ReadString(char quote)
     {
         MoveTo(TextScanner.EndOfString(Source, Position, quote, out var isClosed));

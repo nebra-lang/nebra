@@ -1,0 +1,5 @@
+local function read(_ENV: { [string]: any }): any
+    counter = 1    --!! E1002
+    return _ENV.counter
+end
+print(read({}))

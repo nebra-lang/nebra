@@ -190,6 +190,8 @@ public sealed partial class InferTypesPass
         var rules = new List<ContractRule>();
         foreach (var annotation in field.Annotations.Where(annotation => !BuiltinAnnotations.IsBuiltin(annotation.Name.Name)))
         {
+            if (ContractRules.ParametersOf(annotation) is { } parameters && AnnotationArguments.ReportMisplaced(pc.Diag, annotation, parameters)) continue;
+
             var rule = ContractRules.Parse(annotation, out var problem);
             if (rule == null)
             {

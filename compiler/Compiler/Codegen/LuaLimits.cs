@@ -30,7 +30,7 @@ internal sealed class LuaLimits
 {
     public const int MostLocals = 200;
 
-    private const string Environment = "_ENV";
+    private const string Environment = LuaEnvironment.Variable;
     private const string Hidden = "(hidden)";
 
     private readonly record struct Token(TokenKind Kind, string Text, int Line);

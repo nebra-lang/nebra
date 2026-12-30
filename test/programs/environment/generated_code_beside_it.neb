@@ -1,0 +1,64 @@
+--! [code]
+--! index_base = 0
+local out = print
+
+class Point
+    x: number
+
+    constructor(x: number)
+        self.x = x
+    end
+
+    get twice(): number return self.x * 2 end
+
+    function __tostring(): string return `P{self.x}` end
+end
+
+local function show(value: number | string | Point, list: number[]): nil
+    local _ENV = {}
+    out(`value {value}`)
+    match value
+    case p: Point then out("point", p.twice)
+    case n: number then out("number", typeof n)
+    case s: string then out("string", s is string)
+    end
+    class Inner extends Point end
+    out((new Inner(4)).twice, new Point(3) is Inner)
+    for index, item in ipairs(list) do out(index, item) end
+    try
+        out(nil + 1)
+    catch (problem)
+        out("caught")
+    finally
+        out("finally")
+    end
+    defer out("deferred")
+    out(7 // 2, list[1])
+end
+show(new Point(5), { 6 })    --> value P5
+--> point	10
+--> 8	false
+--> 0	6
+--> caught
+--> finally
+--> 3	nil
+--> deferred
+show("text", {})    --> value text
+--> string	true
+--> 8	false
+--> caught
+--> finally
+--> 3	nil
+--> deferred
+
+local isVariable = _VERSION ~= "Lua 5.1"
+local real = _G
+_ENV = {}
+out(`{true}`)    --> true
+out((type == nil) == isVariable)    --> true
+try
+    error("without error, there is another one")
+catch (problem)
+    out("caught")    --> caught
+end
+out(real.type ~= nil)    --> true

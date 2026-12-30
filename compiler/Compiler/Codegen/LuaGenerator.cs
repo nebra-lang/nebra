@@ -409,9 +409,24 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string Global(string name)
     {
-        return _shadowedGlobals.Contains(name)
+        return HasOtherGlobals || _shadowedGlobals.Contains(name)
             ? RequireHelper("global_" + name, alias => $"local {alias} = {name};")
             : name;
+    }
+
+    /// <summary>Whether parts of the file run with other globals than those the chunk starts with.</summary>
+    public bool HasOtherGlobals { get; set; }
+
+    /// <summary>Whether the file declares <paramref name="name"/> for itself.</summary>
+    public bool IsDeclared(string name) => _shadowedGlobals.Contains(name);
+
+    /// <summary>
+    /// Gives the code of the file an <c>_ENV</c> of its own, so that one it assigns does not change
+    /// what the helpers at the top of the chunk find.
+    /// </summary>
+    public void SeparateEnvironment()
+    {
+        if (_preamble.Length > 0) _preamble.Append($"local {LuaEnvironment.Variable} = {LuaEnvironment.Variable}\n");
     }
 
     /// <summary>Whether the file uses <paramref name="name"/> itself.</summary>
@@ -524,13 +539,17 @@ public sealed class LuaGenerator(Config config)
 
     #region Import Helpers
 
-    /// <summary>The Lua loading a module, as the configured import statement writes it.</summary>
-    public string ImportExpression(string modulePath)
+    /// <summary>
+    /// The Lua loading a module, as the configured import statement writes it, with
+    /// <paramref name="require"/> for the function of this name.
+    /// </summary>
+    public string ImportExpression(string modulePath, string require)
     {
         if (modulePath.EndsWith(".neb", StringComparison.OrdinalIgnoreCase))
             modulePath = modulePath[..^4];
         modulePath += config.Code.ImportExtension;
         var template = config.Code.ImportStatement;
+        if (template.StartsWith("require(", StringComparison.Ordinal)) template = require + template["require".Length..];
         return template.Replace("%s", IR.LuaString.Quote(modulePath));
     }
 
@@ -705,7 +724,10 @@ public sealed class LuaGenerator(Config config)
             "end"));
     }
 
-    private string UnpackFunction => Features.HasTableUnpack ? "table.unpack" : "unpack";
+    /// <summary>Whether the program puts something in the place of unpack, which the helpers do not go through.</summary>
+    public bool KeepsUnpack { get; set; }
+
+    private string UnpackFunction => KeepsUnpack ? GetUnpackHelper() : Features.HasTableUnpack ? "table.unpack" : "unpack";
 
     #endregion
 

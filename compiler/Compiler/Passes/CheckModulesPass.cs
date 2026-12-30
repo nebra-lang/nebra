@@ -37,7 +37,7 @@ public sealed class CheckModulesPass() : Pass(PassName, PassScope.PerBuild)
         {
             foreach (var file in package.Files)
             {
-                if (file.IsDeclarationFile || file.Hir.Return is not { } returned || SourcePaths.IsInstalled(file.Filename ?? "")) continue;
+                if (file.IsDeclarationFile || file.HasSyntaxErrors || file.Hir.Return is not { } returned || SourcePaths.IsInstalled(file.Filename ?? "")) continue;
                 if (ModuleValues.ExportedBy(file, package).FirstOrDefault() is { } lost)
                     context.Diag.Report(returned.Span, DiagnosticCode.ErrReturnBesideExports, lost.Name);
             }

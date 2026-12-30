@@ -1,0 +1,14 @@
+--! [code]
+--! index_base = 0
+local original = ipairs
+local calls = 0
+ipairs = function(list)
+    calls = calls + 1
+    return original(list)
+end
+
+for index, value in ipairs({ "a", "b" }) do print(index, value) end    --> 0	a
+--> 1	b
+local step, list, start = ipairs({ "c" })
+print(step(list, start))    --> 0	c
+print(calls)    --> 2

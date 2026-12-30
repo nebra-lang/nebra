@@ -56,7 +56,7 @@ internal sealed class ModuleTable
             if (used.Count > mostUpvalues) _names.UnionWith(used);
         }
 
-        bool IsKept(NameRef name) => package.Syms.GetByID(name.Sym, out var symbol) && !symbol.Flags.HasFlag(SymbolFlags.Unused);
+        bool IsKept(NameRef name) => !LuaEnvironment.IsVariable(name.Name, features) && package.Syms.GetByID(name.Sym, out var symbol) && !symbol.Flags.HasFlag(SymbolFlags.Unused);
     }
 
     public bool IsNeeded => _names.Count > 0 || HoldsGenerated;

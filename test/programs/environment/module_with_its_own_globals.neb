@@ -1,0 +1,9 @@
+local exports: any = {}
+local isVariable = _VERSION ~= "Lua 5.1"
+local _ENV = setmetatable(exports, { __index = _G })
+
+function greet(name: string): string return "hello " .. name end
+
+print(greet("you"))    --> hello you
+print((rawget(exports, "greet") ~= nil) == isVariable)    --> true
+print((rawget(_G, "greet") == nil) == isVariable)    --> true
