@@ -446,6 +446,8 @@ Top-level keys must stand before the first `[section]`, as in any TOML file.
 | `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4 |
 | `nebra test [filter]` | run `*_test.neb` and everything in `tests/` |
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
+| `nebra install --frozen` | CI: installs what `nebra.lock` pins; versions after 0.5.25 fail when it is missing or out of date |
+| `nebra pm update [name...]` | newest commits the specifiers allow; versions after 0.5.25 otherwise keep the locked ones |
 | `nebra migrate --dry-run` | converts old Lux projects, not Lua |
 | `nebra check` | looks for a newer release; it is not a type check |
 
@@ -460,6 +462,8 @@ describe("math", function()
     end)
 end)
 ```
+
+Version ranges in specifiers (`^1`, `~1.2`, `>=1.2 <2`, `1.x`) match tags named `vX.Y.Z`; up to 0.5.25 only `^` and `~` with all three numbers work. A dependency is never compiled with the project: it must ship its built `.lua` files, and versions after 0.5.25 warn when they are missing.
 
 Matchers: `toBe toEqual toBeNear toBeTruthy toBeFalsy toBeNil toBeDefined toContain toMatch toHaveLength toThrow toNotBe toNotEqual toNotContain`.
 
