@@ -1,0 +1,6 @@
+export local annotation = { target = "Function" }
+
+export function apply(target, args)
+    table.insert(target.annotations, ir.annotation("replaced", { { name = "by", value = ir.stringLiteral("a mark") } }))
+    return { ir.exprStmt(ir.call("print", { ir.stringLiteral("before " .. target.namePath[1].name) })), target }
+end

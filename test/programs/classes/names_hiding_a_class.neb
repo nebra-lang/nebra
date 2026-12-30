@@ -1,0 +1,66 @@
+class Box
+    value: number
+    constructor(Box: number)
+        self.value = Box
+    end
+end
+print(new Box(3).value)    --> 3
+class Base
+    v: number
+    constructor(v: number) self.v = v end
+    function hi(): string return "hi" end
+end
+class Sub extends Base
+    constructor(Base: number) super(Base) end
+    override function hi(): string
+        local Base = "x"
+        return super:hi() .. Base
+    end
+end
+print(new Sub(4).v, new Sub(1):hi())    --> 4	hix
+
+class point
+    x: number = 0
+    y: number = 0
+    static origin: number = 7
+    get sum(): number return self.x + self.y end
+    constructor(point: { x: number, y: number })
+        self.x = point.x
+        self.y = point.y
+    end
+    function shifted(by: number): number
+        local point = by
+        local function inner(point: number): number return point + origin end
+        return self.sum + point + inner(1)
+    end
+end
+print(new point({ x = 4, y = 5 }).sum, new point({ x = 1, y = 1 }):shifted(10))    --> 9	20
+
+class Loud extends Base
+    get volume(): number return self.v end
+    constructor(Loud: number, Base: string)
+        super(Loud + #Base)
+        for Base = 1, 2 do self.v = self.v + Base end
+        for _, Loud in ipairs({ 10 }) do self.v = self.v + Loud end
+    end
+    override function hi(): string
+        try
+            error("x", 0)
+        catch (Base)
+            local text = match Base case Loud: string then Loud .. super:hi() case _ then "no" end
+            return text
+        end
+    end
+end
+print(new Loud(1, "abc").volume, new Loud(1, ""):hi())    --> 17	xhi
+
+class node
+    value: number
+    constructor(node: number, other: number)
+        self.value = node + other
+    end
+    constructor(node: string)
+        self.value = #node
+    end
+    operator +(node: node): node return new node(self.value, node.value) end
+end

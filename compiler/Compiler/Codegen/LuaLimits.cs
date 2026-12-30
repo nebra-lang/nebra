@@ -40,7 +40,8 @@ internal sealed class LuaLimits
         public List<string> LoopVariables { get; set; } = [];
     }
 
-    private static readonly HashSet<string> Keywords =
+    /// <summary>The words no Lua version, or not every one, takes as a name; <c>nil</c>, <c>true</c> and <c>false</c> are no names either.</summary>
+    internal static readonly HashSet<string> Keywords =
     [
         "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not", "or",
         "repeat", "return", "then", "until", "while",

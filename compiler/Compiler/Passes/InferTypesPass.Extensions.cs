@@ -1,3 +1,5 @@
+using Nebra.Compiler.Annotations;
+using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
@@ -47,6 +49,7 @@ public sealed partial class InferTypesPass
             member.LuaName = UniqueExtensionName(scope, ExtensionLuaName(target, member));
             member.DeclaringFile = pc.File?.Filename;
             member.DeclaringModule = module;
+            member.Side = SideOf(member, ed);
             member.IsExported = ed.IsExported || module != null;
             member.IsGlobal = ed.IsDeclare && module == null && pc.File is { IsDeclarationFile: true };
 
@@ -61,6 +64,13 @@ public sealed partial class InferTypesPass
             else
                 target.Extensions.Add(member);
         }
+    }
+
+    /// <summary>The side of <paramref name="member"/>: its own, or else that of the <c>extend</c> block <paramref name="block"/>.</summary>
+    private static Side SideOf(ExtensionMethodNode member, ExtendDecl block)
+    {
+        var own = member.Annotations.Any(annotation => annotation.Name.Name == BuiltinAnnotations.Side);
+        return BuiltinAnnotations.ExtractSide(own ? member.Annotations : block.Annotations);
     }
 
     /// <summary>
@@ -117,7 +127,7 @@ public sealed partial class InferTypesPass
     /// in the current file: the nearest one the file declares or imports, its own first, else one it
     /// cannot use, which <see cref="UseExtension"/> reports.
     /// </summary>
-    private static ExtensionMethodNode? FindExtension(PassContext pc, Type receiver, ExtensionMemberKind kind, string name,
+    private ExtensionMethodNode? FindExtension(PassContext pc, Type receiver, ExtensionMemberKind kind, string name,
         Func<ExtensionMethodNode, bool>? fits = null)
     {
         ExtensionMethodNode? imported = null, hidden = null;
@@ -125,8 +135,9 @@ public sealed partial class InferTypesPass
         {
             if (member.Kind != kind || member.Name.Name != name || (fits != null && !fits(member))) continue;
             if (imported != null && imported.Target != member.Target) break;
-            if (IsOwnExtension(pc, member)) return member;
-            if (IsUsableHere(pc, member)) imported ??= member;
+            var isReachable = IsReachable(pc, member.Side);
+            if (isReachable && IsOwnExtension(pc, member)) return member;
+            if (isReachable && IsUsableHere(pc, member)) imported ??= member;
             else hidden ??= member;
         }
 
@@ -260,6 +271,10 @@ public sealed partial class InferTypesPass
         {
             pc.Diag.Report(span, member.IsExported ? DiagnosticCode.ErrExtensionNotImported : DiagnosticCode.ErrExtensionNotExported,
                 ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member));
+        }
+        else if (!IsReachable(pc, member.Side))
+        {
+            pc.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, $"{TypeName(pc, target.ID)}.{ExtensionLabel(member)}", member.Side.Format(), ResolveFileSideMask(pc).Format());
         }
         else if (!IsOwnExtension(pc, member) && !member.IsGlobal
             && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other)) is { } other)

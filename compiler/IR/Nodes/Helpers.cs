@@ -1,4 +1,5 @@
-﻿using Nebra.Diagnostics;
+﻿using Nebra.Configuration;
+using Nebra.Diagnostics;
 
 namespace Nebra.IR;
 
@@ -239,6 +240,9 @@ public sealed class ExtensionMethodNode(
 
     /// <summary>Whether modules importing the declaring one may use this member, set by type inference.</summary>
     public bool IsExported { get; set; }
+
+    /// <summary>Where this member may be used from: its own <c>@side</c>, else that of the block around it. Set by type inference.</summary>
+    public Side Side { get; set; } = Side.All;
 
     /// <summary>
     /// Whether this member is declared at the top level of a declaration file, so the runtime

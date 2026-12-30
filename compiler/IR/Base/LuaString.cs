@@ -35,6 +35,9 @@ public static class LuaString
         return bytes.ToArray();
     }
 
+    /// <summary>The text whose <see cref="ToLua"/> gives <paramref name="bytes"/>.</summary>
+    public static string FromLua(byte[] bytes) => string.Concat(bytes.Select(value => Byte(value)));
+
     /// <summary>Whether the character at <paramref name="index"/> stands for a byte, see <see cref="Byte"/>.</summary>
     private static bool IsByte(string value, int index) => value[index] is >= '\uDC80' and <= '\uDCFF' && (index == 0 || !char.IsHighSurrogate(value[index - 1]));
 

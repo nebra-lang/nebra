@@ -736,6 +736,9 @@ public sealed class ClassType(
     /// </summary>
     public List<FunctionType> ConstructorOverloads { get; } = [];
 
+    /// <summary>Where each constructor of <see cref="ConstructorOverloads"/> may be called from, at the same index.</summary>
+    public List<Side> ConstructorSides { get; } = [];
+
     /// <summary>The constructors of <see cref="ConstructorOverloads"/> written <c>local constructor</c>.</summary>
     public HashSet<FunctionType> LocalConstructors { get; } = [];
     /// <summary>The fields of the class, static ones included.</summary>
@@ -798,8 +801,6 @@ public sealed class ClassType(
     public Dictionary<string, Side> StaticMethodSides { get; } = new();
     public Dictionary<string, Side> GetterSides { get; } = new();
     public Dictionary<string, Side> SetterSides { get; } = new();
-    public Side ConstructorSide { get; set; } = Side.All;
-
     /// <summary>
     /// Optional format-string template that overrides how <c>new ClassName(args)</c>
     /// lowers to Lua at codegen. <c>null</c> means the default <c>ClassName.new(args)</c>

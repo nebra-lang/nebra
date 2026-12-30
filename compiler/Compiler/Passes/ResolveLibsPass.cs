@@ -17,7 +17,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private const string StdLogicalName = "std.d.neb";
 
-    private const string EmbeddedRoot = "<stdlib>/";
+    internal const string EmbeddedRoot = "<stdlib>/";
 
     /// <summary>The environment of annotation files, loaded only while one is compiled.</summary>
     private const string AnnotationLogicalName = "annotation.d.neb";

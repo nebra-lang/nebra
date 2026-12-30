@@ -80,6 +80,7 @@ internal sealed partial class ModuleEmitter
         _class = current;
         _superClassName = current.BaseName;
         if (pkg.Scopes.EnclosingScope(declaration.ID, out var scope)) _staticMemberTables[scope] = name;
+        RenameNamesHidingClass(current);
 
         _gen.WriteStatement($"{Binding(declaration.Name)} = {ClassTable(current)}");
         if (!current.IsCreatedByHost) EmitClassMetatable(current);
@@ -111,6 +112,26 @@ internal sealed partial class ModuleEmitter
         (_class, _superClassName) = enclosing;
     }
 
+    /// <summary>
+    /// Renames the parameters and variables inside of a class that are named like the class or its
+    /// base class, which the code generated for its constructors and <c>super</c> calls refers to.
+    /// </summary>
+    private void RenameNamesHidingClass(EmittedClass current)
+    {
+        _declaredByName ??= _usage.Declared.ToLookup(EmittedName, StringComparer.Ordinal);
+        var written = new[] { (current.Name, current.Declaration.Name.Sym), (current.BaseName, current.Declaration.BaseClass?.Sym ?? SymID.Invalid) };
+        var hiding = written.Where(entry => entry.Item1 != null)
+            .SelectMany(entry => _declaredByName[entry.Item1!].Where(name => name.Sym != entry.Item2))
+            .Select(name => name.Sym)
+            .ToHashSet();
+        if (hiding.Count == 0) return;
+
+        foreach (var name in NodeTree.Index(current.Declaration).Values.SelectMany(VariableUsage.NamesBoundBy).Where(name => hiding.Contains(name.Sym)))
+            _renamed.TryAdd(name.Sym, _gen.FreshTemp(EmittedName(name) + "_"));
+    }
+
+    private ILookup<string, NameRef>? _declaredByName;
+
     private string ClassTable(EmittedClass current)
     {
         if (current.IsCreatedByHost)
@@ -140,12 +161,13 @@ internal sealed partial class ModuleEmitter
             _gen.WriteStatement($"{name}.{FieldSet} = {{ {string.Join(", ", fields)} }}");
         }
 
+        var (table, key, value) = (NameBeside("t", name), NameBeside("k", name), NameBeside("v", name));
         if (hasIndex && !current.HasAccessors)
         {
-            EmitHelperMethod($"{name}.__index = function", "t, k",
-                $"local v = {name}[k]",
-                $"if {name}.{FieldSet}[k] or (v ~= nil and not {_gen.GetInternalNamesHelper()}[k]) then return v end",
-                $"return {name}.__op_index(t, k)");
+            EmitHelperMethod($"{name}.__index = function", $"{table}, {key}",
+                $"local {value} = {name}[{key}]",
+                $"if {name}.{FieldSet}[{key}] or ({value} ~= nil and not {_gen.GetInternalNamesHelper()}[{key}]) then return {value} end",
+                $"return {name}.__op_index({table}, {key})");
         }
         else
         {
@@ -154,14 +176,18 @@ internal sealed partial class ModuleEmitter
 
         if (hasNewIndex && !current.HasAccessors)
         {
-            EmitHelperMethod($"{name}.__newindex = function", "t, k, v",
-                $"if {name}.{FieldSet}[k] then rawset(t, k, v) else {name}.__op_newindex(t, k, v) end");
+            var arguments = $"{table}, {key}, {value}";
+            EmitHelperMethod($"{name}.__newindex = function", arguments,
+                $"if {name}.{FieldSet}[{key}] then {_gen.Global("rawset")}({arguments}) else {name}.__op_newindex({arguments}) end");
         }
 
         if (current.Declares("__op_call")) _gen.WriteStatement($"{name}.__call = function(self, ...) return {name}.__op_call(self, ...) end");
         _gen.WriteStatement($"{name}.__name = {LuaString.Quote(current.Declaration.Name.Name)}");
         if (current.Type is { SharesName: true, ReflectionId: { } id }) _gen.WriteStatement($"{name}.__nebra_id = {LuaString.Quote(id)}");
     }
+
+    /// <summary>The name of a parameter in a function that uses the variable <paramref name="other"/>.</summary>
+    private static string NameBeside(string name, string other) => name == other ? name + "_" : name;
 
     private void EmitHelperMethod(string header, string parameters, params string[] lines)
     {

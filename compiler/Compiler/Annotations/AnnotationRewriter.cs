@@ -147,20 +147,23 @@ internal sealed class AnnotationRewriter(PassContext context, AnnotationRegistry
     /// <summary>
     /// Runs the annotations of <paramref name="target"/> in the order they are written and returns
     /// what stands in its place, or <c>null</c> when it stays. Each one sees the others on its
-    /// target and what the ones before it returned. They are gone afterwards, while those the
-    /// compiler knows itself and those an annotation added, such as a mark for reflection, stay.
+    /// target and what the ones before it returned. They are gone afterwards and only recorded for
+    /// reflection, while those the compiler knows itself and those an annotation added stay.
     /// </summary>
     private List<T>? Run<T>(IAnnotated target) where T : class
     {
         var kind = AnnotationTargets.KindOf(target);
         var written = target.Annotations.Where(annotation => !BuiltinAnnotations.IsBuiltin(annotation.Name.Name)).ToList();
+        var applied = new List<AppliedAnnotation>();
         List<T>? produced = null;
         IAnnotated? current = target;
         for (var index = 0; index < written.Count && current != null; index++)
         {
             var annotation = written[index];
-            if (Apply<T>(annotation, current, kind) is not { } result) continue;
+            if (ArgumentsOf(annotation, kind, out var definition) is not { } arguments) continue;
+            if (Apply<T>(annotation, definition, arguments, current) is not { } result) continue;
 
+            applied.Add(new AppliedAnnotation(annotation.Name.Name, annotation.Span, arguments));
             if (current is Decl declaration) RecordExpansion(annotation, declaration, result);
             produced = Splice(produced, current, result);
             current = result.OfType<IAnnotated>().FirstOrDefault(part => AnnotationTargets.KindOf(part) == kind);
@@ -176,14 +179,15 @@ internal sealed class AnnotationRewriter(PassContext context, AnnotationRegistry
             foreach (var annotation in part.Annotations) BuiltinAnnotations.Check(context.Diag, annotation, part);
         }
 
+        if (current != null && applied.Count > 0) AppliedAnnotations.In(context).Record(current, applied);
         return produced;
     }
 
-    /// <summary>Runs one annotation and returns what it answered, or <c>null</c> after reporting why it did not.</summary>
-    private List<T>? Apply<T>(Annotation annotation, IAnnotated target, AnnotationTargetKind? kind) where T : class
+    /// <summary>The definition of an annotation and the arguments for its <c>apply</c>, or <c>null</c> after reporting why it cannot run on a target of this <paramref name="kind"/>.</summary>
+    private Dictionary<string, object?>? ArgumentsOf(Annotation annotation, AnnotationTargetKind? kind, out AnnotationDefinition definition)
     {
         var name = annotation.Name.Name;
-        if (!registry.TryGet(name, out var definition))
+        if (!registry.TryGet(name, out definition))
         {
             if (!registry.Unusable.Contains(name)) context.Diag.Report(annotation.Span, DiagnosticCode.ErrUnknownAnnotation, name);
             return null;
@@ -195,8 +199,12 @@ internal sealed class AnnotationRewriter(PassContext context, AnnotationRegistry
             return null;
         }
 
-        if (AnnotationArguments.Read(context.Diag, annotation, definition.Parameters) is not { } arguments) return null;
+        return AnnotationArguments.Read(context.Diag, annotation, definition.Parameters);
+    }
 
+    /// <summary>Runs one annotation and returns what it answered, or <c>null</c> after reporting what went wrong.</summary>
+    private List<T>? Apply<T>(Annotation annotation, AnnotationDefinition definition, Dictionary<string, object?> arguments, IAnnotated target) where T : class
+    {
         var codec = new IRLuaCodec();
         var result = definition.Apply(codec.Encode(target), arguments, context.Config.ProjectRoot, out var error);
         if (error != null)

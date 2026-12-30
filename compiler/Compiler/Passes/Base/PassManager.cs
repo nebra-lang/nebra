@@ -15,8 +15,8 @@ public sealed class PassManager
     public static readonly string[] CompilerPipeline = [
         ResolvePackagesPass.PassName,
         ResolveAnnotationsPass.PassName,
-        ApplyAnnotationsPass.PassName,
         ResolveLibsPass.PassName,
+        ApplyAnnotationsPass.PassName,
         BindDeclarePass.PassName,
         ResolveImportsPass.PassName,
         ResolveNamesPass.PassName,
@@ -43,8 +43,8 @@ public sealed class PassManager
     public static readonly string[] CheckPipeline = [
         ResolvePackagesPass.PassName,
         ResolveAnnotationsPass.PassName,
-        ApplyAnnotationsPass.PassName,
         ResolveLibsPass.PassName,
+        ApplyAnnotationsPass.PassName,
         CheckAnnotationFilePass.PassName,
         BindDeclarePass.PassName,
         ResolveImportsPass.PassName,

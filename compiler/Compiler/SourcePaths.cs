@@ -1,3 +1,4 @@
+using Nebra.Compiler.Passes;
 using Nebra.IR;
 using Nebra.PackageManager;
 
@@ -50,6 +51,13 @@ public static class SourcePaths
         var relative = Path.GetRelativePath(Path.GetFullPath(directory), Path.GetFullPath(file)).Replace('\\', '/');
         return IsInstalled(relative) ? null : WithoutExtension(relative);
     }
+
+    /// <summary>
+    /// Whether <paramref name="file"/> belongs to the project in <paramref name="projectRoot"/>
+    /// itself, not to a package installed there or to the standard library.
+    /// </summary>
+    public static bool IsOwn(string? file, string projectRoot) =>
+        file != null && !file.StartsWith(ResolveLibsPass.EmbeddedRoot, StringComparison.Ordinal) && ModuleBelow(projectRoot, file) != null;
 
     /// <summary>Whether <paramref name="path"/> leads through a <c>nebra_modules</c> directory.</summary>
     public static bool IsInstalled(string path) => path.Replace('\\', '/').Split('/').Contains(InstalledPackages.ModulesDirName);

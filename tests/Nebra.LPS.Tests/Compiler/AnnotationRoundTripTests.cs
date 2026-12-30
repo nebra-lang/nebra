@@ -8,12 +8,14 @@ namespace Nebra.LPS.Tests.Compiler;
 
 /// <summary>
 /// Hands every declaration, member and parameter of real programs to an annotation that returns it
-/// unchanged. The Lua has to be the one of the program without annotations, so nothing gets lost on
-/// the way to the annotation and back.
+/// unchanged. The Lua has to be the one of the program without annotations, except that reflection
+/// lists the annotation, so nothing gets lost on the way to the annotation and back.
 /// </summary>
 public sealed class AnnotationRoundTripTests
 {
     private static string Programs([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../../test/programs"));
+
+    private const string Listed = "{ name = \"Keep\", args = {} }";
 
     private const string Keep = "export local annotation = {\n    targets = { TARGETS }\n}\n\nexport function apply(target, args)\n    return target\nend\n";
 
@@ -71,6 +73,7 @@ public sealed class AnnotationRoundTripTests
         }
 
         compiler.Compile();
-        return (file?.GeneratedLua, string.Join("\n", compiler.Diagnostics.Diagnostics.Select(diagnostic => $"{diagnostic.Span} {diagnostic.Message}")));
+        var lua = file?.GeneratedLua?.Replace($", annotations = {{ {Listed} }}", "").Replace($"{Listed}, ", "").Replace($", {Listed}", "");
+        return (lua, string.Join("\n", compiler.Diagnostics.Diagnostics.Select(diagnostic => $"{diagnostic.Span} {diagnostic.Message}")));
     }
 }

@@ -38,8 +38,10 @@ declare interface TypeDesc
     literal: any
 end
 
---- An annotation preserved for runtime inspection. `args` is a plain table that
---- mixes positional entries (array part) with named entries (`name = value`).
+--- An annotation of the program. `args` is a plain table: of an annotation file it holds
+--- what `apply` received, by the names of the parameters and with defaults filled in. Of an
+--- annotation of the compiler, and of one added by `ir.annotation`, it holds the arguments as
+--- they are written, those without a name in the array part.
 declare interface AnnotationInfo
     name: string
     args: any
@@ -104,6 +106,7 @@ end
 declare interface EnumMemberInfo
     name: string
     value: any
+    annotations: AnnotationInfo[]?
 end
 
 --- Registry entry for an enum. `ref` is the live enum table.
@@ -133,6 +136,7 @@ declare interface VariableInfo
     kind: string
     name: string
     type: TypeDesc
+    annotations: AnnotationInfo[]?
     ref: () -> any
 end
 

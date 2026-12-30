@@ -889,11 +889,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             SynthesizeExpr(pc, parameter.DefaultValue!);
         RegisterConstructors(pc, cd, classType);
         ReportDuplicateConstructors(pc, cd, classType);
-        if (cd.Constructor != null)
-        {
-            var ctorSide = Nebra.Compiler.Annotations.BuiltinAnnotations.ExtractSide(cd.Constructor.Annotations);
-            classType.ConstructorSide = ctorSide;
-        }
 
         var methodBodies = new List<(ClassMethodNode Method, Type ReturnType)>();
         var staticOverloads = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1569,7 +1564,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// base classes, or its implemented/extended interfaces. Returns the (self-prefixed)
     /// signature and the type the extension was declared on.
     /// </summary>
-    private static (FunctionType?, Type?) ResolveExtensionMethod(PassContext pc, Type objType, string name)
+    private (FunctionType?, Type?) ResolveExtensionMethod(PassContext pc, Type objType, string name)
     {
         var extension = FindExtension(pc, objType, ExtensionMemberKind.Method, name);
         return (extension?.Signature, extension?.Target);
@@ -3153,6 +3148,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         return null;
     }
+
+    /// <summary>Whether what exists on <paramref name="side"/> exists everywhere the current file runs.</summary>
+    private bool IsReachable(PassContext pc, Side side) => side == Side.All || side.IsAccessibleFrom(ResolveFileSideMask(pc));
 
     private Side ResolveFileSideMask(PassContext pc)
     {

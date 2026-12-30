@@ -1,3 +1,5 @@
+using Nebra.Compiler.Annotations;
+using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
@@ -14,11 +16,13 @@ public sealed partial class InferTypesPass
     private void RegisterConstructors(PassContext pc, ClassDecl cd, ClassType classType)
     {
         classType.ConstructorOverloads.Clear();
+        classType.ConstructorSides.Clear();
         classType.LocalConstructors.Clear();
         foreach (var constructor in cd.Constructors)
         {
             var signature = ConstructorTypeOf(pc, constructor, classType);
             classType.ConstructorOverloads.Add(signature);
+            classType.ConstructorSides.Add(BuiltinAnnotations.ExtractSide(constructor.Annotations));
             if (constructor.IsLocal) classType.LocalConstructors.Add(signature);
         }
 
@@ -54,20 +58,26 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// The constructor of <paramref name="overloads"/> the arguments pick, and the name of its Lua
     /// function when the call can be bound to it at compile time, such as <c>new__string</c>.
-    /// Reports arguments no constructor takes and returns <c>null</c> for them.
+    /// Reports arguments no constructor takes and returns <c>null</c> for them. One of a side this
+    /// file does not run on is only picked when no other fits, and reported.
     /// </summary>
     private FunctionType? PickConstructor(PassContext pc, string className, ClassType owner, List<FunctionType> overloads,
         CallArguments arguments, out string? overloadName)
     {
         overloadName = null;
-        if (overloads.Count == 1) return overloads[0];
+        if (overloads.Count == 1)
+        {
+            CheckConstructorSide(pc, owner, 0, arguments.Span);
+            return overloads[0];
+        }
 
-        if (PickOverload(pc, overloads, [], arguments) is not { } picked)
+        if ((PickOverload(pc, overloads, owner.ConstructorSides, arguments) ?? PickOverload(pc, overloads, [], arguments)) is not { } picked)
         {
             pc.Diag.Report(arguments.Span, DiagnosticCode.ErrNoMatchingConstructor, className, ArgumentTypes(pc, arguments), Signatures(pc, overloads, false));
             return null;
         }
 
+        CheckConstructorSide(pc, owner, picked.Index, arguments.Span);
         var definition = owner.Definition;
         var index = picked.Index;
         if (picked.IsCertain && definition.IsCompiledFromSource && index < definition.ConstructorOverloads.Count
@@ -75,6 +85,16 @@ public sealed partial class InferTypesPass
             overloadName = OverloadSignature.VariantName("new", definition.ConstructorOverloads[index], false);
 
         return picked.Function;
+    }
+
+    private static Side SideOfConstructor(ClassType owner, int index) => index < owner.ConstructorSides.Count ? owner.ConstructorSides[index] : Side.All;
+
+    /// <summary>Reports the constructor of <paramref name="owner"/> at <paramref name="index"/> when this file does not run where it exists.</summary>
+    private void CheckConstructorSide(PassContext pc, ClassType owner, int index, TextSpan span)
+    {
+        var side = SideOfConstructor(owner, index);
+        if (!IsReachable(pc, side))
+            pc.Diag.Report(span, DiagnosticCode.ErrSymbolWrongSide, $"{owner.Name}.constructor", side.Format(), ResolveFileSideMask(pc).Format());
     }
 
     /// <summary>
@@ -97,10 +117,15 @@ public sealed partial class InferTypesPass
         var constructors = ResolveConstructorOverloads(classType);
         if (constructors == null) return pc.Types.DeclareType(new FunctionType([], [], created, false, null, null)).ID;
 
-        var callable = constructors.Value.Overloads.Where(constructor => !constructors.Value.Owner.LocalConstructors.Contains(constructor)).ToList();
+        var (owner, overloads) = constructors.Value;
+        var callable = Enumerable.Range(0, overloads.Count).Where(index => !owner.LocalConstructors.Contains(overloads[index])).ToList();
         if (callable.Count == 0) pc.Diag.Report(access.Span, DiagnosticCode.ErrLocalConstructor, classType.Name);
 
-        var values = callable
+        var reachable = callable.Where(index => IsReachable(pc, SideOfConstructor(owner, index))).ToList();
+        if (reachable.Count > 0) callable = reachable;
+        else if (callable.Count > 0) CheckConstructorSide(pc, owner, callable[0], access.FieldName.Span);
+
+        var values = callable.Select(index => overloads[index])
             .Select(constructor => (FunctionType)pc.Types.Substitute(constructor, typeParameters))
             .Select(constructor => (FunctionType)pc.Types.DeclareType(new FunctionType(constructor.ParamTypes, constructor.ParamNames, created, constructor.IsVararg, constructor.VarargType, constructor.DefaultParams)))
             .ToList();

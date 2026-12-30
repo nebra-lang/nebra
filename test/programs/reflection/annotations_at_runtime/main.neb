@@ -1,0 +1,74 @@
+--! annotations = ["annotations"]
+@route(path = "/plugins", verbs = { get = true, ["end"] = 2, ["a-b"] = { 1, 2 } })
+@reflectable
+class Plugin
+    @route("/name\n\xff", { "PUT" }, 3)
+    name: string = ""
+    @gone
+    old: number = 0
+
+    @route("/run", note = "runs")
+    function run(): nil end
+end
+
+@route("/shape")
+interface Shape
+    @route("/area")
+    area: number
+    @route("/scale")
+    function scale(by: number): nil
+end
+
+@route("/color")
+enum Color
+    @route("/red")
+    Red
+    Green
+end
+
+@route("/first")
+@replaced
+@route("/second")
+function handle(): nil end    --> before handle
+
+@route("/variable")
+local variable = 1
+
+local function show(name: string, entry: any): nil
+    for _, a in ipairs(reflect.annotationsOf(entry)) do
+        local keys: string[] = {}
+        for key, _ in pairs(a.args) do table.insert(keys, tostring(key)) end
+        table.sort(keys)
+        print(name, a.name, a.args.path, table.concat(keys, ","))
+    end
+end
+
+local plugin = reflect.get("main::Plugin")
+print(reflect.hasAnnotation(plugin, "route"), reflect.hasAnnotation(plugin, "gone"))    --> true	false
+show("class", plugin)
+--> class	route	/plugins	limit,path,verbs
+--> class	reflectable	nil	
+local verbs = reflect.annotation(plugin, "route").args.verbs
+print(verbs.get, verbs["end"], #verbs["a-b"], reflect.annotation(plugin, "route").args.limit)    --> true	2	2	1.5
+
+print(#plugin.fields)    --> 1
+local field = reflect.annotation(plugin.fields[0], "route").args
+print(field.path == "/name\n\xff", field.verbs[0], field.limit, field.note)    --> true	PUT	3	nil
+show("method", plugin.methods[0])    --> method	route	/run	limit,note,path,verbs
+
+local shape = reflect.get("main::Shape")
+show("interface", shape)    --> interface	route	/shape	limit,path,verbs
+show("interface field", shape.fields[0])    --> interface field	route	/area	limit,path,verbs
+show("interface method", shape.methods[0])    --> interface method	route	/scale	limit,path,verbs
+
+local color = reflect.get("main::Color")
+show("enum", color)    --> enum	route	/color	limit,path,verbs
+show("member", color.members[0])    --> member	route	/red	limit,path,verbs
+show("member", color.members[1])
+
+show("function", reflect.get("main::handle"))
+--> function	route	/first	limit,path,verbs
+--> function	replaced	nil	by
+--> function	route	/second	limit,path,verbs
+show("variable", reflect.get("main::variable"))    --> variable	route	/variable	limit,path,verbs
+print(variable, new Plugin().name, Color.Red)    --> 1		0

@@ -191,6 +191,116 @@ public sealed class SideTests
     [InlineData("@side(\"clinet\")")]
     public void ASideThatDoesNotExistIsReported(string annotation) => Assert.Single(Errors($"{annotation}\nlocal function f(): nil\nend\nprint(f)\n"));
 
+    private const string OverloadedHost = """
+        declare class Entity
+            @side(server)
+            constructor(id: number)
+            @side(client)
+            constructor(name: string)
+        end
+        """;
+
+    private static List<string> ErrorsWithHost(string declarations, string source, string side)
+    {
+        var build = ProjectBuild.Run(config =>
+        {
+            config.Globals = ["types.d.neb"];
+            config.Sides["src/client/**"] = ["client", "shared"];
+            config.Sides["src/server/**"] = ["server", "shared"];
+        }, ("types.d.neb", declarations), ($"src/{side}/main.neb", source));
+        return build.Errors.Select(error => $"{error.Span.StartLn}: {error.Message}").ToList();
+    }
+
+    [Theory]
+    [InlineData("client", "1", "server")]
+    [InlineData("server", "\"a\"", "client")]
+    public void EachOverloadOfAConstructorHasItsOwnSide(string side, string argument, string other)
+    {
+        var expected = $"Symbol 'Entity.constructor' is {other}-side only";
+        var fitting = side == "client" ? "\"a\"" : "1";
+
+        Assert.Empty(ErrorsWithHost(OverloadedHost, $"print(new Entity({fitting}))\n", side));
+        Assert.Contains(expected, Assert.Single(ErrorsWithHost(OverloadedHost, $"print(new Entity({argument}))\n", side)));
+        Assert.Contains("3: " + expected, Assert.Single(ErrorsWithHost(OverloadedHost, $"class Prop extends Entity\n    constructor()\n        super({argument})\n    end\nend\nprint(Prop)\n", side)));
+        Assert.Contains(expected, Assert.Single(ErrorsWithHost(OverloadedHost, $"class Prop extends Entity\nend\nprint(new Prop({argument}))\n", side)));
+    }
+
+    private const string Extensions = """
+        export class Box
+            v: number = 1
+        end
+        export extend Box
+            @side(server)
+            function open(): number
+                return self.v
+            end
+            @side(server)
+            operator +(other: number): number
+                return self.v + other
+            end
+            @side(server)
+            operator #(): number
+                return self.v
+            end
+        end
+        @side(server)
+        export extend string
+            function crypt(): string
+                return self
+            end
+            get secret(): string
+                return self
+            end
+            @side(client)
+            get shown(): string
+                return self
+            end
+        end
+        """;
+
+    [Theory]
+    [InlineData("Box.open", "print(new Box():open())")]
+    [InlineData("Box.operator +", "print(new Box() + 1)")]
+    [InlineData("Box.operator #", "print(#new Box())")]
+    [InlineData("string.crypt", "print((\"a\"):crypt())")]
+    [InlineData("string.secret", "print((\"a\").secret)")]
+    public void AnExtensionMemberOfTheServerIsReported(string member, string use)
+    {
+        var source = $"import {{ Box }} from \"extensions\"\nprint(new Box(), (\"a\"):upper())\n{use}\n";
+
+        Assert.Contains($"3: Symbol '{member}' is server-side only", Assert.Single(Errors(source, others: ("src/extensions.neb", Extensions))));
+        Assert.Empty(Errors(source, "src/server/main.neb", ("src/extensions.neb", Extensions)));
+    }
+
+    [Fact]
+    public void AnExtensionMemberMayHaveAnotherSideThanItsBlock() =>
+        Assert.Empty(Errors("import { Box } from \"extensions\"\nprint(new Box(), (\"a\").shown)\n", others: ("src/extensions.neb", Extensions)));
+
+    [Theory]
+    [InlineData("@side(servr) declare function kick(): nil\n", DiagnosticCode.ErrUnknownSideName)]
+    [InlineData("@side() declare class Lobby end\n", DiagnosticCode.ErrAnnotationArgMissing)]
+    [InlineData("declare class Lobby\n    @side(servr)\n    name: string\nend\n", DiagnosticCode.ErrUnknownSideName)]
+    [InlineData("declare module \"lobby\"\n    @side(servr)\n    function open(): nil\nend\n", DiagnosticCode.ErrUnknownSideName)]
+    [InlineData("@nope declare class Lobby end\n", DiagnosticCode.ErrUnknownAnnotation)]
+    [InlineData("@overrideIs(5) declare class Lobby end\n", DiagnosticCode.ErrAnnotationArgTypeMismatch)]
+    public void AnnotationsInDeclarationFilesAreChecked(string declaration, DiagnosticCode code)
+    {
+        var build = ProjectBuild.Run(config => config.Globals = ["types.d.neb"], ("types.d.neb", declaration), ("src/main.neb", "print(1)\n"));
+
+        var error = Assert.Single(build.Errors);
+        Assert.Equal(code, error.Code);
+        Assert.EndsWith("types.d.neb", error.Span.File);
+    }
+
+    [Fact]
+    public void AnnotationsInDeclarationFilesOfPackagesConcernTheirAuthors()
+    {
+        var build = ProjectBuild.Run(config => config.Globals = ["nebra_modules/host/types.d.neb"],
+            ("nebra_modules/host/types.d.neb", "@side(servr) declare function kick(): nil\n"), ("src/main.neb", "kick()\n"));
+
+        Assert.Empty(build.Errors);
+    }
+
     [Fact]
     public void ASideMayBeWrittenAsText() =>
         Assert.Single(Errors("@side(\"server\")\nlocal function f(): nil\nend\nprint(f)\n"));

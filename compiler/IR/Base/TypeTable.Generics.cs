@@ -93,10 +93,10 @@ public sealed partial class TypeTable
             instance.ReflectionId = definition.ReflectionId;
             instance.SharesName = definition.SharesName;
             instance.DeclaredAt = definition.DeclaredAt;
-            instance.ConstructorSide = definition.ConstructorSide;
             instance.BaseClass = definition.BaseClass == null ? null : Substitute(definition.BaseClass, map) as ClassType;
             instance.ConstructorType = definition.ConstructorType == null ? null : (FunctionType)Substitute(definition.ConstructorType, map);
             Replace(instance.ConstructorOverloads, definition.ConstructorOverloads.Select(constructor => (FunctionType)Substitute(constructor, map)));
+            Replace(instance.ConstructorSides, definition.ConstructorSides);
             Replace(instance.LocalConstructors, definition.LocalConstructors.Select(constructor => (FunctionType)Substitute(constructor, map)));
 
             Replace(instance.Interfaces, definition.Interfaces.Select(iface => Substitute(iface, map)).OfType<InterfaceType>());

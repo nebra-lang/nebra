@@ -1,3 +1,4 @@
+using Nebra.Compiler.Annotations;
 using Nebra.Configuration;
 using Nebra.IR;
 using Type = Nebra.IR.Type;
@@ -124,13 +125,13 @@ internal sealed partial class ModuleEmitter
                 Record(NamedId(type), EnumEntry(declaration, type));
                 break;
             case FunctionDecl declaration:
-                RecordFunction(declaration.NamePath[0], declaration.Annotations);
+                RecordFunction(declaration.NamePath[0], declaration);
                 break;
             case LocalFunctionDecl declaration:
-                RecordFunction(declaration.Name, declaration.Annotations);
+                RecordFunction(declaration.Name, declaration);
                 break;
             case LocalDecl declaration:
-                foreach (var variable in declaration.Variables) RecordVariable(variable.Name);
+                foreach (var variable in declaration.Variables) RecordVariable(variable.Name, declaration);
                 break;
         }
     }
@@ -185,7 +186,7 @@ internal sealed partial class ModuleEmitter
         if (type.Interfaces.Count > 0) entry.Add("interfaces = " + LuaList(type.Interfaces.Select(implemented => LuaString.Quote(NamedId(implemented)))));
         entry.Add("fields = " + LuaList(FieldDescriptors(declaration.Fields, type)));
         entry.Add("methods = " + LuaList(MethodDescriptors(declaration.Methods, type)));
-        AddAnnotations(entry, declaration.Annotations);
+        AddAnnotations(entry, declaration);
         entry.Add($"ref = {ResolveName(declaration.Name)}");
         return entry;
     }
@@ -194,12 +195,19 @@ internal sealed partial class ModuleEmitter
     {
         var entry = new List<string> { $"name = {LuaString.Quote(type.Name)}", "kind = \"interface\"" };
         if (type.BaseInterfaces.Count > 0) entry.Add("bases = " + LuaList(type.BaseInterfaces.Select(parent => LuaString.Quote(NamedId(parent)))));
-        entry.Add("fields = " + LuaList(type.Fields.Select(field => $"{{ name = {LuaString.Quote(field.Key)}, type = {TypeDescriptor(field.Value.Type)} }}")));
+        entry.Add("fields = " + LuaList(type.Fields.Select(field => InterfaceFieldDescriptor(field.Key, field.Value.Type, declaration))));
         entry.Add("methods = " + LuaList(type.Methods
             .Where(method => !method.Key.StartsWith("__", StringComparison.Ordinal))
-            .Select(method => MethodDescriptor(method.Key, method.Value, hasSelf: false, [], []))));
-        AddAnnotations(entry, declaration.Annotations);
+            .Select(method => MethodDescriptor(method.Key, method.Value, hasSelf: false, [], declaration.Methods.FirstOrDefault(declared => declared.Name.Name == method.Key)))));
+        AddAnnotations(entry, declaration);
         return entry;
+    }
+
+    private string InterfaceFieldDescriptor(string name, Type type, InterfaceDecl declaration)
+    {
+        var entry = new List<string> { $"name = {LuaString.Quote(name)}", $"type = {TypeDescriptor(type)}" };
+        AddAnnotations(entry, declaration.Fields.FirstOrDefault(field => field.Name.Name == name));
+        return $"{{ {string.Join(", ", entry)} }}";
     }
 
     private List<string> EnumEntry(EnumDecl declaration, EnumType type)
@@ -208,40 +216,44 @@ internal sealed partial class ModuleEmitter
         {
             $"name = {LuaString.Quote(type.Name)}",
             "kind = \"enum\"",
-            "members = " + LuaList(type.Members.Select(member => $"{{ name = {LuaString.Quote(member.Name)}, value = {ConstantText(member.Value)} }}")),
+            "members = " + LuaList(type.Members.Select(member => MemberDescriptor(member.Name, member.Value, declaration))),
         };
-        AddAnnotations(entry, declaration.Annotations);
+        AddAnnotations(entry, declaration);
         entry.Add($"ref = {ResolveName(declaration.Name)}");
         return entry;
+    }
+
+    private string MemberDescriptor(string name, object? value, EnumDecl declaration)
+    {
+        var entry = new List<string> { $"name = {LuaString.Quote(name)}", $"value = {ConstantText(value)}" };
+        AddAnnotations(entry, declaration.Members.FirstOrDefault(member => member.Name.Name == name));
+        return $"{{ {string.Join(", ", entry)} }}";
     }
 
     /// <summary>
     /// Records a function under its name. Overloads share one entry, which describes the first of
     /// them and refers to the function picking among all.
     /// </summary>
-    private void RecordFunction(NameRef name, List<Annotation> annotations)
+    private void RecordFunction(NameRef name, IAnnotated declaration)
     {
         if (FunctionTypeOf(name) is not { } type || !_recordedFunctions.Add(name.Name)) return;
 
         var entry = new List<string> { $"name = {LuaString.Quote(name.Name)}", "kind = \"function\"", Signature(type, hasSelf: false) };
-        AddAnnotations(entry, annotations);
+        AddAnnotations(entry, declaration);
         entry.Add($"ref = {ResolveName(name)}");
         Record(LocalId(name.Name), entry);
     }
 
     private readonly HashSet<string> _recordedFunctions = new(StringComparer.Ordinal);
 
-    private void RecordVariable(NameRef name)
+    private void RecordVariable(NameRef name, LocalDecl declaration)
     {
         if (!pkg.Syms.GetByID(name.Sym, out var symbol) || !ctx.Types.GetByID(symbol.Type, out var type)) return;
 
-        Record(LocalId(name.Name),
-        [
-            $"name = {LuaString.Quote(name.Name)}",
-            "kind = \"variable\"",
-            $"type = {TypeDescriptor(type)}",
-            $"ref = function() return {ResolveName(name)} end",
-        ]);
+        var entry = new List<string> { $"name = {LuaString.Quote(name.Name)}", "kind = \"variable\"", $"type = {TypeDescriptor(type)}" };
+        AddAnnotations(entry, declaration);
+        entry.Add($"ref = function() return {ResolveName(name)} end");
+        Record(LocalId(name.Name), entry);
     }
 
     private IEnumerable<string> FieldDescriptors(List<ClassFieldNode> fields, ClassType type)
@@ -253,7 +265,7 @@ internal sealed partial class ModuleEmitter
             var entry = new List<string> { $"name = {LuaString.Quote(field.Name.Name)}", $"type = {TypeDescriptor(declared.Type)}" };
             if (field.DefaultValue != null) entry.Add("hasDefault = true");
             if (field.IsProtected) entry.Add("isProtected = true");
-            AddAnnotations(entry, field.Annotations);
+            AddAnnotations(entry, field);
             yield return $"{{ {string.Join(", ", entry)} }}";
         }
     }
@@ -279,15 +291,15 @@ internal sealed partial class ModuleEmitter
             if (method.IsAbstract) flags.Add("isAbstract = true");
             if (method.IsOverride) flags.Add("isOverride = true");
             if (method.IsAsync) flags.Add("isAsync = true");
-            yield return MethodDescriptor(method.Name.Name, function, hasSelf: !method.IsStatic, flags, method.Annotations);
+            yield return MethodDescriptor(method.Name.Name, function, hasSelf: !method.IsStatic, flags, method);
         }
     }
 
-    private string MethodDescriptor(string name, FunctionType function, bool hasSelf, List<string> flags, List<Annotation> annotations)
+    private string MethodDescriptor(string name, FunctionType function, bool hasSelf, List<string> flags, IAnnotated? declaration)
     {
         var entry = new List<string> { $"name = {LuaString.Quote(name)}", Signature(function, hasSelf) };
         entry.AddRange(flags);
-        AddAnnotations(entry, annotations);
+        AddAnnotations(entry, declaration);
         return $"{{ {string.Join(", ", entry)} }}";
     }
 
@@ -352,19 +364,38 @@ internal sealed partial class ModuleEmitter
         _ => LuaTypeName(type) ?? "any",
     };
 
-    private void AddAnnotations(List<string> entry, List<Annotation> annotations)
+    /// <summary>
+    /// Adds the annotations of <paramref name="declaration"/> in the order they are written. One
+    /// that left an annotation of its own name for reflection is only listed as that.
+    /// </summary>
+    private void AddAnnotations(List<string> entry, IAnnotated? declaration)
     {
-        if (annotations.Count == 0) return;
+        if (declaration == null) return;
 
-        entry.Add("annotations = " + LuaList(annotations.Select(annotation =>
-        {
-            var arguments = annotation.Args.Select(argument => (argument.Name != null ? argument.Name + " = " : "") + AnnotationValue(argument.Value));
-            return $"{{ name = {LuaString.Quote(annotation.Name.Name)}, args = {LuaList(arguments)} }}";
-        })));
+        var remaining = declaration.Annotations;
+        var annotations = AppliedAnnotations.In(ctx).On(declaration)
+            .Where(applied => remaining.All(annotation => annotation.Name.Name != applied.Name))
+            .Select(applied => (applied.Span, applied.Name, Arguments: AnnotationValue(applied.Arguments)))
+            .Concat(remaining.Select(annotation => (annotation.Span, annotation.Name.Name, Arguments: LuaList(annotation.Args.Select(AnnotationArgument)))))
+            .OrderBy(annotation => (annotation.Span.StartLn, annotation.Span.StartCol))
+            .Select(annotation => $"{{ name = {LuaString.Quote(annotation.Name)}, args = {annotation.Arguments} }}")
+            .ToList();
+        if (annotations.Count > 0) entry.Add("annotations = " + LuaList(annotations));
     }
 
-    private string AnnotationValue(Expr value) =>
-        _folder.TryFold(value, out var constant) ? ConstantText(constant.Value) : value is NumberLiteralExpr number ? NumberText(number) : "nil";
+    private string AnnotationArgument(AnnotationArg argument) =>
+        (argument.Name != null ? FieldKey(argument.Name) + " = " : "") + (AnnotationArguments.TryFold(argument.Value, out var value) ? AnnotationValue(value) : "nil");
+
+    /// <summary>The Lua for an argument of an annotation as <see cref="AnnotationArguments.TryFold"/> reads it.</summary>
+    private string AnnotationValue(object? value) => value switch
+    {
+        byte[] bytes => ConstantText(LuaString.FromLua(bytes)),
+        List<object?> list => LuaList(list.Select(AnnotationValue)),
+        IReadOnlyDictionary<string, object?> fields => LuaList(fields.Where(field => field.Value != null).Select(field => $"{FieldKey(field.Key)} = {AnnotationValue(field.Value)}")),
+        _ => ConstantText(value),
+    };
+
+    private static string FieldKey(string name) => LuaCode.IsVariableName(name) && !LuaLimits.Keywords.Contains(name) ? name : $"[{LuaString.Quote(name)}]";
 
     private static string LuaList(IEnumerable<string> items)
     {

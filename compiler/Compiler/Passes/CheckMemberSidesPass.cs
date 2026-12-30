@@ -8,8 +8,8 @@ namespace Nebra.Compiler.Passes;
 /// <summary>
 /// Per-file pass that enforces <c>@side</c> on the members of classes and interfaces, reporting
 /// <see cref="DiagnosticCode.ErrSymbolWrongSide"/> for one the file cannot reach. Runs after
-/// <see cref="InferTypesPass"/>, which knows the type of every receiver and reports the operators
-/// itself, as it picks their overloads.
+/// <see cref="InferTypesPass"/>, which knows the type of every receiver and reports the operators,
+/// constructors and extension members itself, as it picks them.
 /// </summary>
 /// <remarks>
 /// Companion to <see cref="CheckSidesPass"/>, which handles the names of symbols. Both do nothing
@@ -50,13 +50,6 @@ public sealed class CheckMemberSidesPass()
                 break;
             case MethodCallExpr call:
                 ReportsMember(ctx, TypeOf(ctx, call), call.MethodName.Name, call.MethodName.Span, isClass: false, MemberKind.Setter, fileMask);
-                break;
-            case NewExpr creation when ctx.Pkg!.Syms.GetByID(creation.ClassName.Sym, out var symbol) && ctx.Pkg.Types.GetByID(symbol.Type, out var type):
-                CheckConstructor(ctx, type, creation.ClassName.Span, fileMask);
-                break;
-            case ClassDecl { BaseClass: { } baseClass, Constructors: var constructors } when ctx.Pkg!.Syms.GetByID(baseClass.Sym, out var symbol) && ctx.Pkg.Types.GetByID(symbol.Type, out var type):
-                foreach (var call in constructors.SelectMany(constructor => constructor.Body).OfType<ExprStmt>().Select(statement => statement.Expression).OfType<SuperCallExpr>())
-                    CheckConstructor(ctx, type, call.Span, fileMask);
                 break;
         }
 
@@ -125,12 +118,6 @@ public sealed class CheckMemberSidesPass()
             _ => [],
         };
         return [sides.GetValueOrDefault(member.Name, Side.All)];
-    }
-
-    private static void CheckConstructor(PassContext ctx, Type type, TextSpan span, Side fileMask)
-    {
-        if (Definition(type) is ClassType classType && !classType.ConstructorSide.IsAccessibleFrom(fileMask))
-            Report(ctx, span, $"{classType.Name}.constructor", classType.ConstructorSide, fileMask);
     }
 
     /// <summary>The class or interface behind a type that may be <c>nil</c> or has type arguments.</summary>

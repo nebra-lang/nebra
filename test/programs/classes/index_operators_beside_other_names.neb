@@ -1,0 +1,46 @@
+local rawset = 5
+class M
+    z: number? = nil
+    operator []=(k: string, v: number)
+        print("op", k, v)
+    end
+end
+local m = new M()
+m.z = 3
+print(m.z, rawset)    --> 3	5
+m["y"] = 4    --> op	y	4
+
+class t
+    values: any = {}
+    operator [](key: string): any return self.values[key] end
+    operator []=(key: string, value: any) self.values[key] = value end
+end
+local first = new t()
+first["a"] = 1
+print(first["a"])    --> 1
+
+class k
+    values: any = {}
+    get size(): number return 7 end
+    operator [](key: string): any return self.values[key] end
+    operator []=(key: string, value: any) self.values[key] = value end
+end
+local second = new k()
+second["b"] = 2
+print(second["b"], second.size)    --> 2	7
+
+class v
+    stored: any = {}
+    x: number = 1
+    operator []=(key: string, value: any) self.stored[key] = value end
+end
+local third = new v()
+third["c"] = 3
+third.x = 2
+print(third.stored["c"], third.x)    --> 3	2
+
+class self_
+    values: any = {}
+    operator [](key: string): any return self.values[key] end
+end
+print(new self_()["nothing"])    --> nil

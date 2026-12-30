@@ -1,0 +1,14 @@
+export local annotation = {
+    targets = { "Class", "Function", "Interface", "Enum", "Variable", "ClassMethod", "ClassField", "InterfaceField", "InterfaceMethod", "EnumMember" },
+    params = {
+        path = { type = "string", required = true },
+        verbs = { type = "table", default = { "GET", "HEAD" } },
+        limit = { type = "number", default = 1.5 },
+        note = { type = "string", required = false }
+    }
+}
+
+export function apply(target, args)
+    args.path = "changed"
+    return target
+end
