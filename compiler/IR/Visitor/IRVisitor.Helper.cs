@@ -279,7 +279,7 @@ internal partial class IRVisitor
 
     private List<Expr> VisitArgsContent(NebraParser.ArgsContext ctx)
     {
-        if (ctx is NebraParser.ParenArgsContext { Parent: NebraParser.DirectCallContext or NebraParser.CallSuffixContext } call)
+        if (ctx is NebraParser.ParenArgsContext { Parent: NebraParser.CallSuffixContext } call)
             ReportCallOnNextLine(call);
 
         return ctx switch
@@ -307,17 +307,25 @@ internal partial class IRVisitor
             diag.Report(SpanFromTerm(call.LPAREN()), DiagnosticCode.WrnCallOnNextLine);
     }
 
-    private Expr BuildSuffixChain(NebraParser.VarOrExpContext varOrExp, NebraParser.SuffixContext[] suffixes)
+    /// <summary>
+    /// The chain of accesses and calls that starts with <paramref name="receiver"/>. A number literal,
+    /// such as in <c>1.hour</c>, is kept in parentheses, the only form in which Lua lets a number be
+    /// indexed or called on.
+    /// </summary>
+    private Expr BuildSuffixChain(ParserRuleContext receiver, ParserRuleContext[] suffixes)
     {
-        Descend(suffixes.Length, varOrExp);
-        var result = BuildSuffixChain(ExpressionOf(varOrExp), suffixes);
+        Descend(suffixes.Length, receiver);
+        var start = ExpressionOf(receiver);
+        if (receiver is NebraParser.NumberContext) start = new ParenExpr(NewNodeID, start.Span, start);
+        var result = suffixes.Aggregate(start, WrapWithSuffix);
         _depth -= suffixes.Length;
         return result;
     }
 
-    private Expr BuildSuffixChain(Expr start, NebraParser.SuffixContext[] suffixes) => suffixes.Aggregate(start, WrapWithSuffix);
+    private static ParserRuleContext[] SuffixesIn(NebraParser.SuffixContext[] suffixes)
+        => [.. suffixes.Select(suffix => suffix.access() ?? (ParserRuleContext?)suffix.invocation()).OfType<ParserRuleContext>()];
 
-    private Expr WrapWithSuffix(Expr obj, NebraParser.SuffixContext suffix)
+    private Expr WrapWithSuffix(Expr obj, ParserRuleContext suffix)
     {
         TextSpan Span(ParserRuleContext ctx) => TextSpan.Combine(obj.Span, SpanFromCtx(ctx));
 

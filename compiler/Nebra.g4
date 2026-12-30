@@ -936,6 +936,7 @@ unaryOp
 
 prefixExp
     : varOrExp suffix*
+    | number suffix+
     ;
 
 varOrExp
@@ -943,17 +944,24 @@ varOrExp
     | LPAREN expr RPAREN                                        # ParenVarOrExp
     | NEW NAME LPAREN exprList? RPAREN                          # NewVarOrExp
     | SUPER COLON memberName args                               # SuperMethodVarOrExp
-    | number                                                    # NumberVarOrExp
     ;
 
 suffix
+    : access
+    | invocation
+    ;
+
+access
     : DOT memberName                                            # DotSuffix
     | QDOT memberName                                           # OptDotSuffix
     | LBRACK expr RBRACK                                        # IndexSuffix
-    | COLON memberName args                                     # MethodCallSuffix
+    | BANG                                                      # NonNilSuffix
+    ;
+
+invocation
+    : COLON memberName args                                     # MethodCallSuffix
     | args                                                      # CallSuffix
     | QMARK args                                                # OptCallSuffix
-    | BANG                                                      # NonNilSuffix
     ;
 
 // A name after '.' or ':' and the key of a table field. Lua has none of Nebra's own keywords,
@@ -977,11 +985,12 @@ var
 
 // --- Function Calls ---
 
+// A call used as a statement ends with an invocation and takes every one that follows, as in Lua:
+// `f(1)(2):m(3)` is one statement, also with a line break in front of a parenthesis.
+
 functionCall
-    : varOrExp suffix* args                                     # DirectCall
-    | varOrExp suffix* COLON memberName args                    # MethodCall
+    : (varOrExp | number) (access* invocation)+                 # CallChain
     | SUPER COLON memberName args                               # SuperMethodCall
-    | varOrExp suffix* QMARK args                               # OptionalCall
     ;
 
 // --- Call Arguments ---

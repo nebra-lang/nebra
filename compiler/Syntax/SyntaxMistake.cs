@@ -93,7 +93,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         if (HintForOtherLanguage(token, previous, startsLine) is { } hint) return Unexpected($"unexpected {found}", hint);
 
         var description = expected.Count == 1 && expected.Contains(TokenConstants.EOF) && end != null ? $"`{end}`" : Describe(expected);
-        if (description == null) return Unexpected($"unexpected {found}", HintForOpenBracket(parser, error as NoViableAltException));
+        if (description == null || startsLine && ClosesOnlyBracket(expected))
+            return Unexpected($"unexpected {found}", HintForOpenBracket(parser, error as NoViableAltException));
 
         return message.StartsWith("missing", StringComparison.Ordinal)
             ? Unexpected($"missing {description}", $"insert {description} before {found}")
@@ -248,6 +249,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
 
     private static bool FollowsReturn(ParserRuleContext? context)
     {
+        if (context?.children is [.., NebraParser.BlockContext last] && last.returnStat() != null) return true;
+
         for (; context != null && OpenBracket(context) == null; context = context.Parent as ParserRuleContext)
         {
             switch (context)
@@ -275,6 +278,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         return previous != null && NamedByNextToken.Contains(previous.Type)
             || expected.Contains(NebraParser.NAME) && !expected.Contains(NebraParser.LOCAL) && !expected.Contains(NebraParser.NOT);
     }
+
+    private static bool ClosesOnlyBracket(IntervalSet expected) => expected.Count == 1 && ClosingBrackets.ContainsValue(expected.MinElement);
 
     /// <summary>Names the bracket that is open where the parser stopped.</summary>
     private static string? HintForOpenBracket(Parser parser, NoViableAltException? error)

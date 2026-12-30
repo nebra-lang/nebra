@@ -1,0 +1,48 @@
+local object: any
+object = {
+    m = function(self: any, value: any): any
+        print("m", value)
+        return function(argument: any): any
+            print("inner", argument)
+            return self
+        end
+    end,
+}
+local function f(first: any): any
+    print("f", first)
+    return function(second: any): any
+        print("call", second)
+        return object
+    end
+end
+
+f(1)(2):m(3)
+--> f	1
+--> call	2
+--> m	3
+object:m(1)(2):m(3)(4).m(object, 5)
+--> m	1
+--> inner	2
+--> m	3
+--> inner	4
+--> m	5
+f(1)
+(2):m(3)    --!! W1017
+--> f	1
+--> call	2
+--> m	3
+object.m(object, 1)(2):m(3);
+(object):m(4)
+--> m	1
+--> inner	2
+--> m	3
+--> m	4
+f "text" "argument":m "last"
+--> f	text
+--> call	argument
+--> m	last
+f?(5)(6):m(7)?(8)
+--> f	5
+--> call	6
+--> m	7
+--> inner	8

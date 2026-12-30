@@ -1,0 +1,13 @@
+extend number
+    function times(action: (number) -> nil): nil
+        for i = 1, self do action(i) end
+    end
+    get hours(): number return self * 3600 end
+end
+2:times(function(i: number): nil print(i) end)
+--> 1
+--> 2
+local mut x = 1
+(print)("a number cannot be called", x)    --> a number cannot be called	1
+x = 2
+(print)(x, 1.hours, -2.hours, 3!)    --> 2	3600	-7200	3

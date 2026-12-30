@@ -287,20 +287,13 @@ internal partial class IRVisitor
         => Visit(context.prefixExp());
 
     public override Node VisitPrefixExp(NebraParser.PrefixExpContext context)
-        => BuildSuffixChain(context.varOrExp(), context.suffix());
+        => BuildSuffixChain(context.varOrExp() ?? (ParserRuleContext)context.number(), SuffixesIn(context.suffix()));
 
     public override Node VisitNameVarOrExp(NebraParser.NameVarOrExpContext context)
         => new NameExpr(NewNodeID, SpanFromCtx(context), new NameRef(context.NAME().GetText(), SpanFromTerm(context.NAME())));
 
     public override Node VisitParenVarOrExp(NebraParser.ParenVarOrExpContext context)
         => new ParenExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.expr()));
-
-    /// <summary>
-    /// A number literal followed by a member access, such as <c>1.hour</c>. It is kept in
-    /// parentheses, the only form in which Lua lets a number be indexed or called on.
-    /// </summary>
-    public override Node VisitNumberVarOrExp(NebraParser.NumberVarOrExpContext context)
-        => new ParenExpr(NewNodeID, SpanFromCtx(context), ExpressionOf(context.number()));
 
     #endregion
 
@@ -311,13 +304,13 @@ internal partial class IRVisitor
 
     public override Node VisitFieldVar(NebraParser.FieldVarContext context)
     {
-        var obj = BuildSuffixChain(context.varOrExp(), context.suffix());
+        var obj = BuildSuffixChain(context.varOrExp(), SuffixesIn(context.suffix()));
         return new DotAccessExpr(NewNodeID, SpanFromCtx(context), obj, NameRefFromMember(context.memberName()));
     }
 
     public override Node VisitIndexVar(NebraParser.IndexVarContext context)
     {
-        var obj = BuildSuffixChain(context.varOrExp(), context.suffix());
+        var obj = BuildSuffixChain(context.varOrExp(), SuffixesIn(context.suffix()));
         return new IndexAccessExpr(NewNodeID, SpanFromCtx(context), obj, ExpressionOf(context.expr()));
     }
 
@@ -325,11 +318,8 @@ internal partial class IRVisitor
 
     #region Function Calls
 
-    public override Node VisitDirectCall(NebraParser.DirectCallContext context)
-    {
-        var callee = BuildSuffixChain(context.varOrExp(), context.suffix());
-        return new FunctionCallExpr(NewNodeID, SpanFromCtx(context), callee, VisitArgsContent(context.args()));
-    }
+    public override Node VisitCallChain(NebraParser.CallChainContext context)
+        => BuildSuffixChain(context.varOrExp() ?? (ParserRuleContext)context.number(), [.. context.children.Skip(1).OfType<ParserRuleContext>()]);
 
     public override Node VisitSuperMethodCall(NebraParser.SuperMethodCallContext context)
         => SuperMethodCall(context, context.SUPER(), context.memberName(), context.args());
@@ -346,18 +336,6 @@ internal partial class IRVisitor
         var receiverSpan = SpanFromTerm(super);
         var receiver = new NameExpr(NewNodeID, receiverSpan, new NameRef("self", receiverSpan));
         return new MethodCallExpr(NewNodeID, SpanFromCtx(context), receiver, NameRefFromMember(method), VisitArgsContent(args)) { IsSuper = true };
-    }
-
-    public override Node VisitMethodCall(NebraParser.MethodCallContext context)
-    {
-        var obj = BuildSuffixChain(context.varOrExp(), context.suffix());
-        return new MethodCallExpr(NewNodeID, SpanFromCtx(context), obj, NameRefFromMember(context.memberName()), VisitArgsContent(context.args()));
-    }
-
-    public override Node VisitOptionalCall(NebraParser.OptionalCallContext context)
-    {
-        var callee = BuildSuffixChain(context.varOrExp(), context.suffix());
-        return new FunctionCallExpr(NewNodeID, SpanFromCtx(context), callee, VisitArgsContent(context.args()), isOptional: true);
     }
 
     #endregion

@@ -11,7 +11,7 @@ internal partial class IRVisitor
     public override Node VisitNameConstant(NebraParser.NameConstantContext context)
     {
         var name = NameRefFromTerm(context.NAME());
-        return BuildSuffixChain(new NameExpr(NewNodeID, name.Span, name), context.suffix());
+        return SuffixesIn(context.suffix()).Aggregate<ParserRuleContext, Expr>(new NameExpr(NewNodeID, name.Span, name), WrapWithSuffix);
     }
 
     public override Node VisitParenConstant(NebraParser.ParenConstantContext context)

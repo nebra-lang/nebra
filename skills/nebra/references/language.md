@@ -520,6 +520,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E0002 near a name | reserved word used as a name | rename it |
 | E1001 | name declared twice in a scope, or a built-in redeclared | rename, or assign to the first |
 | E1002 | undeclared name or global | import it, or declare it in a `.d.neb` |
+| E1017 (warning) | a line starting with `(` calls what the line above ends with | end the line above with `;` |
 | E1009 | bitwise operator on 5.1 | arithmetic, a library, or another target |
 | E2001 | type mismatch, often `T \| nil` | narrow through a local, correct the annotation |
 | E2001 mentioning `number[]` | `..` between two numbers built a range | `tostring` or interpolation |
