@@ -107,4 +107,30 @@ public sealed class OutputCleanerTests
         Assert.Null(Clean());
         Assert.True(File.Exists(kept));
     }
+
+    [Fact]
+    public void HiddenEntriesStay()
+    {
+        var repository = Old("out/.git/config");
+        var marker = Old("out/.nojekyll");
+        var stale = Old("out/stale.lua");
+
+        Assert.Null(Clean());
+        Assert.True(File.Exists(repository));
+        Assert.True(File.Exists(marker));
+        Assert.False(File.Exists(stale));
+    }
+
+    [Fact]
+    public void TheOutputOfRemovedSourcesIsDeletedWithItsEmptyDirectories()
+    {
+        var kept = Old("out/area/kept.lua");
+        var removed = new[] { Old("out/area/gone.lua"), Old("out/area/gone.lua.map"), Old("out/other/deep/gone.lua") };
+
+        OutputCleaner.RemoveOutputOf(["area/gone.neb", "other/deep/gone.neb", "never/built.neb"], Path.Combine(_root, "out"));
+
+        Assert.True(File.Exists(kept));
+        Assert.All(removed, path => Assert.False(File.Exists(path)));
+        Assert.False(Directory.Exists(Path.Combine(_root, "out/other")));
+    }
 }
