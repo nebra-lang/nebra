@@ -133,15 +133,12 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// compiler assembly (see Nebra.csproj). Each resource is materialised with a
     /// pseudo path like "&lt;stdlib&gt;/http.d.neb" so diagnostics remain readable.
     /// The base Lua type definitions in <c>std.d.neb</c> can be partially or
-    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>.
+    /// fully suppressed via the <c>[stdlib]</c> section of <c>nebra.toml</c>, and the libraries of
+    /// the embedded runtime, such as <c>json</c>, by name.
     /// </summary>
     private static void LoadEmbeddedStdlibDeclarations(PassContext context, HashSet<string> inSource)
     {
         var stdlib = context.Config.Stdlib;
-        var disabled = stdlib.Disabled.Count > 0
-            ? new HashSet<string>(stdlib.Disabled, StringComparer.Ordinal)
-            : null;
-
         var asm = typeof(ResolveLibsPass).Assembly;
         foreach (var name in asm.GetManifestResourceNames())
         {
@@ -168,7 +165,9 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
                 continue;
             }
 
-            LoadDeclSource(context, $"<stdlib>/{logicalName}", source, isStd ? disabled : null);
+            var library = logicalName[..^".d.neb".Length];
+            var disabled = stdlib.Disabled.Where(entry => isStd || entry.Split('.')[0] == library).ToHashSet(StringComparer.Ordinal);
+            LoadDeclSource(context, $"<stdlib>/{logicalName}", source, disabled);
         }
     }
 
