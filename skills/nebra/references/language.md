@@ -94,7 +94,7 @@ print(lengthOf(nil), label(nil))
 | `if x is T`, type predicates, `match` type patterns | |
 | a branch ending in `error(...)` | |
 
-After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`). So do predicates of function values (`local isText = function(x: any): x is string ... end`), and in `a is number and 1 or #a` the last part knows that `a` is no number.
+After 0.5.25 these narrow as well: `x = x ?? value` and `x = x or value`, `assert(x)`, `guard x ~= nil else ...`, fields as in `if self.field ~= nil`, `type(x) == "string"`, comparing with a literal (`mode == "on"`) and fields that tell the members of a union apart (`shape.kind == "circle"`). So do predicates of function values (`local isText = function(x: any): x is string ... end`), and in `a is number and 1 or #a` the last part knows that `a` is no number. What a test told lasts until the function assigns the variable; a call in between that changes it is not noticed, so test again after such a call.
 
 Up to 0.5.25 copy a field to a local and test the local, and after `guard` or `assert` use `x!` or an `if`.
 
@@ -134,8 +134,10 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Callback parameters are typed by the expected function type, so leave them unannotated.
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
+- After 0.5.25 a tuple or `...T` as the type of a variable, parameter, field or element is E2052: only functions have several results.
+- After 0.5.25 a function, getter, extension member or default method without a return type has the type of what its body returns, with `nil` under `strict_nil` when the body can end without a value. A `match` expression without an arm for every value gets `nil` in its type then as well.
 - `string.match` captures are `string?`, and `tonumber` accepts them.
-- Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Of several overloads with `...` the one with more fitting parameters in front of it is taken. Lua code calls the plain name, never `name__number`.
+- Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Of several overloads with `...` the one with more fitting parameters in front of it is taken. A call that an `any` argument leaves open has the type covering the results of all overloads, or `any`. Lua code calls the plain name, never `name__number`.
 - A function returning `never` must not reach its end.
 - Top-level functions and classes are hoisted, but code that runs while the file loads must come after the definitions it reaches. After 0.5.25 this also holds for enums, imports and the definitions of blocks and functions, and types can be declared in blocks.
 - A local is known from the statement after its declaration on. Functions written above it cannot use it.
@@ -252,7 +254,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
 - Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods. An operator belongs to its left operand, takes no `override`, and `>`, `>=` and `~=` follow from `<`, `<=` and `==`.
 - After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, nothing before 5.3 has `//` and bitwise metamethods, `==` with a value that is no table is always false, and a number given to `operator []` is shifted by `index_base`. `__gc` never runs on 5.1 and LuaJIT.
-- After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number. Elements behind an `operator []` of an extension need an `operator []=` to be assigned or stepped (E2024 without one).
+- After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number, but not on literal types, enums and type parameters (E2001). Elements behind an `operator []` of an extension need an `operator []=` to be assigned or stepped (E2024 without one).
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 - After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports. On a map with string keys `map.name` always reads the key, so extend such a map with methods, not getters (`W4098`).
@@ -565,11 +567,12 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2012 | unknown field of a string or union, after 0.5.25 also of a list: `list.push`, `list.length` | `table.insert(list, value)`, `#list` |
 | E2011 | unknown method, up to 0.5.25 also `s:upper()` | check the name; `string.upper(s)` |
 | E2015 | nothing tells the type under `allow_any = false` | annotate |
-| E2030 | warning: a comparison that is never true, such as a misspelled literal | correct the value, or widen the type |
+| E2030 | warning: a comparison that is never true, such as a misspelled literal or a table and a number | correct the value, or widen the type |
 | E2031 | `for x in list` over a list, table or enum | `ipairs(list)`, `pairs(table)` |
-| E2033 | instance method called on the class | create an object first |
+| E2033 | instance method called on the class, after 0.5.25 also as `Class:method()` | create an object first |
 | E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
 | E2043 | value of an async function used without `await` | `await` it, or pass a function taking the result |
+| E2052 | a tuple or `...T` as the type of one value | the type of the one value, or a table |
 | E3005 | the module has the name of a library of Lua, such as `math` | rename the file or move it into a directory |
 | E3007 | values exported from a file that ends in `return` | drop one of the two |
 | E4022 | type argument does not fit the bound | another type, or a wider bound |

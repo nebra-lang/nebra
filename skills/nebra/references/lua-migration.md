@@ -53,6 +53,7 @@ These compile. Search for each one.
 | subclass method with other parameters or results | up to 0.5.24 an overload, or a wrong type at runtime; an error later | `override` | equal signatures, another name, or composition |
 | `goto` on target 5.1 | the jump is removed up to 0.5.24; an error later | `goto` | a loop, `continue` or a function |
 
+- `"\."`, `"\-"` and other unknown escapes, which Lua 5.1 takes for the plain character, are errors. `\x41`, `\z` and `\u{41}` are escapes on every target, also on 5.1.
 - Both `..` and `+` depend on the static types. Between untyped values they behave as in Lua, so adding annotations to working code can change its result. Check them again after typing.
 - Arithmetic does not make its result a number the compiler knows when an operand has no type: `(x * 2) .. y` still concatenates after 0.5.25. Up to 0.5.25 `x * 2 .. y * 2` in a function without annotations builds a range.
 - `a .. "," .. b` works. `"x" .. a .. b` with numbers `a` and `b` is an error up to 0.5.25, because `a .. b` became a range first; later versions join them.
