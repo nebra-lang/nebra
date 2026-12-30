@@ -7,7 +7,7 @@ description: Write, review, debug and configure Nebra code (.neb, .d.neb, nebra.
 
 Nebra adds types, classes, modules, pattern matching and async to Lua and compiles to plain Lua 5.1 to 5.4 or LuaJIT. Knowledge of Lua or TypeScript is not enough to write it correctly: several constructs look familiar and mean something else.
 
-Verified against Nebra 0.5.24 and the version after 0.5.25; the text names what differs between them. Run `nebra version` first. On another version, trust the compiler over this skill.
+Verified against Nebra 0.5.24 and 0.6.0, the version after 0.5.25; the text names what differs between them. Run `nebra version` first. On another version, trust the compiler over this skill.
 
 ## Which file to read
 
