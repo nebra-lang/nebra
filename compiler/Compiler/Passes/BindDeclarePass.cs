@@ -274,14 +274,14 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
                 break;
             case DeclareFunctionDecl function:
                 if (function is { NamePath: [var signature], MethodName: null })
-                    Declare(scope, signature, SymbolKind.Function, function.ID, AsyncFlag(function.IsAsync) | SymbolFlags.External, function.Annotations);
+                    Declare(scope, signature, SymbolKind.Function, function.ID, AsyncFlag(function.IsAsync) | SymbolFlags.External | ConstantFlags(function.Annotations), function.Annotations);
                 BindFunction(function.ID, scope, function.TypeParams, function.Parameters, function.ReturnType);
                 break;
             case LocalDecl local:
                 BindLocal(local, scope);
                 break;
             case DeclareVariableDecl variable:
-                Declare(scope, variable.Name, SymbolKind.Variable, variable.ID, SymbolFlags.External, variable.Annotations);
+                Declare(scope, variable.Name, SymbolKind.Variable, variable.ID, SymbolFlags.External | ConstantFlags(variable.Annotations), variable.Annotations);
                 break;
             case DeclareModuleDecl module:
                 var moduleScope = BindModule(module, scope);
@@ -504,6 +504,10 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     #region Symbols
 
     private static SymbolFlags AsyncFlag(bool isAsync) => isAsync ? SymbolFlags.Async : SymbolFlags.None;
+
+    /// <summary>The flags of a declared variable or function that a generated declaration marks as a constant of its module.</summary>
+    private SymbolFlags ConstantFlags(List<Annotation> annotations) =>
+        BuiltinAnnotations.IsCompiledWith(annotations, BuiltinAnnotations.Constant) ? Frozen(SymbolFlags.Const | SymbolFlags.Immutable) : SymbolFlags.None;
 
     private static SymbolFlags ExternalFlag(bool isDeclared) => isDeclared ? SymbolFlags.External : SymbolFlags.None;
 

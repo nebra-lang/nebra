@@ -1,0 +1,5 @@
+export local MAX <const>, step = 5, 1
+export local LIMITS <const> = { low = 1 }
+export local double <const> = function(value: number): number return value * 2 end
+export local mut count = 0
+export local plain = 1

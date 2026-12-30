@@ -21,6 +21,10 @@ import join from "toolbox/returned/overloaded"
 import passed from "toolbox/returned/passed"
 import { Counter as Named } from "toolbox/returned/class"
 import * as functions from "toolbox/util/functions"
+import { MAX, NAMES, half, STEP, changed, open } from "toolbox/util/constants"
+import * as constants from "toolbox/util/constants"
+import { HIGHEST } from "toolbox"
+import * as toolbox from "toolbox"
 import variadic from "toolbox/util/variadic"
 import "toolbox/util/extensions"
 
@@ -172,3 +176,12 @@ functions.missing()
 local wrongPick: string = functions.pick(1)
 variadic.log(1)
 print(Named)
+MAX = 6
+NAMES = {}
+half = nil
+HIGHEST = 6
+constants.MAX = 6
+constants.half = nil
+toolbox.HIGHEST++
+NAMES[1], STEP, changed, open = "other", 2, 3, 4
+constants.STEP, constants.changed, constants.open = 2, 3, 4

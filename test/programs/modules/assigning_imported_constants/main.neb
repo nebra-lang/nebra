@@ -1,0 +1,38 @@
+import { MAX, MAX as LIMIT, step, LIMITS, double, count, plain } from "limits"
+import * as limits from "limits"
+import { HIGHEST } from "passed"
+import * as passed from "passed"
+import returned from "returned"
+
+MAX = 6    --!! E2009
+MAX++    --!! E2009
+LIMIT, plain = 6, 2    --!! E2009
+HIGHEST = 6    --!! E2009
+LIMITS = { low = 2 }    --!! E2009
+double = function(value: number): number return value end    --!! E2009
+limits.MAX = 6    --!! E2009
+limits.MAX++    --!! E2009
+limits.double = function(value: number): number return value end    --!! E2009
+function limits.double(value: number): number return value end    --!! E2009
+passed.MAX = 6    --!! E2009
+passed.HIGHEST = 6    --!! E2009
+
+do
+    import { MAX as inner } from "passed"
+    inner = 1    --!! E2009
+end
+
+LIMITS.low = 2
+limits.LIMITS.low = 3
+step = 2
+count = 1
+plain = 2
+limits.step = 2
+limits.count = 1
+limits.plain = 2
+passed.count = 1
+passed.plain = 2
+returned = 2
+
+local mut highest = MAX
+highest = highest + 1

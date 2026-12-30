@@ -27,7 +27,8 @@ public static class BuiltinAnnotations
     /// Written into generated declarations: Nebra compiled the Lua of the class, interface or enum,
     /// so code using it is compiled the way it is beside its source. On a method of an interface it
     /// names the export holding the default implementation. Further arguments tell more about the
-    /// generated code: <see cref="Initializer"/> and <see cref="Qualified"/>.
+    /// generated code: <see cref="Initializer"/> and <see cref="Qualified"/>. On a variable it only
+    /// says that it is a <see cref="Constant"/>.
     /// </summary>
     public const string Compiled = "compiled";
 
@@ -39,6 +40,9 @@ public static class BuiltinAnnotations
 
     /// <summary>An argument of <c>@compiled</c> on a type that <see cref="Type.SharesName">shares its name</see> with another one of the library.</summary>
     public const string Qualified = "qualified";
+
+    /// <summary>An argument of <c>@compiled</c> on a variable that is declared with <c>&lt;const&gt;</c> or <c>&lt;close&gt;</c>, so importers cannot assign to it.</summary>
+    public const string Constant = "constant";
 
     /// <summary>
     /// The named argument of <c>@compiled</c> on a type that another library keeps to itself and that

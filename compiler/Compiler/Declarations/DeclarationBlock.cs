@@ -248,7 +248,7 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
     /// </summary>
     private void WriteVariable(StringBuilder text, PackageContext package, Decl declaration, string prefix, NameRef variable, List<Annotation> annotations)
     {
-        WriteHeader(text, _indent, declaration.Doc, annotations);
+        WriteHeader(text, _indent, declaration.Doc, annotations, ConstantMark(package, declaration, variable));
         text.Append(_indent).Append(prefix);
         WriteVariable(text, variable.Name, TypeOf(package, variable));
     }
@@ -473,6 +473,15 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         return arguments.Count == 0 ? null : $"@{BuiltinAnnotations.Compiled}({string.Join(", ", arguments)})";
     }
 
+    /// <summary>The mark of a variable that nobody can assign to, so importers are told that as they are beside its source.</summary>
+    private string? ConstantMark(PackageContext package, Decl declaration, NameRef variable)
+    {
+        if (!package.Syms.GetByID(variable.Sym, out var symbol) || !symbol.Flags.HasFlag(SymbolFlags.Const)) return null;
+
+        var module = BuiltinAnnotations.ExtractCompiled(AnnotationsOf(declaration)) ?? ReflectionRegistry.Namespace(context, declaration.Span.File);
+        return $"@{BuiltinAnnotations.Compiled}({LuaString.Quote(module)}, {LuaString.Quote(BuiltinAnnotations.Constant)})";
+    }
+
     /// <summary>
     /// The mark of a method classes need not implement, with the name its module exports the
     /// default implementation by.
@@ -513,6 +522,8 @@ internal sealed class DeclarationBlock(PassContext context, DeclarationGenerator
         ClassDecl declared => declared.Annotations,
         InterfaceDecl declared => declared.Annotations,
         EnumDecl declared => declared.Annotations,
+        DeclareVariableDecl declared => declared.Annotations,
+        DeclareFunctionDecl declared => declared.Annotations,
         _ => [],
     };
 

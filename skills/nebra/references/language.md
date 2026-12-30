@@ -67,7 +67,7 @@ total = total + count
 - `{ meta __call: (any, number) -> string }` types what a table has through its metatable. After 0.5.25 such a table can be called, and `meta __index`, `__newindex` and the operators (`__add`, `__len`, `__eq`, ...) check their operands. The first parameter is the table itself.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on. After 0.5.25 that covers loop variables (`local mut target = player` to change the object) and imported names, unless the module exports them as `local mut`.
-- `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
+- `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. There an exported `<const>` cannot be assigned by importers either (`MAX = 6`, `limits.MAX = 6`). Parameters stay mutable.
 
 ## 3. Nil handling and narrowing
 
@@ -561,7 +561,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2004 | too few or too many arguments | mark the parameter `T?` or give a default; remove the argument |
 | E2006 | possibly nil under `strict_nil` | narrow, `?.`, `??` |
 | E2007 | match misses cases | handle each variant |
-| E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
+| E2009 | assignment to an immutable local, loop variable, import or imported constant | `local mut`, for the last two as a copy |
 | E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
 | E200E | a function with a return type can reach its end, or after 0.5.25 a `return` or `guard` without a value | return a value on every way, or add the missing `case` |
 | E2012 | unknown field of a string or union, after 0.5.25 also of a list: `list.push`, `list.length` | `table.insert(list, value)`, `#list` |

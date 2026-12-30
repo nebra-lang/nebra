@@ -1,0 +1,6 @@
+--- The largest size.
+export local MAX <const>: number, STEP = 5, 1
+export local NAMES <const>: string[] = { "first" }
+export local half <const> = function(value: number): number return value / 2 end
+export local mut changed = 0
+export local open = 1

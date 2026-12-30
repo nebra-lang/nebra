@@ -308,6 +308,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
                 var importName = specifier.Alias ?? specifier.Name;
                 CopySymbolType(exports.Package, exported, import.Package, importName.Sym);
+                CopyConstness(exports.Package, exported, import.Package, importName.Sym);
                 LinkImportedOverloads(ctx, import, exports, exported, importName);
             }
 
@@ -484,6 +485,13 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
         tgtSym.ImportedFrom = srcSym.ImportedFrom != SymID.Invalid ? srcSym.ImportedFrom : source;
         tgtSym.ImportedKind = srcSym.ImportedKind ?? srcSym.Kind;
         tgtSym.Flags |= srcSym.Flags & SymbolFlags.DeepFreeze;
+    }
+
+    /// <summary>Makes the name an import gives to an exported constant one, so it cannot be assigned to either.</summary>
+    private static void CopyConstness(PackageContext exporting, SymID exported, PackageContext importing, SymID imported)
+    {
+        if (exporting.Syms.GetByID(exported, out var constant) && importing.Syms.GetByID(imported, out var symbol))
+            symbol.Flags |= constant.Flags & (SymbolFlags.Const | SymbolFlags.Immutable);
     }
 
     /// <summary>

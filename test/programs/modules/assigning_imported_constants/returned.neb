@@ -1,0 +1,2 @@
+local value <const> = 1
+return value

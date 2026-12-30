@@ -1,0 +1,13 @@
+--! [rules]
+--! immutable_default = true
+import { count, plain } from "values"
+import * as values from "values"
+import * as passed from "passed"
+
+count = 1    --!! E2009
+plain = 2    --!! E2009
+values.plain = 2    --!! E2009
+values.count = 1
+values.name = function(): string return "other" end
+passed.count = 2
+passed.name = function(): string return "other" end

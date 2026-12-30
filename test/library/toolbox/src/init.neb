@@ -3,6 +3,7 @@ export { Entity, Named as HasName, Kind, spawn } from "model/entity"
 export { Player } from "model/player"
 export { clamp, later as delayed } from "util/functions"
 export { Vector } from "shapes"
+export { MAX as HIGHEST } from "util/constants"
 
 --- The version of the library.
 export local version = "1.0.0"

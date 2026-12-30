@@ -1,0 +1,3 @@
+export local mut count = 0
+export local plain = 1
+export function name(): string return "name" end
