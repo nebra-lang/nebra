@@ -66,6 +66,7 @@ public sealed class HTTP
     [NebraExport("download")]
     public static long Download(string url, string path)
     {
+        FilePath.RequireFile(path);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using var response = Send(request, HttpCompletionOption.ResponseHeadersRead, DefaultTimeout);
         response.EnsureSuccessStatusCode();
@@ -74,7 +75,7 @@ public sealed class HTTP
         input.CopyTo(complete);
         complete.Position = 0;
 
-        FS.CreateParent(path);
+        FilePath.PrepareFile(path);
         using var output = File.Create(path);
         complete.CopyTo(output);
         return output.Length;

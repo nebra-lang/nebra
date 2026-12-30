@@ -38,7 +38,7 @@ public sealed class Project
                 if (e is string s && !string.IsNullOrWhiteSpace(s)) lines.Add(s.Trim());
 
         if (IsDirectoryPath(path)) path = Path.Combine(path, ".gitignore");
-        FS.CreateParent(path);
+        FilePath.PrepareFile(path);
 
         if (!File.Exists(path))
         {
@@ -67,7 +67,7 @@ public sealed class Project
     [NebraExport("writeConfig")]
     public static void WriteConfig(string path, IDictionary<string, object?> settings)
     {
-        FS.CreateParent(path);
+        FilePath.PrepareFile(path);
         File.WriteAllText(path, ConfigText.Of(settings));
     }
 

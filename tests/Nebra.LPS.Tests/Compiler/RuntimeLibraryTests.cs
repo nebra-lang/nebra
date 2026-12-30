@@ -249,6 +249,80 @@ public sealed class RuntimeLibraryTests
 
     private string[] Listing() => Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 
+    [Theory]
+    [InlineData("fs.readFile, at('tree')", "'tree' is a directory")]
+    [InlineData("fs.readFile, at('tree/a.txt/')", "'tree/a.txt/' ends like the path of a directory, not of a file")]
+    [InlineData("fs.readFile, ''", "the path is empty")]
+    [InlineData("fs.writeFile, at('tree'), 'x'", "'tree' is a directory")]
+    [InlineData("fs.writeFile, at('new/'), 'x'", "'new/' ends like the path of a directory, not of a file")]
+    [InlineData("fs.writeFile, at('tree/a.txt/b'), 'x'", "'tree/a.txt' is a file, not a directory")]
+    [InlineData("fs.appendFile, at('other/'), 'x'", "'other/' is a directory")]
+    [InlineData("fs.mkdir, at('tree/a.txt')", "'tree/a.txt' is a file, not a directory")]
+    [InlineData("fs.mkdir, at('tree/a.txt/b/c')", "'tree/a.txt' is a file, not a directory")]
+    [InlineData("fs.mkdir, ''", "the path is empty")]
+    [InlineData("fs.copy, at('missing'), at('new/deep/x')", "'missing' does not exist")]
+    [InlineData("fs.copy, at('tree/a.txt'), at('other')", "'other' is a directory")]
+    [InlineData("fs.copy, at('tree/a.txt'), at('new/')", "'new/' ends like the path of a directory, not of a file")]
+    [InlineData("fs.copy, at('tree'), ''", "the path is empty")]
+    [InlineData("fs.move, at('tree'), at('new/deep')", "the directory 'new' does not exist")]
+    [InlineData("fs.move, at('tree/'), at('new/deep/')", "the directory 'new' does not exist")]
+    [InlineData("fs.move, at('tree/a.txt'), at('new/deep')", "the directory 'new' does not exist")]
+    [InlineData("fs.move, at('missing'), at('new/deep')", "'missing' does not exist")]
+    [InlineData("fs.move, at('tree'), at('tree/a.txt/b')", "'tree/a.txt' is a file, not a directory")]
+    [InlineData("fs.move, at('tree/a.txt'), at('other/')", "'other/' is a directory")]
+    [InlineData("fs.move, at('tree/a.txt/'), at('other/x')", "'tree/a.txt/' ends like the path of a directory, not of a file")]
+    [InlineData("fs.move, '', 'x'", "the path is empty")]
+    [InlineData("project.writeConfig, at('tree'), {}", "'tree' is a directory")]
+    [InlineData("http.download, 'http://127.0.0.1:1/x', at('tree')", "'tree' is a directory")]
+    public void AWrongPathIsNamed(string call, string message)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        var before = Listing();
+
+        Check($"""
+            local function at(path) return root .. "/" .. path end
+            local succeeded, message = pcall({call})
+            message = tostring(message):gsub(root:gsub("%p", "%%%0") .. "/", "")
+            assert(not succeeded and message == "{message}", message)
+            """);
+
+        Assert.Equal(before, Listing());
+    }
+
+    [Fact]
+    public void ThePartsOfAPathDoNotDependOnASlashAtItsEnd()
+    {
+        Check("""
+            local parts = {
+                ["a/b"] = { "b", "a", "" }, ["a/b/"] = { "b", "a", "" }, ["a/b//"] = { "b", "a", "" }, ["a/b.txt/"] = { "b.txt", "a", ".txt" },
+                ["a"] = { "a", "", "" }, ["a/"] = { "a", "", "" }, ["/a/"] = { "a", "/", "" }, ["/"] = { "", "", "" }, [""] = { "", "", "" },
+            }
+            for path, expected in pairs(parts) do
+                local found = { fs.basename(path), fs.dirname(path):gsub("\\", "/"), fs.extname(path) }
+                assert(found[1] == expected[1] and found[2] == expected[2], path .. ": " .. found[1] .. ", " .. found[2])
+                assert(fs.extname(path) == expected[3], path .. ": " .. fs.extname(path))
+            end
+            """);
+    }
+
+    [Fact]
+    public void ALinkToNothingIsRemoved()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        WriteTree();
+        File.CreateSymbolicLink(PathOf("broken"), "missing");
+        Directory.CreateSymbolicLink(PathOf("link"), "tree");
+
+        Check("fs.remove(root .. '/broken') fs.remove(root .. '/link') fs.remove(root .. '/missing')");
+
+        Assert.Null(new FileInfo(PathOf("broken")).LinkTarget);
+        Assert.False(Directory.Exists(PathOf("link")));
+        Assert.True(File.Exists(PathOf("tree/sub/b.txt")));
+    }
+
     [Fact]
     public void AnEmptyTableIsAnEmptyList()
     {

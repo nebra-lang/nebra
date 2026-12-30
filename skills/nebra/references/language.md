@@ -520,6 +520,7 @@ In versions after 0.5.25:
 - An async test or hook fails when it has not finished at the end of the test, such as one that awaits something nobody completes. Up to 0.5.25 it passes.
 - `toThrow(message)` looks into the field `message` and the text of an error and takes callable tables too, `toEqual` accepts tables that contain themselves, `toBeNear` fails for nan.
 - A failing library function raises an error with its position, which `pcall` catches any number of times. Up to 0.5.25 the second caught error ends the process.
+- After 0.5.25 `fs.basename`, `fs.dirname` and `fs.extname` ignore slashes at the end of a path: `fs.basename("a/b/")` is `"b"`, before `""`. `fs.move` needs an existing parent directory; `fs.copy` and `fs.writeFile` create it.
 - `json`, `fs`, `http`, `console` and `project` pass UTF-8 text through, `fs` and `http` binary strings too. Up to 0.5.25 every byte beyond ASCII becomes `?`.
 - `os.execute` and `close` of `io.popen` return the exit code on Linux and macOS as Lua does, and `io.popen` works there. Up to 0.5.25 `io.popen` is refused and `os.execute` returns the code times 256.
 - `http` keeps no cookies between requests, a list in `query` repeats the parameter, and a table or function where a text belongs is an error.

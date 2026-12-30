@@ -13,6 +13,7 @@ public sealed class FS
     [NebraExport("readFile")]
     public static byte[] ReadFile(string path)
     {
+        FilePath.RequireFile(path);
         var bytes = File.ReadAllBytes(path);
         if (!HasByteOrderMark(bytes)) return bytes;
 
@@ -28,22 +29,15 @@ public sealed class FS
     [NebraExport("writeFile")]
     public static void WriteFile(string path, byte[] content)
     {
-        CreateParent(path);
+        FilePath.PrepareFile(path);
         File.WriteAllBytes(path, content);
     }
 
     [NebraExport("appendFile")]
     public static void AppendFile(string path, byte[] content)
     {
-        CreateParent(path);
+        FilePath.PrepareFile(path);
         File.AppendAllBytes(path, content);
-    }
-
-    /// <summary>Creates the directory a file is about to be written to.</summary>
-    internal static void CreateParent(string path)
-    {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
     }
 
     [NebraExport("exists")]
@@ -56,18 +50,19 @@ public sealed class FS
     public static bool IsDir(string path) => Directory.Exists(path);
 
     [NebraExport("mkdir")]
-    public static void Mkdir(string path) => Directory.CreateDirectory(path);
+    public static void Mkdir(string path) => FilePath.CreateDirectory(path);
 
     [NebraExport("remove")]
     public static void Remove(string path)
     {
         if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-        else if (File.Exists(path)) File.Delete(path);
+        else if (File.Exists(path) || IsLink(path)) File.Delete(path);
     }
 
     [NebraExport("copy")]
     public static void Copy(string source, string destination)
     {
+        FilePath.Require(destination);
         if (Directory.Exists(source))
         {
             DirectoryTree.Of(source).CopyTo(destination);
@@ -75,7 +70,9 @@ public sealed class FS
         }
 
         if (IsSameFile(source, destination)) throw new IOException($"'{source}' and '{destination}' are the same file");
-        CreateParent(destination);
+        FilePath.RequireFile(source);
+        if (!File.Exists(source)) throw new FileNotFoundException($"'{source}' does not exist");
+        FilePath.PrepareFile(destination);
         File.Copy(source, destination, overwrite: true);
     }
 
@@ -86,9 +83,16 @@ public sealed class FS
     [NebraExport("move")]
     public static void Move(string source, string destination)
     {
-        var isLink = new FileInfo(Path.TrimEndingDirectorySeparator(source)).LinkTarget != null;
-        if (!Directory.Exists(source))
+        FilePath.Require(source);
+        FilePath.Require(destination);
+        var isDirectory = Directory.Exists(source);
+        if (!isDirectory) FilePath.RequireFile(source);
+        var isLink = IsLink(source);
+        if (!Exists(source) && !isLink) throw new FileNotFoundException($"'{source}' does not exist");
+        FilePath.RequireParent(destination);
+        if (!isDirectory)
         {
+            FilePath.RequireFile(destination);
             if (isLink && IsSameFile(source, destination) && new FileInfo(destination).LinkTarget == null)
                 throw new IOException($"'{source}' is a link to '{destination}' and cannot replace it");
             File.Move(source, destination, overwrite: true);
@@ -99,6 +103,8 @@ public sealed class FS
             throw new IOException($"the directory '{source}' cannot be moved into itself, to '{destination}'");
         Directory.Move(source, destination);
     }
+
+    private static bool IsLink(string path) => path.Length > 0 && new FileInfo(FilePath.WithoutEnd(path)).LinkTarget != null;
 
     private static bool IsSameFile(string source, string destination)
     {
@@ -126,11 +132,11 @@ public sealed class FS
     public static string Join(string a, string b) => Path.Combine(a, b);
 
     [NebraExport("basename")]
-    public static string Basename(string path) => Path.GetFileName(path);
+    public static string Basename(string path) => Path.GetFileName(FilePath.WithoutEnd(path));
 
     [NebraExport("dirname")]
-    public static string Dirname(string path) => Path.GetDirectoryName(path) ?? "";
+    public static string Dirname(string path) => Path.GetDirectoryName(FilePath.WithoutEnd(path)) ?? "";
 
     [NebraExport("extname")]
-    public static string Extname(string path) => Path.GetExtension(path);
+    public static string Extname(string path) => Path.GetExtension(FilePath.WithoutEnd(path));
 }

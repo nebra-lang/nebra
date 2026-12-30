@@ -14,29 +14,29 @@ declare interface FsLib
     function isFile(path: string): boolean
     --- Tells whether the path is an existing directory.
     function isDir(path: string): boolean
-    --- Creates a directory together with any missing parents.
+    --- Creates a directory together with any missing parents. One that exists already stays as it is.
     function mkdir(path: string): nil
-    --- Deletes a file, or a directory with everything in it.
+    --- Deletes a file, or a directory with everything in it. A link is deleted itself, not what it leads to. A path where nothing is does nothing.
     function remove(path: string): nil
-    --- Copies a file or directory, over what is there. Links are followed, except those that lead back to a directory they are in. Copying a directory into itself raises an error, and nothing is written.
+    --- Copies a file or directory, over what is there, creating missing directories. The destination is the path of the copy, not a directory to put it in. Links are followed, except those that lead back to a directory they are in. Copying a directory into itself raises an error, and nothing is written.
     function copy(source: string, destination: string): nil
-    --- Moves or renames a file or directory. A link is moved itself, not what it leads to. Moving a directory into itself raises an error.
+    --- Moves or renames a file or directory. The destination is its new path, in a directory that exists. A file replaces one that is there, a directory does not. A link is moved itself, not what it leads to. Moving a directory into itself raises an error.
     function move(source: string, destination: string): nil
-    --- Returns the files directly inside a directory.
+    --- Returns the paths of the files directly inside a directory, none when there is no such directory.
     --- @param path string the directory
     --- @param pattern string? a wildcard filter such as `"*.neb"`; every file when omitted
     function listFiles(path: string, pattern: string?): string[]
-    --- Returns the directories directly inside a directory.
+    --- Returns the paths of the directories directly inside a directory, none when there is no such directory.
     function listDirs(path: string): string[]
     --- Returns the current working directory.
     function cwd(): string
-    --- Joins two path segments with the platform's separator.
+    --- Joins two path segments with the platform's separator. A second one that is absolute stays alone.
     function join(a: string, b: string): string
-    --- Returns the last segment of a path: the file name with its extension.
+    --- Returns the last segment of a path: the name of the file with its extension, or of the directory, also with a slash at the end. A root such as `/` has none, which gives `""`.
     function basename(path: string): string
-    --- Returns the directory part of a path.
+    --- Returns the path without its last segment, so `"a"` for `"a/b"` and for `"a/b/"`, and `""` for a path of one segment.
     function dirname(path: string): string
-    --- Returns the extension of a path including the dot, such as `".neb"`.
+    --- Returns the extension of the last segment of a path including the dot, such as `".neb"`, or `""` when it has none.
     function extname(path: string): string
 end
 
