@@ -51,8 +51,12 @@ public sealed class TypePredicateRef(NodeID id, TextSpan span, NameRef paramName
     public TypeRef TargetType { get; } = targetType;
 }
 
+/// <summary>A type written <c>{ [K]: V }</c>, or <c>table</c>, which is a map of anything to anything.</summary>
 public sealed class MapTypeRef(NodeID id, TextSpan span, TypeRef keyType, TypeRef valueType) : TypeRef(id, span, TypeKind.TableMap)
 {
+    /// <summary>Whether it is written as <c>table</c>, so neither of its two types is.</summary>
+    public bool IsTable { get; init; }
+
     public TypeRef KeyType { get; } = keyType;
     public TypeRef ValueType { get; } = valueType;
 }

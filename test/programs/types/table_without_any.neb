@@ -1,0 +1,12 @@
+--! [rules]
+--! allow_any = false
+local function kind(value: string | number[]): string
+    if value is table then return "table" end
+    return "other"
+end
+local function count(value: table): number return #value end
+local function name(value: string | number[]): string
+    return match value case t: table then "list" case _ then "text" end
+end
+print(kind("a"), kind({ 1 }), count({ 1, 2 }), name({ 1 }), name("a"))    --> other	table	2	list	text
+local wrong: { [string]: any } = {}    --!! E2014

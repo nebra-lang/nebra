@@ -107,7 +107,7 @@ internal partial class IRVisitor
         {
             var span = SpanFromCtx(context);
             return new MapTypeRef(NewNodeID, span, new PrimitiveTypeRef(NewNodeID, span, TypeKind.PrimitiveAny),
-                new PrimitiveTypeRef(NewNodeID, span, TypeKind.PrimitiveAny));
+                new PrimitiveTypeRef(NewNodeID, span, TypeKind.PrimitiveAny)) { IsTable = true };
         }
 
         return new NamedTypeRef(NewNodeID, SpanFromCtx(context), NameRefFromTerm(context.NAME()));

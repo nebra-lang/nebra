@@ -1244,6 +1244,12 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             case TypeKind.TableMap:
             {
                 var t = (MapTypeRef) tr;
+                if (t.IsTable)
+                {
+                    result = tt.DeclareType(new TableMapType(tt.PrimAny, tt.PrimAny));
+                    break;
+                }
+
                 var kt = ResolveTypeRef(tt, t.KeyType);
                 var vt = ResolveTypeRef(tt, t.ValueType);
                 result = tt.DeclareType(new TableMapType(kt, vt));
