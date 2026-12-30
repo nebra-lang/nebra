@@ -23,7 +23,7 @@ Verified against Nebra 0.5.24 and the version after 0.5.25; the text names what 
 3. Write the code.
 4. Run `nebra build`. Fix errors at their cause. `any` and `as` hide a mismatch without fixing it, so keep them for values that are really untyped.
 5. Execute it with `nebra test` or `nebra run`. A successful build does not prove correct indexing.
-6. For a target other than 5.4, also run the output with that interpreter, because `nebra run` always uses Lua 5.4.
+6. For a target other than 5.4, also run the output with that interpreter, because `nebra run` always uses Lua 5.4. Up to 0.5.25, `unpack`, `loadstring`, `math.pow` and `bit` are `nil` there for every target; later versions add what the target has, except for `setfenv`, `getfenv`, `module`, `jit` and `ffi`.
 
 `nebra build` clears the output directory. Up to 0.5.25 it deletes every file there that is not hidden, so never keep handwritten files in it. Later versions only delete what an earlier build wrote, which they record in `.nebra/` in the project root.
 

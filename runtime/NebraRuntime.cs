@@ -255,6 +255,12 @@ public sealed partial class NebraRuntime : IDisposable
         LoadAndRun(source, "ir_helpers");
     }
 
+    /// <summary>
+    /// Adds the globals the Lua <paramref name="version"/>, written as in <c>nebra.toml</c>, has and
+    /// the embedded one lacks, for a program that is compiled for it.
+    /// </summary>
+    public void AddGlobalsOf(string version) => OlderGlobals.Install(State, version);
+
     private void LoadNebraLibrary()
     {
         this.RegisterClass(NebraClass.FromReflection<HTTP>());

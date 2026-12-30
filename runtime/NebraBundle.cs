@@ -18,7 +18,8 @@ public sealed record BundledFile(string Path, byte[] Source, string SourceName, 
 /// <param name="roots">The directories modules are searched in, in this order.</param>
 /// <param name="files">Every Lua file of the program.</param>
 /// <param name="package">The name of a package its own modules, those of the first root, are loaded below as well, or an empty text.</param>
-public sealed class NebraBundle(string name, string entry, IReadOnlyList<string> roots, IReadOnlyList<BundledFile> files, string package = "")
+/// <param name="target">The version of Lua the program is compiled for, as <c>nebra.toml</c> writes it.</param>
+public sealed class NebraBundle(string name, string entry, IReadOnlyList<string> roots, IReadOnlyList<BundledFile> files, string package = "", string target = "5.4")
 {
     private readonly Dictionary<string, BundledFile> _files = files.ToDictionary(file => file.Path, StringComparer.Ordinal);
 
@@ -29,6 +30,7 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
         foreach (var file in files.Where(file => file.Lines.Length > 0)) locations.Add(file.Path, file.SourceName, file.Lines);
 
         using var runtime = new NebraRuntime();
+        runtime.AddGlobalsOf(target);
         runtime.AddModuleLoader(module => Find(module) is { } file ? ModuleOf(file) : null);
         runtime.SetArguments(name, arguments);
 
@@ -82,6 +84,7 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
         writer.Write(name);
         writer.Write(entry);
         writer.Write(package);
+        writer.Write(target);
         writer.Write(roots.Count);
         foreach (var root in roots) writer.Write(root);
         writer.Write(files.Count);
@@ -99,11 +102,11 @@ public sealed class NebraBundle(string name, string entry, IReadOnlyList<string>
     public static NebraBundle Load(Stream stream)
     {
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-        var (name, entry, package) = (reader.ReadString(), reader.ReadString(), reader.ReadString());
+        var (name, entry, package, target) = (reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString());
         var roots = ReadMany(reader, reader.ReadString);
         var files = ReadMany(reader, () =>
             new BundledFile(reader.ReadString(), reader.ReadBytes(reader.ReadInt32()), reader.ReadString(), ReadMany(reader, reader.Read7BitEncodedInt)));
-        return new NebraBundle(name, entry, roots, files, package);
+        return new NebraBundle(name, entry, roots, files, package, target);
     }
 
     private static T[] ReadMany<T>(BinaryReader reader, Func<T> read)

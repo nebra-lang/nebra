@@ -5,6 +5,7 @@ using System.Text;
 using Nebra.Compiler;
 using Nebra.Compiler.Passes;
 using Nebra.Configuration;
+using Nebra.Configuration.Converter;
 using Nebra.LPS;
 using Nebra.PackageManager;
 using Nebra.Runtime;
@@ -505,6 +506,7 @@ internal static class Program
         Environment.CurrentDirectory = ProjectDirectory.StartedIn;
 
         using var runtime = new NebraRuntime { ErrorTranslator = SourceLocationsOf(compiler, outDir).Translate };
+        runtime.AddGlobalsOf(LuaVersionConverter.NameOf(config.Target));
         runtime.AddPackagePath(packagePath);
         AddOwnPackage(runtime, compiler, outDir);
         runtime.SetArguments(sources.Others);
@@ -760,6 +762,7 @@ internal static class Program
         }
 
         using var runtime = new NebraRuntime { Command = "nebra test", ErrorTranslator = SourceLocationsOf(compiler, outDir).Translate };
+        runtime.AddGlobalsOf(LuaVersionConverter.NameOf(config.Target));
         var testDirectories = compiler.Layout.WrittenTo(outDir, config.Test.Dirs.Select(directory => Path.Combine(config.ProjectRoot, directory)));
         runtime.AddPackagePath([.. compiler.Layout.SearchRoots(outDir).Union(testDirectories), Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName)]);
         AddOwnPackage(runtime, compiler, outDir);
@@ -973,7 +976,7 @@ internal static class Program
             }
 
             var name = SanitizeAppName(appName ?? (string.IsNullOrEmpty(config.Name) ? Path.GetFileNameWithoutExtension(entry) : config.Name));
-            var options = new BinaryOptions(name, targetRid, aot, OwnPackageOf(config));
+            var options = new BinaryOptions(name, targetRid, aot, OwnPackageOf(config), LuaVersionConverter.NameOf(config.Target));
             var target = Path.GetFullPath(outPath ?? options.FileName);
             if (outPath == null && Directory.Exists(target))
             {

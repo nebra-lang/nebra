@@ -14,6 +14,7 @@
 
     <ItemGroup>
       <EmbeddedResource Include="ir_helpers.lua" />
+      <EmbeddedResource Include="older_globals.lua" />
     </ItemGroup>
 
 </Project>
