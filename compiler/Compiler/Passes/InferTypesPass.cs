@@ -530,6 +530,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case BreakStmt breakStmt:
                 CheckBreak(pc, breakStmt);
+                NoteBreak(breakStmt.Depth);
                 break;
             case LabelStmt:
                 _narrowed = _narrowed.Clear();
@@ -617,6 +618,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             case ContinueStmt continueStmt:
                 if (_loopDepth == 0) ReportJumpWithoutLoop(pc, continueStmt.Span, "continue");
+                NoteContinue();
                 break;
             case DeferStmt ds:
                 if (_tryDepth > 0) pc.Diag.Report(ds.Span, DiagnosticCode.ErrDeferInTry);

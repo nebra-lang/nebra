@@ -545,26 +545,44 @@ public sealed partial class InferTypesPass
         if (ReachesEnd(pc, body)) ends.Add(_narrowed);
     }
 
+    /// <summary>What is known at each <c>break</c> and each <c>continue</c> that leaves or repeats a loop.</summary>
+    private sealed class LoopJumps
+    {
+        public List<ImmutableDictionary<AccessPath, TypID>> Breaks { get; } = [];
+        public List<ImmutableDictionary<AccessPath, TypID>> Continues { get; } = [];
+    }
+
+    /// <summary>The loops around the statement being checked, the innermost first.</summary>
+    private readonly Stack<LoopJumps> _loops = new();
+
+    private void NoteBreak(int depth) => _loops.ElementAtOrDefault(depth - 1)?.Breaks.Add(_narrowed);
+
+    private void NoteContinue() => _loops.ElementAtOrDefault(0)?.Continues.Add(_narrowed);
+
+    /// <summary>
+    /// Checks a <c>while</c> loop. What follows it runs when the condition was false or a <c>break</c> was reached, and only
+    /// after a <c>break</c> when the condition is always true.
+    /// </summary>
     private void ResolveWhile(PassContext pc, WhileStmt loop)
     {
         ForgetAssignedIn([loop.Condition, .. loop.Body]);
-        var entry = _narrowed;
         SynthesizeExpr(pc, loop.Condition);
         var outcome = AnalyzeCondition(pc, loop.Condition);
         _narrowed = outcome.True;
-        ResolveLoopBody(pc, loop.Body);
-        _narrowed = loop.Body.Any(statement => Leaves(statement, 1, withContinue: false)) ? entry : outcome.False;
+        var jumps = ResolveLoopBody(pc, loop.Body);
+        _narrowed = outcome.False;
+        ContinueFrom(pc, ControlFlow.IsAlwaysTrue(loop.Condition) ? jumps.Breaks : [_narrowed, .. jumps.Breaks]);
     }
 
+    /// <summary>Checks a <c>repeat</c> loop, whose condition is reached from the end of its body and from each <c>continue</c>.</summary>
     private void ResolveRepeat(PassContext pc, RepeatStmt loop)
     {
         ForgetAssignedIn([.. loop.Body, loop.Condition]);
-        var entry = _narrowed;
-        ResolveLoopBody(pc, loop.Body);
-        if (loop.Body.Any(statement => Leaves(statement, 1, withContinue: true))) _narrowed = entry;
+        var jumps = ResolveLoopBody(pc, loop.Body);
+        ContinueFrom(pc, ReachesEnd(pc, loop.Body) ? [_narrowed, .. jumps.Continues] : jumps.Continues);
         SynthesizeExpr(pc, loop.Condition);
-        var outcome = AnalyzeCondition(pc, loop.Condition);
-        _narrowed = loop.Body.Any(statement => Leaves(statement, 1, withContinue: false)) ? entry : outcome.True;
+        _narrowed = AnalyzeCondition(pc, loop.Condition).True;
+        ContinueFrom(pc, ControlFlow.IsAlwaysFalse(loop.Condition) ? jumps.Breaks : [_narrowed, .. jumps.Breaks]);
     }
 
     /// <summary>Resolves the body of a <c>for</c> loop, which may run any number of times.</summary>
@@ -576,26 +594,16 @@ public sealed partial class InferTypesPass
         _narrowed = entry;
     }
 
-    private void ResolveLoopBody(PassContext pc, List<Stmt> body)
+    private LoopJumps ResolveLoopBody(PassContext pc, List<Stmt> body)
     {
+        var jumps = new LoopJumps();
+        _loops.Push(jumps);
         _loopDepth++;
         ResolveStmts(pc, body);
         _loopDepth--;
+        _loops.Pop();
+        return jumps;
     }
-
-    /// <summary>
-    /// Whether <paramref name="node"/> jumps out of the loop <paramref name="depth"/> levels up, or
-    /// to its next round <paramref name="withContinue"/>. A <c>goto</c> may do either.
-    /// </summary>
-    private static bool Leaves(Node node, int depth, bool withContinue) => node switch
-    {
-        BreakStmt jump => jump.Depth >= depth,
-        ContinueStmt => withContinue && depth == 1,
-        GotoStmt => true,
-        _ when Codegen.VariableUsage.IsFunction(node) => false,
-        WhileStmt or RepeatStmt or NumericForStmt or GenericForStmt => NodeTree.Children(node).Any(child => Leaves(child, depth + 1, withContinue)),
-        _ => NodeTree.Children(node).Any(child => Leaves(child, depth, withContinue)),
-    };
 
     private void ResolveMatch(PassContext pc, MatchStmt match)
     {

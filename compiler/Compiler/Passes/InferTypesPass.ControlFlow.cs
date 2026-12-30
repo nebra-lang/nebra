@@ -306,9 +306,9 @@ public sealed partial class InferTypesPass
             _ => false,
         };
 
-        private static bool IsAlwaysTrue(Expr condition) =>
+        public static bool IsAlwaysTrue(Expr condition) =>
             Unparen(condition) is BoolLiteralExpr { Value: true } or NumberLiteralExpr or StringLiteralExpr;
 
-        private static bool IsAlwaysFalse(Expr condition) => Unparen(condition) is BoolLiteralExpr { Value: false } or NilLiteralExpr;
+        public static bool IsAlwaysFalse(Expr condition) => Unparen(condition) is BoolLiteralExpr { Value: false } or NilLiteralExpr;
     }
 }
