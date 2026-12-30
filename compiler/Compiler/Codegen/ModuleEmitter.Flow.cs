@@ -480,7 +480,7 @@ internal sealed partial class ModuleEmitter
 
     private void EmitGenericFor(GenericForStmt statement)
     {
-        if (statement is { RunsOverRange: true, Iterators: [BinaryExpr range] })
+        if (statement is { RunsOverRange: true, Joined: { } range })
         {
             EmitNumericFor(statement.VarNames[0], range.Left, range.Right, null, statement.Body);
             return;

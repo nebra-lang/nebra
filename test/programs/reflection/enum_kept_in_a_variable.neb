@@ -1,0 +1,10 @@
+--! [reflection]
+--! mode = "all"
+enum Color
+    Red
+    Green
+end
+local kept = Color
+local kinds = { color = Color }
+print(reflect.Of(Color).name, reflect.Of((Color)).name, reflect.Of(kept).name, reflect.Of(kinds.color).name)    --> Color	Color	Color	Color
+print(reflect.Of(kept).kind, reflect.typeOf(kept).kind, reflect.Of(kept.Red).kind)    --> enum	enum	enum

@@ -65,6 +65,7 @@ public sealed partial class IRLuaCodec
         nameof(ExtensionMethodNode.IsGlobal),
         nameof(ClassDecl.Constructor),
         nameof(TryStmt.Blocks),
+        nameof(GenericForStmt.Joined),
     ];
 
     /// <summary>The parts of nodes that are no nodes themselves and are written like them, without an id.</summary>

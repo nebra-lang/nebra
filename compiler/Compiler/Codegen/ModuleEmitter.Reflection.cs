@@ -164,7 +164,8 @@ internal sealed partial class ModuleEmitter
             && ctx.Types.GetByID(symbol.Type, out var named) && NamedTypeName(named) != null)
             return named is ClassType && _reflection?.FindInBlock(NamedId(named)) is { Recorded: true } ? Call("reflect.typeOf", Lower(argument)) : Call("reflect.get", LuaString.Quote(NamedId(named)));
 
-        return (Type.ClassOf(TypeOf(argument)) ?? TypeOf(argument)) switch
+        var described = TypeOf(argument);
+        return (described is EnumTableType table ? table.Enum : Type.ClassOf(described) ?? described) switch
         {
             { } type when NamedTypeName(type) != null => Call("reflect.get", LuaString.Quote(NamedId(type))),
             { Kind: not TypeKind.PrimitiveAny } type => new LuaCode(TypeDescriptor(type), Precedence.Literal),

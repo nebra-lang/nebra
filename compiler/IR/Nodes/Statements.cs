@@ -134,6 +134,20 @@ public sealed class GenericForStmt(
     public List<Stmt> Body { get; } = body;
 
     /// <summary>
+    /// The <c>a..b</c> the loop runs over, also in parentheses, which is a range when both sides are
+    /// numbers. <c>null</c> for a loop over anything else.
+    /// </summary>
+    public BinaryExpr? Joined
+    {
+        get
+        {
+            if (Iterators is not [var iterated]) return null;
+            while (iterated is ParenExpr { Inner: var inner }) iterated = inner;
+            return iterated as BinaryExpr is { Op: BinaryOp.Concat } joined ? joined : null;
+        }
+    }
+
+    /// <summary>
     /// Set when the loop runs over a value whose type has an <c>iterator()</c> method, as in
     /// <c>for i, item in collection do</c>: the loop iterates what <c>collection:iterator()</c> returns.
     /// </summary>

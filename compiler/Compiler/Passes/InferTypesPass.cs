@@ -579,13 +579,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case GenericForStmt gf:
             {
                 var iterTypes = new List<TypID>();
-                if (gf.Iterators is [BinaryExpr { Op: BinaryOp.Concat } looped]) _loopedConcats.Add(looped);
+                if (gf.Joined is { } looped) _loopedConcats.Add(looped);
                 foreach (var iter in gf.Iterators)
                 {
                     iterTypes.Add(SynthesizeExpr(pc, iter));
                 }
 
-                if (gf is { Iterators: [BinaryExpr { IsRange: true }], VarNames: [var counter] })
+                if (gf is { Joined.IsRange: true, VarNames: [var counter] })
                 {
                     gf.RunsOverRange = true;
                     if (counter.Sym != SymID.Invalid) pc.Pkg!.Syms.SetType(counter.Sym, pc.Types.PrimNumber.ID);
