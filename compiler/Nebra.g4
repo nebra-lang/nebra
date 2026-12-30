@@ -164,10 +164,12 @@ incDecStat
 //
 // Examples:
 //   defer file:close()
+//   defer super:close()
 //   defer do cleanup() end
 
 deferStat
     : DEFER functionCall                                         # DeferCallStat
+    | DEFER SUPER COLON memberName args                          # DeferSuperStat
     | DEFER doBlock                                              # DeferBlockStat
     ;
 
@@ -179,9 +181,11 @@ deferStat
 // Examples:
 //   guard x > 0
 //   guard x > 0 else -1
+//
+// An `else` on a later line behind a guard ending the branch of an `if` is the one of the `if`.
 
 guardStat
-    : GUARD expr (ELSE expr)?
+    : GUARD expr ({ElseIsOfGuard()}? ELSE expr)?
     ;
 
 tryStat
@@ -977,7 +981,11 @@ var
 functionCall
     : varOrExp suffix* args                                     # DirectCall
     | varOrExp suffix* COLON memberName args                    # MethodCall
+<<<<<<< 96a0ff314be26f09d4f29370121b6feb422e06b7
     | SUPER COLON memberName args                               # SuperMethodCall
+=======
+    | varOrExp suffix* QMARK args                               # OptionalCall
+>>>>>>> c40c7b48e23703bfb2d695bff33f81710af9ab76
     ;
 
 // --- Call Arguments ---

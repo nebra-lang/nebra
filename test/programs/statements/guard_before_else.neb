@@ -1,0 +1,35 @@
+local function check(first: boolean, second: boolean): nil
+    if first then
+        guard second
+    else
+        print("other branch")
+    end
+    print("after")
+end
+check(true, true)
+check(true, false)
+check(false, false)
+local function value(first: number, second: number): number
+    if first == 1 then
+        guard second == 1 else 10
+    elseif first == 2 then
+        guard second == 2
+            and first == 2 else 20
+    elseif first == 3 then
+        do
+            guard second == 3
+            else 30
+        end
+    else
+        guard second == 4
+            else 40
+    end
+    guard first < 5
+    else 50
+    return 0
+end
+print(value(1, 1), value(1, 0), value(2, 0), value(3, 0), value(4, 0), value(5, 4))
+--> after
+--> other branch
+--> after
+--> 0	10	20	30	40	50

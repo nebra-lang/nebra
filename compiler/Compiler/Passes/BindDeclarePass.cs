@@ -15,6 +15,9 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
 
     private const SymbolFlags BlockVariable = SymbolFlags.Local | SymbolFlags.Parameter;
 
+    /// <summary>What <c>immutable_default</c> adds to the variables that hold one value for as long as they live.</summary>
+    private SymbolFlags ImmutableByDefault => _context.Config.Rules.ImmutableDefault ? SymbolFlags.Immutable : SymbolFlags.None;
+
     private PassContext _context = null!;
     private PackageContext _package = null!;
     private ScopeID _fileScope = ScopeID.Invalid;
@@ -134,7 +137,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
     {
         var loopScope = _package.Scopes.NewScope(scope);
         _package.Scopes.BindNode(loop.ID, loopScope);
-        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, BlockVariable);
+        foreach (var variable in variables) Declare(loopScope, variable, SymbolKind.Variable, loop.ID, BlockVariable | ImmutableByDefault);
         BindStatements(body, loopScope);
     }
 
@@ -201,7 +204,7 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             return;
         }
 
-        Declare(scope, name, SymbolKind.Variable, import.ID, import.IsTypeImport ? SymbolFlags.TypeImport : SymbolFlags.None);
+        Declare(scope, name, SymbolKind.Variable, import.ID, import.IsTypeImport ? SymbolFlags.TypeImport : ImmutableByDefault);
     }
 
     #endregion
@@ -277,10 +280,12 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
         foreach (var variable in local.Variables)
         {
             var flags = SymbolFlags.Local;
-            if (local.IsMutable || variable.Attribute == "mutable") flags |= SymbolFlags.Mutable;
-            else if (_context.Config.Rules.ImmutableDefault)
-                flags |= SymbolFlags.Immutable | (_context.Config.Rules.DeepFreeze ? SymbolFlags.DeepFreeze : SymbolFlags.None);
-            if (variable.Attribute == "const") flags |= SymbolFlags.Const;
+            if (variable.Attribute is "const" or "close") flags |= SymbolFlags.Const | SymbolFlags.Immutable;
+            else if (local.IsMutable || variable.Attribute == "mutable") flags |= SymbolFlags.Mutable;
+            else flags |= ImmutableByDefault;
+            if (flags.HasFlag(SymbolFlags.Immutable) && _context.Config.Rules.DeepFreeze) flags |= SymbolFlags.DeepFreeze;
+            if (variable.Attribute is not (null or "const" or "close" or "mutable"))
+                _context.Diag.Report(variable.Span, DiagnosticCode.ErrUnknownAttribute, variable.Attribute);
 
             Declare(scope, variable.Name, SymbolKind.Variable, local.ID, flags, local.Annotations);
         }

@@ -65,6 +65,9 @@ internal partial class IRVisitor
     public override Node VisitDeferCallStat(NebraParser.DeferCallStatContext context)
         => new DeferStmt(NewNodeID, SpanFromCtx(context), ExpressionOf(context.functionCall()), null);
 
+    public override Node VisitDeferSuperStat(NebraParser.DeferSuperStatContext context)
+        => new DeferStmt(NewNodeID, SpanFromCtx(context), SuperMethodCall(context, context.SUPER(), context.memberName(), context.args()), null);
+
     public override Node VisitDeferBlockStat(NebraParser.DeferBlockStatContext context)
     {
         var body = VisitBranchBlock(context.doBlock().block());

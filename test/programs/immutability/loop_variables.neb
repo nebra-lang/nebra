@@ -1,0 +1,23 @@
+--! [rules]
+--! immutable_default = true
+for i = 1, 3 do
+    i = i + 1 --!! E2009
+end
+for key, value in pairs({ a = 1 }) do
+    value++ --!! E2009
+    local mut copy = value
+    copy++
+end
+local function parameters_stay_mutable(a: number): number
+    a = a + 1
+    try
+        error("x")
+    catch (e)
+        e = "changed"
+    end
+    match a
+    case n: number then n = 2
+    end
+    return a
+end
+print(parameters_stay_mutable(1))

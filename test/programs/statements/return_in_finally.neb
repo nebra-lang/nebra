@@ -1,0 +1,26 @@
+local function returning(x: number): number
+    try
+        return 1
+    finally
+        return 2 --!! E4041
+    end
+end
+local function guarding(x: number): number
+    try
+        return 1
+    finally
+        guard x > 1 else 3 --!! E4041
+        print("after")
+    end
+end
+local function calling(x: number): number
+    try
+        return 1
+    finally
+        local check = function(): nil
+            guard x > 1
+            print("after")
+        end
+        check()
+    end
+end

@@ -1,0 +1,47 @@
+--! [rules]
+--! strict_nil = true
+enum Kind
+    A
+    B
+end
+class Matched
+    x: number
+    constructor(kind: Kind)
+        match kind
+        case Kind.A then self.x = 1
+        case Kind.B then self.x = 2
+        end
+    end
+end
+class Failing
+    x: number
+    constructor(n: number)
+        if n < 0 then error("negative") else self.x = n end
+    end
+end
+class Repeated
+    x: number
+    constructor(n: number)
+        repeat self.x = n until true
+    end
+end
+class Tried
+    x: number
+    constructor(n: number)
+        try self.x = n catch self.x = 2 end
+    end
+end
+class Finished
+    x: number
+    constructor(n: number)
+        try
+            print("try")
+        finally
+            self.x = n
+        end
+    end
+end
+print(new Matched(Kind.B).x, new Failing(3).x, new Repeated(4).x, new Tried(5).x) --> 2	3	4	5
+print(new Finished(6).x)
+--> try
+--> 6

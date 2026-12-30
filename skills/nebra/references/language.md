@@ -66,6 +66,7 @@ total = total + count
 - Extra fields fit structs and interfaces, but reading a field the type does not declare is an error.
 - `value as T` asserts without a check. `value is T` tests at runtime and narrows.
 - `local mut` is always accepted. It is required for reassignment under `immutable_default`. Table fields stay assignable unless `deep_freeze` is on.
+- `<const>` and `<close>` locals cannot be reassigned in any project. Versions after 0.5.25 also check callbacks and other nested expressions, and under `immutable_default` loop variables and imports: copy them into a `local mut`. Parameters stay mutable.
 
 ## 3. Nil handling and narrowing
 
@@ -172,8 +173,9 @@ print(work("a"))
 ```
 
 - `defer` takes a call or a `do ... end` block. It is not allowed at the top level, in constructors or inside `try`.
+- `callback?(x)` as a statement, `defer callback?()` and `defer super:close()` need a version after 0.5.25. Before, use `if callback ~= nil then callback(x) end` and a `defer do ... end` block.
 - `break`, `continue` and `goto` cannot leave a `try` block. `finally` cannot return.
-- `guard condition` returns when the condition is falsy. `guard condition else value` returns the value.
+- `guard condition` returns when the condition is falsy. `guard condition else value` returns the value. Up to 0.5.25 an `else` after a `guard` ending an `if` branch is always taken for the one of the guard, silently; write `do guard condition end` there. Later versions do so only on the same line.
 - `break 2` leaves two loops and needs a target other than 5.1.
 
 ## 6. Classes
@@ -371,7 +373,12 @@ end
 main()
 ```
 
-`await` works only in `async` functions, on an async function or one taking a callback as its last parameter. There is no promise object. On 5.1 `await` cannot be used inside `try`, nor `defer` inside async functions.
+`await` works only in `async` functions, on an async function or one taking a callback as its last parameter, which is left out of the call. It gives all values the function returns or the callback receives. On 5.1 `await` cannot be used inside `try`, nor `defer` inside async functions.
+
+- There is no promise object: a call without `await` starts the function and gives no value. In versions after 0.5.25 using that value is an error (`E2043`); up to 0.5.25 it compiles and is `nil` at runtime.
+- To get the result in a plain function, pass a function after the arguments: `load(1, function(item: string): nil print(item) end)`. This does not work for an async function taking `...`.
+- A parameter holding an async function to await is typed with its callback: `task: (number, (string) -> nil) -> nil`, then `await task(1)`.
+- Errors of an awaited function are raised at the `await`. Versions after 0.5.25 check the arguments of an awaited call and only take the first call of a callback; earlier ones do neither.
 
 ## 11. Declaration files
 
@@ -520,8 +527,12 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E2004 | too few arguments | mark the parameter `T?` or give a default |
 | E2006 | possibly nil under `strict_nil` | narrow, `?.`, `??` |
 | E2007 | match misses cases | handle each variant |
-| E2009 | assignment to an immutable local | `local mut` |
+| E2009 | assignment to an immutable local, loop variable or import | `local mut`, for the last two as a copy |
+| E200A | assignment through an immutable local under `deep_freeze` | hold the table in a `local mut` |
+| E200E | a function with a return type can reach its end | return on every way, or add the missing `case` |
 | E2011 | unknown method, often `s:upper()` | `string.upper(s)` |
+| E2040 | local read before it has a value under `strict_nil` | give it a value, or `T?` |
+| E2043 | value of an async function used without `await` | `await` it, or pass a function taking the result |
 | E4029, E402E | `.` used for an instance method | `:` |
 | E403A | used before its definition has run | move it below |
 | E403B | field never initialized | default, constructor assignment or `T?` |

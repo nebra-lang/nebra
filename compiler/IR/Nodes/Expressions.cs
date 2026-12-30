@@ -261,9 +261,15 @@ public sealed class AwaitExpr(NodeID id, TextSpan span, Expr expression) : Expr(
     /// <summary>
     /// How many arguments the awaited call passes before its callback: arguments left out before
     /// it are passed as <c>nil</c>, so the callback lands in its own parameter. <c>-1</c> when the
-    /// callee is untyped or takes any number of arguments.
+    /// callee is untyped.
     /// </summary>
     public int CallbackPosition { get; set; } = -1;
+
+    /// <summary>
+    /// Whether the callee takes varargs, so there may be more arguments before the callback than
+    /// <see cref="CallbackPosition"/> says.
+    /// </summary>
+    public bool CalleeHasVarargs { get; set; }
 }
 
 public sealed class TableConstructorExpr(NodeID id, TextSpan span, List<TableField> fields) : Expr(id, span)

@@ -1,0 +1,49 @@
+local function two(): (number, number) return 1, 2 end
+local function any(...: number): ...number return ... end
+async function sum(first: number = 10, second: number = 20, ...: number): (number, number)
+    return first + second, select("#", ...)
+end
+class Counter
+    async function add(first: number = 10, ...: number): (number, number)
+        return first, select("#", ...)
+    end
+end
+extend string
+    async function joined(first: number = 7, ...: number): string
+        return `{self}{first}{select("#", ...)}`
+    end
+end
+async function main(): nil
+    print(await sum())
+    print(await sum(1))
+    print(await sum(1, 2))
+    print(await sum(1, 2, 3, 4))
+    print(await sum(two()))
+    print(await sum(any()))
+    print(await sum(any(1)))
+    print(await sum(any(1, 2, 3)))
+    print(await sum(5, any()))
+    print(await sum(5, 6, any()))
+    print(await sum(5, 6, any(7, 8)))
+    local counter = new Counter()
+    print(await counter:add())
+    print(await counter:add(any()))
+    print(await counter:add(any(1, 2)))
+    print(await ("s"):joined(), await ("s"):joined(any()), await ("s"):joined(any(1, 2)))
+end
+main()
+--> 30	0
+--> 21	0
+--> 3	0
+--> 3	2
+--> 3	0
+--> 30	0
+--> 21	0
+--> 3	1
+--> 25	0
+--> 11	0
+--> 11	2
+--> 10	0
+--> 10	0
+--> 1	1
+--> s70	s70	s11

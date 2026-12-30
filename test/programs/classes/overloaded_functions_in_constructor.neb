@@ -1,0 +1,10 @@
+class A
+    s: string
+    constructor()
+        local function f(a: number): string return "n" end
+        local function f(a: string): string return "s" end
+        self.s = f(1)
+    end
+end
+print(new A().s)
+--> n

@@ -1,0 +1,7 @@
+local a, b = 1, 2
+local x: any = 5
+match x
+case a or b then print("a or b")
+case _ then print("none")
+end
+--> none

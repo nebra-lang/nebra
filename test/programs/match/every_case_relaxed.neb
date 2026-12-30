@@ -1,0 +1,82 @@
+--! [rules]
+--! exhaustive_match = "relaxed"
+enum Color
+    Red
+    Green
+end
+class Animal end
+class Dog extends Animal end
+class Cat extends Animal end
+local function literals(x: "a" | "b"): string
+    match x
+    case "a" then return "1"
+    case "b" then return "2"
+    end
+end
+local function nullable_enum(c: Color?): string
+    match c
+    case Color.Red then return "r"
+    case Color.Green then return "g"
+    case nil then return "n"
+    end
+end
+local function shorthand(c: Color): string
+    match c
+    case Red then return "r"
+    case Green then return "g"
+    end
+end
+local function with_nil(x: string | number | nil): string
+    match x
+    case s: string then return s
+    case n: number then return "n"
+    case nil then return "nil"
+    end
+end
+local function flags(x: boolean): string
+    return match x case true then "on" case false then "off" end
+end
+local function base_class(x: Dog | Cat | string): string
+    match x
+    case a: Animal then return "animal"
+    case s: string then return s
+    end
+end
+local function type_of_literals(x: "a" | "b" | 1): string
+    match x
+    case s: string then return s
+    case 1 then return "one"
+    end
+end
+local function wildcard(x: Dog | number): string
+    match x
+    case d: Dog then return "dog"
+    case _ then return "other"
+    end
+end
+local function some_strings(command: string): nil
+    match command
+    case "start" then print("starting")
+    case "stop" then print("stopping")
+    end
+end
+local function question(x: string | number, c: Color): nil
+    if c == Color.Red then print("red") end
+    if x is string then print("string") end
+end
+local function chain(c: Color, x: string | number): nil
+    if c == Color.Red then print("red") elseif c == Color.Green then print("green") end
+    if x is string then print("string") else print("number") end
+    if x == "a" then print("a") elseif x == "b" then print("b") elseif x is number then print("number") end
+end
+print(literals("b"), nullable_enum(nil), nullable_enum(Color.Green), shorthand(Color.Red)) --> 2	n	g	r
+print(with_nil("x"), with_nil(1), with_nil(nil), flags(true), flags(false)) --> x	n	nil	on	off
+print(base_class(new Cat()), base_class("s"), type_of_literals("b"), type_of_literals(1), wildcard(3)) --> animal	s	b	one	other
+some_strings("stop") --> stopping
+question("a", Color.Red)
+--> red
+--> string
+chain(Color.Green, 1)
+--> green
+--> number
+--> number

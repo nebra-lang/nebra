@@ -1,0 +1,10 @@
+async function outer(): nil
+    local work = function(): nil
+        defer print("deferred")
+        print("work")
+    end
+    work()
+end
+outer()
+--> work
+--> deferred

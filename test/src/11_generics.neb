@@ -156,7 +156,7 @@ export function run(): nil
     expect("is checks the type arguments of a mapped value", mapped is Stack<string>)
 
     local bus = new Bus()
-    local joined = ""
+    local mut joined = ""
     bus:on("player:join", function(name)
         joined = name .. "!"
     end)

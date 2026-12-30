@@ -1,0 +1,57 @@
+--! [rules]
+--! strict_nil = true
+local a: number
+print(a + 1) --!! E2040
+local b: number, c: string = 1
+print(b, c) --!! E2040
+local function branches(x: number): number
+    local one: number
+    if x > 1 then one = 1 else one = 2 end
+    local two: number
+    if x > 1 then two = 1 end
+    return one + two --!! E2040
+end
+local function loops(x: number): number
+    local result: number
+    for i = 1, x do result = i end
+    return result --!! E2040
+end
+local function endless(x: number): number
+    local result: number
+    while true do
+        result = x
+        if x > 1 then break end
+    end
+    return result
+end
+local function tried(): string
+    local text: string
+    try
+        text = "a"
+    catch
+        text = "b"
+    end
+    return text
+end
+local function leaving(x: number): number
+    local result: number
+    if x > 1 then
+        result = 1
+    else
+        error("small")
+    end
+    return result
+end
+local function assigned_by_a_closure(): number
+    local result: number
+    local set = function(): nil result = 1 end
+    set()
+    return result
+end
+local function nullable(): nil
+    local maybe: number?
+    print(maybe)
+end
+local function never_read(): nil
+    local unused: number
+end

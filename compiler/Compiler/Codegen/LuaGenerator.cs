@@ -686,7 +686,10 @@ public sealed class LuaGenerator(Config config)
     /// A helper running the body of an async function as a coroutine. Every await yields the call
     /// to make, which is called with a callback resuming the coroutine. A callback called before
     /// that call returned only leaves its values, and the coroutine is resumed after it, so
-    /// awaiting in a loop does not nest one call in the other.
+    /// awaiting in a loop does not nest one call in the other. Only the first call of a callback
+    /// counts: an event may go on calling it while the function waits for something else. A
+    /// coroutine that ended with an error leaves its <c>&lt;close&gt;</c> variables open where Lua
+    /// has them, so they are closed here.
     /// </summary>
     public string GetAsyncHelper()
     {
@@ -694,38 +697,45 @@ public sealed class LuaGenerator(Config config)
         var invoke = Features.CanYieldAcrossPcall
             ? $"local called, problem = pcall(call[1], {UnpackFunction}(call, 2, last))"
             : $"local called, problem = true, nil call[1]({UnpackFunction}(call, 2, last))";
-        return RequireHelper("async", name => string.Join("\n",
+        string[] closing = Features.HasCloseLocal
+            ? ["      local closed, problem = coroutine.close(thread)", "      if not closed then call = problem end"]
+            : [];
+        return RequireHelper("async", name => string.Join("\n", (string[])
+        [
             $"local function {name}(done, body, ...)",
             "  local thread = coroutine.create(body)",
-            "  local calling, result = false, nil",
-            "  local advance",
-            "  local function step(...)",
-            "    if calling then result = { n = select(\"#\", ...), ... }",
-            $"    elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
-            "    else return advance(coroutine.resume(thread, true, ...)) end",
-            "  end",
-            $"  {steps}[step] = true",
-            "  function advance(ok, call, ...)",
+            "  local function advance(ok, ...)",
+            "    local call = ...",
             "    if not ok then",
+            .. closing,
             $"      if done ~= nil and {steps}[done] then return done({steps}, call) end",
             "      error(call, 0)",
             "    end",
             "    if coroutine.status(thread) == \"dead\" then",
-            "      if done ~= nil then done(call, ...) end",
+            "      if type(done) == \"function\" then done(...) end",
             "      return",
             "    end",
+            "    local calling, answered, result = true, false, nil",
+            "    local function step(...)",
+            "      if answered then return end",
+            "      answered = true",
+            "      if calling then result = { n = select(\"#\", ...), ... }",
+            $"      elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
+            "      else return advance(coroutine.resume(thread, true, ...)) end",
+            "    end",
+            $"    {steps}[step] = true",
             "    local last = call.n + 1",
             "    call[last] = step",
-            "    calling, result = true, nil",
             $"    {invoke}",
-            "    calling = false",
+            "    calling, answered = false, answered or not called",
             "    if not called then return advance(coroutine.resume(thread, false, problem)) end",
             "    if result == nil then return end",
             $"    if result[1] == {steps} then return advance(coroutine.resume(thread, false, result[2])) end",
             $"    return advance(coroutine.resume(thread, true, {UnpackFunction}(result, 1, result.n)))",
             "  end",
             "  return advance(coroutine.resume(thread, ...))",
-            "end"));
+            "end",
+        ]));
     }
 
     /// <summary>
@@ -754,11 +764,28 @@ public sealed class LuaGenerator(Config config)
     /// </summary>
     public string GetAwaitHelper()
     {
-        var awaited = RequireHelper("awaited", name =>
-            $"local function {name}(ok, ...) if ok then return ... end error((...), 0) end");
+        var awaited = GetAwaitedHelper();
         return RequireHelper("await", name =>
             $"local function {name}(...) return {awaited}(coroutine.yield({{ n = select(\"#\", ...), ... }})) end");
     }
+
+    /// <summary>
+    /// The variant of <see cref="GetAwaitHelper"/> for a function with varargs that may be given
+    /// too few values. Its first argument is the least number of values, those missing are <c>nil</c>.
+    /// </summary>
+    public string GetAwaitVarargsHelper()
+    {
+        var awaited = GetAwaitedHelper();
+        return RequireHelper("await_varargs", name => string.Join("\n",
+            $"local function {name}(least, ...)",
+            "  local n = select(\"#\", ...)",
+            "  if n < least then n = least end",
+            $"  return {awaited}(coroutine.yield({{ n = n, ... }}))",
+            "end"));
+    }
+
+    private string GetAwaitedHelper() =>
+        RequireHelper("awaited", name => $"local function {name}(ok, ...) if ok then return ... end error((...), 0) end");
 
     #endregion
 

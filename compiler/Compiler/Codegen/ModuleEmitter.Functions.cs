@@ -86,6 +86,11 @@ internal sealed partial class ModuleEmitter
     private void EmitPlainBody(List<Parameter> parameters, List<Stmt> body, ReturnStmt? returnStatement)
     {
         EmitParameterPreamble(parameters);
+        EmitPlainBody(parameters.Any(parameter => parameter.IsVararg), body, returnStatement);
+    }
+
+    private void EmitPlainBody(bool hasVarargs, List<Stmt> body, ReturnStmt? returnStatement)
+    {
         if (!DeferStmt.AnyIn(body))
         {
             _function = new FunctionContext();
@@ -94,7 +99,7 @@ internal sealed partial class ModuleEmitter
         }
 
         var list = _gen.InternalName("__defers");
-        var varargs = parameters.Any(parameter => parameter.IsVararg) && UsesVarargs(body, returnStatement) ? "..." : "";
+        var varargs = hasVarargs && UsesVarargs(body, returnStatement) ? "..." : "";
         _gen.WriteStatement($"local {list} = {{}}");
         _gen.Write($"return {_gen.GetDeferFinishHelper()}({list}, {_gen.Global("pcall")}(function");
         WriteFunction(varargs, () =>
@@ -228,7 +233,7 @@ internal sealed partial class ModuleEmitter
     {
         var varargs = VariableUsage.UsesVarargs(block) ? "..." : "";
         _gen.Write(varargs.Length > 0 ? $"{_gen.GetDeferHelper()}({list}, function" : $"{list}[#{list} + 1] = function");
-        WriteFunction(varargs, () => EmitPlainBody([], block, null));
+        WriteFunction(varargs, () => EmitPlainBody(varargs.Length > 0, block, null));
         if (varargs.Length > 0) _gen.Write(", ...)");
         _gen.EndStatement();
     }
@@ -354,6 +359,19 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
+    /// Writes the labels at the end of a block again behind the function holding the rest of it,
+    /// where the jumps written before that function find them.
+    /// </summary>
+    private void EmitEndLabels(List<Stmt> before, List<Stmt> rest)
+    {
+        var labels = rest.AsEnumerable().Reverse().TakeWhile(statement => statement is LabelStmt).ToList();
+        if (labels.Count == 0) return;
+
+        var targets = before.SelectMany(VariableUsage.OwnNodes).OfType<GotoStmt>().Select(jump => jump.LabelName.Name).ToHashSet();
+        foreach (var label in labels.Cast<LabelStmt>().Where(label => targets.Contains(label.Name.Name))) EmitStatement(label);
+    }
+
+    /// <summary>
     /// Leaves a function holding the rest of a block for <paramref name="jump"/>, a <c>break</c> or
     /// <c>continue</c> of a loop around it.
     /// </summary>
@@ -387,11 +405,11 @@ internal sealed partial class ModuleEmitter
 
         var attributed = declaration.Variables.Zip(names, (variable, name) => name + AttributeOf(variable)).ToList();
         var header = isDeclared ? targets : "local " + string.Join(", ", attributed);
-        var freezes = ctx.Config.Rules.DeepFreeze && !declaration.IsMutable;
+        var frozen = declaration.Variables.Zip(declaration.Values, (variable, value) => IsTableConstructor(value) && IsFrozen(variable.Name)).ToList();
         _gen.Statement(() =>
         {
             LuaCode[] values;
-            if (declaration.Values is [var value] && !(freezes && IsTableConstructor(value)) && attributed.SequenceEqual(names))
+            if (declaration.Values is [var value] && !frozen[0] && attributed.SequenceEqual(names))
             {
                 var destination = names.Count == 1 ? Destination.Variable(names[0]) : Destination.Variables(names);
                 destination.Declares = !isDeclared;
@@ -401,13 +419,9 @@ internal sealed partial class ModuleEmitter
             else
             {
                 values = LowerInOrder(OpenList(declaration.Values, names.Count > declaration.Values.Count));
-                if (freezes)
+                for (var i = 0; i < frozen.Count; i++)
                 {
-                    for (var i = 0; i < values.Length; i++)
-                    {
-                        if (IsTableConstructor(declaration.Values[i]))
-                            values[i] = LuaCode.Join(Precedence.Prefix, _gen.GetFreezeHelper(), "(", values[i], ")");
-                    }
+                    if (frozen[i]) values[i] = LuaCode.Join(Precedence.Prefix, _gen.GetFreezeHelper(), "(", values[i], ")");
                 }
             }
 
@@ -415,6 +429,8 @@ internal sealed partial class ModuleEmitter
             WriteList(values);
         }, keepsScope: true);
     }
+
+    private bool IsFrozen(NameRef variable) => pkg.Syms.GetByID(variable.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.DeepFreeze);
 
     private static bool IsTableConstructor(Expr value) => value is TableConstructorExpr || (value is ParenExpr paren && IsTableConstructor(paren.Inner));
 

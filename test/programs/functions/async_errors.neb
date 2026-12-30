@@ -1,0 +1,30 @@
+async function fail(x: number): number
+    if x > 1 then error("bad " .. x, 0) end
+    return x
+end
+async function outer(): string
+    try
+        await fail(2)    --!!5.1: E4043
+        return "no"
+    catch (e)
+        return "caught " .. tostring(e)
+    end
+end
+async function deep(n: number): number
+    if n == 0 then error("deep", 0) end
+    return await deep(n - 1)
+end
+async function main(): nil
+    print(await outer())
+    try
+        print(await deep(5))    --!!5.1: E4043
+    catch (e)
+        print(e)
+    finally
+        print("finally")
+    end
+end
+main()
+--> caught bad 2
+--> deep
+--> finally

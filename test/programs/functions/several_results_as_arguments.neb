@@ -1,0 +1,7 @@
+local function two(): (number, number) return 1, 2 end
+local function g(a: number, b: number): number return a + b end
+print(g(two())) --> 3
+class A
+    function m(a: number, b: number): number return a + b end
+end
+print(new A():m(two())) --> 3

@@ -1,0 +1,50 @@
+--! [rules]
+--! exhaustive_match = "relaxed"
+enum Color
+    Red
+    Green
+    Blue
+end
+class Dog end
+class Cat end
+local function guarded_type(x: string | number): string --!! E200E
+    match x --!! E2007
+    case s: string when #s > 3 then return "long"
+    case n: number then return "n"
+    end
+end
+local function guarded_member(c: Color): nil
+    match c --!! E2007
+    case Color.Red then print("r")
+    case Color.Green when os.time() > 0 then print("g")
+    case Color.Blue then print("b")
+    end
+end
+local function guarded_wildcard(c: Color): nil
+    match c --!! E2007
+    case Color.Red then print("r")
+    case _ when os.time() > 0 then print("?")
+    end
+end
+local function one_flag(x: boolean): nil
+    match x --!! E2007
+    case true then print("on")
+    end
+end
+local function classes(x: Dog | Cat | string): nil
+    match x --!! E2007
+    case d: Dog then print("dog")
+    end
+end
+local function without_nil(x: string?): nil
+    match x --!! E2007
+    case "a" then print("a")
+    end
+end
+local function expression(x: number): string?
+    return match x case 1 then "one" end --!! E2007
+end
+local function chain(c: Color, x: "a" | "b" | "c"): nil
+    if c == Color.Red then print("r") elseif c == Color.Blue then print("b") end --!! E2007
+    if x == "a" then print("a") elseif x == "b" then print("b") end --!! E2007
+end

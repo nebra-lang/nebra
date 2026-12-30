@@ -20,6 +20,9 @@ internal sealed class LuaVersionConverter : TomlConverter<LuaVersion>
         .Append(new KeyValuePair<string, LuaVersion>("luajit", LuaVersion.LuaJIT))
         .ToDictionary();
     
+    /// <summary>The name of <paramref name="version"/> as <c>nebra.toml</c> writes it, such as <c>5.1</c> or <c>jit</c>.</summary>
+    internal static string NameOf(LuaVersion version) => LuaVersionToString[version];
+
     public override LuaVersion Read(TomlReader reader)
     {
         var str = reader.GetString()?.ToLowerInvariant()?.Trim();

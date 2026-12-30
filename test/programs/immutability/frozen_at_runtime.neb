@@ -1,0 +1,18 @@
+--! [rules]
+--! immutable_default = true
+--! deep_freeze = true
+local data = { a = 1 }
+local mut alias: any = data
+print(pcall(function() alias.b = 2 end) == false) --> true
+alias.a = 9
+print(data.a) --> 9
+local mut open: any = {}
+open.b = 2
+print(open.b) --> 2
+class Point
+    x: number = 1
+    function move(): nil self.x = 2 end
+end
+local point = new Point()
+point:move()
+print(point.x) --> 2

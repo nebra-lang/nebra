@@ -1,0 +1,34 @@
+async function f(): number return 1 end
+async function plain(x) return x end
+async function nothing(): nil end
+class A
+    async function m(): string return "" end
+    static async function s(): string return "" end
+end
+interface Loader
+    async function load(): number
+end
+local function use(l: Loader): nil
+    l:load()
+    print(l:load()) --!! E2043
+end
+f()
+f(function(x: number): nil print("done", x) end) --> done	1
+new A():m()
+A.s()
+nothing()
+local x = f() --!! E2043
+local y = f() + 1 --!! E2043
+print(f()) --!! E2043
+if f() == 1 then end --!! E2043
+local t = { f() } --!! E2043
+local z = new A():m() --!! E2043
+local s = A.s() --!! E2043
+print(plain(1))
+local function wrap(): nil return nothing() end
+async function g(): number return f() end --!! E2043
+async function h(): number return await f() end
+local function map(callback: (number) -> number): nil print(callback(1)) end
+async function double(x: number): number return x * 2 end
+map(double) --!! E2001
+local typed: (number) -> number = double --!! E2001

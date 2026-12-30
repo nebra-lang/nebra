@@ -12,7 +12,15 @@ namespace Nebra.Compiler.Passes;
 public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild)
 {
     public const string PassName = "InferTypes";
-    private int _asyncDepth;
+
+    /// <summary>Whether the function around the statement being checked is <c>async</c>, so it may <c>await</c>.</summary>
+    private bool _isAsync;
+
+    /// <summary>Whether the statement being checked stands in the block of a <c>defer</c>.</summary>
+    private bool _isDeferred;
+
+    /// <summary>Whether the statement being checked stands in a constructor.</summary>
+    private bool _isConstructor;
 
     /// <summary>
     /// The <c>super(...)</c> calls written as statements of the constructor being resolved, the
@@ -63,16 +71,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private sealed record SymPath(SymID Sym) : AccessPath;
 
     private sealed record FieldPath(AccessPath Base, string Field) : AccessPath;
-
-    /// <summary>
-    /// A single case in an exhaustive-match chain. Either a type test (`x is T`) or an enum member
-    /// equality test (`x == Enum.Member`).
-    /// </summary>
-    private abstract record MatchCase;
-
-    private sealed record TypeMatchCase(TypID TargetType) : MatchCase;
-
-    private sealed record EnumMemberMatchCase(TypID EnumTypeId, string Member) : MatchCase;
 
     private readonly Dictionary<AccessPath, TypID> _narrowed = new();
 
@@ -189,7 +187,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 var fileCtx = MakeFileContext(context, pkg, file);
                 _narrowed.Clear();
-                ResolveStmts(fileCtx, file.Hir.Body, file.Hir.Return);
+                ResolveFunctionBody(fileCtx, file.Hir.Body, file.Hir.Return);
             }
 
             ResolveImportsPass.PropagateImportTypes(context, graph.TakenFrom(pkg));
@@ -592,43 +590,14 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Resolves a function body: the same walk as <see cref="ResolveStmts"/>, but with the
-    /// enclosing-loop count reset for its duration. A loop around the function is not one a
-    /// <c>break</c> inside it can leave, so it must not count towards the depth a break may ask
-    /// for.
-    /// </summary>
-    private void ResolveFunctionBody(PassContext pc, List<Stmt> stmts, Stmt? tail = null, TypID? declaredReturn = null)
-    {
-        var enclosingLoops = _loopDepth;
-        var enclosingReturn = _declaredReturn;
-        var enclosingTry = (_tryDepth, _finallyDepth, _enclosedLabels);
-        _loopDepth = 0;
-        _declaredReturn = declaredReturn ?? TypID.Invalid;
-        (_tryDepth, _finallyDepth, _enclosedLabels) = (0, 0, null);
-        try
-        {
-            ResolveStmts(pc, stmts, tail);
-        }
-        finally
-        {
-            _loopDepth = enclosingLoops;
-            _declaredReturn = enclosingReturn;
-            (_tryDepth, _finallyDepth, _enclosedLabels) = enclosingTry;
-        }
-    }
-
-    /// <summary>
     /// Resolves a block statement by statement, followed by its optional trailing statement (the
-    /// tail <c>return</c>, which the HIR keeps outside the body list). Two flow-sensitive effects
-    /// are applied while walking it: statements that follow one which can never fall through are
-    /// reported as unreachable, and an <c>if</c> whose only branch always exits (<c>return</c>,
-    /// <c>break</c>, or a call returning <c>never</c>) narrows its condition's else-side over the
-    /// rest of the block — the guard-clause shape.
+    /// tail <c>return</c>, which the HIR keeps outside the body list). An <c>if</c> whose only
+    /// branch always exits (<c>return</c>, <c>break</c>, or a call returning <c>never</c>) narrows
+    /// its condition's else-side over the rest of the block, the shape of a guard clause.
     /// </summary>
     private void ResolveStmts(PassContext pc, List<Stmt> stmts, Stmt? tail = null)
     {
         var flowNarrows = new List<(AccessPath path, TypID prev, bool hadPrev)>();
-        var reportedUnreachable = false;
         var enclosing = (_closeDepth, _enclosedLabels);
         if (stmts != pc.File!.Hir.Body) ResolveBlockDeclarations(pc, stmts);
 
@@ -646,40 +615,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 flowNarrows.AddRange(PushAllNarrows(carried));
             }
-
-            var next = i + 1 < stmts.Count ? stmts[i + 1] : tail;
-            if (reportedUnreachable || next == null) continue;
-            reportedUnreachable = ReportIfUnreachable(pc, stmt, next);
         }
 
         if (tail != null) ResolveStmt(pc, tail);
 
         (_closeDepth, _enclosedLabels) = enclosing;
         PopAllNarrows(flowNarrows);
-    }
-
-    /// <summary>
-    /// Reports <paramref name="next"/> as dead code when <paramref name="stmt"/> can never fall
-    /// through to it, and returns whether it did. A terminator (<c>return</c>, <c>break</c>, ...)
-    /// is a warning for parity with plain Lua; a call whose declared return type is <c>never</c>
-    /// is an error, since the signature states outright that control does not come back.
-    /// </summary>
-    private bool ReportIfUnreachable(PassContext pc, Stmt stmt, Stmt next)
-    {
-        if (IsTerminator(stmt))
-        {
-            pc.Diag.Report(next.Span, DiagnosticCode.WrnUnreachableCode);
-            return true;
-        }
-
-        if (stmt is ExprStmt es && IsDivergingCall(pc, es.Expression))
-        {
-            pc.Diag.Report(next.Span, DiagnosticCode.ErrUnreachableAfterNever,
-                DescribeCallee(es.Expression));
-            return true;
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -699,32 +640,21 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ResolveAssignStmt(pc, assignStmt);
                 break;
             case ExprStmt exprStmt:
+                _discardedCall = exprStmt.Expression;
                 SynthesizeExpr(pc, exprStmt.Expression);
                 break;
             case BreakStmt breakStmt:
-                if (_tryDepth > 0 && breakStmt.Depth > _loopDepth)
-                {
-                    pc.Diag.Report(breakStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "break");
-                }
-                else if (breakStmt.Depth < 1 || breakStmt.Depth > _loopDepth)
-                {
-                    pc.Diag.Report(breakStmt.Span, DiagnosticCode.ErrInvalidControlFlowDepth, "break");
-                }
-                else if (breakStmt.Depth > 1 && !Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
-                {
-                    pc.Diag.Report(breakStmt.Span, DiagnosticCode.ErrMultiLevelBreakUnsupported,
-                        breakStmt.Depth, pc.Config.Target);
-                }
+                CheckBreak(pc, breakStmt);
                 break;
             case LabelStmt:
                 break;
             case GotoStmt gotoStmt:
                 if (!Codegen.LuaFeatureSet.For(pc.Config.Target).HasGoto)
-                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoUnsupported, pc.Config.Target);
+                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoUnsupported, TargetName(pc));
                 else if (_enclosedLabels?.Contains(gotoStmt.LabelName.Name) != false)
                     break;
                 else if (_closeDepth > 0)
-                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoLeavesClose, pc.Config.Target);
+                    pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrGotoLeavesClose, TargetName(pc));
                 else
                     pc.Diag.Report(gotoStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "goto");
                 break;
@@ -789,7 +719,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 CheckExhaustiveMatch(pc, ifStmt);
 
                 if (ifStmt.ElseBody == null && ifStmt.ElseIfs.Count == 0
-                    && elseNarrows.Count > 0 && BlockAlwaysExits(pc, ifStmt.Body))
+                    && elseNarrows.Count > 0 && !ReachesEnd(pc, ifStmt.Body))
                 {
                     return elseNarrows;
                 }
@@ -845,13 +775,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             }
             case ReturnStmt returnStmt:
-                if (_finallyDepth > 0) pc.Diag.Report(returnStmt.Span, DiagnosticCode.ErrReturnInFinally);
-                foreach (var value in returnStmt.Values)
-                {
-                    SynthesizeReturned(pc, value, returnStmt.Values.Count);
-                }
-
-                AdoptReturnedLiterals(pc, returnStmt.Values);
+                ResolveReturn(pc, returnStmt, returnStmt.Values);
                 break;
             case ImportStmt:
                 break;
@@ -866,10 +790,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     if (arm.Pattern.ValueExpr != null)
                     {
                         var patType = EnumMemberFor(pc, arm.Pattern.ValueExpr, scrutType) ?? SynthesizeExpr(pc, arm.Pattern.ValueExpr);
-                        CheckMatchPatternType(pc, scrutType, patType, arm.Pattern.ValueExpr.Span);
+                        CheckPatternFits(pc, scrutType, patType, arm.Pattern.ValueExpr.Span);
                     }
                     if (arm.Pattern.Kind == MatchPatternKind.TypeBinding && arm.Pattern.TypeRef != null)
-                        CheckMatchPatternTypeBinding(pc, scrutType, arm.Pattern.TypeRef, arm.Pattern.Span);
+                        CheckPatternFits(pc, scrutType, arm.Pattern.TypeRef.ResolvedType, arm.Pattern.Span);
                     if (arm.Guard != null) SynthesizeExpr(pc, arm.Guard);
                     ResolveStmts(pc, arm.Body);
                 }
@@ -877,18 +801,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 break;
             }
             case ContinueStmt continueStmt:
-                if (_tryDepth > 0 && _loopDepth == 0) pc.Diag.Report(continueStmt.Span, DiagnosticCode.ErrJumpOutOfTry, "continue");
+                if (_loopDepth == 0) ReportJumpWithoutLoop(pc, continueStmt.Span, "continue");
                 break;
             case DeferStmt ds:
                 if (_tryDepth > 0) pc.Diag.Report(ds.Span, DiagnosticCode.ErrDeferInTry);
-                if (_asyncDepth > 0 && pc.Config.Target == Configuration.LuaVersion.Lua51)
+                if (_isAsync && pc.Config.Target == Configuration.LuaVersion.Lua51)
                     pc.Diag.Report(ds.Span, DiagnosticCode.ErrDeferInAsyncOnLua51, "5.1");
+                _discardedCall = ds.Call;
                 if (ds.Call != null) SynthesizeExpr(pc, ds.Call);
-                if (ds.Block != null) ResolveStmts(pc, ds.Block);
+                if (ds.Block != null) ResolveDeferredBlock(pc, ds.Block);
                 break;
             case GuardStmt gs:
                 SynthesizeExpr(pc, gs.Condition);
-                if (gs.ElseExpr != null) SynthesizeExpr(pc, gs.ElseExpr);
+                ResolveReturn(pc, gs, gs.ElseExpr != null ? [gs.ElseExpr] : []);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown statement kind: {stmt.GetType().Name}");
@@ -926,18 +851,16 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             case FunctionDecl fd:
                 ReportClassMemberReplacement(pc, fd);
                 TypeMethodSelf(pc, fd);
-                if (fd.IsAsync) _asyncDepth++;
+                using (EnterFunction(fd.IsAsync))
                 using (FixTypeParams(fd.TypeParams))
                     ResolveFunctionLike(pc, fd.Parameters, fd.ReturnType, fd.Body, fd.ReturnStmt,
                         fd.NamePath.Count == 1 && fd.MethodName == null ? fd.NamePath[0] : null, fd.IsAsync, ExpectedSignatureOfField(pc, fd));
-                if (fd.IsAsync) _asyncDepth--;
                 if (fd.NamePath.Count == 1 && fd.MethodName == null) ReportIndistinguishableFunction(pc, fd.NamePath[0]);
                 break;
             case LocalFunctionDecl lfd:
-                if (lfd.IsAsync) _asyncDepth++;
+                using (EnterFunction(lfd.IsAsync))
                 using (FixTypeParams(lfd.TypeParams))
                     ResolveFunctionLike(pc, lfd.Parameters, lfd.ReturnType, lfd.Body, lfd.ReturnStmt, lfd.Name, lfd.IsAsync);
-                if (lfd.IsAsync) _asyncDepth--;
                 ReportIndistinguishableFunction(pc, lfd.Name);
                 break;
             case LocalDecl ld:
@@ -1159,7 +1082,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (method.IsAbstract && !cd.IsAbstract)
                 pc.Diag.Report(method.Span, Diagnostics.DiagnosticCode.ErrAbstractInNonAbstractClass, method.Name.Name);
 
-            if (method.IsAsync) _asyncDepth++;
+            using var function = EnterFunction(method.IsAsync);
             AdoptInterfaceParamDefaults(pc, cd, classType, method);
             var methodParams = new List<Tuple<string, Type>>();
 
@@ -1247,7 +1170,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (!method.IsAbstract && !cd.IsDeclare)
                 methodBodies.Add((method, retType));
-            if (method.IsAsync) _asyncDepth--;
         }
 
         classType.IsCompiledFromSource = !cd.IsDeclare || Annotations.BuiltinAnnotations.ExtractCompiled(cd.Annotations) != null;
@@ -1299,6 +1221,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void ResolveClassBodies(PassContext pc, ClassDecl cd, ClassType classType,
         List<(ClassMethodNode Method, Type ReturnType)> methodBodies)
     {
+        using var members = EnterFunction(isAsync: false);
         using var classTypeParams = FixTypeParams(cd.TypeParams);
         ResolveFieldDefaults(pc, cd, classType);
         foreach (var constructor in cd.Constructors)
@@ -1311,7 +1234,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 .Select(stmt => stmt is ExprStmt { Expression: SuperCallExpr superCall } ? superCall : null)
                 .OfType<SuperCallExpr>()
                 .ToHashSet();
+            _isConstructor = true;
             ResolveFunctionBody(pc, constructor.Body, constructor.ReturnStmt);
+            _isConstructor = false;
             _constructorSuperCalls = outerConstructorSuperCalls;
         }
 
@@ -1329,8 +1254,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        foreach (var accessor in cd.Accessors)
-            ResolveFunctionBody(pc, accessor.Body, accessor.ReturnStmt, accessor.ReturnType?.ResolvedType);
+        foreach (var accessor in cd.Accessors.Where(_ => !cd.IsDeclare))
+            ResolveAccessorBody(pc, accessor);
 
         ReportUninitializedFields(pc, cd, classType);
 
@@ -2230,27 +2155,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         return ReturnsValue(body ?? [], returnStmt) ? pc.Types.PrimAny : pc.Types.PrimNil;
     }
 
-    private static bool ReturnsValue(List<Stmt> body, ReturnStmt? returnStmt)
-    {
-        if (returnStmt is { Values.Count: > 0 }) return true;
-
-        return body.SelectMany(ReturnStatements).Any(statement => statement.Values.Count > 0);
-    }
-
     /// <summary>Resolves the body of a method without a return type and gives its signature the type the body returns.</summary>
     private void ResolveMethodInferringReturn(PassContext pc, ClassDecl cd, ClassType classType, ClassMethodNode method)
     {
-        if (method.IsAsync) _asyncDepth++;
+        using var function = EnterFunction(method.IsAsync);
         ResolveFunctionBody(pc, method.Body, method.ReturnStmt);
-
-        var collected = CollectReturnTypes(pc, method.Body);
-        if (method.ReturnStmt != null)
-        {
-            collected.Add((ComputeReturnType(pc, method.ReturnStmt.Values), method.ReturnStmt.Span));
-        }
-
-        if (method.IsAsync) _asyncDepth--;
-        AdoptReturnType(pc, cd, classType, method, InferReturnType(pc, collected));
+        AdoptReturnType(pc, cd, classType, method, InferReturnType(pc, CollectReturnTypes(pc, method.Body, method.ReturnStmt)));
     }
 
     private void AdoptReturnType(PassContext pc, ClassDecl cd, ClassType classType, ClassMethodNode method, Type returnType)
@@ -2300,14 +2210,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void ResolveMethodBody(PassContext pc, List<Stmt> body, ReturnStmt? returnStmt, bool isAsync, Type returnType,
         Diagnostics.TextSpan returnSpan)
     {
-        if (isAsync) _asyncDepth++;
-        ResolveFunctionBody(pc, body, returnStmt, returnType.ID);
-
-        var collected = CollectReturnTypes(pc, body);
-        if (returnStmt != null)
-            collected.Add((ComputeReturnType(pc, returnStmt.Values), returnStmt.Span));
-        CheckReturnFlow(pc, returnType.ID, collected, body, returnStmt, returnSpan);
-        if (isAsync) _asyncDepth--;
+        using var function = EnterFunction(isAsync);
+        var reachesEnd = ResolveFunctionBody(pc, body, returnStmt, returnType.ID);
+        CheckReturnFlow(pc, returnType.ID, body, returnStmt, reachesEnd, returnSpan);
     }
 
     private Type? ResolveExtendTarget(PassContext pc, ExtendDecl ed)
@@ -2342,16 +2247,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
             if (ed.IsDeclare) continue;
 
-            if (method.IsAsync) _asyncDepth++;
             using var extensionTypeParams = FixTypeParams(method.TypeParams);
-            ResolveFunctionBody(pc, method.Body, method.ReturnStmt, retType.ID);
-
-            var collected = CollectReturnTypes(pc, method.Body);
-            if (method.ReturnStmt != null)
-                collected.Add((ComputeReturnType(pc, method.ReturnStmt.Values), method.ReturnStmt.Span));
-            CheckReturnFlow(pc, retType.ID, collected, method.Body, method.ReturnStmt,
-                method.ReturnType?.Span ?? method.Name.Span);
-            if (method.IsAsync) _asyncDepth--;
+            ResolveMethodBody(pc, method.Body, method.ReturnStmt, method.IsAsync, retType, method.ReturnType?.Span ?? method.Name.Span);
         }
     }
 
@@ -2481,29 +2378,17 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        ResolveFunctionBody(pc, body, returnStmt, returnTypeRef?.ResolvedType);
+        var reachesEnd = ResolveFunctionBody(pc, body, returnStmt, returnTypeRef?.ResolvedType);
 
         Type returnType;
         if (returnTypeRef != null && returnTypeRef.ResolvedType != TypID.Invalid)
         {
             returnType = GetType(pc, returnTypeRef.ResolvedType);
-            var collected = CollectReturnTypes(pc, body);
-            if (returnStmt != null)
-            {
-                collected.Add((ComputeReturnType(pc, returnStmt.Values), returnStmt.Span));
-            }
-
-            CheckReturnFlow(pc, returnType.ID, collected, body, returnStmt, returnTypeRef.Span);
+            CheckReturnFlow(pc, returnType.ID, body, returnStmt, reachesEnd, returnTypeRef.Span);
         }
         else
         {
-            var collected = CollectReturnTypes(pc, body);
-            if (returnStmt != null)
-            {
-                collected.Add((ComputeReturnType(pc, returnStmt.Values), returnStmt.Span));
-            }
-
-            returnType = InferReturnType(pc, collected);
+            returnType = InferReturnType(pc, CollectReturnTypes(pc, body, returnStmt));
         }
 
         var funcTyp = pc.Types.FuncOf(paramTypes, returnType, isVararg, varargType,
@@ -2756,7 +2641,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private static bool IsMultiReturnExpr(Expr e)
     {
-        return e is FunctionCallExpr or MethodCallExpr or VarargExpr;
+        return e is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr;
     }
 
     private Type ResolveParamType(PassContext pc, Parameter param)
@@ -2970,11 +2855,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = InferIndexAccess(pc, idx, SynthesizeExpr(pc, idx.Object), SynthesizeExpr(pc, idx.Index));
                 break;
             case FunctionCallExpr call:
-                result = InferFunctionCall(pc, call);
+                result = InferCall(pc, call);
                 FlushPendingLiterals(pc, call.Arguments);
                 break;
             case MethodCallExpr mc:
-                result = InferMethodCall(pc, mc);
+                result = InferCall(pc, mc);
                 FlushPendingLiterals(pc, mc.Arguments);
                 break;
             case TableConstructorExpr tc:
@@ -3089,7 +2974,20 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 EnsureAssignable(pc, bin.Left.Span, tt.PrimNumber.ID, l);
                 EnsureAssignable(pc, bin.Right.Span, tt.PrimNumber.ID, r);
+<<<<<<< 96a0ff314be26f09d4f29370121b6feb422e06b7
                 EnsureBitwiseOperators(pc, bin);
+=======
+
+                // Codegen has no lowering for these unless the target has the operators or the
+                // LuaJIT bit library; without one it used to emit nothing at all, leaving the
+                // surrounding statement syntactically broken.
+                var features = Codegen.LuaFeatureSet.For(pc.Config.Target);
+                if (!features.HasBitwise && features.BitwiseStyle != Codegen.BitwiseStyle.BitLib)
+                {
+                    pc.Diag.Report(bin.Span, DiagnosticCode.ErrBitwiseUnsupported, TargetName(pc));
+                }
+
+>>>>>>> c40c7b48e23703bfb2d695bff33f81710af9ab76
                 return tt.PrimNumber.ID;
             }
             case BinaryOp.Eq:
@@ -3257,10 +3155,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (arm.Pattern.ValueExpr != null)
             {
                 var patType = EnumMemberFor(pc, arm.Pattern.ValueExpr, scrutType) ?? SynthesizeExpr(pc, arm.Pattern.ValueExpr);
-                CheckMatchPatternType(pc, scrutType, patType, arm.Pattern.ValueExpr.Span);
+                CheckPatternFits(pc, scrutType, patType, arm.Pattern.ValueExpr.Span);
             }
             if (arm.Pattern.Kind == MatchPatternKind.TypeBinding && arm.Pattern.TypeRef != null)
-                CheckMatchPatternTypeBinding(pc, scrutType, arm.Pattern.TypeRef, arm.Pattern.Span);
+                CheckPatternFits(pc, scrutType, arm.Pattern.TypeRef.ResolvedType, arm.Pattern.Span);
             if (arm.Guard != null) SynthesizeExpr(pc, arm.Guard);
             var armType = FirstValue(pc, SynthesizeExpr(pc, arm.Value));
             if (unified == null)
@@ -3274,87 +3172,9 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        CheckExhaustivePatterns(pc, scrutType, me.Span, me.Arms.Select(a => a.Pattern).ToList());
+        CheckExhaustiveMatch(pc, me);
 
         return unified ?? tt.PrimAny.ID;
-    }
-
-    private TypID InferAwaitExpr(PassContext pc, AwaitExpr awaitExpr)
-    {
-        if (_tryDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitInTryOnLua51, "5.1");
-        else if (_closeDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitBeforeCloseOnLua51, "5.1");
-        if (_asyncDepth <= 0)
-        {
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitOutsideAsync);
-        }
-
-        var inner = awaitExpr.Expression;
-        if (inner is not FunctionCallExpr call && inner is not MethodCallExpr)
-        {
-            SynthesizeExpr(pc, inner);
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonCallable);
-            return pc.Types.PrimAny.ID;
-        }
-
-        FunctionType? fnType = null;
-        List<TypID> argTypes;
-        var untypedTarget = false;
-
-        if (inner is FunctionCallExpr fc)
-        {
-            var calleeTyp = SynthesizeExpr(pc, fc.Callee);
-            argTypes = fc.Arguments.Select(a => SynthesizeExpr(pc, a)).ToList();
-            calleeTyp = StripNil(pc, calleeTyp);
-            if (pc.Pkg!.Types.GetByID(calleeTyp, out var t))
-            {
-                if (t is FunctionType ft) fnType = ft;
-                else untypedTarget = t.Kind == TypeKind.PrimitiveAny;
-            }
-        }
-        else
-        {
-            var mc = (MethodCallExpr)inner;
-            var recvTyp = StripNil(pc, SynthesizeExpr(pc, mc.Object));
-            argTypes = mc.Arguments.Select(a => SynthesizeExpr(pc, a)).ToList();
-            InferMethodCall(pc, mc, continuationSupplied: true);
-            if (pc.Pkg!.Types.GetByID(recvTyp, out var recvType))
-            {
-                fnType = ResolveMethodOnType(pc, recvType, mc.MethodName.Name)
-                         ?? ResolveExtensionMethod(pc, recvType, mc.MethodName.Name).Item1;
-                untypedTarget = recvType.Kind == TypeKind.PrimitiveAny;
-            }
-        }
-
-        if (fnType == null)
-        {
-            if (untypedTarget) return pc.Types.PrimAny.ID;
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonCallable);
-            return pc.Types.PrimAny.ID;
-        }
-
-        var skipped = inner is MethodCallExpr && fnType.ParamNames is ["self", ..] ? 1 : 0;
-        if (fnType.IsAsync)
-        {
-            if (!fnType.IsVararg) awaitExpr.CallbackPosition = fnType.ParamTypes.Count - skipped;
-            return fnType.ReturnType.ID;
-        }
-
-        var lastIdx = fnType.ParamTypes.Count - 1;
-        if (lastIdx >= 0 && pc.Pkg!.Types.GetByID(StripNil(pc, fnType.ParamTypes[lastIdx].ID), out var lastParam)
-            && lastParam is FunctionType cbType)
-        {
-            awaitExpr.CallbackPosition = lastIdx - skipped;
-            if (cbType.ParamTypes.Count == 0)
-                return pc.Types.PrimNil.ID;
-            if (cbType.ParamTypes.Count == 1)
-                return cbType.ParamTypes[0].ID;
-            return pc.Types.PrimAny.ID;
-        }
-
-        pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonAsync, DescribeCallee(inner));
-        return pc.Types.PrimAny.ID;
     }
 
     /// <summary>
@@ -3445,7 +3265,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
     private TypID InferFunctionDef(PassContext pc, FunctionDefExpr fde)
     {
-        if (fde.IsAsync) _asyncDepth++;
+        using var function = EnterFunction(fde.IsAsync);
         var paramTypes = new List<Tuple<string, Type>>();
         var fdeIsVararg = false;
         Type? fdeVarargType = null;
@@ -3484,25 +3304,19 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         var declaredReturn = fde.ReturnType?.ResolvedType ?? (_expectedSignatures.TryGetValue(fde, out var expectedSignature) ? expectedSignature.ReturnType.ID : TypID.Invalid);
-        ResolveFunctionBody(pc, fde.Body, fde.ReturnStmt, declaredReturn);
+        var reachesEnd = ResolveFunctionBody(pc, fde.Body, fde.ReturnStmt, declaredReturn);
 
         Type returnType;
         if (fde.ReturnType != null && fde.ReturnType.ResolvedType != TypID.Invalid)
         {
             returnType = GetType(pc, fde.ReturnType.ResolvedType);
+            CheckReturnFlow(pc, returnType.ID, fde.Body, fde.ReturnStmt, reachesEnd, fde.ReturnType.Span);
         }
         else
         {
-            var collected = CollectReturnTypes(pc, fde.Body);
-            if (fde.ReturnStmt != null)
-            {
-                collected.Add((ComputeReturnType(pc, fde.ReturnStmt.Values), fde.ReturnStmt.Span));
-            }
-
-            returnType = InferReturnType(pc, collected);
+            returnType = InferReturnType(pc, CollectReturnTypes(pc, fde.Body, fde.ReturnStmt));
         }
 
-        if (fde.IsAsync) _asyncDepth--;
         return pc.Types.FuncOf(paramTypes, returnType, fdeIsVararg, fdeVarargType,
             fdeDefaults.Count > 0 ? fdeDefaults : null, fde.IsAsync);
     }
@@ -3844,7 +3658,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && !name.StartsWith("__");
     }
 
-    private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call)
+    private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call, bool isAwaited = false)
     {
         var receiver = call.Callee is DotAccessExpr member ? SynthesizeExpr(pc, member.Object) : TypID.Invalid;
         if (call.Callee is DotAccessExpr dotCallee && ReportsMissingColon(pc, dotCallee, receiver))
@@ -3879,13 +3693,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 // For class instance methods we'd normally need self, but a
                 // dot-access call on an INSTANCE is rejected earlier; only
                 // class-ref-static or interface methods reach here.
-                var picked = PickOverload(pc, ovFns, ovSides, WithLiteralTypes(pc, call.Arguments, argTypes), prefixSelf: false, out var certain);
+                var picked = PickOverload(pc, ovFns, ovSides, WithLiteralTypes(pc, call.Arguments, argTypes), prefixSelf: false, out var certain, isAwaited);
                 if (picked != null)
                 {
                     if (certain && isClassRef && receiverTyp is ClassType staticOwner)
                         dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, picked);
                     AdoptArguments(pc, picked, call.Arguments, argTypes, 0);
-                    CheckCallArguments(pc, call.Span, picked, argTypes);
+                    CheckCall(pc, call, picked, argTypes, isAwaited);
                     var ret = SpecializedReturn(pc, picked, argTypes);
                     return call.IsOptional ? MakeNullable(pc, ret) : ret;
                 }
@@ -3897,13 +3711,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (call.Callee is NameExpr ne && ne.Name.Overloads is { Count: > 1 } overloads)
         {
-            var resolved = ResolveOverload(pc, call.Span, overloads, WithLiteralTypes(pc, call.Arguments, argTypes));
+            var resolved = ResolveOverload(pc, call.Span, overloads, WithLiteralTypes(pc, call.Arguments, argTypes), isAwaited);
             if (resolved != null)
             {
                 if (!IsImported(pc, ne.Name.Sym)) ne.Name.Sym = resolved.Value.sym;
                 ne.CallsResolvedOverload = resolved.Value.certain;
                 AdoptArguments(pc, resolved.Value.ft, call.Arguments, argTypes, 0);
-                CheckCallArguments(pc, call.Span, resolved.Value.ft, argTypes);
+                CheckCall(pc, call, resolved.Value.ft, argTypes, isAwaited);
                 var ret = SpecializedReturn(pc, resolved.Value.ft, argTypes);
                 return call.IsOptional ? MakeNullable(pc, ret) : ret;
             }
@@ -3950,12 +3764,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         AdoptArguments(pc, fnType, call.Arguments, argTypes, 0);
-        CheckCallArguments(pc, call.Span, fnType, argTypes);
+        CheckCall(pc, call, fnType, argTypes, isAwaited);
         var resultType = SpecializedReturn(pc, fnType, argTypes);
         return call.IsOptional ? MakeNullable(pc, resultType) : resultType;
     }
 
-    private (SymID sym, FunctionType ft, bool certain)? ResolveOverload(PassContext pc, TextSpan span, List<SymID> overloads, List<TypID> argTypes)
+    private (SymID sym, FunctionType ft, bool certain)? ResolveOverload(PassContext pc, TextSpan span, List<SymID> overloads, List<TypID> argTypes, bool isAwaited)
     {
         FunctionType? bestFn = null;
         SymID bestSym = SymID.Invalid;
@@ -3967,7 +3781,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!pc.Pkg!.Syms.GetByID(symId, out var sym)) continue;
             if (!pc.Types.GetByID(sym.Type, out var typ) || typ is not FunctionType ft) continue;
 
-            var score = ScoreOverload(pc, ft, argTypes);
+            var score = ScoreOverload(pc, isAwaited ? WithoutCallback(pc, ft) : ft, argTypes);
             scores.Add((ft, score));
             if (score > bestScore)
             {
@@ -4087,20 +3901,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// table whose field takes neither is the footgun this warns about: Lua still passes the
     /// receiver, so every declared parameter is shifted by one.
     /// </summary>
-    /// <summary>
-    /// For a call made through <c>await</c>, the arguments together with the continuation the
-    /// async driver appends: a callback-last function is awaited without its callback, so when
-    /// exactly that trailing function parameter is missing it counts as supplied.
-    /// </summary>
-    private static List<TypID> WithContinuation(FunctionType function, List<TypID> arguments, bool continuationSupplied)
-    {
-        if (!continuationSupplied || function.IsAsync || function.ParamTypes.Count != arguments.Count + 1)
-            return arguments;
-
-        return function.ParamTypes[^1] is FunctionType continuation ? [..arguments, continuation.ID] : arguments;
-    }
-
-    private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool continuationSupplied = false)
+    private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool isAwaited = false)
     {
         var objTyp = SynthesizeExpr(pc, mc.Object);
         EnsureNotNil(pc, mc.Object.Span, objTyp);
@@ -4140,7 +3941,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (mcFns.Count > 1)
         {
             var ovPrefixSelf = objType is ClassType || (mcFns.Count > 0 && StartsWithSelfParam(mcFns[0]));
-            var picked = PickOverload(pc, mcFns, mcSides, WithLiteralTypes(pc, mc.Arguments, argTypes), prefixSelf: ovPrefixSelf, out var certain);
+            var picked = PickOverload(pc, mcFns, mcSides, WithLiteralTypes(pc, mc.Arguments, argTypes), prefixSelf: ovPrefixSelf, out var certain, isAwaited);
             if (picked != null)
             {
                 if (certain && objType is ClassType overloadReceiver)
@@ -4150,11 +3951,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     : new List<TypID>(argTypes.Count);
                 pickedArgs.AddRange(argTypes);
                 AdoptArguments(pc, picked, mc.Arguments, pickedArgs, ovPrefixSelf ? 1 : 0);
-                CheckCallArguments(pc, mc.Span, picked, WithContinuation(picked, pickedArgs, continuationSupplied));
+                CheckCall(pc, mc, picked, pickedArgs, isAwaited);
                 return SpecializedReturn(pc, picked, pickedArgs);
             }
 
-            if (reportsNoOverload && !continuationSupplied)
+            if (reportsNoOverload)
             {
                 ReportNoMatchingOverload(pc, mc.Span, mc.MethodName.Name, mcFns, argTypes, ovPrefixSelf);
                 return pc.Types.PrimAny.ID;
@@ -4174,7 +3975,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var extArgs = new List<TypID>(argTypes.Count + 1) { objTyp };
                 extArgs.AddRange(argTypes);
                 AdoptArguments(pc, extFn, mc.Arguments, extArgs, 1);
-                CheckCallArguments(pc, mc.Span, extFn, WithContinuation(extFn, extArgs, continuationSupplied));
+                CheckCall(pc, mc, extFn, extArgs, isAwaited);
                 return SpecializedReturn(pc, extFn, extArgs);
             }
 
@@ -4202,7 +4003,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             : new List<TypID>(argTypes.Count);
         fullArgs.AddRange(argTypes);
         AdoptArguments(pc, methodFn, mc.Arguments, fullArgs, prefixSelf ? 1 : 0);
-        CheckCallArguments(pc, mc.Span, methodFn, WithContinuation(methodFn, fullArgs, continuationSupplied));
+        CheckCall(pc, mc, methodFn, fullArgs, isAwaited);
 
         return SpecializedReturn(pc, methodFn, fullArgs);
     }
@@ -4433,7 +4234,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         PickOverload(pc, fns, sides, argTypes, prefixSelf, out _);
 
     private FunctionType? PickOverload(PassContext pc, List<FunctionType> fns,
-        List<Side> sides, List<TypID> argTypes, bool prefixSelf, out bool certain)
+        List<Side> sides, List<TypID> argTypes, bool prefixSelf, out bool certain, bool isAwaited = false)
     {
         certain = false;
         if (fns.Count == 0) return null;
@@ -4460,7 +4261,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 : new List<TypID>(argTypes.Count);
             effective.AddRange(argTypes);
 
-            var score = ScoreOverload(pc, fn, effective);
+            var score = ScoreOverload(pc, isAwaited ? WithoutCallback(pc, fn) : fn, effective);
             scores.Add((fn, score));
             if (score > bestScore) { bestScore = score; best = fn; }
         }
@@ -4607,9 +4408,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// and items a map of <c>Item</c> returns an <c>Item?</c>. A type parameter no argument tells
     /// stays as it is.
     /// </summary>
-    private TypID SpecializedReturn(PassContext pc, FunctionType fn, List<TypID> argTypes)
+    private TypID SpecializedReturn(PassContext pc, FunctionType fn, List<TypID> argTypes) => SpecializedType(pc, fn, fn.ReturnType, argTypes);
+
+    private TypID SpecializedType(PassContext pc, FunctionType fn, Type type, List<TypID> argTypes)
     {
-        if (!ContainsTypeParameter(fn.ReturnType)) return fn.ReturnType.ID;
+        if (!ContainsTypeParameter(type)) return type.ID;
 
         var bindings = new Dictionary<TypID, Type>();
         for (var i = 0; i < argTypes.Count; i++)
@@ -4619,7 +4422,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 Bind(pc, parameter, argument, bindings);
         }
 
-        return bindings.Count == 0 ? fn.ReturnType.ID : pc.Pkg!.Types.Substitute(fn.ReturnType, bindings).ID;
+        return bindings.Count == 0 ? type.ID : pc.Pkg!.Types.Substitute(type, bindings).ID;
     }
 
     /// <summary>
@@ -4843,33 +4646,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
     }
 
-    private List<(TypID typ, TextSpan span)> CollectReturnTypes(PassContext pc, List<Stmt> stmts)
-    {
-        return stmts.SelectMany(ReturnStatements)
-            .Select(statement => (ComputeReturnType(pc, statement.Values), statement.Span))
-            .ToList();
-    }
-
-    /// <summary>The return statements of <paramref name="stmt"/>, its nested blocks included and the functions inside it left out.</summary>
-    private static IEnumerable<ReturnStmt> ReturnStatements(Stmt stmt)
-    {
-        return stmt switch
-        {
-            ReturnStmt statement => [statement],
-            DoBlockStmt block => block.Body.SelectMany(ReturnStatements),
-            TryStmt attempt => attempt.Body.Concat(attempt.Catch?.Body ?? []).SelectMany(ReturnStatements),
-            IfStmt branch => branch.Body
-                .Concat(branch.ElseIfs.SelectMany(elseIf => elseIf.Body))
-                .Concat(branch.ElseBody ?? [])
-                .SelectMany(ReturnStatements),
-            WhileStmt loop => loop.Body.SelectMany(ReturnStatements),
-            RepeatStmt loop => loop.Body.SelectMany(ReturnStatements),
-            NumericForStmt loop => loop.Body.SelectMany(ReturnStatements),
-            GenericForStmt loop => loop.Body.SelectMany(ReturnStatements),
-            _ => []
-        };
-    }
-
     private TypID ComputeReturnType(PassContext pc, List<Expr> values)
     {
         if (values.Count == 0)
@@ -4890,46 +4666,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         return pc.Types.TupleOf(fields);
-    }
-
-    private bool IsTerminator(Stmt stmt)
-    {
-        return stmt is ReturnStmt or BreakStmt or ContinueStmt or GotoStmt;
-    }
-
-    /// <summary>
-    /// The return-flow checks shared by free functions, methods, interface defaults and extension
-    /// methods: every returned value must fit the declared return type, and the body must produce
-    /// one on every path. A <c>never</c> return type inverts both halves — no value may be returned
-    /// at all, and the body must not be able to complete normally.
-    /// </summary>
-    private void CheckReturnFlow(PassContext pc, TypID declared, List<(TypID typ, TextSpan span)> collected,
-        List<Stmt> body, ReturnStmt? tailReturn, TextSpan reportSpan)
-    {
-        if (declared == pc.Types.PrimNever.ID)
-        {
-            foreach (var (_, span) in collected)
-            {
-                pc.Diag.Report(span, DiagnosticCode.ErrNeverFunctionReturnsValue);
-            }
-
-            if (!FunctionBodyAlwaysReturns(pc, body, tailReturn))
-            {
-                pc.Diag.Report(reportSpan, DiagnosticCode.ErrNeverFunctionCompletes);
-            }
-
-            return;
-        }
-
-        foreach (var (typ, span) in collected)
-        {
-            EnsureAssignable(pc, span, declared, typ);
-        }
-
-        if (ReturnTypeRequiresValue(pc, declared) && !FunctionBodyAlwaysReturns(pc, body, tailReturn))
-        {
-            pc.Diag.Report(reportSpan, DiagnosticCode.ErrMissingReturn, TypeName(pc, declared));
-        }
     }
 
     /// <summary>
@@ -4975,106 +4711,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Conservative all-paths-return analysis for the missing-return check. Returns true
-    /// when the body is guaranteed to return or diverge on every path. The trailing return
-    /// (stored separately from the body) short-circuits to true. The analysis is biased
-    /// toward answering "yes" when unsure so it never produces a false "missing return".
-    /// </summary>
-    private bool FunctionBodyAlwaysReturns(PassContext pc, List<Stmt> body, ReturnStmt? tailReturn)
-    {
-        return tailReturn != null || BlockAlwaysExits(pc, body);
-    }
-
-    private bool BlockAlwaysExits(PassContext pc, List<Stmt> stmts)
-    {
-        foreach (var stmt in stmts)
-        {
-            if (StmtAlwaysExits(pc, stmt)) return true;
-        }
-        return false;
-    }
-
-    private bool StmtAlwaysExits(PassContext pc, Stmt stmt)
-    {
-        switch (stmt)
-        {
-            case ReturnStmt:
-            case BreakStmt:
-            case ContinueStmt:
-            case GotoStmt:
-                return true;
-            case ExprStmt es:
-                return IsDivergingCall(pc, es.Expression);
-            case DoBlockStmt db:
-                return BlockAlwaysExits(pc, db.Body);
-            case TryStmt tryStmt:
-                return BlockAlwaysExits(pc, tryStmt.Body)
-                       && (tryStmt.Catch != null ? BlockAlwaysExits(pc, tryStmt.Catch.Body) : tryStmt.Finally != null);
-            case IfStmt ifs:
-                if (ifs.ElseBody == null) return false;
-                if (!BlockAlwaysExits(pc, ifs.Body)) return false;
-                foreach (var e in ifs.ElseIfs)
-                    if (!BlockAlwaysExits(pc, e.Body)) return false;
-                return BlockAlwaysExits(pc, ifs.ElseBody);
-            case WhileStmt ws:
-                return IsLiteralTrue(ws.Condition) && !LoopHasEscapingBreak(ws.Body, 0);
-            case RepeatStmt rp:
-                return IsLiteralFalse(rp.Condition) && !LoopHasEscapingBreak(rp.Body, 0);
-            case MatchStmt ms:
-                // No exhaustiveness reasoning here: if a match with all-exiting arms is not
-                // actually exhaustive, control falls through at runtime — treating it as
-                // exiting only risks a missed (never a false) missing-return diagnostic.
-                return ms.Arms.Count > 0 && ms.Arms.All(a => BlockAlwaysExits(pc, a.Body));
-            default:
-                return false;
-        }
-    }
-
-    /// <summary>
-    /// True when <paramref name="stmts"/> contains a <c>break</c> that escapes the loop being
-    /// analysed (nesting 0). Breaks that target loops nested inside are not counted. Used to
-    /// decide whether a <c>while true</c> / <c>repeat until false</c> loop can terminate.
-    /// </summary>
-    private static bool LoopHasEscapingBreak(List<Stmt> stmts, int nesting)
-    {
-        foreach (var stmt in stmts)
-        {
-            if (StmtHasEscapingBreak(stmt, nesting)) return true;
-        }
-        return false;
-    }
-
-    private static bool StmtHasEscapingBreak(Stmt stmt, int nesting)
-    {
-        switch (stmt)
-        {
-            case BreakStmt b:
-                return b.Depth > nesting;
-            case WhileStmt w:
-                return LoopHasEscapingBreak(w.Body, nesting + 1);
-            case RepeatStmt r:
-                return LoopHasEscapingBreak(r.Body, nesting + 1);
-            case NumericForStmt nf:
-                return LoopHasEscapingBreak(nf.Body, nesting + 1);
-            case GenericForStmt gf:
-                return LoopHasEscapingBreak(gf.Body, nesting + 1);
-            case DoBlockStmt db:
-                return LoopHasEscapingBreak(db.Body, nesting);
-            case IfStmt ifs:
-                if (LoopHasEscapingBreak(ifs.Body, nesting)) return true;
-                foreach (var e in ifs.ElseIfs)
-                    if (LoopHasEscapingBreak(e.Body, nesting)) return true;
-                return ifs.ElseBody != null && LoopHasEscapingBreak(ifs.ElseBody, nesting);
-            case MatchStmt ms:
-                foreach (var a in ms.Arms)
-                    if (LoopHasEscapingBreak(a.Body, nesting)) return true;
-                return false;
-            default:
-                return false;
-        }
-    }
-
-    /// <summary>
     /// A call that never returns normally, i.e. one whose declared return type is <c>never</c>
     /// (<c>error(...)</c>, <c>os.exit(...)</c>, or any user function declared that way). The
     /// expression must already have been synthesized, which every caller guarantees by resolving
@@ -5087,10 +4723,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     private static Expr Unparen(Expr expr) => expr is ParenExpr p ? Unparen(p.Inner) : expr;
-
-    private static bool IsLiteralTrue(Expr expr) => Unparen(expr) is BoolLiteralExpr { Value: true };
-
-    private static bool IsLiteralFalse(Expr expr) => Unparen(expr) is BoolLiteralExpr { Value: false };
 
     /// <summary>
     /// Whether a value of type <paramref name="src"/> may be assigned to a location of type
@@ -5341,6 +4973,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
+        if (dst.IsAsync && !src.IsAsync) return false;
         if (src.ParamTypes.Count > dst.ParamTypes.Count && !dst.IsVararg) return false;
 
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
@@ -5354,6 +4987,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
+        if (src.IsAsync && !dst.IsAsync) return TakesAsyncFunction(pc, dst, src);
         return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
     }
 
@@ -5431,7 +5065,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return true;
             case FunctionType af when tb is FunctionType bf:
-                if (af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
+                if (af.IsAsync != bf.IsAsync || af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
                 for (var i = 0; i < af.ParamTypes.Count; i++)
                 {
                     if (af.ParamTypes[i].ID != bf.ParamTypes[i].ID) return false;
@@ -5844,215 +5478,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// Verifies that an if/elseif chain without an else branch covers every case of its scrutinee when
-    /// matching on a union type via `is` or an enum type via equality with enum members. Emits
-    /// <see cref="DiagnosticCode.ErrNonExhaustiveMatch"/> for each missing case. Only runs when
-    /// <see cref="RulesSection.ExhaustiveMatch"/> is enabled.
-    /// </summary>
-    private void CheckExhaustiveMatch(PassContext pc, IfStmt ifStmt)
-    {
-        var level = pc.Config.Rules.ExhaustiveMatch;
-        if (level == ExhaustiveMatchLevel.None) return;
-        if (level == ExhaustiveMatchLevel.Relaxed && ifStmt.ElseBody != null) return;
-
-        var conditions = new List<Expr>(1 + ifStmt.ElseIfs.Count) { ifStmt.Condition };
-        foreach (var ei in ifStmt.ElseIfs) conditions.Add(ei.Condition);
-
-        AccessPath? scrutPath = null;
-        var cases = new List<MatchCase>(conditions.Count);
-
-        foreach (var cond in conditions)
-        {
-            var extracted = ExtractMatchCase(pc, cond);
-            if (extracted == null) return;
-            var (path, mc) = extracted.Value;
-            if (scrutPath == null) scrutPath = path;
-            else if (!scrutPath.Equals(path)) return;
-            cases.Add(mc);
-        }
-
-        if (scrutPath == null || cases.Count == 0) return;
-
-        if (cases.All(c => c is TypeMatchCase))
-        {
-            var scrutType = ResolveAccessPathType(pc, scrutPath);
-            if (!pc.Pkg!.Types.GetByID(scrutType, out var t) || t is not UnionType union) return;
-
-            var covered = cases.Cast<TypeMatchCase>().Select(c => c.TargetType).ToHashSet();
-            var missing = union.Types.Where(m => !covered.Contains(m.ID)).ToList();
-            if (missing.Count == 0) return;
-
-            var missingNames = string.Join(", ", missing.Select(m => m.Key.Value));
-            pc.Diag.Report(ifStmt.Span, DiagnosticCode.ErrNonExhaustiveMatch,
-                union.Key.Value, missingNames);
-            return;
-        }
-
-        if (cases.All(c => c is EnumMemberMatchCase))
-        {
-            var first = (EnumMemberMatchCase)cases[0];
-            if (cases.Cast<EnumMemberMatchCase>().Any(c => c.EnumTypeId != first.EnumTypeId)) return;
-            if (!pc.Pkg!.Types.GetByID(first.EnumTypeId, out var t) || t is not EnumType enumType) return;
-
-            var covered = cases.Cast<EnumMemberMatchCase>().Select(c => c.Member).ToHashSet();
-            var missing = enumType.Members.Where(m => !covered.Contains(m.Name)).ToList();
-            if (missing.Count == 0) return;
-
-            var missingNames = string.Join(", ", missing.Select(m => enumType.Name + "." + m.Name));
-            pc.Diag.Report(ifStmt.Span, DiagnosticCode.ErrNonExhaustiveMatch,
-                enumType.Name, missingNames);
-        }
-    }
-
-    private void CheckExhaustiveMatch(PassContext pc, MatchStmt matchStmt)
-    {
-        CheckExhaustivePatterns(pc, matchStmt.Scrutinee.Type, matchStmt.Span,
-            matchStmt.Arms.Select(a => a.Pattern).ToList());
-    }
-
-    /// <summary>
-    /// The exhaustiveness check shared by the <c>match</c> statement and the <c>match</c>
-    /// expression. Both carry the same patterns, and an expression that matches nothing yields
-    /// nil, so a partial one is exactly as wrong there as in the statement form.
-    /// </summary>
-    private void CheckExhaustivePatterns(PassContext pc, TypID scrutinee, TextSpan span,
-        List<MatchPattern> patterns)
-    {
-        var level = pc.Config.Rules.ExhaustiveMatch;
-        if (level == ExhaustiveMatchLevel.None) return;
-
-        var hasWildcard = patterns.Any(p => p.Kind == MatchPatternKind.Wildcard);
-        if (level == ExhaustiveMatchLevel.Relaxed && hasWildcard) return;
-
-        var scrutType = scrutinee;
-        if (scrutType == TypID.Invalid) return;
-        if (!pc.Pkg!.Types.GetByID(scrutType, out var t)) return;
-
-        if (t is EnumType enumType)
-        {
-            if (level == ExhaustiveMatchLevel.Explicit && hasWildcard)
-            {
-                var allMembers = string.Join(", ", enumType.Members.Select(m => enumType.Name + "." + m.Name));
-                pc.Diag.Report(span, DiagnosticCode.ErrNonExhaustiveMatch,
-                    enumType.Name, allMembers + " (wildcard not allowed in explicit mode)");
-                return;
-            }
-
-            var covered = new HashSet<string>();
-            foreach (var pattern in patterns)
-            {
-                if (pattern.Kind == MatchPatternKind.Value && pattern.ValueExpr is DotAccessExpr dot)
-                    covered.Add(dot.FieldName.Name);
-                if (pattern.Kind == MatchPatternKind.Value && pattern.ValueExpr is NameExpr { EnumMember: { } member })
-                    covered.Add(member.Name);
-            }
-
-            var missing = enumType.Members.Where(m => !covered.Contains(m.Name)).ToList();
-            if (missing.Count == 0 || hasWildcard) return;
-
-            var missingNames = string.Join(", ", missing.Select(m => enumType.Name + "." + m.Name));
-            pc.Diag.Report(span, DiagnosticCode.ErrNonExhaustiveMatch,
-                enumType.Name, missingNames);
-            return;
-        }
-
-        if (t is UnionType union)
-        {
-            if (level == ExhaustiveMatchLevel.Explicit && hasWildcard) return;
-
-            var covered = new HashSet<TypID>();
-            foreach (var pattern in patterns)
-            {
-                if (pattern.Kind == MatchPatternKind.TypeBinding && pattern.TypeRef != null)
-                    covered.Add(pattern.TypeRef.ResolvedType);
-            }
-
-            var missing = union.Types.Where(m => !covered.Contains(m.ID)).ToList();
-            if (missing.Count == 0 || hasWildcard) return;
-
-            var missingNames = string.Join(", ", missing.Select(m => m.Key.Value));
-            pc.Diag.Report(span, DiagnosticCode.ErrNonExhaustiveMatch,
-                union.Key.Value, missingNames);
-        }
-    }
-
-    private void CheckMatchPatternType(PassContext pc, TypID scrutType, TypID patternType, TextSpan span)
-    {
-        if (scrutType == TypID.Invalid || patternType == TypID.Invalid) return;
-        if (scrutType == pc.Types.PrimAny.ID || patternType == pc.Types.PrimAny.ID) return;
-        if (IsTypeAssignable(pc, scrutType, patternType)) return;
-        if (IsTypeAssignable(pc, patternType, scrutType)) return;
-
-        pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch,
-            TypeName(pc, scrutType), TypeName(pc, patternType));
-    }
-
-    private void CheckMatchPatternTypeBinding(PassContext pc, TypID scrutType, TypeRef typeRef, TextSpan span)
-    {
-        if (scrutType == TypID.Invalid || typeRef.ResolvedType == TypID.Invalid) return;
-        if (scrutType == pc.Types.PrimAny.ID) return;
-
-        if (!pc.Pkg!.Types.GetByID(scrutType, out var st)) return;
-        if (st is UnionType union)
-        {
-            if (union.Types.Any(m => IsTypeAssignable(pc, m.ID, typeRef.ResolvedType))) return;
-        }
-        else
-        {
-            if (IsTypeAssignable(pc, scrutType, typeRef.ResolvedType)) return;
-            if (IsTypeAssignable(pc, typeRef.ResolvedType, scrutType)) return;
-        }
-
-        pc.Diag.Report(span, DiagnosticCode.ErrTypeMismatch,
-            TypeName(pc, scrutType), TypeName(pc, typeRef.ResolvedType));
-    }
-
-    /// <summary>
-    /// Extracts a single match case from a branch condition. Returns null if the condition is not a
-    /// recognized match form (type test `x is T` or enum equality `x == Enum.Member`).
-    /// </summary>
-    private (AccessPath path, MatchCase mc)? ExtractMatchCase(PassContext pc, Expr cond)
-    {
-        var c = cond is ParenExpr p ? p.Inner : cond;
-
-        if (c is TypeCheckExpr tchk)
-        {
-            var path = GetAccessPath(tchk.Inner);
-            if (path == null || tchk.TargetType.ResolvedType == TypID.Invalid) return null;
-            return (path, new TypeMatchCase(tchk.TargetType.ResolvedType));
-        }
-
-        if (c is BinaryExpr bin && bin.Op == BinaryOp.Eq)
-        {
-            if (bin.Right is DotAccessExpr rd && IsEnumMemberRef(pc, rd))
-            {
-                var path = GetAccessPath(bin.Left);
-                if (path == null) return null;
-                return (path, new EnumMemberMatchCase(rd.Type, rd.FieldName.Name));
-            }
-
-            if (bin.Left is DotAccessExpr ld && IsEnumMemberRef(pc, ld))
-            {
-                var path = GetAccessPath(bin.Right);
-                if (path == null) return null;
-                return (path, new EnumMemberMatchCase(ld.Type, ld.FieldName.Name));
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Returns true when the dot access refers to a member of an enum type (its expression type is
-    /// an <see cref="EnumType"/>).
-    /// </summary>
-    private bool IsEnumMemberRef(PassContext pc, DotAccessExpr dot)
-    {
-        if (dot.Type == TypID.Invalid) return false;
-        return pc.Pkg!.Types.GetByID(dot.Type, out var t) && t is EnumType;
-    }
-
-    /// <summary>
     /// Applies a batch of access-path narrowings, returning a snapshot for restoration via PopAllNarrows.
     /// </summary>
     private List<(AccessPath path, TypID prev, bool hadPrev)> PushAllNarrows(List<(AccessPath path, TypID typ)> narrows)
@@ -6112,7 +5537,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var ret = ft.Predicate != null
                     ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
                     : FormatTypeName(ft.ReturnType);
-                return $"({ps}) -> {ret}";
+                return $"{(ft.IsAsync ? "async " : "")}({ps}) -> {ret}";
             }
             case ClassType c: return Type.WithTypeArguments(c.Name, c.ShownArguments, FormatTypeName);
             case InterfaceType i: return Type.WithTypeArguments(i.Name, i.ShownArguments, FormatTypeName);

@@ -1,0 +1,9 @@
+local function f(): nil
+    defer print("first")
+    defer error("deferred", 0)
+    defer print("last")
+end
+print(pcall(f))
+--> last
+--> first
+--> false	deferred

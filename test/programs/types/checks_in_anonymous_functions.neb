@@ -1,0 +1,12 @@
+local g: any = 5
+local a = function(): boolean
+    return g is number
+end
+local b = function(): any
+    return match g case s: string then "string" case n: number then "number" end
+end
+local function c(x: boolean = g is number): boolean
+    return x
+end
+print(a(), b(), c())
+--> true	number	true

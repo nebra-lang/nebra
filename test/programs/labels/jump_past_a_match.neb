@@ -1,0 +1,11 @@
+do
+    local x = 2
+    if x == 2 then goto done end --!!5.1: E1012
+    match x
+    case 1 then print("one")
+    case _ then print("other")
+    end
+    ::done::
+    print("end")
+end
+--> end

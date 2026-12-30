@@ -316,7 +316,30 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private LuaCode LowerAwait(AwaitExpr wait)
     {
-        var helper = _gen.GetAwaitHelper();
+        if (!MayLeaveOutParameters(wait)) return LowerAwait(wait, codes => Call(_gen.GetAwaitHelper(), codes));
+
+        var receivers = Unwrap(wait.Expression) is MethodCallExpr or FunctionCallExpr { Extension: not null } ? 1 : 0;
+        return LowerAwait(wait, codes => Call(_gen.GetAwaitVarargsHelper(), [(wait.CallbackPosition + receivers + 1).ToString(), .. codes]));
+    }
+
+    /// <summary>
+    /// Whether an awaited function with varargs may be given fewer values than it has parameters
+    /// before them, as the last argument written gives a number of values only known when it runs.
+    /// </summary>
+    private bool MayLeaveOutParameters(AwaitExpr wait) =>
+        wait.CalleeHasVarargs && ArgumentsOf(wait) is [.., var last] arguments
+                              && arguments.Count <= wait.CallbackPosition && MayGiveSeveralValues(last);
+
+    private static List<Expr> ArgumentsOf(AwaitExpr wait) =>
+        Unwrap(wait.Expression) switch
+        {
+            FunctionCallExpr call => call.Arguments,
+            MethodCallExpr call => call.Arguments,
+            _ => [],
+        };
+
+    private LuaCode LowerAwait(AwaitExpr wait, Func<LuaCode[], LuaCode> write)
+    {
         switch (Unwrap(wait.Expression))
         {
             case FunctionCallExpr { Extension: null } call:
@@ -324,37 +347,38 @@ internal sealed partial class ModuleEmitter
                 var callee = CalleeOf(call.Callee);
                 var codes = LowerInOrder([.. callee.Operands, .. ArgumentsBeforeCallback(wait, call.Arguments)]);
                 var receivers = callee.Operands.Length;
-                return Call(helper, [callee.Write(codes[..receivers]), .. codes[receivers..]]);
+                return write([callee.Write(codes[..receivers]), .. codes[receivers..]]);
             }
             case MethodCallExpr call:
             {
                 var codes = LowerInOrder([new Operand(call.Object, Precedence.Prefix), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
                 var arguments = codes[1..];
-                if (call.ExtensionTargetType != null) return Call(helper, [ExtensionFunction(call), codes[0], .. arguments]);
-                if (call.IsSuper && !CallsHostMethod(call)) return Call(helper, [$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
+                if (call.ExtensionTargetType != null) return write([ExtensionFunction(call), codes[0], .. arguments]);
+                if (call.IsSuper && !CallsHostMethod(call)) return write([$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
 
                 var receiver = Repeatable(call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0]);
-                return Call(helper, [LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. arguments]);
+                return write([LuaCode.Join(Precedence.Prefix, receiver, ".", CalledMethod(call)), receiver, .. arguments]);
             }
             case FunctionCallExpr { Extension: { } extension } call:
             {
                 var codes = LowerInOrder([new Operand(call.Callee), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
-                return Call(helper, [ResolveExtension(extension), codes[0], .. codes[1..]]);
+                return write([ResolveExtension(extension), codes[0], .. codes[1..]]);
             }
             case var other:
-                return Call(helper, Lower(other));
+                return write([Lower(other)]);
         }
     }
 
     /// <summary>
     /// The arguments of an awaited call, as many as its callback comes after where that has a
     /// fixed place: those left out are the further values of the last one written, or <c>nil</c>.
+    /// A function with varargs takes every value of the last one.
     /// </summary>
     private Operand[] ArgumentsBeforeCallback(AwaitExpr wait, List<Expr> arguments)
     {
-        var operands = OpenList(arguments, wait.CallbackPosition < 0);
+        var operands = OpenList(arguments, wait.CallbackPosition < 0 || wait.CalleeHasVarargs);
         var missing = wait.CallbackPosition - arguments.Count;
-        if (missing <= 0) return operands;
+        if (missing <= 0 || MayLeaveOutParameters(wait)) return operands;
 
         if (arguments.Count == 0 || !MayGiveSeveralValues(arguments[^1]))
             return [.. operands, .. Enumerable.Repeat(new Operand(new NilLiteralExpr(NodeID.Invalid, wait.Span)), missing)];

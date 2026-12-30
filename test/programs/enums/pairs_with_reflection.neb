@@ -1,0 +1,10 @@
+--! [reflection]
+--! mode = "all"
+enum E
+    A = 1
+    B = 2
+end
+local mut n = 0
+for k, v in pairs(E) do n = n + 1 end
+print(n)
+--> 2

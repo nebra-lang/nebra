@@ -37,7 +37,7 @@ public static class QuickFixes
     private static IEnumerable<CodeAction> MakeMutable(AnalysisResult result, Diagnostic diagnostic)
     {
         var name = NodeFinder.FindNameRef(result.Hir, diagnostic.Range.Start.Line + 1, diagnostic.Range.Start.Character + 1);
-        if (name == null || !result.Snapshot.TryGetSymbol(name.Sym, out var symbol)) yield break;
+        if (name == null || !result.Snapshot.TryGetSymbol(name.Sym, out var symbol) || symbol.Flags.HasFlag(SymbolFlags.Const)) yield break;
         if (!result.Snapshot.TryGetNode(symbol.DeclaringNode, out var node, out var file) || node is not LocalDecl { IsMutable: false } local) yield break;
         if (!string.Equals(file, result.FilePath, SourcePaths.Comparison)) yield break;
 

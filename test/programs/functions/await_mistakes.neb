@@ -1,0 +1,17 @@
+async function f(x: number): number return x end
+local function cb(x: number, callback: (number) -> nil): nil callback(x) end
+class A
+    async function m(x: number): number return x end
+end
+async function main(): nil
+    await f("a") --!! E2001
+    await f() --!! E2004
+    await f(1, 2, 3) --!! E2004
+    await cb("a") --!! E2001
+    await cb() --!! E2004
+    await new A():m("a") --!! E2001
+    await print("x") --!! E200C
+    await 5 --!! E200B
+    local s: string = await f(1) --!! E2001
+end
+main()

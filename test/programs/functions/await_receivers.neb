@@ -1,0 +1,25 @@
+class Client
+    base: string
+    constructor(base: string) self.base = base end
+    async function get(url: string): string return self.base .. url end
+end
+local client = new Client("b/")
+local handlers = { run = async function(x: number): number return x * 2 end }
+local function maker(): Client print("made") return client end
+class Sub extends Client
+    constructor(base: string) super(base) end
+    override async function get(url: string): string return "sub:" .. await super:get(url) end
+end
+extend string
+    async function shout(): string return self .. "!" end
+end
+async function main(): nil
+    print(await client:get("u"), await handlers.run(4), await maker():get("v"))
+    print(await new Sub("s/"):get("w"), await ("hey"):shout())
+    print(await (client:get("p")))
+end
+main()
+--> made
+--> b/u	8	b/v
+--> sub:s/w	hey!
+--> b/p

@@ -1,0 +1,24 @@
+async function double(x: number): number return x * 2 end
+async function log(x: number): nil print("log", x) end
+local function each(items: number[], callback: (number) -> nil): nil
+    for _, x in ipairs(items) do callback(x) end
+end
+each({ 1, 2 }, log)
+each({ 1, 2 }, async function(x: number): nil print("inner", x) end)
+local withDone: (number, (number) -> nil) -> nil = double
+withDone(4, function(r: number): nil print("got", r) end)
+local handler: function = double
+local handlers: { [string]: (number) -> nil } = { a = log }
+handlers.a(3)
+local function pairsOf(items: number[], callback: (number, number) -> nil): nil
+    for index, item in ipairs(items) do callback(item, index) end
+end
+pairsOf({ 5, 6 }, log)
+--> log	1
+--> log	2
+--> inner	1
+--> inner	2
+--> got	8
+--> log	3
+--> log	5
+--> log	6
