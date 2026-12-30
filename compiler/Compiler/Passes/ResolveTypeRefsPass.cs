@@ -42,9 +42,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
-        foreach (var pkg in context.Pkgs)
-            foreach (var f in pkg.Files)
-                ResolveImportsPass.PropagateImportTypes(context, pkg, f);
+        ResolveImportsPass.PropagateImportTypes(context);
 
         foreach (var pkg in context.Pkgs)
         {

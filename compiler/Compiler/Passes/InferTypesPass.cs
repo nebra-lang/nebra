@@ -118,9 +118,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             }
         }
 
-        foreach (var pkg in ordered)
-            foreach (var file in pkg.Files)
-                ResolveImportsPass.PropagateImportTypes(context, pkg, file);
+        ResolveImportsPass.PropagateImportTypes(context);
 
         foreach (var pkg in ordered)
             foreach (var file in pkg.Files)
@@ -191,9 +189,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ResolveStmts(fileCtx, file.Hir.Body, file.Hir.Return);
             }
 
-            foreach (var importerPkg in context.Pkgs)
-                foreach (var importerFile in importerPkg.Files)
-                    ResolveImportsPass.PropagateImportTypes(context, importerPkg, importerFile);
+            ResolveImportsPass.PropagateImportTypes(context);
         }
 
         ReportUnresolvedNames();
