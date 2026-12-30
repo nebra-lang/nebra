@@ -1,0 +1,35 @@
+enum Color
+    Red
+    Green
+end
+class Holder
+    level: 1 | 2 = 1
+    count: number? = 1
+end
+local level: 1 | 2 = 2
+level++    --!! E2001
+++level    --!! E2001
+level~~    --!! E2001
+print(level++)    --!! E2001
+local color: Color = Color.Red
+color++    --!! E2001
+local function next<T extends number>(value: T): T
+    value++    --!! E2001
+    return value
+end
+local holder = new Holder()
+holder.level++    --!! E2001
+holder.count++
+local list: (1 | 2)[] = { 1 }
+list[0]++    --!! E2001
+local open: any = 1
+open++
+local either: number | string = 1
+either = 2
+either++
+local inferred = 1
+inferred++
+local entries: { [string]: number } = { a = 1 }
+entries.a++
+entries["a"]++
+print(next(1), open, either, inferred)

@@ -2263,7 +2263,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             TryNewIndexOperator(pc, element, FirstValue(pc, element.Object.Type), FirstValue(pc, element.Index.Type), null, ref assigned);
             if (element.Extension != reader) (element.Extension, element.Setter) = (reader, element.Extension);
         }
-        if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
+        if (stepped == null && IsTypeAssignable(pc, tt.PrimNumber.ID, t)) EnsureAssignable(pc, incDec.Target.Span, DeclaredTypeOf(pc, incDec.Target), tt.PrimNumber.ID);
+        else if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
         else EnsureAssignable(pc, incDec.Target.Span, t, stepped.Value);
         return stepped == null ? tt.PrimNumber.ID : incDec.IsPre ? stepped.Value : t;
     }
