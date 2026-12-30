@@ -16,15 +16,28 @@ public static class SourcePaths
     /// <summary>Whether <paramref name="module"/>, the module of an import as written, can name a file. No path holds a NUL.</summary>
     public static bool CanNameFile(string module) => !module.Contains('\0');
 
+    /// <summary><paramref name="name"/> as the name of a file: what no name of a file can hold on some system becomes a <c>-</c>, and one of dots alone gives <c>_</c>.</summary>
+    public static string FileNameOf(string name)
+    {
+        if (name.Trim('.').Length == 0) return "_";
+
+        return string.Concat(name.Select(character => char.IsControl(character) || "<>:\"|?*\\".Contains(character) ? '-' : character));
+    }
+
+    /// <summary>Whether two paths name the same file or directory, however they are written.</summary>
+    public static bool IsSame(string left, string right) => Comparer.Equals(Normalized(left), Normalized(right));
+
     /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> itself or lies below it.</summary>
     public static bool IsInside(string path, string directory)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var full = Normalized(path);
+        var root = Normalized(directory);
         if (full.Equals(root, Comparison)) return true;
 
         return full.StartsWith(root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar, Comparison);
     }
+
+    private static string Normalized(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     /// <summary>The deepest directory all of <paramref name="files"/> lie in, or the working directory when there is none.</summary>
     public static string CommonDirectory(IEnumerable<string> files)

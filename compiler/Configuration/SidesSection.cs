@@ -1,3 +1,5 @@
+using Nebra.Compiler;
+
 namespace Nebra.Configuration;
 
 /// <summary>
@@ -50,13 +52,7 @@ public static class SidesResolver
     {
         if (string.IsNullOrEmpty(projectRoot)) return filePath.Replace('\\', '/');
         var full = Path.GetFullPath(filePath);
-        var root = Path.GetFullPath(projectRoot);
-        if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-        {
-            var rel = full[root.Length..].TrimStart('/', '\\');
-            return rel.Replace('\\', '/');
-        }
-        return full.Replace('\\', '/');
+        return (SourcePaths.IsInside(full, projectRoot) ? Path.GetRelativePath(projectRoot, full) : full).Replace('\\', '/');
     }
 
     /// <summary>

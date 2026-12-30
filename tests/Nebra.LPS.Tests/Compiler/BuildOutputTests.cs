@@ -15,6 +15,8 @@ public sealed class BuildOutputTests : IDisposable
     [InlineData("@my-org/core", "core.d.neb")]
     [InlineData("core", "core.d.neb")]
     [InlineData("../core", "core.d.neb")]
+    [InlineData("core/", "core.d.neb")]
+    [InlineData("my:core?", "my-core-.d.neb")]
     public void DeclarationsAreNamedLikeThePackage(string name, string file)
     {
         _workspace.Write("app/nebra.toml", $"name = \"{name}\"");

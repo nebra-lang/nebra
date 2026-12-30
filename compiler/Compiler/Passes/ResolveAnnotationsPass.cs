@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using Nebra.Compiler.Annotations;
+using Nebra.Compiler.Declarations;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
 using Nebra.IR;
@@ -18,7 +19,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
 {
     public const string PassName = "ResolveAnnotations";
 
-    private readonly HashSet<string> _loaded = [];
+    private readonly HashSet<string> _loaded = new(SourcePaths.Comparer);
     private readonly HashSet<(string, DiagnosticCode, string)> _reported = [];
 
     public override bool Run(PassContext context)
@@ -61,7 +62,7 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
     /// <c>annotation</c> table and an <c>apply</c> function. A file of the project that cannot be
     /// read counts as one, so that this is reported.
     /// </summary>
-    private static bool LooksLikeAnnotationFile(string path, bool isOwn)
+    internal static bool LooksLikeAnnotationFile(string path, bool isOwn)
     {
         try
         {
@@ -187,32 +188,36 @@ public sealed class ResolveAnnotationsPass() : Pass(PassName, PassScope.PerBuild
         var dependencies = files.Where(file => file.Filename != path && File.Exists(file.Filename)).ToDictionary(file => file.Filename!, file => file.Content);
         var file = files.FirstOrDefault(candidate => candidate.Filename == path);
         var isUsable = isCompiled && !compiler.Diagnostics.HasErrors && file?.GeneratedLua != null;
-        return new AnnotationLoad(isUsable ? Define(path, file!, files, compiler.Cache) : null, compiler.Diagnostics.Diagnostics, dependencies);
+        return new AnnotationLoad(isUsable ? Define(path, file!, files, ContextOf(compiler)) : null, compiler.Diagnostics.Diagnostics, dependencies);
     }
 
-    private static AnnotationDefinition Define(string path, PreparsedFile file, List<PreparsedFile> files, Dictionary<string, object> cache)
+    private static PassContext ContextOf(NebraCompiler compiler) => new(compiler.Diagnostics, compiler.AllPackages, compiler.TypeUniverse, compiler.SymAlloc,
+        compiler.ScopeAlloc, compiler.NodeAlloc, compiler.Names, compiler.Cache, compiler.Config);
+
+    private static AnnotationDefinition Define(string path, PreparsedFile file, List<PreparsedFile> files, PassContext context)
     {
         var meta = AnnotationMeta.Read(file.Hir.Body);
         var modules = files.Where(module => module != file && module.GeneratedLua != null).Select(Module).ToList();
         var paths = modules.Select(module => module.Path).ToHashSet();
-        var imports = files.ToDictionary(importer => importer.Filename!, importer => ResolvedImports(cache, importer, paths));
+        var names = new ModuleNames(context);
+        var imports = files.ToDictionary(importer => importer.Filename!, importer => ResolvedImports(context.Cache, names, importer, paths));
         return new AnnotationDefinition(Path.GetFileNameWithoutExtension(path), meta.Targets, meta.Parameters, Module(file), modules, imports);
     }
 
     private static AnnotationModule Module(PreparsedFile file) => new(file.Filename!, file.GeneratedLua!, file.GeneratedLineSources ?? []);
 
     /// <summary>
-    /// The file each module name <paramref name="importer"/> imports resolved to, limited to the
-    /// modules that were compiled to Lua.
+    /// The file behind each path the Lua of <paramref name="importer"/> loads a module by, limited
+    /// to the modules that were compiled to Lua.
     /// </summary>
-    private static IReadOnlyDictionary<string, string> ResolvedImports(Dictionary<string, object> cache, PreparsedFile importer, HashSet<string> modules)
+    private static IReadOnlyDictionary<string, string> ResolvedImports(Dictionary<string, object> cache, ModuleNames names, PreparsedFile importer, HashSet<string> modules)
     {
         var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var import in importer.Hir.Imports)
         {
             if (!cache.TryGetValue(ImportGraph.ResolutionKey(importer, import), out var entry)) continue;
-            if (entry is not ResolvedModule { File.Filename: { } target } || !modules.Contains(target)) continue;
-            resolved[import.Module.Name] = target;
+            if (entry is not ResolvedModule { File.Filename: { } target } module || !modules.Contains(target)) continue;
+            resolved[names.PathOf(import, module, importer.Filename!)] = target;
         }
 
         return resolved;

@@ -78,7 +78,7 @@ internal sealed class SourceArguments
         {
             _errors.Add($"file not found: {argument}");
         }
-        else if (!_files.Contains(path))
+        else if (!_files.Contains(path, SourcePaths.Comparer))
         {
             _files.Add(path);
         }

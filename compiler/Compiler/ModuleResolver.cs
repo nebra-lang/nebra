@@ -94,10 +94,10 @@ internal sealed class ModuleResolver(Config config, PackageSettings packages)
             if (string.IsNullOrWhiteSpace(global)) continue;
 
             var root = Path.GetFullPath(package.RootPath);
-            if (!IsInside(file, root) || (importerPath != null && IsInside(Path.GetFullPath(importerPath), root))) continue;
+            if (!SourcePaths.IsInside(file, root) || (importerPath != null && SourcePaths.IsInside(importerPath, root))) continue;
 
-            var sourceRoot = Path.GetFullPath(Path.Combine(root, package.Manifest?.Source ?? "."));
-            var isRoot = Path.GetDirectoryName(file) == sourceRoot && Path.GetFileName(file) is "init.neb" or "init.d.neb"
+            var sourceRoot = Path.Combine(root, package.Manifest?.Source ?? ".");
+            var isRoot = SourcePaths.IsSame(Path.GetDirectoryName(file)!, sourceRoot) && Path.GetFileName(file) is "init.neb" or "init.d.neb"
                 || resolved.DeclareModule?.ModuleName.Name is { } declared && (declared == package.InstalledName || declared == package.Name);
             return new ResolvedModule
             {
@@ -119,19 +119,13 @@ internal sealed class ModuleResolver(Config config, PackageSettings packages)
         if (resolved is not { Kind: ModuleKind.NebraSource, RuntimeGlobal: null, FilePath: { } file }) return null;
 
         var modules = Path.GetFullPath(Path.Combine(config.ProjectRoot, InstalledPackages.ModulesDirName));
-        if (!IsInside(Path.GetFullPath(file), modules) || IsInside(Path.GetFullPath(importerPath), modules)) return null;
+        if (!SourcePaths.IsInside(file, modules) || SourcePaths.IsInside(importerPath, modules)) return null;
 
         var single = Path.Combine(modules, moduleName + ".lua");
         var directory = Path.Combine(modules, moduleName, "init.lua");
         if (File.Exists(single) || File.Exists(directory)) return null;
 
         return Path.GetRelativePath(config.ProjectRoot, Path.GetFileName(file) == "init.neb" && !IsInit(moduleName) ? directory : single);
-    }
-
-    private static bool IsInside(string path, string root)
-    {
-        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return path.StartsWith(prefix, StringComparison.Ordinal);
     }
 
     private static string ImporterDirectory(string? importerPath)
@@ -327,7 +321,7 @@ internal sealed class ModuleResolver(Config config, PackageSettings packages)
     {
         foreach (var existingPkg in pkgs)
         {
-            var existing = existingPkg.Files.FirstOrDefault(f => Path.GetFullPath(f.Filename) == filePath);
+            var existing = existingPkg.Files.FirstOrDefault(f => SourcePaths.Comparer.Equals(Path.GetFullPath(f.Filename), filePath));
             if (existing != null) return existing;
         }
 

@@ -144,8 +144,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     {
         if (string.IsNullOrWhiteSpace(ctx.Config.RuntimeGlobal) || file.Filename == null) return false;
 
-        var root = Path.GetFullPath(Path.Combine(ctx.Config.ProjectRoot, ctx.Config.Source, "init.neb"));
-        return Path.GetFullPath(file.Filename) == root;
+        return SourcePaths.IsSame(file.Filename, Path.Combine(ctx.Config.ProjectRoot, ctx.Config.Source, "init.neb"));
     }
 
     private List<ExportName> ExportedNames(List<Stmt> statements)
@@ -164,8 +163,9 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             }
         }
 
-        _defaultExports = DefaultExports(statements);
+        _defaultExports = DefaultExports(ctx, pkg, file);
         names.AddRange(_defaultExports.Select(export => new ExportName(export.Name, _gen.InternalName(export.Name))));
+        if (IsRuntimeGlobalRoot()) names.AddRange(DefaultsOfOtherModules());
         return names.DistinctBy(name => name.Source).ToList();
     }
 
@@ -507,10 +507,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// </summary>
     private string? RuntimeGlobalOf(ImportStmt import)
     {
-        if (ResolvedImport(import) is not { RuntimeGlobal: not null, IsPackageRoot: true } resolved) return null;
-
-        var message = $"the package '{resolved.RuntimePackage}' is not loaded: the global {resolved.RuntimeGlobal} is missing";
-        return $"{RuntimeGlobal.Read(resolved.RuntimeGlobal)} or {_gen.Global("error")}({LuaString.Quote(message)}, 0)";
+        return ResolvedImport(import) is { RuntimeGlobal: { } global, IsPackageRoot: true } resolved ? ReadGlobal(global, resolved.RuntimePackage ?? "") : null;
     }
 
     private ResolvedModule? ResolvedImport(ImportStmt import)

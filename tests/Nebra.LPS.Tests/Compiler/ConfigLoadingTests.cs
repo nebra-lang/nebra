@@ -88,6 +88,63 @@ public sealed class ConfigLoadingTests : IDisposable
     }
 
     [Theory]
+    [InlineData("code", "import_statement", "require(%s", "is no Lua expression, such as \"require(%s)\": ')' expected")]
+    [InlineData("code", "import_statement", "local x = require(%s)", "is no Lua expression, such as \"require(%s)\": unexpected symbol near 'local'")]
+    [InlineData("code", "import_statement", "require(%s) or", "is no Lua expression, such as \"require(%s)\": unexpected symbol near <eof>")]
+    [InlineData("code", "import_statement", "require(%s), 1", "is no Lua expression, such as \"require(%s)\": ")]
+    [InlineData("code", "import_statement", "load(%s))(", "is no Lua expression, such as \"require(%s)\": ")]
+    [InlineData("code", "import_statement", "require(\"%s\")", "is no Lua expression, such as \"require(%s)\": ")]
+    [InlineData("", "runtime_export", "Package.Export(%name, %value", "is no Lua statement, such as \"Package.Export(%name, %value)\": ')' expected")]
+    [InlineData("", "runtime_export", "return %value", "is no Lua statement, such as \"Package.Export(%name, %value)\": ")]
+    [InlineData("", "runtime_export", "%value", "is no Lua statement, such as \"Package.Export(%name, %value)\": ")]
+    public void LuaThatDoesNotLoadIsAnError(string section, string key, string lua, string error)
+    {
+        Assert.StartsWith($"(2,1): {key} {error}", Failure($"{(section.Length > 0 ? $"[{section}]" : "name = \"a\"")}\n{key} = '{lua}'\n").Message);
+    }
+
+    [Theory]
+    [InlineData("[code]\nimport_statement = '_G[\"Package\"].Require(%s)'")]
+    [InlineData("[code]\nimport_statement = 'MODULES[%s]'")]
+    [InlineData("[code]\nimport_statement = 'load_module(%s) or nil'")]
+    [InlineData("[code]\nimport_statement = 'require %s'")]
+    [InlineData("[code]\nimport_statement = 'require((%s):gsub(\"/\", \".\"), nil)'")]
+    [InlineData("[code]\nimport_statement = '(function(path) return require(path) end)(%s)'")]
+    [InlineData("[code]\nimport_statement = 'Package.Require(%s)'\nimport_extension = '.lua'")]
+    [InlineData("runtime_export = '_G[%name] = %value -- for all'")]
+    [InlineData("runtime_export = 'if Package then Package.Export(%name, %value) end;'")]
+    [InlineData("runtime_global = '_G.MyLibrary'")]
+    public void LuaThatLoadsIsFine(string manifest)
+    {
+        Assert.Empty(WarningsOf(manifest + "\n"));
+    }
+
+    [Theory]
+    [InlineData("_G")]
+    [InlineData("_ENV")]
+    [InlineData("_ENV.Library")]
+    public void TheTableOfAllGlobalsIsNoGlobalOfAPackage(string name)
+    {
+        Assert.StartsWith($"(1,1): '{name}' is the table of all globals", Failure($"runtime_global = \"{name}\"\n").Message);
+    }
+
+    [Theory]
+    [InlineData("runtime_global = \"string\"", "(1,1): the package replaces the library 'string' of Lua, which other code needs")]
+    [InlineData("[code]\nimport_statement = \"Package.Require(%s)\"\nimport_extension = \"lua\"", "(3,1): import_extension is added as it is, so the module 'main' is loaded as 'mainlua'. Did you mean '.lua'?")]
+    [InlineData("[code]\nimport_extension = \".lua\"", "(2,1): with import_extension the module 'main' is loaded as 'main.lua', which the 'require' of Lua does not find. It is for hosts with an import_statement of their own")]
+    public void AValueThatHardlyWorksIsAWarning(string manifest, string warning)
+    {
+        Assert.Equal("nebra.toml" + warning, Assert.Single(WarningsOf(manifest + "\n")));
+    }
+
+    [Fact]
+    public void TheExtensionIsJudgedWithTheStatementOfAnotherFile()
+    {
+        Write("host.toml", "[code]\nimport_statement = \"Package.Require(%s)\"\n");
+
+        Assert.Empty(WarningsOf("extends = [\"host.toml\"]\n[code]\nimport_extension = \".lua\"\n"));
+    }
+
+    [Theory]
     [InlineData("target = \"9\"")]
     [InlineData("[install]\nlinker = \"magic\"")]
     [InlineData("[code]\nsemicolons = \"sometimes\"")]

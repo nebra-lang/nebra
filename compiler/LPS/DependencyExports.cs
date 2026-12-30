@@ -73,7 +73,10 @@ public static class DependencyExports
 
     private static IEnumerable<string> FilesOf(InstalledPackage package, string sourceRoot)
     {
-        return Directory.Exists(sourceRoot) ? SourceFiles(sourceRoot).Where(file => !package.RepeatsItsSources(file)) : [];
+        if (!Directory.Exists(sourceRoot)) return [];
+
+        var isForAnnotations = (string file) => package.Manifest != null && ProjectSources.IsForAnnotations(package.Manifest, package.RootPath, file);
+        return SourceFiles(sourceRoot).Where(file => !package.RepeatsItsSources(file) && !isForAnnotations(file));
     }
 
     private static IEnumerable<string> SourceFiles(string directory)

@@ -110,7 +110,7 @@ public sealed class ProjectCreator
     private static async Task<int> CreateFromLocalDirectoryAsync(string templateDir, CreateOptions opts)
     {
         var targetDir = Path.GetFullPath(opts.TargetDirectory ?? new DirectoryInfo(templateDir).Name);
-        if (targetDir.StartsWith(templateDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        if (SourcePaths.IsInside(targetDir, templateDir))
         {
             await Console.Error.WriteLineAsync($"error: the project directory '{targetDir}' cannot be inside the template '{templateDir}'.");
             return 1;
@@ -236,7 +236,7 @@ public sealed class ProjectCreator
         var setupPath = new[] { "setup.neb", "setup.lua" }.Select(name => Path.Combine(stagingDir, name)).FirstOrDefault(File.Exists);
         if (setupPath != null && !opts.SkipSetup) return await RunSetupAsync(setupPath, project);
 
-        DirectoryTree.Of(stagingDir, directory => Path.GetFileName(directory) is ".git" or "nebra_modules" || directory == skippedDirectory).CopyTo(project.Path);
+        DirectoryTree.Of(stagingDir, directory => Path.GetFileName(directory) is ".git" or "nebra_modules" or BuildRecord.DirectoryName || skippedDirectory != null && SourcePaths.IsSame(directory, skippedDirectory)).CopyTo(project.Path);
         if (setupPath != null) Console.WriteLine($"Template copied to '{project.Path}'. Setup skipped.");
         return 0;
     }

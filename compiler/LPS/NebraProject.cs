@@ -468,7 +468,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         foreach (var file in InstalledPackages.EnumerateFilesSafely(sourceRoot, "*.neb"))
         {
             var full = Path.GetFullPath(file);
-            if (IsCompiledAsSource(full, config) && !IsBuildOutput(full, config) && !IsInNestedProject(full))
+            if (IsCompiledAsSource(full, config) && !ProjectSources.IsForAnnotations(config, _rootPath, full) && !AssetCopies.Include(config, _rootPath, full) && !IsBuildOutput(full, config) && !IsInNestedProject(full))
             {
                 yield return full;
             }
@@ -482,8 +482,8 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
 
     private static bool IsBuildOutput(string path, Config config)
     {
-        var output = Path.GetFullPath(Path.Combine(config.ProjectRoot, config.Output)) + Path.DirectorySeparatorChar;
-        return path.StartsWith(output, SourcePaths.Comparison);
+        var output = Path.Combine(config.ProjectRoot, config.Output);
+        return SourcePaths.IsInside(path, output) && !SourcePaths.IsInside(Path.Combine(config.ProjectRoot, config.Source), output);
     }
 
     private bool IsInNestedProject(string path)
@@ -533,8 +533,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         if (_rootPath == null) return false;
         if (!path.EndsWith(".neb", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase)) return false;
 
-        var ownRoots = _config.Annotations.Select(entry => Path.GetFullPath(Path.IsPathRooted(entry) ? entry : Path.Combine(_rootPath, entry)));
-        if (ownRoots.Any(root => PathComparer.Equals(root, path) || IsBeneathDirectory(path, root))) return true;
+        if (ProjectSources.IsForAnnotations(_config, _rootPath, path)) return true;
 
         var dependencyRoots = InstalledPackages.Discover(_rootPath)
             .SelectMany(package => package.AnnotationRoots.Count > 0 ? package.AnnotationRoots : [package.RootPath]);

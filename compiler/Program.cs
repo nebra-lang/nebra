@@ -139,15 +139,6 @@ internal static class Program
     /// (with pre/post-build scripts) and <c>nebra watch</c> (scripts skipped, a watch loop
     /// should only recompile, not re-run side-effecting build hooks on every save).
     /// </summary>
-    private static async Task CleanOutputAsync(Config config, DateTime buildStart)
-    {
-        var refusal = OutputCleaner.Clean(config, Environment.CurrentDirectory, buildStart);
-        if (refusal != null)
-        {
-            await Console.Error.WriteLineAsync($"Warning: not clearing the output directory '{config.Output}': {refusal}.");
-        }
-    }
-
     private static async Task<int> CompileProjectAsync(Config config, bool runScripts, bool cleanOutput = false, IEnumerable<string>? removedSources = null)
     {
         var buildStart = DateTime.UtcNow;
@@ -169,10 +160,8 @@ internal static class Program
         if (runScripts && !RunScripts(config.Scripts.PreBuild, "pre-build"))
             return 1;
 
-        var sourceFiles = ProjectFiles.Files(srcDir, "*.neb", mustBeReadable: true)
-            .Where(f => !f.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        if (sourceFiles.Length == 0)
+        var sourceFiles = ProjectSources.In(config, srcDir).ToArray();
+        if (sourceFiles.Length == 0 && !ProjectSources.HoldsAnnotations(config, srcDir))
         {
             var hasDecls = ProjectFiles.Files(srcDir, "*.d.neb").Any();
             if (hasDecls)
@@ -200,33 +189,36 @@ internal static class Program
             return 1;
         }
 
-        if (runScripts && await ReportErrorsAsync(AssetsOf(compiler, outDir, config, isEmpty: cleanOutput).Problems))
+        var site = runScripts && config.GenerateDocs && sourceFiles.Length > 0 ? await DocumentAsync(config) : null;
+        if (site == null && runScripts && config.GenerateDocs && sourceFiles.Length > 0) return 1;
+
+        var record = BuildRecord.Of(config.ProjectRoot);
+        OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir, record);
+        var cleaner = cleanOutput ? new OutputCleaner(config, config.ProjectRoot, record, buildStart) : null;
+        var output = BuildOutput.Of(compiler, outDir, cleaner: cleaner, documentation: site == null ? null : PagesOf(site));
+        if (runScripts && await ReportErrorsAsync(output.Problems))
         {
             await Console.Error.WriteLineAsync("Build FAILED.");
             return 1;
         }
 
-        if (cleanOutput) await CleanOutputAsync(config, buildStart);
-        OutputCleaner.RemoveOutputOf(removedSources ?? [], outDir);
+        if (cleaner?.Clean(output.Files) is { } warning) await Console.Error.WriteLineAsync($"Warning: {warning}.");
 
-        var assets = AssetsOf(compiler, outDir, config);
-        if (runScripts && await ReportErrorsAsync(assets.Problems))
-        {
-            await Console.Error.WriteLineAsync("Build FAILED.");
-            return 1;
-        }
-
-        Directory.CreateDirectory(outDir);
-        var written = await WriteOutputFilesAsync(compiler, outDir, config, assets);
+        await WriteOutputAsync(output);
+        await output.RecordAsync(record);
 
         Console.WriteLine($"Build SUCCESS: {sourceFiles.Length} file(s) compiled to '{ShownOutput(config)}'.");
 
-        if (runScripts && !await WriteConfiguredDocsAsync(config)) return 1;
+        if (site != null) ReportDocs(site, DocsDirectoryOf(config));
 
-        if (runScripts && !RunScripts(config.Scripts.PostBuild, "post-build"))
-            return 1;
+        if (runScripts && config.Scripts.PostBuild.Count > 0)
+        {
+            var succeeded = RunScripts(config.Scripts.PostBuild, "post-build");
+            await output.RecordAsync(record);
+            if (!succeeded) return 1;
+        }
 
-        if (runScripts && !string.IsNullOrEmpty(config.Entry) && ProgramEntry.Find(config.Entry, outDir, written, only: null) == null)
+        if (runScripts && !string.IsNullOrEmpty(config.Entry) && ProgramEntry.Find(config.Entry, outDir, output.Files, only: null) == null)
         {
             var place = ConfigPlaces.Of(config, "entry");
             await Console.Error.WriteLineAsync($"warning: {Path.GetRelativePath(config.ProjectRoot, place.File)}({place.StartLn},{place.StartCol}): the entry '{config.Entry}' does not exist in '{config.Source}'");
@@ -273,14 +265,11 @@ internal static class Program
         }
 
         Console.WriteLine($"Types-only project: {declarationFiles.Length} declaration file(s) checked.");
-        return await WriteConfiguredDocsAsync(config) ? 0 : 1;
+        return !config.GenerateDocs || await WriteDocsAsync(config, DocsDirectoryOf(config)) ? 0 : 1;
     }
 
-    /// <summary>Writes the docs next to the output of a build when <c>generate_docs</c> asks for them.</summary>
-    private static async Task<bool> WriteConfiguredDocsAsync(Config config)
-    {
-        return !config.GenerateDocs || await WriteDocsAsync(config, Path.Combine(config.Output, "docs"));
-    }
+    /// <summary>Where a build with <c>generate_docs</c> puts the documentation.</summary>
+    private static string DocsDirectoryOf(Config config) => Path.Combine(config.Output, BuildOutput.DocumentationDirectory);
 
     /// <summary>
     /// Watches <c>config.Source</c> recursively and recompiles the project whenever a
@@ -408,14 +397,13 @@ internal static class Program
     /// Writes what a successful build of single files made to the output directory of
     /// <paramref name="config"/>. Writes nothing and returns the reasons when an asset cannot be copied.
     /// </summary>
-    internal static async Task<IReadOnlyList<string>> WriteBuiltFilesAsync(NebraCompiler compiler, Config config, bool inProject)
+    internal static async Task<IReadOnlyCollection<string>> WriteBuiltFilesAsync(NebraCompiler compiler, Config config, bool inProject)
     {
-        var outDir = Path.Combine(config.ProjectRoot, config.Output);
-        var assets = AssetsOf(compiler, outDir, config, declarations: !inProject);
-        if (assets.Problems.Count > 0) return assets.Problems;
+        var output = BuildOutput.Of(compiler, Path.Combine(config.ProjectRoot, config.Output), declarations: !inProject);
+        if (output.Problems.Count > 0) return output.Problems;
 
-        Directory.CreateDirectory(outDir);
-        await WriteOutputFilesAsync(compiler, outDir, config, assets, declarations: !inProject);
+        await output.WriteAsync();
+        if (inProject) await output.RecordAsync(BuildRecord.Of(config.ProjectRoot));
         return [];
     }
 
@@ -437,59 +425,11 @@ internal static class Program
         return locations;
     }
 
-    /// <summary>The assets of the project beside what <see cref="WriteOutputFilesAsync"/> writes.</summary>
-    private static AssetPlan AssetsOf(NebraCompiler compiler, string outDir, Config config, bool isEmpty = false, bool declarations = true)
+    /// <summary>Writes <paramref name="output"/> and warns about the assets that are left out of it.</summary>
+    private static async Task WriteOutputAsync(BuildOutput output)
     {
-        var written = compiler.AllPackages.SelectMany(package => package.Files)
-            .Select(file => (Path: compiler.Layout.OutputPathOf(file, outDir), HasMap: config.SourceMaps && file.GeneratedLineSources != null && file.Filename != null))
-            .Where(file => file.Path != null)
-            .SelectMany(file => file.HasMap ? new[] { file.Path!, file.Path + ".map" } : [file.Path!]);
-        if (declarations && compiler.Cache.ContainsKey("GeneratedDeclarations"))
-            written = written.Append(Path.GetFullPath(Path.Combine(outDir, DeclGenPass.FileNameOf(config))));
-
-        return AssetPlan.Of(config, config.ProjectRoot, outDir, written, isEmpty);
-    }
-
-    /// <summary>
-    /// Writes the generated Lua of the project's files, the modules they import included, its
-    /// declarations unless <paramref name="declarations"/> is <c>false</c>, and its
-    /// <paramref name="assets"/>. Returns the Lua files and assets that were written.
-    /// </summary>
-    private static async Task<HashSet<string>> WriteOutputFilesAsync(NebraCompiler compiler, string outDir, Config config, AssetPlan? assets = null, bool declarations = true)
-    {
-        var written = new HashSet<string>(SourcePaths.Comparer);
-        assets ??= AssetsOf(compiler, outDir, config, declarations: declarations);
-        foreach (var pkg in compiler.AllPackages)
-        {
-            foreach (var file in pkg.Files)
-            {
-                // A file whose generated chunk is empty is still written: a module holding only
-                // types compiles to nothing, and importers emit a `require` for it regardless, so
-                // omitting the file turns the import into a load-time failure.
-                if (compiler.Layout.OutputPathOf(file, outDir) is not { } outputPath) continue;
-
-                var outputFileDir = Path.GetDirectoryName(outputPath);
-                if (outputFileDir != null) Directory.CreateDirectory(outputFileDir);
-
-                await File.WriteAllTextAsync(outputPath, file.GeneratedLua);
-                written.Add(outputPath);
-                if (config.SourceMaps && file.GeneratedLineSources != null && file.Filename != null)
-                {
-                    await File.WriteAllTextAsync(outputPath + ".map", SourceMapFile.Render(outputPath, file.Filename, file.GeneratedLineSources));
-                }
-            }
-        }
-
-        if (declarations && compiler.Cache.TryGetValue("GeneratedDeclarations", out var declObj) && declObj is string declContent)
-        {
-            var declPath = Path.Combine(outDir, DeclGenPass.FileNameOf(config));
-            await File.WriteAllTextAsync(declPath, declContent);
-        }
-
-        foreach (var problem in assets.Problems) await Console.Error.WriteLineAsync($"warning: {problem}");
-        assets.Copy();
-        written.UnionWith(assets.Files);
-        return written;
+        foreach (var problem in output.Problems) await Console.Error.WriteLineAsync($"warning: {problem}");
+        await output.WriteAsync();
     }
 
     private static async Task<int> RunExecuteAsync(string[] fileArgs)
@@ -515,8 +455,7 @@ internal static class Program
                 return 1;
             }
 
-            nebraFiles.AddRange(ProjectFiles.Files(srcDir, "*.neb", mustBeReadable: true)
-                .Where(f => !f.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase)));
+            nebraFiles.AddRange(ProjectSources.In(config, srcDir));
 
             if (nebraFiles.Count == 0)
             {
@@ -525,7 +464,7 @@ internal static class Program
             }
         }
 
-        var compiler = new NebraCompiler { Config = config, Layout = (projectMode ? OutputLayout.OfProject(config) : OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources))).RunHere() };
+        var compiler = new NebraCompiler { Config = config.RunHere(), Layout = (projectMode ? OutputLayout.OfProject(config) : OutputLayout.OfFiles(config, sources.Files, ProjectOf(sources))).RunHere() };
         foreach (var file in nebraFiles)
             compiler.AddSource(file);
 
@@ -537,16 +476,18 @@ internal static class Program
             return 1;
         }
 
-        using var temporary = projectMode ? null : new TemporaryDirectory("nebra-run");
+        var writesOutput = projectMode && !config.NeedsHost;
+        using var temporary = writesOutput ? null : new TemporaryDirectory("nebra-run");
         var outDir = temporary?.Path ?? Path.Combine(Environment.CurrentDirectory, config.Output);
 
-        Directory.CreateDirectory(outDir);
-        var written = await WriteOutputFilesAsync(compiler, outDir, config);
+        var output = BuildOutput.Of(compiler, outDir);
+        await WriteOutputAsync(output);
+        if (writesOutput) await output.RecordAsync(BuildRecord.Of(config.ProjectRoot));
 
         var configured = projectMode ? config.Entry : null;
         var entryPath = sources.Files.Count == 1
             ? compiler.Layout.OutputPathOf(sources.Files[0], outDir)
-            : ProgramEntry.Find(configured, outDir, written, nebraFiles.Count == 1 ? compiler.Layout.OutputPathOf(nebraFiles[0], outDir) : null);
+            : ProgramEntry.Find(configured, outDir, output.Files, nebraFiles.Count == 1 ? compiler.Layout.OutputPathOf(nebraFiles[0], outDir) : null);
         if (entryPath == null)
         {
             await Console.Error.WriteLineAsync((projectMode, configured) switch
@@ -671,18 +612,45 @@ internal static class Program
     /// </summary>
     private static async Task<bool> WriteDocsAsync(Config config, string outDir, bool emitMarkdown = true, bool emitHtml = true)
     {
+        if (await DocumentAsync(config) is not { } site) return false;
+
+        foreach (var (page, content) in PagesOf(site, emitMarkdown, emitHtml))
+        {
+            var path = Path.Combine(Environment.CurrentDirectory, outDir, page);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, content);
+        }
+
+        ReportDocs(site, outDir);
+        return true;
+    }
+
+    private static void ReportDocs(Doc.DocSite site, string directory) => Console.WriteLine($"Generated docs for {site.Modules.Count} module(s) in '{directory}'.");
+
+    /// <summary>The pages of <paramref name="site"/> by their paths in the directory of the documentation.</summary>
+    private static Dictionary<string, string> PagesOf(Doc.DocSite site, bool markdown = true, bool html = true)
+    {
+        var pages = new List<KeyValuePair<string, string>>();
+        if (markdown) pages.AddRange(new Doc.MarkdownDocRenderer().Render(site));
+        if (html) pages.AddRange(new Doc.HtmlDocRenderer().Render(site));
+        return new Dictionary<string, string>(pages);
+    }
+
+    /// <summary>Documents the current project, or reports why it cannot be and returns <c>null</c>.</summary>
+    private static async Task<Doc.DocSite?> DocumentAsync(Config config)
+    {
         var projectRoot = Environment.CurrentDirectory;
         var sourceDirectory = Path.Combine(projectRoot, config.Source);
         if (!Directory.Exists(sourceDirectory))
         {
             await Console.Error.WriteLineAsync($"error: source directory '{config.Source}' not found.");
-            return false;
+            return null;
         }
 
         if (Doc.DocSiteBuilder.SourceFiles(config, sourceDirectory).Count == 0)
         {
             await Console.Error.WriteLineAsync($"error: no {(config.TypesOnly ? ".d.neb" : ".neb")} files found in '{config.Source}'.");
-            return false;
+            return null;
         }
 
         var site = Doc.DocSiteBuilder.Build(config, projectRoot, out var diagnostics);
@@ -691,15 +659,10 @@ internal static class Program
             foreach (var error in diagnostics.Where(diagnostic => diagnostic.Level == Diagnostics.DiagnosticLevel.Error))
                 await Console.Error.WriteLineAsync(Diagnostics.DiagnosticRenderer.Render(error) + "\n");
             await Console.Error.WriteLineAsync("error: the project has errors, no docs were generated.");
-            return false;
+            return null;
         }
 
-        var fullOut = Path.Combine(projectRoot, outDir);
-        if (emitMarkdown) new Doc.MarkdownDocRenderer().WriteTo(site, fullOut);
-        if (emitHtml) new Doc.HtmlDocRenderer().WriteTo(site, fullOut);
-
-        Console.WriteLine($"Generated docs for {site.Modules.Count} module(s) in '{outDir}'.");
-        return true;
+        return site;
     }
 
     private static async Task<int> RunTestAsync(string[] args)
@@ -724,7 +687,9 @@ internal static class Program
                     }
                     if (File.Exists(a) && a.EndsWith(".neb", StringComparison.OrdinalIgnoreCase)
                         && !a.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-                        explicitFiles.Add(Path.GetFullPath(a));
+                    {
+                        if (!explicitFiles.Contains(Path.GetFullPath(a), SourcePaths.Comparer)) explicitFiles.Add(Path.GetFullPath(a));
+                    }
                     else if (filter == null)
                         filter = a;
                     else
@@ -748,9 +713,7 @@ internal static class Program
 
         var srcDir = Path.Combine(Environment.CurrentDirectory, config.Source);
         var sourceFiles = Directory.Exists(srcDir)
-            ? ProjectFiles.Files(srcDir, "*.neb", mustBeReadable: true)
-                .Where(f => !f.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-                .ToList()
+            ? ProjectSources.In(config, srcDir).ToList()
             : [];
 
         var testFiles = explicitFiles.Count > 0
@@ -769,7 +732,7 @@ internal static class Program
         foreach (var f in sourceFiles) allNebraFiles.Add(f);
         foreach (var f in testFiles) allNebraFiles.Add(f);
 
-        var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.OfProjectWith(config, allNebraFiles).RunHere() };
+        var compiler = new NebraCompiler { Config = config.RunHere(), Layout = OutputLayout.OfProjectWith(config, allNebraFiles).RunHere() };
         foreach (var file in allNebraFiles) compiler.AddSource(file);
 
         var success = compiler.Compile();
@@ -782,7 +745,7 @@ internal static class Program
 
         using var temporary = new TemporaryDirectory("nebra-test");
         var outDir = temporary.Path;
-        await WriteOutputFilesAsync(compiler, outDir, config);
+        await WriteOutputAsync(BuildOutput.Of(compiler, outDir));
 
         var compiledPaths = new List<(string Lua, string Source)>();
         foreach (var nebraPath in testFiles)
@@ -844,18 +807,16 @@ internal static class Program
 
         foreach (var dir in config.Test.Dirs)
         {
-            var fullDir = Path.IsPathRooted(dir)
-                ? dir
-                : Path.Combine(Environment.CurrentDirectory, dir);
+            var fullDir = Path.GetFullPath(dir);
             if (!Directory.Exists(fullDir)) continue;
 
-            foreach (var file in TestDirectoryFiles(fullDir))
+            foreach (var file in TestDirectoryFiles(config, fullDir))
             {
                 result.Add(Path.GetFullPath(file));
             }
         }
 
-        return result.OrderBy(f => f, StringComparer.Ordinal).ToList();
+        return result.DistinctBy(DirectoryTree.RealPath, SourcePaths.Comparer).OrderBy(f => f, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>
@@ -863,16 +824,14 @@ internal static class Program
     /// <c>nebra.toml</c> is a separate project, such as a fixture built on its own, so its files
     /// are not tests of this one.
     /// </summary>
-    private static IEnumerable<string> TestDirectoryFiles(string testDirectory)
+    private static IEnumerable<string> TestDirectoryFiles(Config config, string testDirectory)
     {
         var nestedProjects = ProjectFiles.Directories(testDirectory, mustBeReadable: true)
             .Where(directory => directory != testDirectory && File.Exists(Path.Combine(directory, "nebra.toml")))
-            .Select(directory => directory + Path.DirectorySeparatorChar)
             .ToList();
 
-        return ProjectFiles.Files(testDirectory, "*.neb", mustBeReadable: true)
-            .Where(file => !file.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            .Where(file => !nestedProjects.Any(project => file.StartsWith(project, StringComparison.Ordinal)));
+        return ProjectSources.In(config, testDirectory)
+            .Where(file => !nestedProjects.Any(project => SourcePaths.IsInside(file, project)));
     }
 
     private static string BuildTestRunnerScript(List<(string Lua, string Source)> compiledFiles, string? filter, bool quiet)
@@ -954,9 +913,7 @@ internal static class Program
             return 1;
         }
 
-        var sourceFiles = ProjectFiles.Files(srcDir, "*.neb", mustBeReadable: true)
-            .Where(f => !f.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var sourceFiles = ProjectSources.In(config, srcDir).ToArray();
         if (sourceFiles.Length == 0)
         {
             await Console.Error.WriteLineAsync($"error: no .neb files in '{config.Source}'.");
@@ -964,7 +921,7 @@ internal static class Program
         }
 
         Console.WriteLine($"[1/5] Compiling {sourceFiles.Length} Nebra file(s)...");
-        var compiler = new NebraCompiler { Config = config };
+        var compiler = new NebraCompiler { Config = config.RunHere(), Layout = OutputLayout.OfProject(config).RunHere() };
         foreach (var f in sourceFiles) compiler.AddSource(f);
         var compiled = compiler.Compile();
         await PrintDiagnosticsAsync(compiler);
@@ -1004,7 +961,7 @@ internal static class Program
         try
         {
             var builder = new BinaryBuilder(workingDirectory);
-            await WriteOutputFilesAsync(compiler, builder.OutputDirectory, config);
+            await WriteOutputAsync(BuildOutput.Of(compiler, builder.OutputDirectory));
             var entry = builder.FindEntry(config, sourceFiles.Length == 1 ? compiler.Layout.OutputPathOf(sourceFiles[0], builder.OutputDirectory) : null);
             if (entry == null)
             {
@@ -1020,6 +977,12 @@ internal static class Program
             if (outPath == null && Directory.Exists(target))
             {
                 await Console.Error.WriteLineAsync($"error: cannot write the binary to '{options.FileName}', which is a directory. Choose another path with --out.");
+                return 1;
+            }
+
+            if (BuildInputs.Of(compiler).Contain(target))
+            {
+                await Console.Error.WriteLineAsync($"error: cannot write the binary to '{outPath ?? options.FileName}', which the project is built from. Choose another path with --out.");
                 return 1;
             }
 

@@ -458,11 +458,11 @@ There is no `+=` and no ternary. Use `match`, `??`, or `condition and a or b` wh
 | Key | Default | Note |
 |---|---|---|
 | `target` | `"5.4"` | `5.1 5.2 5.3 5.4 jit` |
-| `source`, `output` | `src`, `out` | output is cleaned by builds |
+| `source`, `output` | `src`, `out` | builds remove their earlier output |
 | `entry` | none | relative to `source` (verified) |
 | `preset` | `relaxed` | `strict` sets `strict_nil`, `immutable_default`, `exhaustive_match = "explicit"` and, enforced after 0.5.24, `allow_any = false`. Up to 0.5.24 it wins over `[rules]`; later `[rules]` wins |
 | `globals` | `[]` | `.d.neb` files or directories |
-| `annotations` | `[]` | annotation files or directories |
+| `annotations` | `[]` | annotation files or directories; after 0.5.25 no sources of the project, also below `source` |
 | `generate_declarations` | `true` | |
 | `source_maps`, `minify`, `types_only` | `false` | |
 | `[code] index_base` | `0` | set 1 for Lua semantics |
@@ -526,7 +526,7 @@ The globals `json`, `fs`, `http`, `console` and `project` exist only under `nebr
 
 Type packages exist for nanos world (`@nebra-lang/nanos-world`), LÖVE (`@nebra-lang/love2d`) and Garry's Mod (`@nebra-lang/gmod`). Install them before writing declarations by hand.
 
-nanos world needs `import_statement = 'Package.Require(%s)'` and `import_extension = ".lua"`.
+nanos world needs `import_statement = 'Package.Require(%s)'` and `import_extension = ".lua"`. After 0.5.25 `nebra run`, `nebra test` and `nebra compile` load modules with `require` in such a project; before, they failed at the first import, also of `nebra:test`.
 
 `[sides]` maps globs to `client`, `server` and `shared`. A shared file may only use shared symbols and modules. `import type` is allowed across sides. Mark declarations with `@side(server)`.
 

@@ -18,19 +18,8 @@ public sealed class HtmlDocRenderer
         pages["html/assets/style.css"] = Css;
         pages["html/index.html"] = RenderIndex(site);
         foreach (var module in site.Modules)
-            pages[$"html/modules/{module.Name}.html"] = RenderModule(site, module);
+            pages[$"html/modules/{module.Page}.html"] = RenderModule(site, module);
         return pages;
-    }
-
-    public void WriteTo(DocSite site, string outDir)
-    {
-        Directory.CreateDirectory(outDir);
-        foreach (var (rel, content) in Render(site))
-        {
-            var full = Path.Combine(outDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content);
-        }
     }
 
     private static string RenderIndex(DocSite site)
@@ -59,7 +48,7 @@ public sealed class HtmlDocRenderer
     private static string RenderModule(DocSite site, DocModule module)
     {
         var sb = new StringBuilder();
-        BeginPage(sb, site, module.Name, $"Module {module.Name}", string.Concat(module.Name.Split('/').Select(_ => "../")));
+        BeginPage(sb, site, module.Name, $"Module {module.Name}", string.Concat(module.Page.Split('/').Select(_ => "../")));
         sb.Append("<h1>Module <code>").Append(Esc(module.Name)).AppendLine("</code></h1>");
 
         if (module.Doc != null)

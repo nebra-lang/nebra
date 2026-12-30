@@ -8,48 +8,127 @@ namespace Nebra.Compiler;
 
 /// <summary>
 /// Removes what earlier builds left in the output directory, so the output of a deleted source
-/// file cannot be loaded or shipped. Only a directory that holds nothing else a build needs is touched, and files written
-/// since the build started, such as by a pre-build script, stay. So do hidden entries, such as the
-/// <c>.git</c> of an output directory that is a checkout of its own, which no build writes.
+/// file cannot be loaded or shipped. Only files the <see cref="BuildRecord"/> of the project knows
+/// are touched, as long as they are what a build wrote: whatever else lies there belongs to
+/// somebody. So do files written since the build started, such as by a pre-build script. A
+/// directory that holds something the project needs is left alone altogether.
 /// </summary>
-public static class OutputCleaner
+public sealed class OutputCleaner
 {
+    private const int ShownFiles = 3;
+
+    private readonly Config _config;
+    private readonly BuildRecord _record;
+    private readonly DateTime _buildStart;
+    private readonly string _output;
+    private readonly string _realOutput;
+    private readonly string? _refusal;
+
     /// <summary>
-    /// Clears the output directory of the project at <paramref name="projectRoot"/> of everything
-    /// older than <paramref name="buildStart"/>. Returns why it was left alone, or <c>null</c>.
+    /// Prepares to clean the output directory of the project at <paramref name="projectRoot"/>, of
+    /// what <paramref name="record"/> knows and is older than <paramref name="buildStart"/>.
     /// </summary>
-    public static string? Clean(Config config, string projectRoot, DateTime buildStart)
+    public OutputCleaner(Config config, string projectRoot, BuildRecord record, DateTime buildStart)
     {
-        var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(projectRoot, config.Output)));
-        if (!Directory.Exists(output)) return null;
+        _config = config;
+        _record = record;
+        _buildStart = buildStart;
+        _output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(projectRoot, config.Output)));
+        _realOutput = DirectoryTree.RealPath(_output);
+        _refusal = Directory.Exists(_output) ? Refusal(config, projectRoot, _output) : null;
+    }
 
-        var refusal = Refusal(config, projectRoot, output);
-        if (refusal != null) return refusal;
+    /// <summary>
+    /// Whether <see cref="Clean"/> removes the file or directory at <paramref name="path"/> with
+    /// everything in it, unless the build writes to it.
+    /// </summary>
+    public bool Removes(string path)
+    {
+        if (_refusal != null) return false;
+        if (!Directory.Exists(path)) return IsLeftover(path);
+        if (new DirectoryInfo(path).LinkTarget != null) return false;
 
-        RemoveStale(output, buildStart);
-        return null;
+        var entries = Directory.GetFileSystemEntries(path);
+        return entries.Length == 0 ? _record.HoldsDirectory(path) : entries.All(Removes);
+    }
+
+    /// <summary>
+    /// Removes what earlier builds wrote and this one, which writes <paramref name="files"/>, does
+    /// not. Returns what the user has to know about files that stay, or <c>null</c>.
+    /// </summary>
+    public string? Clean(HashSet<string> files)
+    {
+        var unknown = _refusal != null || _record.HoldsDirectory(_output) ? [] : UnknownFiles(files);
+        _record.Add([], [_output]);
+
+        var entries = _record.EntriesIn(_output).ToList();
+        var leftovers = entries.Where(path => !IsWrittenAs(path, files) && IsLeftover(path)).ToList();
+        if (_refusal != null)
+        {
+            return leftovers.Count == 0 ? null : $"not clearing the output directory '{_config.Output}': {_refusal}. {Named(leftovers)} of earlier builds stayed there";
+        }
+
+        foreach (var file in leftovers) Delete(file, _output);
+        foreach (var directory in entries.Where(_record.HoldsDirectory).OrderByDescending(path => path.Length)) DeleteWhenEmpty(directory, _output);
+
+        return unknown.Count == 0 ? null : $"the output directory '{_config.Output}' holds files that no known build of this project wrote, so they stay: {Named(unknown)}. Delete what an older version of Nebra left there";
     }
 
     /// <summary>
     /// Deletes what was generated from <paramref name="sources"/>, which are relative to the source
-    /// directory, and the directories in <paramref name="output"/> that are empty without it.
+    /// directory, as far as <paramref name="record"/> knows it, and the directories in
+    /// <paramref name="output"/> that are empty without it.
     /// </summary>
-    public static void RemoveOutputOf(IEnumerable<string> sources, string output)
+    public static void RemoveOutputOf(IEnumerable<string> sources, string output, BuildRecord record)
     {
+        output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(output));
         foreach (var source in sources)
         {
-            var generated = Path.Combine(output, Path.ChangeExtension(source, ".lua"));
+            var generated = Path.GetFullPath(Path.Combine(output, Path.ChangeExtension(source, ".lua")));
             foreach (var path in new[] { generated, generated + ".map" })
             {
-                if (File.Exists(path)) File.Delete(path);
+                if (record.HoldsFile(path)) Delete(path, output);
             }
+        }
+    }
 
-            var directory = Path.GetDirectoryName(generated);
-            while (directory != null && IsBeneath(directory, output) && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
-            {
-                Directory.Delete(directory);
-                directory = Path.GetDirectoryName(directory);
-            }
+    /// <summary>
+    /// Whether <paramref name="path"/> is one of <paramref name="files"/> by exactly that name. One
+    /// that only differs in case is removed first, or it would keep its former name.
+    /// </summary>
+    private static bool IsWrittenAs(string path, HashSet<string> files) => files.TryGetValue(path, out var current) && current == path;
+
+    private List<string> UnknownFiles(HashSet<string> files)
+    {
+        return ProjectFiles.Files(_output, "*")
+            .Where(path => !Path.GetFileName(path).StartsWith('.') && !files.Contains(path) && !_record.HoldsFile(path) && File.GetLastWriteTimeUtc(path) < _buildStart)
+            .ToList();
+    }
+
+    private bool IsLeftover(string path)
+    {
+        return _record.HoldsFile(path) && File.GetLastWriteTimeUtc(path) < _buildStart && SourcePaths.IsInside(DirectoryTree.RealPath(path), _realOutput);
+    }
+
+    private string Named(List<string> files)
+    {
+        var shown = files.Order(StringComparer.Ordinal).Take(ShownFiles).Select(file => $"'{Path.GetRelativePath(_output, file).Replace(Path.DirectorySeparatorChar, '/')}'");
+        return string.Join(", ", shown) + (files.Count > ShownFiles ? $" and {files.Count - ShownFiles} more" : "");
+    }
+
+    private static void Delete(string file, string output)
+    {
+        File.Delete(file);
+        DeleteWhenEmpty(Path.GetDirectoryName(file)!, output);
+    }
+
+    /// <summary>Deletes <paramref name="directory"/> and those above it up to <paramref name="output"/>, as long as they are empty.</summary>
+    private static void DeleteWhenEmpty(string directory, string output)
+    {
+        while (IsBeneath(directory, output) && Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+        {
+            Directory.Delete(directory);
+            directory = Path.GetDirectoryName(directory)!;
         }
     }
 
@@ -106,27 +185,6 @@ public static class OutputCleaner
 
     private static bool IsBeneath(string path, string directory)
     {
-        var prefix = directory.EndsWith(Path.DirectorySeparatorChar) ? directory : directory + Path.DirectorySeparatorChar;
-        return path.StartsWith(prefix, StringComparison.Ordinal);
-    }
-
-    private static void RemoveStale(string directory, DateTime buildStart)
-    {
-        foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
-        {
-            if (!entry.Name.StartsWith('.')) RemoveEntry(entry, buildStart);
-        }
-    }
-
-    private static void RemoveEntry(FileSystemInfo entry, DateTime buildStart)
-    {
-        if (entry is DirectoryInfo directory && entry.LinkTarget == null)
-        {
-            RemoveStale(directory.FullName, buildStart);
-            if (!directory.EnumerateFileSystemInfos().Any()) directory.Delete();
-            return;
-        }
-
-        if (entry.LastWriteTimeUtc < buildStart) entry.Delete();
+        return SourcePaths.IsInside(path, directory) && !SourcePaths.Comparer.Equals(path, directory);
     }
 }

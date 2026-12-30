@@ -269,6 +269,32 @@ public sealed class Config
     }
 
     /// <summary>
+    /// A copy for code Nebra runs itself, as <c>nebra run</c>, <c>nebra test</c> and the REPL do. What
+    /// <c>import_statement</c>, <c>import_extension</c> and <c>runtime_export</c> ask of the host of the
+    /// project does not exist there, so modules are loaded with <c>require</c> and globals are just set.
+    /// </summary>
+    internal Config RunHere()
+    {
+        var config = Clone();
+        var defaults = new Config();
+        config.RuntimeExport = defaults.RuntimeExport;
+        config.Code = Code.Copy();
+        config.Code.ImportStatement = defaults.Code.ImportStatement;
+        config.Code.ImportExtension = defaults.Code.ImportExtension;
+        return config;
+    }
+
+    /// <summary>Whether the build is written for a host that loads modules its own way, so that Nebra cannot run it.</summary>
+    internal bool NeedsHost
+    {
+        get
+        {
+            var here = RunHere();
+            return (RuntimeExport, Code.ImportStatement, Code.ImportExtension) != (here.RuntimeExport, here.Code.ImportStatement, here.Code.ImportExtension);
+        }
+    }
+
+    /// <summary>
     /// A copy of the settings that reads code the way <paramref name="author"/> does: with the
     /// target, the options of <c>[code]</c> and the rules its author wrote it for. An annotation
     /// file and what it imports run in the compiler, whatever target and index base the author has.

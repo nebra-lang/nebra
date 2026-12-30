@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Nebra.Compiler;
 using Nebra.Configuration.Converter;
 using Tomlyn.Serialization;
 
@@ -114,7 +115,7 @@ public static class Linker
         foreach (var file in InstalledPackages.EnumerateFilesSafely(source, "*"))
         {
             var relative = Path.GetRelativePath(source, file);
-            if (relative.Split(Path.DirectorySeparatorChar)[0] == ".git") continue;
+            if (relative.Split(Path.DirectorySeparatorChar)[0] is ".git" or BuildRecord.DirectoryName) continue;
 
             var destination = Path.Combine(target, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);

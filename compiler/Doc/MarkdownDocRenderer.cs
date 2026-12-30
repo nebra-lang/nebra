@@ -18,19 +18,8 @@ public sealed class MarkdownDocRenderer
         var pages = new Dictionary<string, string>(StringComparer.Ordinal);
         pages["index.md"] = RenderIndex(site);
         foreach (var module in site.Modules)
-            pages[$"modules/{module.Name}.md"] = RenderModule(module);
+            pages[$"modules/{module.Page}.md"] = RenderModule(module);
         return pages;
-    }
-
-    public void WriteTo(DocSite site, string outDir)
-    {
-        Directory.CreateDirectory(outDir);
-        foreach (var (rel, content) in Render(site))
-        {
-            var full = Path.Combine(outDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content);
-        }
     }
 
     private static string RenderIndex(DocSite site)

@@ -19,6 +19,23 @@ public sealed class ProjectTests
         Assert.Equal(2, (await session.ReferencesAsync("use", includeDeclaration: true)).Count);
     }
 
+    [Theory]
+    [InlineData(".", ".")]
+    [InlineData("src/", "./")]
+    [InlineData("src", "src")]
+    public async Task ProjectsWithTheirOutputNextToTheSourcesAreAnalyzed(string source, string output)
+    {
+        await using var session = await LspSession.StartAsync(
+            ("nebra.toml", $"name = \"app\"\nsource = \"{source}\"\noutput = \"{output}\"\n"),
+            ("src/main.neb", "import { size } from \"./other\"\nprint(size)\n"),
+            ("src/other.neb", "export local size = 1\n"),
+            ("src/wrong.neb", "local size: string = 1\nprint(size)\n"));
+
+        Assert.Empty(await session.OpenAsync("src/main.neb"));
+
+        Assert.NotEmpty(await session.PublishedDiagnostics("src/wrong.neb"));
+    }
+
     [Fact]
     public async Task ANestedProjectIsCompiledWithItsOwnConfiguration()
     {

@@ -125,10 +125,9 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
     /// <summary>The path of <paramref name="file"/> from <paramref name="directory"/>, without its extension; null when it lies outside.</summary>
     private static string? ModulePath(string file, string directory)
     {
-        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!SourcePaths.IsInside(file, directory)) return null;
 
-        return Path.ChangeExtension(Path.GetRelativePath(root, file), null).Replace('\\', '/');
+        return Path.ChangeExtension(Path.GetRelativePath(Path.GetFullPath(directory), file), null).Replace('\\', '/');
     }
 
     /// <summary>Whether the configured mode records a declaration carrying <paramref name="annotations"/>.</summary>

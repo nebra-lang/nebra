@@ -40,6 +40,16 @@ public sealed class AnnotationFileTests
     }
 
     [Fact]
+    public async Task AProgramNextToTheAnnotationsIsNoAnnotationFile()
+    {
+        await using var session = await LspSession.StartAsync(("nebra.toml", Config.Replace("[\"annotations\"]", "[\"src\"]")), ("src/Hook.neb", Hook),
+            ("src/main.neb", "ir.nilLiteral()\n"));
+
+        Assert.Empty(await session.OpenAsync("src/Hook.neb"));
+        Assert.Contains(await session.OpenAsync("src/main.neb"), diagnostic => DiagnosticCodes.Parse(diagnostic.Code?.String) == DiagnosticCode.ErrUndeclaredSymbol);
+    }
+
+    [Fact]
     public async Task AnAnnotationFileOfADependencyHasNoProblems()
     {
         await using var session = await LspSession.StartAsync(

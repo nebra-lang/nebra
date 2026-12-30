@@ -1,5 +1,6 @@
 using Nebra.Compiler.Annotations;
 using Nebra.Compiler.Declarations;
+using Nebra.Compiler.Passes;
 using Nebra.IR;
 
 namespace Nebra.Compiler.Codegen;
@@ -7,29 +8,30 @@ namespace Nebra.Compiler.Codegen;
 internal sealed partial class ModuleEmitter
 {
     /// <summary>A default method an interface of this file offers, under the name it is exported by.</summary>
-    private readonly record struct DefaultExport(string Name, InterfaceMethodNode Method);
+    internal readonly record struct DefaultExport(string Name, InterfaceMethodNode Method);
 
     /// <summary>
-    /// The default methods the module exports beside the names the source does: those of its
+    /// The default methods the module in <paramref name="source"/> exports beside the names it writes: those of its
     /// exported interfaces and of the interfaces of the file these extend, which classes in other
     /// files take over. A body is left out when every such class can copy it.
     /// </summary>
-    private List<DefaultExport> DefaultExports(List<Stmt> statements)
+    internal static List<DefaultExport> DefaultExports(PassContext ctx, PackageContext package, PreparsedFile source)
     {
+        var statements = source.Hir.Body;
         var declared = statements.Select(statement => (statement as ExportStmt)?.Declaration ?? statement).OfType<InterfaceDecl>()
             .Where(declaration => !declaration.IsDeclare && declaration.Methods.Any(method => method.IsDefault))
             .ToList();
         if (declared.Count == 0) return [];
 
         var offered = statements.OfType<ExportStmt>().Select(export => export.Declaration).OfType<InterfaceDecl>()
-            .Select(declaration => TryResolveType<InterfaceType>(declaration.Name, out var type) ? type : null).OfType<InterfaceType>()
+            .Select(declaration => package.Syms.GetByID(declaration.Name.Sym, out var symbol) && ctx.Types.GetByID(symbol.Type, out var type) ? type : null).OfType<InterfaceType>()
             .SelectMany(type => IR.Type.BaseInterfacesOf(type).Append(type))
             .Select(type => type.Definition.DeclaredAt)
             .ToHashSet();
         return declared.Where(declaration => offered.Contains(declaration.Name))
             .SelectMany(declaration => declaration.Methods
-                .Where(method => method.IsDefault && (ctx.Config.GenerateDeclarations || !StandsAlone(file, method)))
-                .Select(method => new DefaultExport(DefaultExportNames.Of(file, method), method)))
+                .Where(method => method.IsDefault && (ctx.Config.GenerateDeclarations || !StandsAlone(source, method)))
+                .Select(method => new DefaultExport(DefaultExportNames.Of(source, method), method)))
             .ToList();
     }
 
@@ -59,8 +61,8 @@ internal sealed partial class ModuleEmitter
         }
 
         var arguments = inherited.IsStatic ? "..." : "self, ...";
-        var loaded = _gen.ImportExpression(module);
-        _gen.WriteStatement($"function {current.Name}{separator}{name}(...) return {(IsCall(loaded) ? loaded : $"({loaded})")}.{exported}({arguments}) end");
+        var function = DefaultInGlobal(node.Name.Span.File!, module, exported) ?? $"{Loaded(module)}.{exported}";
+        _gen.WriteStatement($"function {current.Name}{separator}{name}(...) return {function}({arguments}) end");
     }
 
     /// <summary>

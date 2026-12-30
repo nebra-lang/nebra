@@ -44,9 +44,20 @@ public sealed record InstalledPackage(string Name, string RootPath, Config? Mani
         var root = Path.GetFullPath(RootPath);
         var path = Path.GetFullPath(file);
         var isGenerated = Path.GetRelativePath(root, output) == "."
-            ? path == Path.Combine(root, DeclGenPass.FileNameOf(Manifest!))
-            : !Path.GetRelativePath(output, path).StartsWith("..", StringComparison.Ordinal);
+            ? SourcePaths.IsSame(path, Path.Combine(root, DeclGenPass.FileNameOf(Manifest!)))
+            : SourcePaths.IsInside(path, output);
         return isGenerated && HasSources();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="file"/> goes by the name a build gives the declarations it generates for
+    /// the package, and lies where the package keeps its output: in its root or in the directory of its manifest.
+    /// </summary>
+    public bool IsGeneratedDeclaration(string file)
+    {
+        var path = Path.GetFullPath(file);
+        return SourcePaths.Comparer.Equals(Path.GetFileName(path), DeclGenPass.FileNameOf(Manifest ?? new Config { Name = InstalledName }))
+            && (SourcePaths.IsSame(Path.GetDirectoryName(path)!, RootPath) || OutputRoot is { } output && SourcePaths.IsSame(Path.GetDirectoryName(path)!, output));
     }
 
     /// <summary>Whether the file at <paramref name="path"/> is part of the package.</summary>
@@ -58,7 +69,8 @@ public sealed record InstalledPackage(string Name, string RootPath, Config? Mani
     private bool HasSources()
     {
         var source = Path.GetFullPath(Path.Combine(RootPath, Manifest?.Source ?? "."));
-        return Directory.Exists(source) && InstalledPackages.EnumerateFilesSafely(source, "*.neb").Any(file => !PreparsedFile.IsDeclarationPath(file));
+        return Directory.Exists(source) && InstalledPackages.EnumerateFilesSafely(source, "*.neb")
+            .Any(file => !PreparsedFile.IsDeclarationPath(file) && !(Manifest != null && ProjectSources.IsForAnnotations(Manifest, RootPath, file)));
     }
 
     /// <summary>

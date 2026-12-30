@@ -1,3 +1,5 @@
+using Nebra.Compiler;
+
 namespace Nebra.Doc;
 
 /// <summary>
@@ -15,11 +17,17 @@ public sealed class DocSite
 
 public sealed class DocModule
 {
-    /// <summary>Slash-separated path used as the page slug, e.g. <c>utils/string</c>.</summary>
+    /// <summary>The slash-separated name the module is imported by, e.g. <c>utils/string</c>.</summary>
     public required string Name { get; init; }
 
-    /// <summary><see cref="Name"/> as part of an address.</summary>
-    public string Address => string.Join('/', Name.Split('/').Select(Uri.EscapeDataString));
+    /// <summary>
+    /// The path of its page below <c>modules/</c>, without an extension: <see cref="Name"/> without what
+    /// would lead out of the directory or cannot be in the name of a file, as in <c>nebra:test</c>.
+    /// </summary>
+    public string Page => string.Join('/', Name.Split('/').Select(SourcePaths.FileNameOf));
+
+    /// <summary><see cref="Page"/> as part of an address.</summary>
+    public string Address => string.Join('/', Page.Split('/').Select(Uri.EscapeDataString));
 
     public required string FilePath { get; init; }
     public DocComment? Doc { get; init; }

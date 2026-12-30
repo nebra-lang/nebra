@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Configuration;
 
 namespace Nebra;
@@ -186,7 +187,7 @@ public static class Migrator
         var config = Config.LoadFromFile(Path.Combine(root, "lux.toml")) ?? Config.LoadFromFile(Path.Combine(root, "nebra.toml")) ?? new Config();
         var output = FullPath(config.Output);
         var source = FullPath(config.Source);
-        return source == output || source.StartsWith(output + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? null : output;
+        return SourcePaths.IsInside(source, output) ? null : output;
 
         string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, path)));
     }
@@ -204,7 +205,7 @@ public static class Migrator
         {
             foreach (var entry in directory.EnumerateFileSystemInfos())
             {
-                var isSkipped = entry is DirectoryInfo && (SkippedDirs.Contains(entry.Name, StringComparer.OrdinalIgnoreCase) || entry.FullName == output);
+                var isSkipped = entry is DirectoryInfo && (SkippedDirs.Contains(entry.Name, StringComparer.OrdinalIgnoreCase) || output != null && SourcePaths.IsSame(entry.FullName, output));
                 if (isSkipped) continue;
 
                 if (entry.LinkTarget != null) tree.Links.Add(entry.FullName);

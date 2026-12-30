@@ -48,6 +48,25 @@ public sealed class DocsCommandTests
         """;
 
     [Fact]
+    public void ThePagesOfDeclaredModulesStayInTheirDirectory()
+    {
+        using var project = new CommandLineProject(
+            ("nebra.toml", "name = \"demo\"\ntypes_only = true\n"),
+            ("src/host.d.neb", "declare module \"../../../outside\"\n    function f(): nil\nend\ndeclare module \"host:io\"\n    function g(): nil\nend\n"));
+
+        var result = project.Run("docs");
+
+        Assert.Equal((0, ""), (result.ExitCode, result.Errors));
+        Assert.False(project.Exists("outside.md"));
+        Assert.False(project.Exists("../outside.html"));
+        Assert.True(project.Exists("docs/modules/_/_/_/outside.md"));
+        Assert.True(project.Exists("docs/html/modules/host-io.html"));
+        Assert.Contains("(modules/host-io.md)", project.Read("docs/index.md"));
+        Assert.Contains("href=\"modules/_/_/_/outside.html\"", project.Read("docs/html/index.html"));
+        Assert.Contains("href=\"../../../../assets/style.css\"", project.Read("docs/html/modules/_/_/_/outside.html"));
+    }
+
+    [Fact]
     public void ThePagesShowDeclarationsAsTheyAreWritten()
     {
         using var project = new CommandLineProject(("nebra.toml", "name = \"demo\"\nminify = true\n[mangle]\nenabled = true\nmangle_top_level = true\n"), ("src/lib/shapes.neb", Shapes));

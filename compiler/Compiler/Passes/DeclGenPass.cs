@@ -15,8 +15,11 @@ public sealed class DeclGenPass() : Pass(PassName, PassScope.PerBuild, true)
     /// The name of the file the declarations of a project are written to: that of the project
     /// without its scope, or <c>index.d.neb</c> without a name.
     /// </summary>
-    public static string FileNameOf(Config config) =>
-        (string.IsNullOrWhiteSpace(config.Name) ? "index" : config.Name[(config.Name.LastIndexOf('/') + 1)..]) + ".d.neb";
+    public static string FileNameOf(Config config)
+    {
+        var name = (config.Name ?? "").TrimEnd('/');
+        return (string.IsNullOrWhiteSpace(name) ? "index" : SourcePaths.FileNameOf(name[(name.LastIndexOf('/') + 1)..])) + ".d.neb";
+    }
 
     public override bool Run(PassContext context)
     {

@@ -20,7 +20,7 @@ internal static class CommandHelp
             ("--offline", "Use only what is cached"),
             ("--no-cache", "Read the registry again")),
         new("build", "[files...]", "Compile the project, or the given .neb files, to Lua",
-            ("--no-clean", "Keep files of earlier builds in the output directory")),
+            ("--no-clean", "Keep the output of earlier builds that is not written again")),
         new("watch", "", "Compile the project whenever a .neb file or nebra.toml changes",
             ("--debounce <ms>", "Wait this long after a change (default 300)")),
         new("run", "[files...] [arguments...]", "Compile and run the project, or the given .neb files, with Lua 5.4. What follows them, or a --, is for the program"),

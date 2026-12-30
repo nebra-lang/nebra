@@ -154,15 +154,12 @@ internal sealed partial class ReplSession : IDisposable
     private Config CompilerConfig(IReadOnlyDictionary<string, string> sourceOverrides)
     {
         var defaults = new CodeSection();
-        var config = _config.Clone();
+        var config = _config.RunHere();
         config.Target = LuaVersion.Lua54;
         config.TypesOnly = false;
         config.Minify = false;
         config.GenerateDeclarations = false;
         config.Mangle = new MangleSection();
-        config.Code = _config.Code.Copy();
-        config.Code.ImportStatement = defaults.ImportStatement;
-        config.Code.ImportExtension = defaults.ImportExtension;
         config.Code.ImportPath = defaults.ImportPath;
         config.Code.StripUnused = false;
         config.SourceOverrides = sourceOverrides;

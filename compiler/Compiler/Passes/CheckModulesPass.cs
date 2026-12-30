@@ -1,3 +1,4 @@
+using Nebra.Compiler.Codegen;
 using Nebra.Compiler.Declarations;
 using Nebra.Configuration;
 using Nebra.Diagnostics;
@@ -109,7 +110,7 @@ public sealed class CheckModulesPass() : Pass(PassName, PassScope.PerBuild)
         string? reason = null;
         if (!config.SourceExists(root))
             reason = $"there is no 'init.neb' in the source directory '{config.Source}'";
-        else if (Find(context, root) is var (package, file) && (file.Hir.Return != null || !ModuleValues.ExportedBy(file, package).Any()))
+        else if (Find(context, root) is var (package, file) && (file.Hir.Return != null || !ModuleValues.ExportedBy(file, package).Any() && ModuleEmitter.DefaultExports(context, package, file).Count == 0))
             reason = file.Hir.Return != null ? "'init.neb' returns a value instead of exporting names" : "'init.neb' exports no value";
 
         if (reason != null) context.Diag.Report(ConfigPlaces.Of(config, "runtime_global"), DiagnosticCode.WrnRuntimeGlobalUnset, config.RuntimeGlobal, reason);
@@ -119,7 +120,7 @@ public sealed class CheckModulesPass() : Pass(PassName, PassScope.PerBuild)
     {
         foreach (var package in context.Pkgs)
         {
-            if (package.Files.Find(file => !string.IsNullOrEmpty(file.Filename) && Path.GetFullPath(file.Filename) == path) is { HasSyntaxErrors: false } file) return (package, file);
+            if (package.Files.Find(file => !string.IsNullOrEmpty(file.Filename) && SourcePaths.IsSame(file.Filename, path)) is { HasSyntaxErrors: false } file) return (package, file);
         }
 
         return null;

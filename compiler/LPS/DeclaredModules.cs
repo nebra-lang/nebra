@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Compiler.Passes;
 using Nebra.IR;
 using Nebra.PackageManager;
@@ -56,7 +57,6 @@ public static class DeclaredModules
     {
         if (string.IsNullOrWhiteSpace(package.Manifest?.RuntimeGlobal) || !package.Holds(path)) return false;
 
-        var sourceRoot = Path.GetFullPath(Path.Combine(package.RootPath, package.Manifest.Source));
-        return Path.GetDirectoryName(path) != sourceRoot || Path.GetFileName(path) != "init.d.neb";
+        return !SourcePaths.IsSame(Path.GetDirectoryName(path)!, Path.Combine(package.RootPath, package.Manifest.Source)) || Path.GetFileName(path) != "init.d.neb";
     }
 }

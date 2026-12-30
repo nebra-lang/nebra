@@ -46,8 +46,8 @@ public static class DocSiteBuilder
     {
         if (!Directory.Exists(sourceDirectory)) return [];
 
-        return ProjectFiles.Files(sourceDirectory, "*.neb", mustBeReadable: true)
-            .Where(file => file.EndsWith(".d.neb", StringComparison.OrdinalIgnoreCase) == config.TypesOnly)
+        var files = config.TypesOnly ? ProjectFiles.Files(sourceDirectory, "*.d.neb", mustBeReadable: true) : ProjectSources.In(config, sourceDirectory);
+        return files
             .OrderBy(file => file, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -66,7 +66,7 @@ public static class DocSiteBuilder
 
     private static bool IsInside(string? file, string directory)
     {
-        return file != null && Path.GetFullPath(file).StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrEmpty(file) && SourcePaths.IsInside(file, directory);
     }
 
     #region Modules

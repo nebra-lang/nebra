@@ -105,8 +105,8 @@ public class NebraCompiler
     /// representation (HIR) before being added to the compiler's internal state. If the preparsing process fails, an
     /// error diagnostic is reported and the source file is not added to the compiler.
     /// </summary>
-    /// <param name="file">The filename (full path) of the source file.</param>
-    public void AddSource(string file) => AddSource(file, SourceEncoding.Read(file));
+    /// <param name="file">The path of the source file. The compiler knows it by its full path, however it is written.</param>
+    public void AddSource(string file) => AddSource(Path.GetFullPath(file), SourceEncoding.Read(file));
 
     /// <summary>
     /// Adds a source file to the compiler. The source file is preparsed and converted into the high-level intermediate

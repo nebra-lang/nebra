@@ -1,3 +1,4 @@
+using Nebra.Compiler;
 using Nebra.Configuration;
 
 namespace Nebra.PackageManager;
@@ -182,7 +183,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
     {
         var directory = DirectoryOf(request.Spec, request.Origin);
         var entry = lockfile?.Find(request.Name);
-        if (options.Frozen && (entry is not { IsLocal: true } || entry.Spec != request.Spec.Raw || PathOf(entry.Resolved) != directory)) throw Outdated(request);
+        if (options.Frozen && (entry is not { IsLocal: true } || entry.Spec != request.Spec.Raw || !SourcePaths.IsSame(PathOf(entry.Resolved), directory))) throw Outdated(request);
 
         var package = new LockedPackage
         {
@@ -198,7 +199,7 @@ internal sealed class DependencyResolver(string projectDirectory, Lockfile? lock
         var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(origin.Directory, spec.Path!)));
         if (!Directory.Exists(directory))
             throw new PackageManagerException($"the directory '{directory}' of '{spec.Raw}' does not exist");
-        if (directory == Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDirectory)))
+        if (SourcePaths.IsSame(directory, projectDirectory))
             throw new PackageManagerException($"'{spec.Raw}' is the project itself");
         return directory;
     }

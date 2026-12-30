@@ -1,4 +1,5 @@
 ﻿using System.Reflection;
+using Nebra.Compiler.Declarations;
 using Nebra.Diagnostics;
 using Nebra.IR;
 using Nebra.PackageManager;
@@ -26,6 +27,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     {
         LoadDeclarationFiles(context);
         DropReplacedVariables(context);
+        if (!context.Config.AnnotationFile) RepeatedDeclarations.Drop(context);
         return context.IsAnalysis || context.Pkgs.All(package => package.Files.All(file => !file.IsDeclarationFile || !file.HasSyntaxErrors));
     }
 
@@ -42,9 +44,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
 
         foreach (var globPath in context.Config.Globals)
         {
-            var fullPath = Path.IsPathRooted(globPath)
-                ? globPath
-                : Path.Combine(baseDir, globPath);
+            var fullPath = Path.GetFullPath(Path.Combine(baseDir, globPath));
 
             if (Directory.Exists(fullPath))
             {
@@ -89,13 +89,14 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         if (!Directory.Exists(sourceRoot)) return [];
 
         var outputRoot = Path.GetFullPath(Path.Combine(context.Config.ProjectRoot, context.Config.Output));
+        var generated = SourcePaths.IsInside(sourceRoot, outputRoot) ? Path.Combine(outputRoot, DeclGenPass.FileNameOf(context.Config)) : outputRoot;
         var globals = context.Config.Globals
             .Select(entry => Path.GetFullPath(Path.IsPathRooted(entry) ? entry : Path.Combine(context.Config.ProjectRoot, entry)))
             .ToList();
 
         return InstalledPackages.EnumerateFilesSafely(sourceRoot, "*.d.neb")
-            .Where(file => !IsUnder(file, outputRoot) && !globals.Any(global => file == global || IsUnder(file, global)))
-            .Where(file => !BelongsToNestedProject(file, sourceRoot) && !ExportsDeclarations(context, file));
+            .Where(file => (!SourcePaths.IsInside(file, generated) || HandwrittenDeclarations.Are(file) && SourcePaths.IsSame(file, generated)) && !globals.Any(global => SourcePaths.IsInside(file, global)))
+            .Where(file => !BelongsToNestedProject(file, sourceRoot) && !AssetCopies.Include(context.Config, context.Config.ProjectRoot, file) && !ExportsDeclarations(context, file));
     }
 
     /// <summary>
@@ -104,7 +105,7 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private static bool BelongsToNestedProject(string file, string root)
     {
-        for (var directory = Path.GetDirectoryName(file); directory != null && IsUnder(directory, root); directory = Path.GetDirectoryName(directory))
+        for (var directory = Path.GetDirectoryName(file); directory != null && SourcePaths.IsInside(directory, root) && !SourcePaths.IsSame(directory, root); directory = Path.GetDirectoryName(directory))
         {
             if (File.Exists(Path.Combine(directory, "nebra.toml")) || Path.GetFileName(directory) == "nebra_modules") return true;
         }
@@ -122,21 +123,6 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
         {
             return true;
         }
-    }
-
-    /// <summary>
-    /// Reports whether <paramref name="path"/> sits inside <paramref name="root"/>. Used to leave
-    /// a dependency's own build output out of the declaration scan: the declarations it generates
-    /// there restate what its sources already declare, and loading both makes every exported
-    /// symbol collide with itself.
-    /// </summary>
-    private static bool IsUnder(string path, string? root)
-    {
-        if (string.IsNullOrEmpty(root)) return false;
-
-        var full = Path.GetFullPath(path);
-        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -275,13 +261,13 @@ public sealed class ResolveLibsPass() : Pass(PassName, PassScope.PerBuild)
     private static void LoadDeclSource(PassContext context, string filePath, string source, HashSet<string>? disabled)
     {
         var library = context.Pkgs.FirstOrDefault(p => p.IsLibrary);
-        var ownedAsSource = context.Pkgs.Any(p => !p.IsLibrary && p.Files.Any(f => f.Filename == filePath));
+        var ownedAsSource = context.Pkgs.Any(p => !p.IsLibrary && p.Files.Any(f => SourcePaths.Comparer.Equals(f.Filename, filePath)));
 
         var targets = library != null && !ownedAsSource
             ? [library]
-            : context.Pkgs.Where(p => !p.IsLibrary && p.Files.All(f => f.Filename != filePath)).ToList();
+            : context.Pkgs.Where(p => !p.IsLibrary && p.Files.All(f => !SourcePaths.Comparer.Equals(f.Filename, filePath))).ToList();
 
-        foreach (var pkg in targets.Where(p => p.Files.All(f => f.Filename != filePath)))
+        foreach (var pkg in targets.Where(p => p.Files.All(f => !SourcePaths.Comparer.Equals(f.Filename, filePath))))
         {
             if (SourceLoader.Load(filePath, source, context.NodeAlloc, context.Diag, PackageSettings.Of(context.Cache, context.Config).For(filePath)) is not { } file) continue;
 

@@ -29,7 +29,7 @@ internal sealed class ConfigLoader
 
     private readonly string _root;
     private readonly bool _isPackage;
-    private readonly HashSet<string> _merged = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _merged = new(SourcePaths.Comparer);
     private readonly List<ConfigProblem> _warnings = [];
 
     private ConfigLoader(string path, bool isPackage)
@@ -70,7 +70,22 @@ internal sealed class ConfigLoader
         if (config.Code.ImportPath == "package" && string.IsNullOrWhiteSpace(config.Name))
             throw new ConfigException(path, "import_path = \"package\" puts the name of the package in front of every module, so 'name' has to be set");
 
+        WarnAboutExtension(config);
         return config;
+    }
+
+    /// <summary>Warns about an <c>import_extension</c> that names files no loader looks for, by the settings of all files together.</summary>
+    private void WarnAboutExtension(Config config)
+    {
+        var extension = config.Code.ImportExtension;
+        if (extension.Length == 0) return;
+
+        var place = ConfigPlaces.Of(config, "code", "import_extension");
+        var position = $"({place.StartLn},{place.StartCol})";
+        if (extension.All(char.IsLetterOrDigit))
+            Warn(place.File, $"{position}: import_extension is added as it is, so the module 'main' is loaded as 'main{extension}'. Did you mean '.{extension}'?");
+        else if (extension.StartsWith('.') && LuaLibraries.AreAskedFirst(config.Code.ImportStatement))
+            Warn(place.File, $"{position}: with import_extension the module 'main' is loaded as 'main{extension}', which the 'require' of Lua does not find. It is for hosts with an import_statement of their own");
     }
 
     private string Describe(ConfigProblem problem)
@@ -119,9 +134,9 @@ internal sealed class ConfigLoader
         foreach (var extended in config.Extends)
         {
             var file = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, extended));
-            if (current.Contains(file))
+            if (current.Contains(file, SourcePaths.Comparer))
             {
-                var circle = current.Append(file).SkipWhile(step => step != file).Select(step => Path.GetRelativePath(_root, step));
+                var circle = current.Append(file).SkipWhile(step => !SourcePaths.IsSame(step, file)).Select(step => Path.GetRelativePath(_root, step));
                 throw new ConfigException(path, $"{syntax.PositionOf(ExtendsKey)}: files extend each other in a circle: {string.Join(" -> ", circle)}");
             }
 
@@ -183,15 +198,33 @@ internal sealed class ConfigLoader
             throw new ConfigException(path, $"{syntax.PositionOf("code", "import_statement")}: import_statement needs a '%s' where the path of the module belongs, such as \"require(%s)\"");
         }
 
+        if (LuaTemplates.ProblemOfImport(config.Code.ImportStatement) is { } importProblem)
+        {
+            throw new ConfigException(path, $"{syntax.PositionOf("code", "import_statement")}: import_statement is no Lua expression, such as \"require(%s)\": {importProblem}");
+        }
+
         if (!string.IsNullOrWhiteSpace(config.RuntimeGlobal) && !RuntimeGlobal.IsPath(config.RuntimeGlobal))
         {
             throw new ConfigException(path,
                 $"{syntax.PositionOf("runtime_global")}: '{config.RuntimeGlobal}' is no name Lua can read a global by. Expected a name such as \"MyLibrary\", or several joined by dots");
         }
 
+        if (!string.IsNullOrWhiteSpace(config.RuntimeGlobal) && RuntimeGlobal.IsEnvironment(config.RuntimeGlobal))
+        {
+            throw new ConfigException(path, $"{syntax.PositionOf("runtime_global")}: '{config.RuntimeGlobal}' is the table of all globals and cannot be the one of a package. Expected a name such as \"MyLibrary\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.RuntimeGlobal) && LuaLibraries.Answers(config.RuntimeGlobal, config.Target))
+            Warn(path, $"{syntax.PositionOf("runtime_global")}: the package replaces the library '{config.RuntimeGlobal}' of Lua, which other code needs");
+
         if (!string.IsNullOrWhiteSpace(config.RuntimeExport) && !config.RuntimeExport.Contains("%value", StringComparison.Ordinal))
         {
             throw new ConfigException(path, $"{syntax.PositionOf("runtime_export")}: runtime_export needs a '%value' where the exports belong, such as \"Package.Export(%name, %value)\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.RuntimeExport) && LuaTemplates.ProblemOfExport(config.RuntimeExport) is { } exportProblem)
+        {
+            throw new ConfigException(path, $"{syntax.PositionOf("runtime_export")}: runtime_export is no Lua statement, such as \"Package.Export(%name, %value)\": {exportProblem}");
         }
 
         if (LuaGenerator.ConcatOperator(config) == null)
