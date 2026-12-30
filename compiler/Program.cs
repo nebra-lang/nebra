@@ -905,6 +905,7 @@ internal static class Program
         Console.WriteLine("  docs               Generate documentation site (Markdown + HTML)");
         Console.WriteLine("                     Flags: --out <dir>, --no-html, --no-md");
         Console.WriteLine("  test [filter]      Discover and run unit/integration tests");
+        Console.WriteLine("  test <files...> [filter]  Run the tests of specific .neb files");
         Console.WriteLine("                     Flags: --quiet (suppress per-test ticks)");
         Console.WriteLine("  compile            Bundle the project into a standalone native binary");
         Console.WriteLine("                     Flags: --out <path>, --name <appname>, --target <rid>,");

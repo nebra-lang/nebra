@@ -444,7 +444,7 @@ Top-level keys must stand before the first `[section]`, as in any TOML file.
 |---|---|
 | `nebra build` | compile the project, exit 1 on errors |
 | `nebra run [file] [-- args]` | compile and run in embedded Lua 5.4 |
-| `nebra test [filter]` | run `*_test.neb` and everything in `tests/` |
+| `nebra test [file] [filter]` | run `*_test.neb` and everything in `tests/`, or one file only; the filter is part of a test name |
 | `nebra add <spec>`, `nebra install` | dependencies, such as `@nebra-lang/nanos-world` |
 | `nebra migrate --dry-run` | converts old Lux projects, not Lua |
 | `nebra check` | looks for a newer release; it is not a type check |
