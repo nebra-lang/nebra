@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Nebra.LPS.Tests.Harness;
 
@@ -43,18 +45,21 @@ public sealed class CommandLine : IDisposable
         return process;
     }
 
+    /// <summary>Runs a command to its end; one that takes longer than a minute is stopped.</summary>
     public (int ExitCode, string Output, string Error) Run(params string[] arguments)
     {
         using var process = Start(arguments);
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(TimeSpan.FromSeconds(60)))
+        using var limit = new Timer(_ => process.Kill(entireProcessTree: true), null, TimeSpan.FromSeconds(60), Timeout.InfiniteTimeSpan);
+        var error = new StringBuilder();
+        process.ErrorDataReceived += (_, line) =>
         {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"nebra {string.Join(' ', arguments)} did not end.");
-        }
+            if (line.Data != null) error.Append(line.Data).Append('\n');
+        };
+        process.BeginErrorReadLine();
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
 
-        return (process.ExitCode, Plain(output.Result), error.Result);
+        return (process.ExitCode, Plain(output), error.ToString());
     }
 
     /// <summary>The directories of commands left in <see cref="Temporary"/>.</summary>
@@ -66,5 +71,5 @@ public sealed class CommandLine : IDisposable
         Directory.Delete(Temporary, recursive: true);
     }
 
-    private static string Plain(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\u001b\\[[0-9;]*m", "");
+    private static string Plain(string text) => Regex.Replace(text, "\u001b\\[[0-9;]*m", "");
 }

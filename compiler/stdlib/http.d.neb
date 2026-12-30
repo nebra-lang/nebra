@@ -3,7 +3,6 @@
 -- All requests block the calling coroutine until they finish. Option tables
 -- may carry: headers ({ [string]: string }), query ({ [string]: any }),
 -- body (string), json (any, encoded as JSON), timeout (number, seconds).
--- A request that takes longer than its timeout raises an error.
 
 --- The response to an HTTP request.
 declare interface HttpResponse
@@ -27,7 +26,7 @@ declare interface HttpOptions
     body: string?
     --- A value sent as a JSON body, with the matching Content-Type.
     json: any?
-    --- How long to wait for the response, in seconds, 60 when omitted.
+    --- How long to wait for the response, in seconds, 60 when omitted. A request that takes longer raises an error.
     timeout: number?
 end
 
