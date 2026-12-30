@@ -241,12 +241,21 @@ public sealed class SyntaxErrorTests
     [Theory]
     [InlineData("local a = 1\nprint(a", " + a", 5_000, ")\n")]
     [InlineData("local o: any = nil\nprint(o", ":f()", 2_000, ")\n")]
-    [InlineData("", "do ", 1_000, "")]
+    [InlineData("", "do ", 190, "")]
     public void ALongChainCompiles(string start, string repeated, int count, string end)
     {
         var source = start + string.Concat(Enumerable.Repeat(repeated, count)) + end + (repeated == "do " ? string.Concat(Enumerable.Repeat("end ", count)) : "");
 
         Assert.Empty(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
+    }
+
+    /// <summary>The compiler gets through these blocks, but no Lua reads as many.</summary>
+    [Fact]
+    public void BlocksNestedDeeperThanLuaReadsAreReported()
+    {
+        var source = string.Concat(Enumerable.Repeat("do ", 1_000)) + string.Concat(Enumerable.Repeat("end ", 1_000));
+
+        Assert.Equal([DiagnosticCode.ErrTooManyLevels], ProjectBuild.Run(null, ("src/main.neb", source)).Errors.Select(error => error.Code));
     }
 
     [Theory]

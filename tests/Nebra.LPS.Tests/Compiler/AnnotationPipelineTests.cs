@@ -95,7 +95,7 @@ public sealed class AnnotationPipelineTests
     public void ADeeplyNestedTargetGoesThroughAnAnnotationAndBack()
     {
         const string passThrough = "export local annotation = {\n    targets = { \"Function\" }\n}\n\nexport function apply(target, args)\n    return target\nend\n";
-        var depth = 200;
+        var depth = 190;
         var body = string.Concat(Enumerable.Repeat("do\n", depth)) + "print(\"deep\")\n" + string.Concat(Enumerable.Repeat("end\n", depth));
         var build = Build("@Keep\nfunction deep(): nil\n" + body + "end\n\ndeep()\n", ("Keep.neb", passThrough));
 
