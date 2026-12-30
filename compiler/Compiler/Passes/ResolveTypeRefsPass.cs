@@ -1116,7 +1116,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private static Type OneOf(TypeTable tt, List<Type> alternatives)
     {
-        if (!alternatives.Exists(type => type is TupleType)) return tt.DeclareType(new UnionType(alternatives));
+        if (!alternatives.Exists(type => type is TupleType or VariadicType)) return tt.DeclareType(new UnionType(alternatives));
 
         var groups = alternatives.Select(type => type is TupleType group ? group.Fields.Select(field => field.Type).ToList() : [type]).ToList();
         var count = groups.Max(group => group.Count(type => type is not VariadicType));

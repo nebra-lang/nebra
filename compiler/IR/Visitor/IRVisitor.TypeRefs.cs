@@ -18,11 +18,15 @@ internal partial class IRVisitor
     public override Node VisitBareFunctionType(NebraParser.BareFunctionTypeContext context)
         => new PrimitiveTypeRef(NewNodeID, SpanFromCtx(context), TypeKind.PrimitiveFunction);
     
+    /// <summary>A union. The <c>...</c> in front of one covers all of it, as it does behind the <c>...</c> of a parameter: <c>...A | B</c> is <c>...(A | B)</c>.</summary>
     public override Node VisitUnionType(NebraParser.UnionTypeContext context)
     {
         var types = context.typeSingle().Select(t => TypeOf(t)).ToList();
         if (types.Count == 1) return types[0];
-        return new UnionTypeRef(NewNodeID, SpanFromCtx(context), types);
+
+        var span = SpanFromCtx(context);
+        if (types[0] is not VariadicTypeRef open || context.typeSingle(0).Start.Type != NebraParser.ELLIPSIS) return new UnionTypeRef(NewNodeID, span, types);
+        return new VariadicTypeRef(NewNodeID, span, new UnionTypeRef(NewNodeID, span, [open.ElementType, .. types.Skip(1)]));
     }
 
     public override Node VisitPostfixType(NebraParser.PostfixTypeContext context)

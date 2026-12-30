@@ -1,0 +1,24 @@
+local log: (text: string, ...string | number) -> nil = function(text: string, ...: string | number): nil print(text, ...) end
+log("a", 1, "b", 2)    --> a	1	b	2
+
+local function read(count: number): (boolean, ...string | number)
+    if count == 0 then return false end
+    return true, "x", 1
+end
+print(read(2))    --> true	x	1
+local ok, first, second = read(2)
+if first is string then print(first:upper(), second) end    --> X	1
+
+local function all(): ...string | number return 1, "a" end
+print(all())    --> 1	a
+local grouped: () -> ...(string | number) = all
+print(grouped())    --> 1	a
+
+local function some(many: boolean): (...string)?
+    if many then return "a", "b" end
+    return nil
+end
+print(some(true))    --> a	b
+print(some(false))    --> nil
+local start = some(true)
+print(start:upper())    --> A
