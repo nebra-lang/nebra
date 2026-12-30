@@ -1,0 +1,29 @@
+local queue: (() -> nil)[] = {}
+local function later(callback: () -> nil): nil table.insert(queue, callback) end
+async function double(x: number): number await later() return x * 2 end
+async function twice(task: (number, (number) -> nil) -> nil): number
+    return (await task(1)) + (await task(2))
+end
+local tasks: { [string]: (number, (number) -> nil) -> nil } = { double = double }
+class Job
+    run: (number, (number) -> nil) -> nil
+    constructor(run: (number, (number) -> nil) -> nil) self.run = run end
+end
+async function main(): nil
+    print(await twice(double))
+    print(await tasks.double(4))
+    print(await new Job(double).run(5))
+    print(await twice(async function(x: number): number return x + 1 end))
+    local untyped = double as any
+    print(await untyped(6))
+end
+main()
+while #queue > 0 do
+    local next = table.remove(queue, 1)
+    next()
+end
+--> 6
+--> 8
+--> 10
+--> 5
+--> 12

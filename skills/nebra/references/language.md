@@ -373,7 +373,12 @@ end
 main()
 ```
 
-`await` works only in `async` functions, on an async function or one taking a callback as its last parameter. There is no promise object. On 5.1 `await` cannot be used inside `try`, nor `defer` inside async functions.
+`await` works only in `async` functions, on an async function or one taking a callback as its last parameter, which is left out of the call. It gives all values the function returns or the callback receives. On 5.1 `await` cannot be used inside `try`, nor `defer` inside async functions.
+
+- There is no promise object: a call without `await` starts the function and gives no value. In versions after 0.5.25 using that value is an error (`E2043`); up to 0.5.25 it compiles and is `nil` at runtime.
+- To get the result in a plain function, pass a function after the arguments: `load(1, function(item: string): nil print(item) end)`. This does not work for an async function taking `...`.
+- A parameter holding an async function to await is typed with its callback: `task: (number, (string) -> nil) -> nil`, then `await task(1)`.
+- Errors of an awaited function are raised at the `await`. Versions after 0.5.25 check the arguments of an awaited call and only take the first call of a callback; earlier ones do neither.
 
 ## 11. Declaration files
 

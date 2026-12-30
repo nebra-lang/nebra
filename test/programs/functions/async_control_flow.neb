@@ -1,0 +1,70 @@
+local queue: (() -> nil)[] = {}
+local function later(value: number, callback: (number) -> nil): nil
+    table.insert(queue, function() callback(value) end)
+end
+async function value(n: number): number
+    if n % 2 == 0 then return await later(n) end
+    return n
+end
+enum Color
+    Red
+    Blue
+end
+async function main(): nil
+    if await value(2) == 2 and await value(3) == 3 then print("if") end
+    local i = 0
+    while await value(i) < 3 do i = i + 1 end
+    print("while", i)
+    repeat i = i - 1 until await value(i) <= 0
+    print("repeat", i)
+    for j = await value(1), await value(4), await value(2) do print("for", j) end
+    for k, v in ipairs({ await value(5), await value(6) }) do
+        if v == 5 then continue end
+        print("in", k, v)
+    end
+    match await value(2)
+    case 1 then print("one")
+    case 2 then print("two", await value(4))
+    case _ then print("other")
+    end
+    local text = match await value(4) case 4 then "four" case _ then "x" end
+    print(text)
+    local t = { a = await value(8), [await value(2)] = await value(1) }
+    print(t.a, t[2])
+    print(await value(await value(await value(6))), (await value(2)) + (await value(4)))
+    local fns: (() -> number)[] = {}
+    for n = 1, 3 do
+        local got = await value(n)
+        fns[n] = function(): number return got * 10 end
+    end
+    print(fns[1](), fns[2](), fns[3]())
+    local nested = async function(): number
+        return (await value(2)) * 100
+    end
+    print(await nested())
+    print(`text {await value(2)}`)
+    local x = await value(0) == 0 and "yes" or "no"
+    print(x)
+    local z = (await value(2)) > 1 and await value(20) or await value(30)
+    print(z)
+end
+main()
+while #queue > 0 do
+    local next = table.remove(queue, 1)
+    next()
+end
+--> if
+--> while	3
+--> repeat	0
+--> for	1
+--> for	3
+--> in	1	6
+--> two	4
+--> four
+--> 8	1
+--> 6	6
+--> 10	20	30
+--> 200
+--> text 2
+--> yes
+--> 20

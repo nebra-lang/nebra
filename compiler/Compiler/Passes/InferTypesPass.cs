@@ -636,6 +636,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 ResolveAssignStmt(pc, assignStmt);
                 break;
             case ExprStmt exprStmt:
+                _discardedCall = exprStmt.Expression;
                 SynthesizeExpr(pc, exprStmt.Expression);
                 break;
             case BreakStmt breakStmt:
@@ -802,6 +803,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 if (_tryDepth > 0) pc.Diag.Report(ds.Span, DiagnosticCode.ErrDeferInTry);
                 if (_isAsync && pc.Config.Target == Configuration.LuaVersion.Lua51)
                     pc.Diag.Report(ds.Span, DiagnosticCode.ErrDeferInAsyncOnLua51, "5.1");
+                _discardedCall = ds.Call;
                 if (ds.Call != null) SynthesizeExpr(pc, ds.Call);
                 if (ds.Block != null) ResolveDeferredBlock(pc, ds.Block);
                 break;
@@ -2617,7 +2619,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private static bool IsMultiReturnExpr(Expr e)
     {
-        return e is FunctionCallExpr or MethodCallExpr or VarargExpr;
+        return e is FunctionCallExpr or MethodCallExpr or AwaitExpr or VarargExpr;
     }
 
     private Type ResolveParamType(PassContext pc, Parameter param)
@@ -2831,11 +2833,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 result = InferIndexAccess(pc, idx);
                 break;
             case FunctionCallExpr call:
-                result = InferFunctionCall(pc, call);
+                result = InferCall(pc, call);
                 FlushPendingLiterals(pc, call.Arguments);
                 break;
             case MethodCallExpr mc:
-                result = InferMethodCall(pc, mc);
+                result = InferCall(pc, mc);
                 FlushPendingLiterals(pc, mc.Arguments);
                 break;
             case TableConstructorExpr tc:
@@ -3140,84 +3142,6 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         CheckExhaustiveMatch(pc, me);
 
         return unified ?? tt.PrimAny.ID;
-    }
-
-    private TypID InferAwaitExpr(PassContext pc, AwaitExpr awaitExpr)
-    {
-        if (_tryDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitInTryOnLua51, "5.1");
-        else if (_closeDepth > 0 && !Codegen.LuaFeatureSet.For(pc.Config.Target).CanYieldAcrossPcall)
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitBeforeCloseOnLua51, "5.1");
-        if (!_isAsync)
-        {
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitOutsideAsync);
-        }
-
-        var inner = awaitExpr.Expression;
-        if (inner is not FunctionCallExpr call && inner is not MethodCallExpr)
-        {
-            SynthesizeExpr(pc, inner);
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonCallable);
-            return pc.Types.PrimAny.ID;
-        }
-
-        FunctionType? fnType = null;
-        List<TypID> argTypes;
-        var untypedTarget = false;
-
-        if (inner is FunctionCallExpr fc)
-        {
-            var calleeTyp = SynthesizeExpr(pc, fc.Callee);
-            argTypes = fc.Arguments.Select(a => SynthesizeExpr(pc, a)).ToList();
-            calleeTyp = StripNil(pc, calleeTyp);
-            if (pc.Pkg!.Types.GetByID(calleeTyp, out var t))
-            {
-                if (t is FunctionType ft) fnType = ft;
-                else untypedTarget = t.Kind == TypeKind.PrimitiveAny;
-            }
-        }
-        else
-        {
-            var mc = (MethodCallExpr)inner;
-            var recvTyp = StripNil(pc, SynthesizeExpr(pc, mc.Object));
-            argTypes = mc.Arguments.Select(a => SynthesizeExpr(pc, a)).ToList();
-            InferMethodCall(pc, mc, continuationSupplied: true);
-            if (pc.Pkg!.Types.GetByID(recvTyp, out var recvType))
-            {
-                fnType = ResolveMethodOnType(pc, recvType, mc.MethodName.Name)
-                         ?? ResolveExtensionMethod(pc, recvType, mc.MethodName.Name).Item1;
-                untypedTarget = recvType.Kind == TypeKind.PrimitiveAny;
-            }
-        }
-
-        if (fnType == null)
-        {
-            if (untypedTarget) return pc.Types.PrimAny.ID;
-            pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonCallable);
-            return pc.Types.PrimAny.ID;
-        }
-
-        var skipped = inner is MethodCallExpr && fnType.ParamNames is ["self", ..] ? 1 : 0;
-        if (fnType.IsAsync)
-        {
-            if (!fnType.IsVararg) awaitExpr.CallbackPosition = fnType.ParamTypes.Count - skipped;
-            return fnType.ReturnType.ID;
-        }
-
-        var lastIdx = fnType.ParamTypes.Count - 1;
-        if (lastIdx >= 0 && pc.Pkg!.Types.GetByID(StripNil(pc, fnType.ParamTypes[lastIdx].ID), out var lastParam)
-            && lastParam is FunctionType cbType)
-        {
-            awaitExpr.CallbackPosition = lastIdx - skipped;
-            if (cbType.ParamTypes.Count == 0)
-                return pc.Types.PrimNil.ID;
-            if (cbType.ParamTypes.Count == 1)
-                return cbType.ParamTypes[0].ID;
-            return pc.Types.PrimAny.ID;
-        }
-
-        pc.Diag.Report(awaitExpr.Span, DiagnosticCode.ErrAwaitNonAsync, DescribeCallee(inner));
-        return pc.Types.PrimAny.ID;
     }
 
     /// <summary>
@@ -3692,7 +3616,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             && !name.StartsWith("__");
     }
 
-    private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call)
+    private TypID InferFunctionCall(PassContext pc, FunctionCallExpr call, bool isAwaited = false)
     {
         if (call.Callee is DotAccessExpr dotCallee && ReportsMissingColon(pc, dotCallee))
         {
@@ -3726,13 +3650,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 // For class instance methods we'd normally need self, but a
                 // dot-access call on an INSTANCE is rejected earlier; only
                 // class-ref-static or interface methods reach here.
-                var picked = PickOverload(pc, ovFns, ovSides, WithLiteralTypes(pc, call.Arguments, argTypes), prefixSelf: false, out var certain);
+                var picked = PickOverload(pc, ovFns, ovSides, WithLiteralTypes(pc, call.Arguments, argTypes), prefixSelf: false, out var certain, isAwaited);
                 if (picked != null)
                 {
                     if (certain && isClassRef && receiverTyp is ClassType staticOwner)
                         dotForOverload.OverloadName = StaticOverloadName(staticOwner, fname, picked);
                     AdoptArguments(pc, picked, call.Arguments, argTypes, 0);
-                    CheckCallArguments(pc, call.Span, picked, argTypes);
+                    CheckCall(pc, call, picked, argTypes, isAwaited);
                     var ret = SpecializedReturn(pc, picked, argTypes);
                     return call.IsOptional ? MakeNullable(pc, ret) : ret;
                 }
@@ -3744,13 +3668,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (call.Callee is NameExpr ne && ne.Name.Overloads is { Count: > 1 } overloads)
         {
-            var resolved = ResolveOverload(pc, call.Span, overloads, WithLiteralTypes(pc, call.Arguments, argTypes));
+            var resolved = ResolveOverload(pc, call.Span, overloads, WithLiteralTypes(pc, call.Arguments, argTypes), isAwaited);
             if (resolved != null)
             {
                 if (!IsImported(pc, ne.Name.Sym)) ne.Name.Sym = resolved.Value.sym;
                 ne.CallsResolvedOverload = resolved.Value.certain;
                 AdoptArguments(pc, resolved.Value.ft, call.Arguments, argTypes, 0);
-                CheckCallArguments(pc, call.Span, resolved.Value.ft, argTypes);
+                CheckCall(pc, call, resolved.Value.ft, argTypes, isAwaited);
                 var ret = SpecializedReturn(pc, resolved.Value.ft, argTypes);
                 return call.IsOptional ? MakeNullable(pc, ret) : ret;
             }
@@ -3797,12 +3721,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         }
 
         AdoptArguments(pc, fnType, call.Arguments, argTypes, 0);
-        CheckCallArguments(pc, call.Span, fnType, argTypes);
+        CheckCall(pc, call, fnType, argTypes, isAwaited);
         var resultType = SpecializedReturn(pc, fnType, argTypes);
         return call.IsOptional ? MakeNullable(pc, resultType) : resultType;
     }
 
-    private (SymID sym, FunctionType ft, bool certain)? ResolveOverload(PassContext pc, TextSpan span, List<SymID> overloads, List<TypID> argTypes)
+    private (SymID sym, FunctionType ft, bool certain)? ResolveOverload(PassContext pc, TextSpan span, List<SymID> overloads, List<TypID> argTypes, bool isAwaited)
     {
         FunctionType? bestFn = null;
         SymID bestSym = SymID.Invalid;
@@ -3814,7 +3738,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!pc.Pkg!.Syms.GetByID(symId, out var sym)) continue;
             if (!pc.Types.GetByID(sym.Type, out var typ) || typ is not FunctionType ft) continue;
 
-            var score = ScoreOverload(pc, ft, argTypes);
+            var score = ScoreOverload(pc, isAwaited ? WithoutCallback(pc, ft) : ft, argTypes);
             scores.Add((ft, score));
             if (score > bestScore)
             {
@@ -3934,20 +3858,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// table whose field takes neither is the footgun this warns about: Lua still passes the
     /// receiver, so every declared parameter is shifted by one.
     /// </summary>
-    /// <summary>
-    /// For a call made through <c>await</c>, the arguments together with the continuation the
-    /// async driver appends: a callback-last function is awaited without its callback, so when
-    /// exactly that trailing function parameter is missing it counts as supplied.
-    /// </summary>
-    private static List<TypID> WithContinuation(FunctionType function, List<TypID> arguments, bool continuationSupplied)
-    {
-        if (!continuationSupplied || function.IsAsync || function.ParamTypes.Count != arguments.Count + 1)
-            return arguments;
-
-        return function.ParamTypes[^1] is FunctionType continuation ? [..arguments, continuation.ID] : arguments;
-    }
-
-    private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool continuationSupplied = false)
+    private TypID InferMethodCall(PassContext pc, MethodCallExpr mc, bool isAwaited = false)
     {
         var objTyp = SynthesizeExpr(pc, mc.Object);
         EnsureNotNil(pc, mc.Object.Span, objTyp);
@@ -3987,7 +3898,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (mcFns.Count > 1)
         {
             var ovPrefixSelf = objType is ClassType || (mcFns.Count > 0 && StartsWithSelfParam(mcFns[0]));
-            var picked = PickOverload(pc, mcFns, mcSides, WithLiteralTypes(pc, mc.Arguments, argTypes), prefixSelf: ovPrefixSelf, out var certain);
+            var picked = PickOverload(pc, mcFns, mcSides, WithLiteralTypes(pc, mc.Arguments, argTypes), prefixSelf: ovPrefixSelf, out var certain, isAwaited);
             if (picked != null)
             {
                 if (certain && objType is ClassType overloadReceiver)
@@ -3997,11 +3908,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                     : new List<TypID>(argTypes.Count);
                 pickedArgs.AddRange(argTypes);
                 AdoptArguments(pc, picked, mc.Arguments, pickedArgs, ovPrefixSelf ? 1 : 0);
-                CheckCallArguments(pc, mc.Span, picked, WithContinuation(picked, pickedArgs, continuationSupplied));
+                CheckCall(pc, mc, picked, pickedArgs, isAwaited);
                 return SpecializedReturn(pc, picked, pickedArgs);
             }
 
-            if (reportsNoOverload && !continuationSupplied)
+            if (reportsNoOverload)
             {
                 ReportNoMatchingOverload(pc, mc.Span, mc.MethodName.Name, mcFns, argTypes, ovPrefixSelf);
                 return pc.Types.PrimAny.ID;
@@ -4021,7 +3932,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var extArgs = new List<TypID>(argTypes.Count + 1) { objTyp };
                 extArgs.AddRange(argTypes);
                 AdoptArguments(pc, extFn, mc.Arguments, extArgs, 1);
-                CheckCallArguments(pc, mc.Span, extFn, WithContinuation(extFn, extArgs, continuationSupplied));
+                CheckCall(pc, mc, extFn, extArgs, isAwaited);
                 return SpecializedReturn(pc, extFn, extArgs);
             }
 
@@ -4049,7 +3960,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             : new List<TypID>(argTypes.Count);
         fullArgs.AddRange(argTypes);
         AdoptArguments(pc, methodFn, mc.Arguments, fullArgs, prefixSelf ? 1 : 0);
-        CheckCallArguments(pc, mc.Span, methodFn, WithContinuation(methodFn, fullArgs, continuationSupplied));
+        CheckCall(pc, mc, methodFn, fullArgs, isAwaited);
 
         return SpecializedReturn(pc, methodFn, fullArgs);
     }
@@ -4280,7 +4191,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         PickOverload(pc, fns, sides, argTypes, prefixSelf, out _);
 
     private FunctionType? PickOverload(PassContext pc, List<FunctionType> fns,
-        List<Side> sides, List<TypID> argTypes, bool prefixSelf, out bool certain)
+        List<Side> sides, List<TypID> argTypes, bool prefixSelf, out bool certain, bool isAwaited = false)
     {
         certain = false;
         if (fns.Count == 0) return null;
@@ -4307,7 +4218,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 : new List<TypID>(argTypes.Count);
             effective.AddRange(argTypes);
 
-            var score = ScoreOverload(pc, fn, effective);
+            var score = ScoreOverload(pc, isAwaited ? WithoutCallback(pc, fn) : fn, effective);
             scores.Add((fn, score));
             if (score > bestScore) { bestScore = score; best = fn; }
         }
@@ -4454,9 +4365,11 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// and items a map of <c>Item</c> returns an <c>Item?</c>. A type parameter no argument tells
     /// stays as it is.
     /// </summary>
-    private TypID SpecializedReturn(PassContext pc, FunctionType fn, List<TypID> argTypes)
+    private TypID SpecializedReturn(PassContext pc, FunctionType fn, List<TypID> argTypes) => SpecializedType(pc, fn, fn.ReturnType, argTypes);
+
+    private TypID SpecializedType(PassContext pc, FunctionType fn, Type type, List<TypID> argTypes)
     {
-        if (!ContainsTypeParameter(fn.ReturnType)) return fn.ReturnType.ID;
+        if (!ContainsTypeParameter(type)) return type.ID;
 
         var bindings = new Dictionary<TypID, Type>();
         for (var i = 0; i < argTypes.Count; i++)
@@ -4466,7 +4379,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 Bind(pc, parameter, argument, bindings);
         }
 
-        return bindings.Count == 0 ? fn.ReturnType.ID : pc.Pkg!.Types.Substitute(fn.ReturnType, bindings).ID;
+        return bindings.Count == 0 ? type.ID : pc.Pkg!.Types.Substitute(type, bindings).ID;
     }
 
     /// <summary>
@@ -5014,6 +4927,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private bool IsFunctionAssignable(PassContext pc, FunctionType dst, FunctionType src)
     {
+        if (dst.IsAsync && !src.IsAsync) return false;
         if (src.ParamTypes.Count > dst.ParamTypes.Count && !dst.IsVararg) return false;
 
         for (var i = 0; i < src.ParamTypes.Count && i < dst.ParamTypes.Count; i++)
@@ -5027,6 +4941,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             if (!takingRest.All(parameter => IsTypeAssignable(pc, parameter.ID, rest.ID))) return false;
         }
 
+        if (src.IsAsync && !dst.IsAsync) return TakesAsyncFunction(pc, dst, src);
         return IsTypeAssignable(pc, dst.ReturnType.ID, src.ReturnType.ID);
     }
 
@@ -5104,7 +5019,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
                 return true;
             case FunctionType af when tb is FunctionType bf:
-                if (af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
+                if (af.IsAsync != bf.IsAsync || af.ParamTypes.Count != bf.ParamTypes.Count || af.VarargType?.ID != bf.VarargType?.ID) return false;
                 for (var i = 0; i < af.ParamTypes.Count; i++)
                 {
                     if (af.ParamTypes[i].ID != bf.ParamTypes[i].ID) return false;
@@ -5576,7 +5491,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 var ret = ft.Predicate != null
                     ? $"{ft.Predicate.ParamName} is {FormatTypeName(ft.Predicate.TargetType)}"
                     : FormatTypeName(ft.ReturnType);
-                return $"({ps}) -> {ret}";
+                return $"{(ft.IsAsync ? "async " : "")}({ps}) -> {ret}";
             }
             case ClassType c: return Type.WithTypeArguments(c.Name, c.ShownArguments, FormatTypeName);
             case InterfaceType i: return Type.WithTypeArguments(i.Name, i.ShownArguments, FormatTypeName);

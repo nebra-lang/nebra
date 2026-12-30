@@ -683,7 +683,8 @@ public sealed class LuaGenerator(Config config)
     /// A helper running the body of an async function as a coroutine. Every await yields the call
     /// to make, which is called with a callback resuming the coroutine. A callback called before
     /// that call returned only leaves its values, and the coroutine is resumed after it, so
-    /// awaiting in a loop does not nest one call in the other.
+    /// awaiting in a loop does not nest one call in the other. Only the first call of a callback
+    /// counts: an event may go on calling it while the function waits for something else.
     /// </summary>
     public string GetAsyncHelper()
     {
@@ -694,28 +695,29 @@ public sealed class LuaGenerator(Config config)
         return RequireHelper("async", name => string.Join("\n",
             $"local function {name}(done, body, ...)",
             "  local thread = coroutine.create(body)",
-            "  local calling, result = false, nil",
-            "  local advance",
-            "  local function step(...)",
-            "    if calling then result = { n = select(\"#\", ...), ... }",
-            $"    elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
-            "    else return advance(coroutine.resume(thread, true, ...)) end",
-            "  end",
-            $"  {steps}[step] = true",
-            "  function advance(ok, call, ...)",
+            "  local function advance(ok, ...)",
+            "    local call = ...",
             "    if not ok then",
             $"      if done ~= nil and {steps}[done] then return done({steps}, call) end",
             "      error(call, 0)",
             "    end",
             "    if coroutine.status(thread) == \"dead\" then",
-            "      if done ~= nil then done(call, ...) end",
+            "      if type(done) == \"function\" then done(...) end",
             "      return",
             "    end",
+            "    local calling, answered, result = true, false, nil",
+            "    local function step(...)",
+            "      if answered then return end",
+            "      answered = true",
+            "      if calling then result = { n = select(\"#\", ...), ... }",
+            $"      elseif (...) == {steps} then return advance(coroutine.resume(thread, false, (select(2, ...))))",
+            "      else return advance(coroutine.resume(thread, true, ...)) end",
+            "    end",
+            $"    {steps}[step] = true",
             "    local last = call.n + 1",
             "    call[last] = step",
-            "    calling, result = true, nil",
             $"    {invoke}",
-            "    calling = false",
+            "    calling, answered = false, answered or not called",
             "    if not called then return advance(coroutine.resume(thread, false, problem)) end",
             "    if result == nil then return end",
             $"    if result[1] == {steps} then return advance(coroutine.resume(thread, false, result[2])) end",

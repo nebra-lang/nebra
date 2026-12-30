@@ -1,0 +1,21 @@
+async function load(id: number): string return "n" .. id end
+async function load(name: string): string return "s" .. name end
+class Store
+    async function get(id: number): string return "n" .. id end
+    async function get(name: string): string return "s" .. name end
+    static async function open(id: number): number return id end
+end
+local function fetch(url: string, callback: (string) -> nil): nil callback("body " .. url) end
+local function fetch(url: string, options: number, callback: (string) -> nil): nil callback("body " .. url .. options) end
+async function main(): nil
+    print(await load(1), await load("a"))
+    local store = new Store()
+    print(await store:get(1), await store:get("a"), await Store.open(5))
+    print(await fetch("u"))
+    print(await fetch("u", 2))
+end
+main()
+--> n1	sa
+--> n1	sa	5
+--> body u
+--> body u2

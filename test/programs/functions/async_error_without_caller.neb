@@ -1,0 +1,13 @@
+local waiting: (() -> nil)?
+local function sleep(callback: () -> nil): nil waiting = callback end
+async function fail(): number
+    await sleep()
+    error("late", 0)
+end
+async function main(): nil
+    await fail()
+    print("no")
+end
+main()
+local ok, message = pcall(function() waiting() end)
+print(ok, message) --> false	late

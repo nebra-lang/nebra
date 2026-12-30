@@ -1,0 +1,21 @@
+--! [rules]
+--! strict_nil = true
+async function pair(): (number, string) return 1, "x" end
+local function request(url: string, callback: (number, string) -> nil): nil callback(200, url) end
+local function done(callback: () -> nil): nil callback() end
+async function main(): nil
+    local a, b = await pair()
+    local s: string = b
+    local code, body = await request("u")
+    local n: number = code
+    local t: string = body
+    print(a, s, n, t, await pair())
+    local list = { await pair() }
+    print(#list)
+    await done()
+    print((await pair()))
+end
+main()
+--> 1	x	200	u	1	x
+--> 2
+--> 1

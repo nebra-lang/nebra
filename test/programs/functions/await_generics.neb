@@ -1,0 +1,18 @@
+--! [rules]
+--! strict_nil = true
+async function same<T>(value: T): T return value end
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+    async function get(): T return self.value end
+end
+local function later<T>(value: T, callback: (T) -> nil): nil callback(value) end
+async function main(): nil
+    local a: number = await same(1)
+    local b: string = await same("x")
+    local box = new Box("in")
+    local c: string = await box:get()
+    local d: number = await later(5)
+    print(a + d, b, c)
+end
+main() --> 6	x	in

@@ -368,6 +368,12 @@ public enum DiagnosticCode
     [Help("a local can be '<const>' or '<close>'")]
     ErrUnknownAttribute = 0x2042,
 
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("'{0}' is async, so calling it gives no value")]
+    [Help("write 'await' before the call, inside of an async function; or call it as a statement to not wait for it")]
+    ErrMissingAwait = 0x2043,
+
     #endregion
 
     #region Module

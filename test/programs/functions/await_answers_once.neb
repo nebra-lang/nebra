@@ -1,0 +1,16 @@
+local pending: ((string) -> nil)[] = {}
+local function ask(name: string, callback: (string) -> nil): nil
+    table.insert(pending, callback)
+end
+async function main(): nil
+    print("a", await ask("a"))
+    print("b", await ask("b"))
+    print("end")
+end
+main()
+local first = pending[0]
+first("1") --> a	1
+first("again")
+pending[1]("2")
+--> b	2
+--> end

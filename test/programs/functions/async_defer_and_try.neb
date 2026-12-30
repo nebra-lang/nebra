@@ -1,0 +1,40 @@
+local queue: (() -> nil)[] = {}
+local function later(value: string, callback: (string) -> nil): nil
+    table.insert(queue, function() callback(value) end)
+end
+async function work(fails: boolean): string
+    defer do print("closed", await later("d")) end    --!!5.1: E100E
+    print("start", await later("s"))
+    if fails then error("broken", 0) end
+    return await later("r")
+end
+async function main(): nil
+    print(await work(false))
+    try
+        await work(true)    --!!5.1: E4043
+    catch (e)
+        print("error", e, await later("c"))    --!!5.1: E4043
+    finally
+        print("finally", await later("f"))    --!!5.1: E4043
+    end
+    for i = 1, 2 do
+        defer do print("loop", i, await later("l")) end    --!!5.1: E100E
+        if i == 1 then continue end
+        print("body", i)
+    end
+end
+main()
+while #queue > 0 do
+    local next = table.remove(queue, 1)
+    next()
+end
+--> start	s
+--> closed	d
+--> r
+--> start	s
+--> closed	d
+--> error	broken	c
+--> finally	f
+--> body	2
+--> loop	2	l
+--> loop	1	l
