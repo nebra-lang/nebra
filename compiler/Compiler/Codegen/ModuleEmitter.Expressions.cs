@@ -438,26 +438,43 @@ internal sealed partial class ModuleEmitter
     /// <summary>Writes <c>x = x + 1</c> with everything that finds <c>x</c> evaluated once.</summary>
     private void EmitStep(IncDecExpr step)
     {
-        var place = RepeatablePlace(step.Target);
-        _gen.Prerequisite(() => WriteStep(place, place, step));
+        var place = PlaceOfStep(step.Target);
+        _gen.Prerequisite(() => WriteStep(place, Stepped(place.Value, step)));
     }
 
-    private void WriteStep(LuaCode place, LuaCode value, IncDecExpr step)
+    /// <summary>The variable, field or element a step changes: what reads its value and what the statement storing another one is.</summary>
+    private sealed record SteppedPlace(LuaCode Value, Func<LuaCode, LuaCode> Store);
+
+    private static LuaCode Stepped(LuaCode value, IncDecExpr step) =>
+        LuaCode.Join(Precedence.Additive, value.AtLeast(Precedence.Additive), step.IsIncrement ? " + 1" : " - 1");
+
+    private void WriteStep(SteppedPlace place, LuaCode value)
     {
-        _gen.Write(LuaCode.Join(Precedence.Or, place, " = ", value, step.IsIncrement ? " + 1" : " - 1"));
+        _gen.Write(place.Store(value));
         _gen.EndStatement();
     }
 
-    private LuaCode RepeatablePlace(Expr target)
+    /// <summary>
+    /// The place <paramref name="target"/> names, with everything that finds it evaluated once. The
+    /// operators of an extension reading and writing an element are functions, called with its table and key.
+    /// </summary>
+    private SteppedPlace PlaceOfStep(Expr target)
     {
-        var place = PlaceOf(target);
+        var element = Unwrap(target) as IndexAccessExpr;
+        var place = element != null ? PlaceOfElement(element) : PlaceOf(target);
         var codes = LowerInOrder(place.Operands);
+        var reading = EffectsOf([target]);
         for (var i = 0; i < codes.Length; i++)
         {
-            if (!IsRepeatable(place.Operands[i].Expression)) codes[i] = Repeatable(codes[i]);
+            var operand = place.Operands[i].Expression;
+            if (reading.RunsCode && Unwrap(operand) is NameExpr && EffectsOf([operand]).ConflictsWith(reading)) codes[i] = Spill(codes[i]);
+            else if (!IsRepeatable(operand)) codes[i] = Repeatable(codes[i]);
         }
 
-        return place.Write(codes);
+        var value = element?.Extension is { } reader ? Call(ResolveExtension(reader), codes) : place.Write(codes);
+        return new SteppedPlace(value, stored => element?.Setter is { } writer
+            ? Call(ResolveExtension(writer), [.. codes, stored])
+            : LuaCode.Join(Precedence.Or, place.Write(codes), " = ", stored));
     }
 
     /// <summary>
@@ -468,26 +485,22 @@ internal sealed partial class ModuleEmitter
     private LuaCode LowerStep(IncDecExpr step, Destination? destination)
     {
         var isStoredEarly = CanStoreFirst(destination, step.Target);
-        var place = RepeatablePlace(step.Target);
+        var place = PlaceOfStep(step.Target);
         if (!step.IsPre)
         {
-            var previous = Keep(place);
-            _gen.Prerequisite(() => WriteStep(place, previous, step));
+            var previous = Keep(place.Value);
+            _gen.Prerequisite(() => WriteStep(place, Stepped(previous, step)));
             return previous;
         }
 
-        if (place.IsName)
+        if (place.Value.IsName)
         {
-            _gen.Prerequisite(() => WriteStep(place, place, step));
-            return Unwrap(step.Target) is NameExpr name && !_usage.IsShared(name.Name) ? place : Keep(place);
+            _gen.Prerequisite(() => WriteStep(place, Stepped(place.Value, step)));
+            return Unwrap(step.Target) is NameExpr name && !_usage.IsShared(name.Name) ? place.Value : Keep(place.Value);
         }
 
-        var result = Keep(LuaCode.Join(Precedence.Additive, place, step.IsIncrement ? " + 1" : " - 1"));
-        _gen.Prerequisite(() =>
-        {
-            _gen.Write(LuaCode.Join(Precedence.Or, place, " = ", result));
-            _gen.EndStatement();
-        });
+        var result = Keep(Stepped(place.Value, step));
+        _gen.Prerequisite(() => WriteStep(place, result));
         return result;
 
         LuaCode Keep(LuaCode value)
@@ -516,7 +529,10 @@ internal sealed partial class ModuleEmitter
         }
 
         LuaCode[] codes = [];
-        _gen.Deeper(() => codes = LowerInOrder([.. operands]));
+        OutputBuffer? prerequisites = null;
+        _gen.Deeper(() => codes = _gen.Isolate(() => LowerInOrder([.. operands]), out prerequisites));
+        if (prerequisites is { DeclaredLocals: > MostStoredFields } && CanBeFilled(table)) return LowerFilledTable(table);
+        if (prerequisites != null) _gen.Prerequisite(prerequisites);
 
         var fields = new List<LuaCode>();
         var next = 0;
@@ -558,6 +574,40 @@ internal sealed partial class ModuleEmitter
             _gen.Write("}");
         });
         return new LuaCode(text, Precedence.Literal);
+    }
+
+    /// <summary>How many values of a table may be stored in variables before it is written, instead of being put into it one by one.</summary>
+    private const int MostStoredFields = 100;
+
+    /// <summary>
+    /// Whether putting the fields into <paramref name="table"/> one after the other makes the same table. Its length
+    /// depends on how it was made where a value in the middle is <c>nil</c>.
+    /// </summary>
+    private bool CanBeFilled(TableConstructorExpr table) =>
+        !(table.Fields[^1] is { Kind: TableFieldKind.Positional, Value: var last } && IsCall(last))
+        && table.Fields.Where(field => field.Kind == TableFieldKind.Positional).All(field => ctx.Types.GetByID(field.Value.Type, out var type) && !RuntimeValues.MayBe(type, "nil"));
+
+    private LuaCode LowerFilledTable(TableConstructorExpr table)
+    {
+        var name = _gen.FreshTemp();
+        _gen.DeclareBefore(name, "{}");
+        var position = 0;
+        foreach (var field in table.Fields)
+        {
+            _gen.Prerequisite(() => _gen.Statement(() =>
+            {
+                var codes = LowerInOrder(field.Kind == TableFieldKind.Bracket ? [KeyOperand(field.Key!), new Operand(field.Value)] : [new Operand(field.Value)]);
+                var target = field.Kind switch
+                {
+                    TableFieldKind.Bracket => LuaCode.Join(Precedence.Prefix, name, "[", codes[0], "]"),
+                    TableFieldKind.Named => $"{name}.{field.Name!.Name}",
+                    _ => $"{name}[{++position}]",
+                };
+                _gen.Write(LuaCode.Join(Precedence.Or, target, " = ", codes[^1]));
+            }));
+        }
+
+        return name;
     }
 
     #endregion

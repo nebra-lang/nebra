@@ -1,0 +1,13 @@
+--! [code]
+--! concat_operator = "//"
+class P
+    operator //(other: string): string return "op" .. other end
+    operator //(other: number): number return other end
+    function __tostring(): string return "P" end
+end
+local p = new P()
+local text = "t"
+print("z" // p)    --> zP
+print(text // p // 1)    --> tP1
+print(`{1}` // p)    --> 1P
+print(p // 4, 7 // 2)    --> 4	3

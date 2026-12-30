@@ -1,0 +1,51 @@
+local function f(...: number): string return "numbers" end
+local function f(a: string, ...: any): string return "string first" end
+local text: any = "a"
+local one: any = 1
+print(f("a"), f(text), f("a", 1), f(text, one))    --> string first	string first	string first	string first
+print(f(1, 2), f(one, one), f())    --> numbers	numbers	numbers
+
+local function g(a: number, ...: any): string return "one" end
+local function g(a: number, b: boolean, ...: any): string return "two" end
+local function g(a: number): string return "alone" end
+local yes: any = true
+print(g(1, true), g(one, yes), g(1, true, 2), g(one, yes, one))    --> two	two	two	two
+print(g(1, "a"), g(one, text), g(1), g(one))    --> one	one	alone	alone
+
+local function h(a: number, ...: string): string return "texts" end
+local function h(a: any, ...: number): string return "numbers" end
+print(h(1, "a", "b"), h(one, text, text))    --> texts	texts
+print(h(1, 2), h(one, one), h("a", 2), h(text, one))    --> numbers	numbers	numbers	numbers
+print(h(1), h(one))    --> texts	texts
+
+class Animal end
+class Dog extends Animal end
+local animal: any = new Animal()
+local dog: any = new Dog()
+
+class Kennel
+    text: string
+    constructor(...: Animal) self.text = "animals" end
+    constructor(first: Dog, ...: Dog) self.text = "dogs" end
+    function add(name: string, ...: Dog): string return "dogs" end
+    function add(name: string | number, ...: Animal): string return "animals" end
+    static function of(...: Animal): string return "animals" end
+    static function of(name: string, ...: Animal): string return "named" end
+end
+print(new Kennel(new Dog(), new Dog()).text, new Kennel(dog, dog).text)    --> dogs	dogs
+print(new Kennel(new Dog(), new Animal()).text, new Kennel(dog, animal).text)    --> animals	animals
+local kennel = new Kennel()
+print(kennel:add("a", new Dog()), kennel:add(text, dog))    --> dogs	dogs
+print(kennel:add("a", new Dog(), new Animal()), kennel:add(text, dog, animal))    --> animals	animals
+print(Kennel.of("a", new Dog()), Kennel.of(text, dog), Kennel.of(dog))    --> named	named	animals
+
+local held = g
+print(held(1, true), held(1, text))    --> two	one
+
+async function wait(a: number, ...: string): string return "texts" .. select("#", ...) end
+async function wait(a: any, ...: number): string return "numbers" .. select("#", ...) end
+async function main()
+    print(await wait(1, "a"), await wait(one, text))    --> texts1	texts1
+    print(await wait(1, 2), await wait(one, one))    --> numbers1	numbers1
+end
+main()

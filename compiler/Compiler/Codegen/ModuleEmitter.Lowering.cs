@@ -170,9 +170,10 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// A part of an expression: what to evaluate, how tightly its Lua has to bind where it is
-    /// written, and whether all its values are used there.
+    /// written, and whether all its values are used there. <paramref name="Write"/> writes one that
+    /// is not used as it is, <paramref name="RunsCode"/> tells that this calls code of the program.
     /// </summary>
-    private readonly record struct Operand(Expr Expression, Precedence Minimum = Precedence.Or, bool IsOpen = false, Func<LuaCode>? Write = null);
+    private readonly record struct Operand(Expr Expression, Precedence Minimum = Precedence.Or, bool IsOpen = false, Func<LuaCode>? Write = null, bool RunsCode = false);
 
     /// <summary>
     /// Lowers the operands of an expression in the order they are evaluated in. The statements one
@@ -202,11 +203,11 @@ internal sealed partial class ModuleEmitter
         var isStored = new bool[operands.Length];
         if (last > 0)
         {
-            var early = new List<Expr> { operands[last].Expression };
+            var early = new List<Operand> { operands[last] };
             for (var i = last - 1; i >= 0; i--)
             {
-                isStored[i] = !_gen.IsTemporary(codes[i].ToString()) && EffectsOf([operands[i].Expression]).ConflictsWith(EffectsOf(early));
-                if (isStored[i] || prerequisites[i] != null) early.Add(operands[i].Expression);
+                isStored[i] = !_gen.IsTemporary(codes[i].ToString()) && EffectsOf([operands[i]]).ConflictsWith(EffectsOf(early));
+                if (isStored[i] || prerequisites[i] != null) early.Add(operands[i]);
             }
         }
 
@@ -225,6 +226,9 @@ internal sealed partial class ModuleEmitter
         expressions.Select((expression, index) => new Operand(expression, IsOpen: isOpen && index == expressions.Count - 1)).ToArray();
 
     private Effects EffectsOf(IEnumerable<Expr> expressions) => Effects.Of(expressions, _usage, ctx.Types);
+
+    private Effects EffectsOf(List<Operand> operands) =>
+        Effects.Of(operands.Select(operand => operand.Expression), _usage, ctx.Types, operands.Exists(operand => operand.RunsCode));
 
     /// <summary>Stores <paramref name="code"/> in a variable before the expression being written and returns that variable.</summary>
     private LuaCode Spill(LuaCode code)
@@ -291,12 +295,14 @@ internal sealed partial class ModuleEmitter
             DotAccessExpr { IsOptional: false, Extension: null } access when !IsUnpack(access) => new Place(
                 [new Operand(access.Object, Precedence.Prefix)],
                 codes => LuaCode.Join(Precedence.Prefix, codes[0], ".", access.OverloadName ?? access.FieldName.Name)),
-            IndexAccessExpr { Extension: null } access => new Place(
-                [new Operand(access.Object, Precedence.Prefix), KeyOperand(access.Index, access.UsesIndexOperator)],
-                codes => LuaCode.Join(Precedence.Prefix, codes[0], "[", codes[1], "]")),
+            IndexAccessExpr { Extension: null } access => PlaceOfElement(access),
             var other => new Place([new Operand(other, Precedence.Prefix)], codes => codes[0]),
         };
     }
+
+    private Place PlaceOfElement(IndexAccessExpr access) => new(
+        [new Operand(access.Object, Precedence.Prefix), KeyOperand(access.Index, access.UsesIndexOperator)],
+        codes => LuaCode.Join(Precedence.Prefix, codes[0], "[", codes[1], "]"));
 
     /// <summary>The function a call reaches. Looking a member up is left to the call itself, after its arguments.</summary>
     private Place CalleeOf(Expr callee) =>

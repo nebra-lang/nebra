@@ -1,0 +1,15 @@
+class Cells
+end
+extend Cells
+    operator [](key: string): number return 1 end
+    operator [](key: number): any return 1 end
+    operator []=(key: number, value: number) end
+end
+local cells = new Cells()
+print(cells["a"])
+cells["a"]++    --!! E2024
+cells["a"] = 5    --!! E2024
+print(++cells["a"])    --!! E2024
+cells["a"], cells[1] = 1, 2    --!! E2024
+cells[1] = "text"    --!! E2001
+cells[1] = 5

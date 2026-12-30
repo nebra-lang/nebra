@@ -1,0 +1,76 @@
+class Resource
+    id: any
+    constructor(id: any) self.id = id end
+    function __close() print("close", self.id) end
+end
+
+for i = 1, 2 do
+    do
+        local resource <close> = new Resource(i)    --> close	1
+        if i == 1 then continue end    --> close	2
+    end
+    local position = i
+    print("after", position)    --> after	2
+end
+
+local mut count = 0
+while count < 2 do
+    count++
+    if true then
+        local first <close> = new Resource("a" .. count)
+        match count
+            case 1 then
+                local second <close> = new Resource("b" .. count)    --> close	b1
+                continue    --> close	a1
+            case _ then print("second")    --> second
+        end    --> close	a2
+    end
+    local function show(text: string) print(text, count) end
+    show("while")    --> while	2
+end
+
+count = 0
+repeat
+    count++
+    do
+        local resource <close> = new Resource(count)    --> close	1
+        if count == 1 then continue end    --> close	2
+    end
+    local position = count * 2
+    print("position", position)    --> position	4
+until count == 2
+
+for i = 1, 2 do
+    local whole <close> = new Resource("whole " .. i)
+    do
+        local part <close> = new Resource("part " .. i)    --> close	part 1
+        if i == 1 then continue end    --> close	whole 1
+    end    --> close	part 2
+    local position = i
+    print(position)    --> 2
+end    --> close	whole 2
+
+for i = 1, 2 do
+    for j = 1, 2 do
+        local resource <close> = new Resource(i * 10 + j)    --> close	11
+        if j == 2 then continue end
+        local position = j
+        if position == 1 then break end    --> close	21
+    end
+    local position = i
+end
+
+local function sum(): number
+    local mut total = 0
+    for i = 1, 3 do
+        do
+            local resource <close> = new Resource(i)
+            if i == 2 then continue end    --> close	1
+        end    --> close	2
+        local position = i    --> close	3
+        total = total + position
+        if i == 3 then return total end
+    end
+    return total
+end
+print(sum())    --> 4

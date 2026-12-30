@@ -1,0 +1,56 @@
+local function f(x: number): number
+    local r = match x case n: number when n++ > 100 then 1 case m: number then m end
+    return r * 1000 + x
+end
+print(f(5))    --> 5005
+
+local function g(x: number): string
+    return match x case n: number when n++ == 5 then "five" .. n case n: number then "other " .. n end
+end
+print(g(6), g(5))    --> other 6	five6
+
+local function h(x: any)
+    match x
+        case n: number when ++n > 10 then print("big", n, x)
+        case n: number when n~~ > 5 then
+            n++
+            print("middle", n, x)
+        case _ then print("rest", x)
+    end
+end
+h(10)    --> big	11	10
+h(7)    --> middle	7	7
+h(2)    --> rest	2
+h("a")    --> rest	a
+
+local function computed(): string
+    return match f(3)
+        case n: number when n++ > 5000 and n > 0 then "more " .. n
+        case n: number then "less " .. n
+    end
+end
+print(computed())    --> less 3003
+
+local mut kept: (() -> number)[] = {}
+local function keep(read: () -> number): boolean
+    table.insert(kept, read)
+    read()
+    return false
+end
+local function captured(x: number): string
+    return match x
+        case n: number when keep(function(): number n++ return n end) then "never"
+        case n: number then `{n} {x}`
+    end
+end
+print(captured(4), kept[0]!())    --> 4 4	6
+
+local function body(x: number): string
+    match x
+        case n: number when not keep(function(): number n++ return n end) then return `{n++} {n} {++n} {x}`
+        case _ then return ""
+    end
+end
+print(body(1))    --> 2 3 4 1
+local n = 7
+print(match n case n: number when n++ == 7 then n case _ then 0 end, n)    --> 8	7

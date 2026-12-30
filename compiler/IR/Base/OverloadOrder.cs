@@ -10,15 +10,17 @@ public static class OverloadOrder
     /// <paramref name="overloads"/> with the closer ones first: parameter by parameter from the left,
     /// a subclass comes before the class it extends, a literal before an enum and both before their
     /// base type, and a type before a union holding it or <c>any</c>. Of two that agree so far the
-    /// one with fewer parameters is first, those taking any number of arguments are last, and the
-    /// order of declaration decides what is left.
+    /// one with fewer parameters is first. Those taking any number of arguments are last, and of two
+    /// that agree so far the one with more parameters in front is first, as the other takes all its
+    /// calls too. The order of declaration decides what is left.
     /// </summary>
     public static List<T> Sort<T>(IEnumerable<T> overloads, Func<T, FunctionType> functionOf, Func<T, bool> hasSelf)
     {
         return overloads
             .Select(overload => (Overload: overload, Function: functionOf(overload), Specificities: Specificities(functionOf(overload), hasSelf(overload))))
             .OrderBy(entry => entry.Function.IsVararg)
-            .ThenByDescending(entry => entry.Specificities, Comparer<List<int>>.Create(Compare))
+            .ThenByDescending(entry => entry, Comparer<(T, FunctionType Function, List<int> Specificities)>.Create((left, right) =>
+                Compare(left.Specificities, right.Specificities, left.Function.IsVararg && right.Function.IsVararg)))
             .Select(entry => entry.Overload)
             .ToList();
     }
@@ -26,14 +28,14 @@ public static class OverloadOrder
     private static List<int> Specificities(FunctionType function, bool hasSelf) =>
         function.ParamTypes.Skip(hasSelf ? 1 : 0).Select(SpecificityOf).ToList();
 
-    private static int Compare(List<int> left, List<int> right)
+    private static int Compare(List<int> left, List<int> right, bool areVararg)
     {
         for (var i = 0; i < left.Count && i < right.Count; i++)
         {
             if (left[i] != right[i]) return left[i].CompareTo(right[i]);
         }
 
-        return right.Count.CompareTo(left.Count);
+        return areVararg ? left.Count.CompareTo(right.Count) : right.Count.CompareTo(left.Count);
     }
 
     private static int SpecificityOf(Type type) => type switch

@@ -179,6 +179,12 @@ public sealed class IndexAccessExpr(NodeID id, TextSpan span, Expr @object, Expr
     public ExtensionMethodNode? Extension { get; set; }
 
     /// <summary>
+    /// Set by type inference when <c>++</c> or <c>~~</c> writes the access through an extension's
+    /// <c>operator []=</c>, while <see cref="Extension"/> is the <c>operator []</c> reading it.
+    /// </summary>
+    public ExtensionMethodNode? Setter { get; set; }
+
+    /// <summary>
     /// Set by type inference when the access goes through an index operator, a class's or an
     /// extension's. The operator receives the key as written, so it is not shifted by the
     /// configured index base.

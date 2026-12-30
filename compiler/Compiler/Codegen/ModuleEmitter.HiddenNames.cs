@@ -39,7 +39,7 @@ internal sealed partial class ModuleEmitter
     private void RenameVariable(NameRef name)
     {
         var isGlobal = pkg.Syms.GetByID(name.Sym, out var symbol) && (symbol.Flags & (SymbolFlags.Global | SymbolFlags.External)) != 0;
-        if (!isGlobal && !_renamed.ContainsKey(name.Sym)) _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+        if (!isGlobal && !_renamed.ContainsKey(name.Sym)) _renamed[name.Sym] = _gen.FreshName(EmittedName(name) + "_");
     }
 
     /// <summary>The names the default methods <paramref name="declaration"/> takes over from its interfaces refer to, without the variables of their own.</summary>

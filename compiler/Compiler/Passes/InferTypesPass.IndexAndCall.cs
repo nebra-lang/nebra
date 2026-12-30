@@ -69,10 +69,25 @@ public sealed partial class InferTypesPass
             return true;
         }
 
-        if (!TryExtensionCallOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out var extension, out _)) return false;
+        if (!TryExtensionCallOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out var extension, out _))
+            return ReportsUnassignableEntry(pc, target, type, key, value);
 
         target.Extension = extension;
         target.UsesIndexOperator = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Reports an assignment to an entry that an extension can read but not write, for which it has
+    /// no <c>operator []=</c> or one that takes other values.
+    /// </summary>
+    private bool ReportsUnassignableEntry(PassContext pc, IndexAccessExpr target, Type type, TypID key, TypID value)
+    {
+        if (!TryExtensionCallOperator(pc, type, IndexOperator, new CallArguments(target.Span, [target.Index], [key]), out _, out _)) return false;
+
+        var writer = FindExtension(pc, type, ExtensionMemberKind.Operator, NewIndexOperator, candidate => IsTypeAssignable(pc, candidate.Signature!.ParamTypes[1].ID, key));
+        if (writer == null) pc.Diag.Report(target.Span, DiagnosticCode.ErrIndexWithoutAssignment, TypeName(pc, type.ID));
+        else pc.Diag.Report(target.Span, DiagnosticCode.ErrTypeMismatch, TypeName(pc, writer.Signature!.ParamTypes[2].ID), TypeName(pc, value));
         return true;
     }
 

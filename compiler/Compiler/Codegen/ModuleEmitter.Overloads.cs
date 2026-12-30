@@ -12,9 +12,10 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// The functions of one name declared in the same block, in the order they are declared, the
-    /// name each is emitted under and the name of the function picking among them.
+    /// name each is emitted under and the name of the function picking among them. In a crowded file
+    /// <paramref name="IsInTable"/> tells that they are not variables but in its table.
     /// </summary>
-    private sealed record OverloadGroup(List<Stmt> Statements, string Dispatcher, List<string> Variants, bool IsGlobal);
+    private sealed record OverloadGroup(List<Stmt> Statements, string Dispatcher, List<string> Variants, bool IsGlobal, bool IsInTable);
 
     /// <summary>The name a plain function declaration binds; overloads share it in the source.</summary>
     private static NameRef? FunctionName(Stmt statement) => (statement is ExportStmt export ? export.Declaration : statement) switch
@@ -64,7 +65,11 @@ internal sealed partial class ModuleEmitter
         var functions = names.Select(FunctionTypeOf).ToList();
         if (functions.Any(function => function == null)) return null;
 
+        var isGlobal = group.All(IsGlobalFunction);
+        var isInTable = _table.HoldsGenerated && _blockDepth == 0;
         var dispatcher = EmittedName(names[0]);
+        if (_table.Contains(names[0])) dispatcher = dispatcher[(TableName.Length + 1)..];
+        var emittedDispatcher = isInTable && !isGlobal ? Generated(dispatcher) : dispatcher;
         var variants = new List<string>();
         for (var i = 0; i < names.Count; i++)
         {
@@ -72,12 +77,12 @@ internal sealed partial class ModuleEmitter
             var variant = name;
             for (var number = 2; IsTaken(variant); number++) variant = $"{name}_{number}";
             _variantNames[variant] = dispatcher;
-            _overloadVariants[names[i].Sym] = variant;
-            _renamed[names[i].Sym] = dispatcher;
+            _overloadVariants[names[i].Sym] = isInTable ? Generated(variant) : variant;
+            _renamed[names[i].Sym] = emittedDispatcher;
             variants.Add(variant);
         }
 
-        return new OverloadGroup(group, dispatcher, variants, group.All(IsGlobalFunction));
+        return new OverloadGroup(group, emittedDispatcher, isInTable ? variants.ConvertAll(Generated) : variants, isGlobal, isInTable);
 
         bool IsTaken(string name) => variants.Contains(name) || _gen.IsUserName(name) || _variantNames.GetValueOrDefault(name, dispatcher) != dispatcher;
     }
@@ -94,7 +99,7 @@ internal sealed partial class ModuleEmitter
     {
         var index = group.Statements.IndexOf(statement);
         var variants = group.Variants;
-        if (index == 0)
+        if (index == 0 && !group.IsInTable)
         {
             var names = group.IsGlobal ? variants : [.. variants, group.Dispatcher];
             var isMentioned = group.Statements.Any(overload => _mentioned.Contains(FunctionName(overload)!.Sym));

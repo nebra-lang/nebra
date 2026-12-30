@@ -1,0 +1,45 @@
+class B
+    v: number = 2
+    function __tostring(): string return "B" .. self.v end
+    function next(): B
+        self.v++
+        return self
+    end
+end
+local b = new B()
+print(`{b} {b.v++}`)    --> B2 2
+print("" + b + " " + b.v++)    --> B3 3
+print(`{b.v++} {b} {++b.v} {b}`)    --> 4 B5 6 B6
+print(`{b} {b:next()} {b}`)    --> B6 B7 B7
+print("<" + b + (b.v++ > 0 and ">" or "") + b)    --> <B7>B8
+local anything: any = b
+print(`{anything}{b.v++}{anything}`)    --> B88B9
+local maybe: B? = b
+print(`{maybe} {b.v~~} {maybe ?? "none"}`)    --> B9 9 B8
+
+local mut count = 0
+class Counter
+    function __tostring(): string return "count " .. count end
+end
+local counter = new Counter()
+print(`{counter}, {count++}, {counter}`)    --> count 0, 0, count 1
+local number: number | string = count
+print(`{number} {count++} {count} {true} {nil}`)    --> 1 1 2 true nil
+
+local shown: { [string]: number } = setmetatable({}, { __tostring = function(): string return "map " .. count end })
+print(`{shown} {count++} {shown}`)    --> map 2 2 map 3
+
+local function order(): string
+    local mut text = ""
+    class Part
+        name: string
+        constructor(name: string) self.name = name end
+        function __tostring(): string
+            text = text .. self.name
+            return self.name
+        end
+    end
+    local joined = `{new Part("a")}{text ?? "?"}{new Part("b")}{text}`
+    return joined
+end
+print(order())    --> aabab

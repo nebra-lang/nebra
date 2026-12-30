@@ -1,0 +1,40 @@
+class Resource
+    id: string
+    constructor(id: string) self.id = id end
+    function __close() print("close", self.id) end
+end
+
+for i = 1, 2 do
+    local whole <close> = new Resource("whole " .. i)
+    do
+        local part <close> = new Resource("part " .. i)    --> close	part 1
+        if i == 1 then continue end    --> close	whole 1
+    end    --> close	part 2
+    print("rest", i)    --> rest	2
+end    --> close	whole 2
+
+for i = 1, 2 do
+    local first <close> = new Resource("first " .. i)
+    local second <close> = new Resource("second " .. i)
+    if i == 1 then
+        local third <close> = new Resource("third " .. i)    --> close	third 1
+        do continue end    --> close	second 1
+    end    --> close	first 1
+    print("rest", i)    --> rest	2
+end    --> close	second 2
+--> close	first 2
+
+local mut count = 0
+repeat
+    count++
+    local whole <close> = new Resource("repeat " .. count)
+    if count < 3 then
+        local part <close> = new Resource("inner " .. count)    --> close	inner 1
+        if count == 1 then continue end    --> close	repeat 1
+        print("inner", count)    --> inner	2
+        --> close	inner 2
+    end
+    if count == 3 then break end
+    print("rest", count)    --> rest	2
+    --> close	repeat 2
+until count > 5    --> close	repeat 3

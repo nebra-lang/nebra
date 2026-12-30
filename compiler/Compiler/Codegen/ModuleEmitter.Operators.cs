@@ -203,20 +203,32 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// Joins the text of several values with <c>..</c>. That operator only takes strings and
-    /// numbers, so a value that is not certain to be one goes through <c>tostring</c>.
+    /// numbers, so a value that is not certain to be one goes through <c>tostring</c>. That may call
+    /// code of the program, which then runs before the next part is evaluated.
     /// </summary>
     private LuaCode JoinText(List<Expr> parts)
     {
         var isAlone = parts.Count == 1;
-        var codes = LowerInOrder(parts.Select(part => new Operand(part)).ToArray());
-        var joined = new List<LuaCode>();
-        for (var i = 0; i < codes.Length; i++)
-        {
-            if (i > 0) joined.Add(" .. ");
-            joined.Add(IsTextInLua(parts[i], isAlone) ? codes[i].AtLeast(Precedence.Concat) : ToText(parts[i], codes[i]));
-        }
+        var operands = parts.Select(part => !IsTextInLua(part, isAlone) && Effects.MayHaveToString(part, ctx.Types)
+            ? new Operand(part, Write: () => ToText(part, Lower(part)), RunsCode: true)
+            : new Operand(part)).ToArray();
+        var texts = LowerInOrder(operands)
+            .Select((code, index) => IsTextInLua(parts[index], isAlone) || operands[index].Write != null ? code : ToText(parts[index], code))
+            .ToArray();
+        return isAlone ? texts[0] : JoinInGroups(texts);
+    }
 
-        return isAlone ? joined[0] : LuaCode.Join(Precedence.Concat, [.. joined]);
+    /// <summary>How many operands of <c>..</c> stand in one group. Lua reads each as nested in the one before and allows about 200 levels.</summary>
+    private const int LongestChain = 50;
+
+    /// <summary>Joins texts with <c>..</c>, in groups in parentheses if there are many.</summary>
+    private static LuaCode JoinInGroups(LuaCode[] texts)
+    {
+        while (texts.Length > LongestChain) texts = texts.Chunk(LongestChain).Select(group => Join(group).AtLeast(Precedence.Literal)).ToArray();
+        return Join(texts);
+
+        static LuaCode Join(LuaCode[] group) =>
+            LuaCode.Join(Precedence.Concat, [.. group.SelectMany((text, index) => index == 0 ? new[] { text.AtLeast(Precedence.Concat) } : [" .. ", text.AtLeast(Precedence.Concat)])]);
     }
 
     private LuaCode ToText(Expr expression, LuaCode code) => Call(_gen.Global("tostring"), AsOneValue(expression, code));
@@ -251,6 +263,7 @@ internal sealed partial class ModuleEmitter
     private string? OperatorFunctionOf(BinaryExpr binary)
     {
         if (binary.Extension != null) return ResolveExtension(binary.Extension);
+        if (binary.JoinsText) return null;
         if (binary.CallsOperatorDirectly) return _gen.GetEqualityOperatorHelper();
         return OperatorTheTargetIgnores(binary) is { } metamethod ? _gen.GetBinaryOperatorHelper(metamethod) : null;
     }

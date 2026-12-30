@@ -2,6 +2,19 @@ using Nebra.IR;
 
 namespace Nebra.Compiler.Codegen;
 
+/// <summary>How much of the top level of a file is kept in a table, the next one being for a file that does not fit otherwise.</summary>
+internal enum TableUse
+{
+    /// <summary>The names a file has too many of, going by what it declares.</summary>
+    WhereNeeded,
+
+    /// <summary>Everything but plain variables, with the functions the compiler adds, such as those of overloads and extension members.</summary>
+    Declarations,
+
+    /// <summary>Plain variables as well.</summary>
+    Everything,
+}
+
 /// <summary>
 /// Chooses the top-level names a file keeps in a table instead of in local variables. Lua allows
 /// 200 local variables in a function, the code of a file being one, and a function may only use so
@@ -17,11 +30,15 @@ internal sealed class ModuleTable
 
     private readonly HashSet<SymID> _names = [];
 
-    public ModuleTable(IRScript script, PackageContext package, LuaFeatureSet features)
+    public ModuleTable(IRScript script, PackageContext package, LuaFeatureSet features, TableUse use)
     {
+        HoldsGenerated = use != TableUse.WhereNeeded;
         var declared = script.Body.SelectMany(statement => DeclaredBy(statement).Where(entry => IsKept(entry.Name))).ToList();
         var overloaded = declared.GroupBy(entry => entry.Name.Name).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
         var movable = declared.Where(entry => !overloaded.Contains(entry.Name.Name)).ToList();
+        if (HoldsGenerated) _names.UnionWith(declared.Where(entry => use == TableUse.Everything || !entry.IsVariable).Select(entry => entry.Name.Sym));
+        if (use == TableUse.Everything) return;
+
         if (declared.Count > MostLocals)
         {
             _names.UnionWith(movable.Where(entry => !entry.IsVariable).Select(entry => entry.Name.Sym));
@@ -42,7 +59,10 @@ internal sealed class ModuleTable
         bool IsKept(NameRef name) => package.Syms.GetByID(name.Sym, out var symbol) && !symbol.Flags.HasFlag(SymbolFlags.Unused);
     }
 
-    public bool IsNeeded => _names.Count > 0;
+    public bool IsNeeded => _names.Count > 0 || HoldsGenerated;
+
+    /// <summary>Whether the functions the compiler adds to the top level are in the table as well.</summary>
+    public bool HoldsGenerated { get; }
 
     public bool Contains(NameRef name) => _names.Contains(name.Sym);
 

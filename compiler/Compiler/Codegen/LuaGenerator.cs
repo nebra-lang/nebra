@@ -271,7 +271,7 @@ public sealed class LuaGenerator(Config config)
     public void Prerequisite(OutputBuffer statements)
     {
         Prerequisite(() => Place(statements));
-        if (statements.DeclaresLocals) _pending!.Statements!.DeclaresLocals = true;
+        _pending!.Statements!.DeclaredLocals += statements.DeclaredLocals;
     }
 
     /// <summary>
@@ -290,7 +290,7 @@ public sealed class LuaGenerator(Config config)
             }
             EndStatement();
         });
-        _pending!.Statements!.DeclaresLocals = true;
+        _pending!.Statements!.DeclaredLocals++;
     }
 
     /// <summary>Returns what <paramref name="write"/> writes in the middle of a line instead of adding it to the output.</summary>
@@ -429,12 +429,22 @@ public sealed class LuaGenerator(Config config)
     }
 
     /// <summary>A name no other variable of the file has.</summary>
-    public string FreshTemp(string prefix = "_t")
+    public string FreshName(string prefix)
     {
         string name;
         do name = prefix + _tempCounter++;
         while (_userNames.Contains(name));
 
+        return name;
+    }
+
+    /// <summary>
+    /// A <see cref="FreshName"/> for a variable that holds one value of an expression and keeps it.
+    /// A variable of the author that gets another name is none of these, as the code goes on changing it.
+    /// </summary>
+    public string FreshTemp()
+    {
+        var name = FreshName("_t");
         _temporaries.Add(name);
         return name;
     }
@@ -1047,6 +1057,13 @@ public sealed class LuaGenerator(Config config)
     /// <summary>A helper telling whether a value is an instance of a class or of a class extending it.</summary>
     public string GetInstanceOfHelper() =>
         RequireClassWalk("instanceof", ", cls", "if rawequal(c, cls) then return true end", "false");
+
+    /// <summary>A helper telling whether the arguments from a position on all pass a test.</summary>
+    public string GetVarargsCheckHelper()
+    {
+        return RequireHelper("varargs_are", name =>
+            $"local function {name}(first, test, ...) for i = first, select(\"#\", ...) do if not test((select(i, ...))) then return false end end return true end");
+    }
 
     /// <summary>A helper telling whether a value is one of the values of an enum's table.</summary>
     public string GetEnumCheckHelper()

@@ -14,15 +14,26 @@ public sealed class Effects
     /// <summary>Whether code outside the expression runs, which may read and change anything it reaches.</summary>
     public bool RunsCode { get; private set; }
 
+    /// <summary>
+    /// Whether a table is used that could have a metatable its type does not tell of, such as an object
+    /// with a getter behind a struct type. Such code is only looked out for where a variable it can
+    /// reach changes in the same statement.
+    /// </summary>
+    private bool MayRunHiddenCode { get; set; }
+
     private bool ReadsTables { get; set; }
+
     /// <summary>Whether a field or element of a table is changed.</summary>
     public bool WritesTables { get; private set; }
 
     private bool UsesSharedVariables { get; set; }
 
-    public static Effects Of(IEnumerable<Expr> expressions, VariableUsage usage, TypeTable types)
+    private bool WritesSharedVariables { get; set; }
+
+    /// <summary>The effects of <paramref name="expressions"/>, whose values code of the program takes on if <paramref name="runsCode"/>.</summary>
+    public static Effects Of(IEnumerable<Expr> expressions, VariableUsage usage, TypeTable types, bool runsCode = false)
     {
-        var effects = new Effects();
+        var effects = new Effects { RunsCode = runsCode };
         foreach (var expression in expressions) effects.Add(expression, usage, types);
         return effects;
     }
@@ -37,6 +48,7 @@ public sealed class Effects
     {
         if (RunsCode && (other.RunsCode || other.ReadsTables || other.WritesTables || other.UsesSharedVariables)) return true;
         if (WritesTables && (other.ReadsTables || other.WritesTables)) return true;
+        if (WritesSharedVariables && other.MayRunHiddenCode) return true;
         return _writes.Overlaps(other._reads) || _writes.Overlaps(other._writes);
     }
 
@@ -50,16 +62,18 @@ public sealed class Effects
                 _reads.Add(name.Name.Sym);
                 UsesSharedVariables |= usage.IsShared(name.Name);
                 break;
-            case DotAccessExpr { Extension: not null } or IndexAccessExpr { Extension: not null }:
+            case DotAccessExpr { Extension: not null } or IndexAccessExpr { Extension: not null } or IndexAccessExpr { Setter: not null }:
                 RunsCode = true;
                 break;
             case DotAccessExpr access when !IsStandardModule(access.Object, usage):
                 ReadsTables = true;
                 RunsCode |= MayRunCodeOnAccess(access.Object, access.FieldName.Name, types);
+                MayRunHiddenCode = true;
                 break;
             case IndexAccessExpr access:
                 ReadsTables = true;
                 RunsCode |= access.UsesIndexOperator || MayRunCodeOnAccess(access.Object, null, types);
+                MayRunHiddenCode = true;
                 break;
             case FunctionCallExpr or MethodCallExpr or NewExpr or SuperCallExpr or AwaitExpr:
                 RunsCode = true;
@@ -67,21 +81,29 @@ public sealed class Effects
             case IncDecExpr { Target: NameExpr target }:
                 _writes.Add(target.Name.Sym);
                 UsesSharedVariables |= usage.IsShared(target.Name);
+                WritesSharedVariables |= usage.IsShared(target.Name);
                 break;
-            case IncDecExpr:
+            case IncDecExpr step:
                 WritesTables = true;
+                RunsCode |= step.Target is DotAccessExpr written && CallsSetter(written, types);
                 break;
-            case BinaryExpr binary:
+            case BinaryExpr { Op: not (BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce) } binary:
                 RunsCode |= MayCallOperator(binary, types);
+                MayRunHiddenCode |= IsTable(binary.Left, types) || IsTable(binary.Right, types);
                 break;
             case UnaryExpr { Op: not UnaryOp.LogicalNot } unary:
                 RunsCode |= unary.Extension != null || !IsPlain(unary.Operand, types);
+                MayRunHiddenCode |= IsTable(unary.Operand, types);
                 ReadsTables |= unary.Op == UnaryOp.Length;
                 break;
             case InterpolatedStringExpr text:
-                RunsCode |= text.Parts.OfType<InterpExprPart>().Any(part => !IsPlain(part.Expression, types));
+                RunsCode |= text.Parts.OfType<InterpExprPart>().Any(part => MayHaveToString(part.Expression, types));
                 break;
-            case TypeCheckExpr or InstanceOfExpr:
+            case TypeCheckExpr check:
+                ReadsTables = true;
+                MayRunHiddenCode |= types.GetByID(check.TargetType.ResolvedType, out var tested) && tested is InterfaceType { IsContract: true };
+                break;
+            case InstanceOfExpr:
                 ReadsTables = true;
                 break;
         }
@@ -115,17 +137,27 @@ public sealed class Effects
         }
     }
 
+    private static bool CallsSetter(DotAccessExpr target, TypeTable types) =>
+        types.GetByID(target.Object.Type, out var type) && type is ClassType classType
+        && IR.Type.ClassChainOf(classType).Any(current => current.Setters.ContainsKey(target.FieldName.Name));
+
     private static bool MayCallOperator(BinaryExpr binary, TypeTable types)
     {
         if (binary.Extension != null || binary.IsRange || binary.CallsOperatorDirectly) return true;
-        if (binary.Op is BinaryOp.And or BinaryOp.Or or BinaryOp.NilCoalesce) return false;
         if (binary.Op is BinaryOp.Eq or BinaryOp.Neq) return !IsPlain(binary.Left, types) && !IsPlain(binary.Right, types);
         return !IsPlain(binary.Left, types) || !IsPlain(binary.Right, types);
     }
 
+    /// <summary>Whether <c>tostring</c> may call the <c>__tostring</c> of the value.</summary>
+    public static bool MayHaveToString(Expr expression, TypeTable types) => !IsPlain(expression, types) || IsTable(expression, types);
+
     /// <summary>Whether operators on the value are the ones built into Lua.</summary>
     private static bool IsPlain(Expr expression, TypeTable types) =>
         types.GetByID(expression.Type, out var type) && IsPlain(type);
+
+    /// <summary>Whether the value is a list or a map, which have operators only where a metatable gives them some.</summary>
+    private static bool IsTable(Expr expression, TypeTable types) =>
+        types.GetByID(expression.Type, out var type) && type is TableArrayType or TableMapType;
 
     private static bool IsPlain(IR.Type type) => type switch
     {

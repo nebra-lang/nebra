@@ -2297,8 +2297,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         var stepped = SteppedByOperator(pc, incDec, t);
         if (incDec.Target is IndexAccessExpr element)
         {
+            var reader = element.Extension;
             var assigned = stepped ?? tt.PrimNumber.ID;
             TryNewIndexOperator(pc, element, FirstValue(pc, element.Object.Type), FirstValue(pc, element.Index.Type), null, ref assigned);
+            if (element.Extension != reader) (element.Extension, element.Setter) = (reader, element.Extension);
         }
         if (stepped == null) EnsureAssignable(pc, incDec.Target.Span, tt.PrimNumber.ID, t);
         else EnsureAssignable(pc, incDec.Target.Span, t, stepped.Value);

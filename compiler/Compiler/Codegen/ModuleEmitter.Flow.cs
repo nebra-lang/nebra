@@ -141,8 +141,8 @@ internal sealed partial class ModuleEmitter
 
     private Branch ArmBranch(MatchPattern pattern, Expr? guard, LuaCode subject, Action writeBody, TextSpan span)
     {
-        if (pattern.Binding is { Sym: var symbol } && symbol != SymID.Invalid && guard != null && IsCaptured(guard, symbol))
-            return CapturedArmBranch(pattern, guard, symbol, subject, writeBody, span);
+        if (pattern.Binding is { } bound && bound.Sym != SymID.Invalid && guard != null && KeepsVariable(guard, bound.Sym))
+            return ArmBranchWithVariable(pattern, guard, bound, subject, writeBody, span);
 
         Func<LuaCode>? condition = pattern.Kind switch
         {
@@ -160,27 +160,37 @@ internal sealed partial class ModuleEmitter
     }
 
     /// <summary>
-    /// An arm whose guard makes a function that uses the name the pattern binds. The function keeps
-    /// the variable, so one is declared in front of the condition for the guard and the arm.
+    /// An arm whose guard changes the name the pattern binds or makes a function using it. The name
+    /// is then a variable the guard and the arm share, declared in front of the condition.
     /// </summary>
-    private Branch CapturedArmBranch(MatchPattern pattern, Expr guard, SymID symbol, LuaCode subject, Action writeBody, TextSpan span)
+    private Branch ArmBranchWithVariable(MatchPattern pattern, Expr guard, NameRef bound, LuaCode subject, Action writeBody, TextSpan span)
     {
         return new Branch(() =>
         {
-            var variable = Spill(subject);
-            _renamed[symbol] = variable.ToString();
-            return LowerShortCircuit(() => LowerPattern(pattern, variable), () => Lower(guard), isOr: false, null, []);
+            _renamed[bound.Sym] = VariableFor(bound, subject);
+            return LowerShortCircuit(() => LowerPattern(pattern, subject), () => Lower(guard), isOr: false, null, []);
         }, () =>
         {
             writeBody();
-            _renamed.Remove(symbol);
+            _renamed.Remove(bound.Sym);
         }, span);
     }
 
-    private static bool IsCaptured(Expr guard, SymID symbol)
+    /// <summary>A variable holding <paramref name="value"/> for the code using <paramref name="name"/>: a new one if that changes it.</summary>
+    private string VariableFor(NameRef name, LuaCode value)
     {
-        return NodeTree.Index(guard).Values.OfType<FunctionDefExpr>()
-            .Any(function => NodeTree.Index(function).Values.Any(node => node is NameExpr name && name.Name.Sym == symbol));
+        if (_usage.IsConstant(name)) return Spill(value).ToString();
+
+        var variable = _gen.FreshName(EmittedName(name) + "_");
+        _gen.DeclareBefore(variable, value);
+        return variable;
+    }
+
+    /// <summary>Whether <paramref name="guard"/> cannot read the subject of the match for the name <paramref name="symbol"/> of its pattern.</summary>
+    private static bool KeepsVariable(Expr guard, SymID symbol)
+    {
+        return NodeTree.Index(guard).Values.Any(node => node is IncDecExpr { Target: NameExpr stepped } && stepped.Name.Sym == symbol
+            || node is FunctionDefExpr function && NodeTree.Index(function).Values.Any(used => used is NameExpr name && name.Name.Sym == symbol));
     }
 
     /// <summary>
@@ -248,9 +258,9 @@ internal sealed partial class ModuleEmitter
         return new Loop
         {
             HasContinue = hasContinue,
-            ContinueLabel = hasContinue && usesGoto ? _gen.FreshTemp("__continue_") : null,
-            BreakLabel = usesGoto ? _gen.FreshTemp("__break_") : "",
-            BreakFlag = hasContinue && !usesGoto && jumps.Any(jump => jump is BreakStmt) ? _gen.FreshTemp("_broke") : null,
+            ContinueLabel = hasContinue && usesGoto ? _gen.FreshName("__continue_") : null,
+            BreakLabel = usesGoto ? _gen.FreshName("__break_") : "",
+            BreakFlag = hasContinue && !usesGoto && jumps.Any(jump => jump is BreakStmt) ? _gen.FreshName("_broke") : null,
         };
     }
 
@@ -284,7 +294,8 @@ internal sealed partial class ModuleEmitter
         }
         else if (loop.ContinueLabel != null)
         {
-            EmitStatements(body, isFollowed: true);
+            if (_gen.Features.HasCloseLocal && ClosedAtJump.IsMissedByContinue(body)) EmitBlock(body);
+            else EmitStatements(body, isFollowed: true);
             _gen.WriteStatement($"::{loop.ContinueLabel}::");
         }
         else
@@ -359,7 +370,8 @@ internal sealed partial class ModuleEmitter
 
         var condition = _gen.Isolate(() => Lower(statement.Condition), out var prerequisites);
         _gen.MarkSourceLine(statement.Condition.Span.StartLn);
-        if (prerequisites != null) _gen.Place(prerequisites);
+        if (prerequisites != null && !loop.HasContinue && statement.Body is [.., ReturnStmt or BreakStmt]) condition = "true";
+        else if (prerequisites != null) _gen.Place(prerequisites);
         _gen.Dedent();
         _gen.Write("until ");
         _gen.Write(condition);
@@ -374,7 +386,7 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitClosingRepeat(RepeatStmt statement, int closed, bool hasContinue)
     {
-        var isDone = _gen.FreshTemp("_done");
+        var isDone = _gen.FreshName("_done");
         var check = new ExprStmt(ctx.NodeAlloc.Next(), statement.Condition.Span, statement.Condition);
         _loopConditions[check] = isDone;
         var body = statement.Body is [.. var others, ContinueStmt] ? others : statement.Body;
@@ -414,7 +426,7 @@ internal sealed partial class ModuleEmitter
         var usesGoto = _gen.Features.HasGoto;
         DeclareForCondition(body, condition);
         if (usesGoto) _gen.BeginBlock("do");
-        EmitLoopBody(new Loop { IsPartOfBody = true, HasContinue = true, ContinueLabel = usesGoto ? _gen.FreshTemp("__continue_") : null, BreakLabel = "" }, body);
+        EmitLoopBody(new Loop { IsPartOfBody = true, HasContinue = true, ContinueLabel = usesGoto ? _gen.FreshName("__continue_") : null, BreakLabel = "" }, body);
         if (usesGoto) _gen.EndBlock();
     }
 
@@ -433,7 +445,7 @@ internal sealed partial class ModuleEmitter
             .SelectMany(entry => entry.Names)
             .ToList();
         foreach (var name in declared.Where(name => used.Any(other => other.Sym != name.Sym && EmittedName(other) == EmittedName(name))))
-            _renamed[name.Sym] = _gen.FreshTemp(EmittedName(name) + "_");
+            _renamed[name.Sym] = _gen.FreshName(EmittedName(name) + "_");
         if (declared.Count > 0) _gen.WriteStatement("local " + string.Join(", ", declared.Select(EmittedName).Distinct()));
         _declaredByLoop.UnionWith(declared.Select(name => name.Sym));
     }
@@ -468,7 +480,7 @@ internal sealed partial class ModuleEmitter
         {
             if (_usage.IsUsed(statement.VarNames[0]))
             {
-                var position = _gen.FreshTemp("_i");
+                var position = _gen.FreshName("_i");
                 shift = $"local {names[0]} = {position} {(_gen.IndexBase < 1 ? "-" : "+")} {Math.Abs(1 - _gen.IndexBase)}";
                 names[0] = position;
             }
@@ -530,7 +542,7 @@ internal sealed partial class ModuleEmitter
     {
         if (_function is { Loops.Count: 0, Jumps: { } jumps })
         {
-            if (_function.EndsLoopBody) EmitJump("return");
+            if (_function.DepthAtLoopEnd != null) EmitJump("return");
             else EmitOuterJump(jumps, statement);
             return;
         }

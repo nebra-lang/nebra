@@ -1,0 +1,15 @@
+class Meter
+    local stored: number = 0
+    get level(): number return self.stored end
+    set level(value: number) self.stored = clamp(value) end
+    operator [](index: number): number return self.stored end
+    operator []=(index: number, value: number) self.stored = limit(value) end
+end
+local meter = new Meter()
+meter.level++    --!! E403A
+meter[0]++    --!! E403A
+local function clamp(value: number): number return math.min(value, 5) end
+local function limit(value: number): number return math.min(value, 3) end
+meter.level++
+meter[0]++
+print(meter.level)

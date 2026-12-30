@@ -144,8 +144,30 @@ internal sealed partial class ModuleEmitter
             isCounted |= position == overload.Required - 1 && !takesNil;
         }
 
+        if (VarargsCondition(overloads, overload, later) is { } varargs) conditions.Add(varargs);
         if (CountCondition(overload, branch.Part, isCounted, arguments) is { } count) conditions.Insert(0, count);
         return conditions.Count == 0 ? null : string.Join(" and ", conditions);
+    }
+
+    /// <summary>
+    /// The test of the arguments behind the parameters of <paramref name="overload"/>, if any. It is
+    /// only needed where another overload with varargs is tried <paramref name="later"/> and may be
+    /// meant instead: the last one catches whatever the others do not.
+    /// </summary>
+    private string? VarargsCondition(List<DispatchedOverload> overloads, DispatchedOverload overload, List<DispatchedOverload> later)
+    {
+        if (overload.VarargType is not { } type || RuntimeValues.TakesAnything(type)) return null;
+        if (!later.Any(other => other != overload && other.IsVararg && other.MayTakeCallsOf(overload, DispatchPart.Fitting, DispatchPart.Fitting))) return null;
+
+        var value = _gen.InternalName("__a");
+        var check = ArgumentCheck(type, value, TypesBehind(overloads), TypesBehind(later));
+        if (overload.IsAsync) check += $" or {_gen.Global("type")}({value}) == \"function\"";
+        return $"{_gen.GetVarargsCheckHelper()}({overload.Parameters.Count + 1}, function({value}) return {check} end, ...)";
+
+        List<Type> TypesBehind(List<DispatchedOverload> others) => others
+            .Where(other => other != overload)
+            .SelectMany(other => other.Parameters.Skip(overload.Parameters.Count).Append(other.VarargType).OfType<Type>())
+            .SelectMany(RuntimeValues.MembersOf).DistinctBy(other => other.ID).ToList();
     }
 
     /// <summary>

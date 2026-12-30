@@ -1,0 +1,45 @@
+local count = 5
+class A
+    n: number = count
+    constructor(count: number)
+        print(count++)    --> 10
+        print(count, ++count)    --> 11	12
+        print(count~~, count, ~~count)    --> 12	11	10
+        count = count + 2
+        self.n = self.n + count
+    end
+end
+print(new A(10).n)    --> 17
+
+local mut c = 0
+repeat
+    if c > 100 then continue end
+    local mut e = 3
+    do local e = 1 print(e) end    --> 1
+    print(e++)    --> 3
+    print(e, ++e)    --> 4	5
+    print(e, e++ + e, `{e} {e++}`)    --> 5	11	6 6
+until ++c >= 1 or e > 7
+
+class Shape
+end
+local function test(value: any, Shape: number): number
+    print(Shape++, Shape)    --> 1	2
+    if value is Shape then return Shape++ end
+    return Shape
+end
+print(test(new Shape(), 1))    --> 2
+
+local prefix = "p"
+interface Named
+    method label(): string return prefix .. "x" end
+end
+local function make(prefix: number): Named
+    class Thing implements Named
+    end
+    print(prefix++, prefix)    --> 4	5
+    prefix~~
+    print(++prefix, prefix~~, prefix)    --> 5	5	4
+    return new Thing()
+end
+print(make(4):label())    --> px

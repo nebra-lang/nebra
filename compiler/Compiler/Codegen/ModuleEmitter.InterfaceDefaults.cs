@@ -39,7 +39,7 @@ internal sealed partial class ModuleEmitter
     {
         foreach (var export in _defaultExports)
         {
-            EmitFunction($"local function {_gen.InternalName(export.Name)}", export.Method.Parameters, export.Method.Body!, export.Method.ReturnStmt,
+            EmitFunction((_table.HoldsGenerated ? "function " : "local function ") + Generated(_gen.InternalName(export.Name)), export.Method.Parameters, export.Method.Body!, export.Method.ReturnStmt,
                 export.Method.IsAsync, hasSelf: export.Method.IsMethod);
         }
     }
@@ -125,6 +125,6 @@ internal sealed partial class ModuleEmitter
     }
 
     private static bool UsesExtension(Node node) => node is BinaryExpr { Extension: not null } or UnaryExpr { Extension: not null }
-        or DotAccessExpr { Extension: not null } or IndexAccessExpr { Extension: not null } or FunctionCallExpr { Extension: not null }
+        or DotAccessExpr { Extension: not null } or IndexAccessExpr { Extension: not null } or IndexAccessExpr { Setter: not null } or FunctionCallExpr { Extension: not null }
         or MethodCallExpr { Extension: not null };
 }

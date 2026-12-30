@@ -7,7 +7,7 @@ using Nebra.IR;
 namespace Nebra.Compiler.Codegen;
 
 /// <summary>Writes the Lua module of one source file.</summary>
-internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg, PreparsedFile file)
+internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg, PreparsedFile file, TableUse tableUse)
 {
     /// <summary>What the statements of a function need to know about it.</summary>
     private sealed class FunctionContext
@@ -32,15 +32,18 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         /// </summary>
         public List<Stmt>? Jumps { get; init; }
 
-        /// <summary>Whether a <c>continue</c> of the loop around the function has nothing left to skip behind the call.</summary>
-        public bool EndsLoopBody { get; init; }
+        /// <summary>
+        /// The nesting depth of the statements directly in the function, if a <c>continue</c> of the loop
+        /// around it has nothing left to skip behind the call.
+        /// </summary>
+        public int? DepthAtLoopEnd { get; init; }
     }
 
     private readonly LuaGenerator _gen = new(ctx.Config);
     private ConstantFolder _folder = new(LuaFeatureSet.For(ctx.Config.Target), LuaGenerator.ConcatOperator(ctx.Config));
     private VariableUsage _usage = new(pkg, file.Hir);
     private readonly ModuleNames _names = new(ctx);
-    private readonly ModuleTable _table = new(file.Hir, pkg, LuaFeatureSet.For(ctx.Config.Target));
+    private readonly ModuleTable _table = new(file.Hir, pkg, LuaFeatureSet.For(ctx.Config.Target), tableUse);
     private readonly Dictionary<ScopeID, string> _staticMemberTables = [];
     private readonly HashSet<SymID> _mentioned = [];
     private readonly HashSet<ExtensionMethodNode> _mentionedExtensions = [];
@@ -55,8 +58,25 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private bool _isLast;
     private bool _endsBlock;
 
-    /// <summary>Writes the module and stores it in the file.</summary>
-    public void Emit()
+    /// <summary>
+    /// Writes the module of <paramref name="file"/> and stores it there. One that Lua would not load
+    /// because of too many variables is written again with more of its top level in a table.
+    /// </summary>
+    public static void Emit(PassContext ctx, PackageContext pkg, PreparsedFile file)
+    {
+        foreach (var tableUse in Enum.GetValues<TableUse>())
+        {
+            var emitter = new ModuleEmitter(ctx, pkg, file, tableUse);
+            var lua = emitter.Emit();
+            if (LuaLimits.Find(lua, emitter._gen.Features) is not { } excess) return;
+            if (excess.IsOfFile && tableUse != TableUse.Everything) continue;
+
+            emitter.Report(excess);
+            return;
+        }
+    }
+
+    private string Emit()
     {
         var identifiers = Identifiers().ToHashSet(StringComparer.Ordinal);
         var copied = _usage.Classes.SelectMany(CopiedDefaults).SelectMany(NodesOf).ToList();
@@ -77,21 +97,20 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
         file.GeneratedLua = _gen.Finish();
         file.GeneratedLineSources = _gen.SourceLineMap();
-        CheckLimits(file.GeneratedLua, file.GeneratedLineSources);
+        return file.GeneratedLua;
     }
 
     /// <summary>
     /// Reports Lua that would not load because of too many variables. <see cref="Passes.CheckLocalsPass"/>
     /// has reported the variables of the author by now, so what is one too many here is often one the compiler added.
     /// </summary>
-    private void CheckLimits(string lua, int[] sourceLines)
+    private void Report(LuaExcess excess)
     {
-        if (LuaLimits.Find(lua, _gen.Features) is not { } excess) return;
-
-        var line = Math.Max(sourceLines.ElementAtOrDefault(excess.Line), 1);
+        var line = Math.Max(file.GeneratedLineSources!.ElementAtOrDefault(excess.Line), 1);
         var text = file.Content.Split('\n').ElementAtOrDefault(line - 1)?.TrimEnd() ?? "";
         var span = new TextSpan(file.Filename, line, text.Length - text.TrimStart().Length + 1, line, text.Length + 1);
-        if (excess.IsUpvalue) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyUpvalues, _gen.Features.MostUpvalues);
+        if (excess.Kind == LuaExcessKind.Upvalues) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyUpvalues, _gen.Features.MostUpvalues);
+        else if (excess.Kind == LuaExcessKind.Values) ctx.Diag.Report(span, DiagnosticCode.ErrTooManyValues, _gen.Features.MostValues);
         else ctx.Diag.Report(span, DiagnosticCode.ErrTooManyLocals, _usage.Declared.FirstOrDefault(name => EmittedName(name) == excess.Name) is { } name ? $"'{name.Name}'" : "a variable the compiler needs here");
     }
 
@@ -155,7 +174,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             switch (statement)
             {
                 case ExtendDecl { IsExported: true, IsDeclare: false } extend:
-                    names.AddRange(extend.Methods.Where(member => member.LuaName.Length > 0).Select(member => new ExportName(member.LuaName, member.LuaName)));
+                    names.AddRange(extend.Methods.Where(member => member.LuaName.Length > 0).Select(member => new ExportName(member.LuaName, EmittedName(member))));
                     break;
                 default:
                     names.AddRange(ModuleValues.ExportedBy(statement, pkg).Select(Exported));
@@ -164,7 +183,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         }
 
         _defaultExports = DefaultExports(ctx, pkg, file);
-        names.AddRange(_defaultExports.Select(export => new ExportName(export.Name, _gen.InternalName(export.Name))));
+        names.AddRange(_defaultExports.Select(export => new ExportName(export.Name, Generated(_gen.InternalName(export.Name)))));
         if (IsRuntimeGlobalRoot()) names.AddRange(DefaultsOfOtherModules());
         return names.DistinctBy(name => name.Source).ToList();
     }
@@ -190,7 +209,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     private string Binding(ExtensionMethodNode extension, string keyword = "")
     {
-        return Binding(EmittedName(extension), keyword, _mentionedExtensions.Contains(extension), isDeclared: false);
+        var name = EmittedName(extension);
+        return _table.HoldsGenerated && !extension.IsGlobal ? keyword + name : Binding(name, keyword, _mentionedExtensions.Contains(extension), isDeclared: false);
     }
 
     private string Binding(string name, string keyword, bool isMentioned, bool isDeclared)
@@ -217,6 +237,12 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// </summary>
     private void EmitStatements(List<Stmt> statements, ReturnStmt? returnStatement = null, bool isFollowed = false)
     {
+        if (_gen.Features.HasCloseLocal && _blockDepth > 0 && returnStatement == null && ClosedAtJump.MissedBeforeEndLabels(statements) is { } end)
+        {
+            EmitBlock(statements[..end]);
+            statements = statements[end..];
+        }
+
         var start = _gen.NextStatement;
         var enclosing = _declaredFirst;
         _declaredFirst = [];
@@ -229,6 +255,13 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         _imports = enclosingImports;
         if (_declaredFirst.Count > 0) _gen.InsertStatement(start, "local " + string.Join(", ", _declaredFirst));
         _declaredFirst = enclosing;
+    }
+
+    private void EmitBlock(List<Stmt> statements)
+    {
+        _gen.BeginBlock("do");
+        EmitStatements(statements);
+        _gen.EndBlock();
     }
 
     private void EmitBlockStatements(List<Stmt> statements, ReturnStmt? returnStatement, bool isFollowed)
@@ -437,7 +470,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             .ToList();
         _imports.Add(new PlannedImport(_gen.NextStatement, import.Span.StartLn, module, runtimeGlobal != null, whole, members)
         {
-            Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshTemp("_mod") : null,
+            Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshName("_mod") : null,
         });
 
         bool IsUsed(NameRef name) => keepsAll || _reExported.Contains(name.Sym) || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
@@ -464,8 +497,12 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             [] when import.IsGlobal => [$"{_gen.Global("assert")}({import.Module})"],
             [] => [IsCall(import.Module) ? import.Module : $"local {import.Temporary} = {import.Module}"],
             [var member] when IsCall(import.Module) => [$"{member.Target} = {import.Module}.{member.Member}"],
-            _ => [$"local {import.Temporary} = {import.Module}", .. members.Select(member => $"{member.Target} = {import.Temporary}.{member.Member}")],
+            _ => InBlock([$"local {import.Temporary} = {import.Module}", .. members.Select(member => $"{member.Target} = {import.Temporary}.{member.Member}")]),
         };
+
+        string[] InBlock(string[] statements) => _table.HoldsGenerated && !members.Exists(member => member.Target.StartsWith("local ", StringComparison.Ordinal))
+            ? [string.Join("\n", [.. statements.Select((statement, index) => index == 0 ? "do " + statement : statement), "end"])]
+            : statements;
     }
 
     /// <summary>
@@ -550,9 +587,14 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             foreach (var own in file.Hir.Body.OfType<ExtendDecl>().SelectMany(extend => extend.Methods)) _extensionNames[own] = own.LuaName;
         }
 
-        if (_extensionNames.TryGetValue(extension, out var name)) return name;
-        return _extensionNames[extension] = extension.IsGlobal || !_extensionNames.ContainsValue(extension.LuaName) ? extension.LuaName : _gen.FreshTemp(extension.LuaName + "_");
+        if (!_extensionNames.TryGetValue(extension, out var name))
+            _extensionNames[extension] = name = extension.IsGlobal || !_extensionNames.ContainsValue(extension.LuaName) ? extension.LuaName : _gen.FreshName(extension.LuaName + "_");
+
+        return extension.IsGlobal ? name : Generated(name);
     }
+
+    /// <summary>The name of a function the compiler adds to the top level of the file, which a crowded file keeps in its table.</summary>
+    private string Generated(string name) => _table.HoldsGenerated ? $"{TableName}.{name}" : name;
 
     /// <summary>The name <paramref name="name"/> carries in the generated code.</summary>
     private string EmittedName(NameRef name)
@@ -565,7 +607,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
         if (_table.Contains(name)) return $"{TableName}.{emitted}";
         if (_fieldDefaultNames == null || !_fieldDefaultNames.TryGetValue(emitted, out var used) || used == name.Sym) return emitted;
 
-        return _renamed[name.Sym] = _gen.FreshTemp(emitted + "_");
+        return _renamed[name.Sym] = _gen.FreshName(emitted + "_");
     }
 
     /// <summary>

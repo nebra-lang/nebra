@@ -45,6 +45,9 @@ public sealed class LuaFeatureSet
     /// <summary>How many variables of the functions around it a function can use.</summary>
     public int MostUpvalues { get; init; } = 255;
 
+    /// <summary>How many values a function can hold at once: its variables with the arguments of the calls it is about to make.</summary>
+    public int MostValues { get; init; } = 254;
+
     public static LuaFeatureSet For(LuaVersion version)
     {
         return version switch
@@ -54,6 +57,7 @@ public sealed class LuaFeatureSet
                 HasHexadecimalFloats = false,
                 HasEnvironmentVariable = false,
                 MostUpvalues = 60,
+                MostValues = 249,
                 HasGoto = false,
                 HasFloorDiv = false,
                 HasBitwise = false,
@@ -71,6 +75,7 @@ public sealed class LuaFeatureSet
             },
             LuaVersion.Lua52 => new LuaFeatureSet
             {
+                MostValues = 249,
                 HasGoto = true,
                 HasFloorDiv = false,
                 HasBitwise = false,
@@ -110,6 +115,7 @@ public sealed class LuaFeatureSet
             {
                 HasEnvironmentVariable = false,
                 MostUpvalues = 60,
+                MostValues = 249,
                 HasGoto = true,
                 HasFloorDiv = false,
                 HasBitwise = true,

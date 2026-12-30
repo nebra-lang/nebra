@@ -191,6 +191,7 @@ internal sealed class RunningCode
         MatchStmt match => match.Arms.SelectMany(arm => TypeNames(arm.Pattern.TypeRef)),
         MatchExpr match => match.Arms.SelectMany(arm => TypeNames(arm.Pattern.TypeRef)),
         AssignStmt assignment => assignment.Targets.SelectMany(AssignmentTo),
+        IncDecExpr step => AssignmentTo(step.Target),
         FunctionCallExpr { Extension: { } extension } => Extended(extension, "operator ()", node.Span),
         FunctionCallExpr call => Called(Unwrap(call.Callee), call.Span),
         MethodCallExpr { Extension: { } extension, MethodName: var name } => Extended(extension, name.Name, name.Span),
@@ -210,7 +211,7 @@ internal sealed class RunningCode
     {
         DotAccessExpr { Extension: { } extension, FieldName: var name } => Extended(extension, name.Name, name.Span),
         DotAccessExpr { FieldName: var name } access => MemberOf(access.Object, name.Name, MemberKind.Setter, name.Name, name.Span),
-        IndexAccessExpr { Extension: { } extension } => Extended(extension, "operator []=", target.Span),
+        IndexAccessExpr access when (access.Setter ?? access.Extension) is { } extension => Extended(extension, "operator []=", target.Span),
         IndexAccessExpr access => OperatorOf(access.Object, "__op_newindex", target.Span),
         _ => [],
     };

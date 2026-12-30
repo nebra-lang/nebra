@@ -16,7 +16,7 @@ public sealed class CodegenPass() : Pass(PassName, PassScope.PerBuild, true)
         foreach (var pkg in context.Pkgs)
         {
             foreach (var file in pkg.Files.Where(file => !file.IsDeclarationFile && !settings.BringsItsLua(file.Filename)))
-                new ModuleEmitter(context, pkg, file).Emit();
+                ModuleEmitter.Emit(context, pkg, file);
         }
 
         return true;

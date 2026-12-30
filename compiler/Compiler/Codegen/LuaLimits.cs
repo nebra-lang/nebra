@@ -2,15 +2,29 @@ using Nebra.Syntax;
 
 namespace Nebra.Compiler.Codegen;
 
+/// <summary>What a function has more of than Lua allows.</summary>
+internal enum LuaExcessKind
+{
+    /// <summary>Variables of its own.</summary>
+    Locals,
+
+    /// <summary>Variables of the code around it.</summary>
+    Upvalues,
+
+    /// <summary>Variables of its own and arguments that wait for a call together.</summary>
+    Values,
+}
+
 /// <summary>The place where generated Lua holds more variables than Lua allows, by its line counted from 0.</summary>
 /// <param name="Name">The variable that is one too many.</param>
-/// <param name="IsUpvalue">Whether a function uses too many variables of the code around it, instead of having too many of its own.</param>
-internal readonly record struct LuaExcess(int Line, string Name, bool IsUpvalue);
+/// <param name="IsOfFile">Whether variables on the top level of the file are among the ones that are too many.</param>
+internal readonly record struct LuaExcess(int Line, string Name, LuaExcessKind Kind, bool IsOfFile);
 
 /// <summary>
 /// Counts the variables of generated Lua the way the compiler of Lua does: the ones a function has
-/// at once and the ones it uses of the functions around it. Counting in the output includes
-/// everything the compiler adds to the code of the author, such as helpers and temporary variables.
+/// at once, also together with the arguments of a call, and the ones it uses of the functions around
+/// it. Counting in the output includes everything the compiler adds to the code of the author, such
+/// as helpers and temporary variables.
 /// </summary>
 internal sealed class LuaLimits
 {
@@ -23,20 +37,30 @@ internal sealed class LuaLimits
 
     private enum TokenKind { Name, Keyword, Value, Symbol, End }
 
-    private sealed class Variable(string name)
+    private sealed class Variable(string name, bool isOfFile, bool isConstant = false)
     {
+        /// <summary>Whether the variable is a <c>&lt;const&gt;</c>, of which Lua keeps none that holds a plain number or text.</summary>
+        public bool IsConstant => isConstant;
+
         public string Name => name;
+        public bool IsOfFile => isOfFile;
     }
 
     private sealed class Function(Function? outer)
     {
         public Function? Outer => outer;
+        public bool IsFile => outer is { Outer: null };
         public List<Variable> Locals { get; } = [];
         public HashSet<Variable> Upvalues { get; } = [];
         public Stack<int> Blocks { get; } = [];
         public Stack<string> Brackets { get; } = [];
+
+        /// <summary>The values every open bracket holds so far: the function a call is for and its arguments.</summary>
+        public Stack<int> Waiting { get; } = [];
+        public int AllWaiting { get; set; }
         public List<string> Declared { get; set; } = [];
         public int DeclaredDepth { get; set; }
+        public bool DeclaresConstant { get; set; }
         public List<string> LoopVariables { get; set; } = [];
     }
 
@@ -64,7 +88,7 @@ internal sealed class LuaLimits
     {
         _tokens = Tokens(lua);
         _features = features;
-        _function.Locals.Add(new Variable(Environment));
+        _function.Locals.Add(new Variable(Environment, false));
         _function = new Function(_function);
     }
 
@@ -96,14 +120,30 @@ internal sealed class LuaLimits
                 Use(token.Text);
                 break;
             case TokenKind.Symbol when token.Text is "(" or "[" or "{":
+                var isCall = token.Text == "(" && EndsValue(Previous);
                 _function.Brackets.Push(token.Text);
+                _function.Waiting.Push(isCall ? 1 : 0);
+                _function.AllWaiting += isCall ? 1 : 0;
                 break;
-            case TokenKind.Symbol when token.Text is ")" or "]" or "}":
-                _function.Brackets.TryPop(out _);
+            case TokenKind.Symbol when token.Text == "," && _function.Waiting.TryPeek(out var waiting) && waiting > 0:
+                AddWaiting();
+                break;
+            case TokenKind.Symbol when token.Text is ")" or "]" or "}" && _function.Brackets.TryPop(out _):
+                if (_function.Waiting.Peek() > 0 && Previous.Text != "(") AddWaiting();
+                _function.AllWaiting -= _function.Waiting.Pop();
                 break;
         }
 
         _position++;
+    }
+
+    private void AddWaiting()
+    {
+        _function.Waiting.Push(_function.Waiting.Pop() + 1);
+        _function.AllWaiting++;
+        if (_function.AllWaiting <= _features.MostValues - MostLocals) return;
+        if (_function.AllWaiting + _function.Locals.Count(variable => !variable.IsConstant) > _features.MostValues)
+            _excess ??= new LuaExcess(Current.Line, "", LuaExcessKind.Values, _function.IsFile);
     }
 
     private void ReadKeyword(string keyword)
@@ -161,13 +201,16 @@ internal sealed class LuaLimits
 
         var names = new List<string> { Current.Text };
         _position++;
+        var isConstant = false;
         while (Current.Text is "," or "<")
         {
             if (Current.Text == ",") names.Add(Next.Text);
+            else isConstant |= Next.Text == "const";
             _position += Current.Text == "," ? 2 : 3;
         }
 
         _function.Declared = names;
+        _function.DeclaresConstant = isConstant;
         _function.DeclaredDepth = _function.Brackets.Count;
         if (Current.Text == "=") _position++;
         else Declare();
@@ -223,13 +266,13 @@ internal sealed class LuaLimits
     {
         var names = _function.Declared;
         _function.Declared = [];
-        foreach (var name in names) Add(name);
+        foreach (var name in names) Add(name, _function.DeclaresConstant);
     }
 
-    private void Add(string name)
+    private void Add(string name, bool isConstant = false)
     {
-        _function.Locals.Add(new Variable(name));
-        if (_function.Locals.Count > MostLocals) _excess ??= new LuaExcess(Current.Line, name, false);
+        _function.Locals.Add(new Variable(name, _function.IsFile, isConstant));
+        if (_function.Locals.Count > MostLocals) _excess ??= new LuaExcess(Current.Line, name, LuaExcessKind.Locals, _function.IsFile);
     }
 
     /// <summary>Whether the name at the current position is a variable, not a member, a label or the key of a table field.</summary>
@@ -254,7 +297,7 @@ internal sealed class LuaLimits
         for (var function = _function; function != owner; function = function.Outer!)
         {
             function.Upvalues.Add(variable);
-            if (function.Upvalues.Count > _features.MostUpvalues) _excess ??= new LuaExcess(Current.Line, variable.Name, true);
+            if (function.Upvalues.Count > _features.MostUpvalues) _excess ??= new LuaExcess(Current.Line, variable.Name, LuaExcessKind.Upvalues, function.Upvalues.Any(used => used.IsOfFile));
         }
     }
 

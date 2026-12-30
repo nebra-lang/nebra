@@ -1,0 +1,50 @@
+local function returns(): number
+    local mut n = 0
+    repeat
+        return 5
+    until ++n > 3
+end
+print(returns())    --> 5
+
+local function returnsNothing(y: number)
+    repeat
+        print("in", y)    --> in	1
+        return
+    until match y case 1 then true case _ then false end
+end
+returnsNothing(1)
+
+local mut n = 0
+repeat
+    print("once")    --> once
+    break
+until ++n > 3
+print(n)    --> 0
+
+local flag: boolean? = nil
+local function picks(list: number[]): number
+    repeat
+        local first = list[0]
+        if first == nil then return 0 end
+        return first
+    until flag ?? true
+end
+print(picks({ 7 }), picks({}))    --> 7	0
+
+local function skips(): number
+    local mut count = 0
+    repeat
+        if count < 2 then continue end
+        return count
+    until ++count > 5
+    return -1
+end
+print(skips())    --> 2
+
+local function closes(): number
+    repeat
+        local value <const> = 3
+        do return value end
+    until ++n > 3
+end
+print(closes(), n)    --> 3	0

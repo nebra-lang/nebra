@@ -153,10 +153,11 @@ public class NebraCompiler
     /// <summary>
     /// Compiles the added source files into the final output. A syntax error ends the compilation
     /// before the passes: what they would find in a program known only in part are consequences of it.
-    /// So does an annotation or declaration file with errors, once it is loaded.
+    /// So does an annotation or declaration file with errors, once it is loaded. Errors found while the
+    /// code is generated, such as more variables than Lua allows, make it fail as well.
     /// </summary>
     /// <returns>true if the compilation was successful, false otherwise.</returns>
-    public bool Compile() => !HasSyntaxErrors && Run(PassManager.CompilerPipeline);
+    public bool Compile() => !HasSyntaxErrors && Run(PassManager.CompilerPipeline) && !Diagnostics.HasErrors;
 
     private bool Run(string[] pipeline)
     {

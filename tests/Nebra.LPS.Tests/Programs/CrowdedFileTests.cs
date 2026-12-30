@@ -91,4 +91,100 @@ public sealed class CrowdedFileTests
         Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(most + 1, $"    local inner = function() return {Sum(most + 1)} end{marker}\n    print(inner()){(marker == "" ? "    --> 63" : "")}\n"))).Check(target));
         Assert.Empty(LuaProgram.Of(("main.neb", FunctionWith(60, $"    local inner = function()\n        try\n            print({Sum(60)}){(marker == "" ? "    --> 60" : marker)}\n        catch (e)\n        end\n    end\n    inner()\n"))).Check(target));
     }
+
+    private const string PlainIndices = "--! [code]\n--! index_base = 1\n";
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void AFileMayHaveHundredsOfOverloads(string target)
+    {
+        var main = PlainIndices
+            + Repeat(40, i => $"local function f{i}(a: number): number return a + {i} end\nlocal function f{i}(a: string): number return #a + {i} end\n")
+            + Repeat(40, i => $"function g{i}(a: number): number return a + {i} end\nfunction g{i}(a: string): number return #a + {i} end\n")
+            + Repeat(40, i => $"export function h{i}(a: number): number return a + {i} end\nexport function h{i}(a: string): number return early(a) end\n")
+            + "local f1__number = \"own\"\n"
+            + "function early(a: string): number return h1(#a) end\n"
+            + $"local function sum(): number\n    return {string.Join(" + ", Enumerable.Range(0, 40).Select(i => $"f{i}(1) + g{i}(\"a\") + h{i}(1)"))}\nend\n"
+            + "local held: any = f7\nprint(sum(), held(\"abc\"), held(1), h3(\"ab\"), f1__number)    --> 2460	10	8	3	own\n";
+
+        Assert.Empty(LuaProgram.Of(("main.neb", main)).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void AFileMayDeclareAndUseHundredsOfExtensionMembers(string target)
+    {
+        var library = "function twice(value: number): number return value * 2 end\n"
+            + "interface Hidden\n    method hidden(): number return twice(4) end\nend\n"
+            + "export interface Shape extends Hidden\n    size: number\n    method area(): number return twice(self.size) end\nend\n"
+            + "export extend number\n" + Repeat(210, i => $"    function plus{i}(): number return self + {i} end\n") + "end\n"
+            + "extend string\n    function shout(): string return self .. \"!\" end\nend\nprint((\"library\"):shout())    --> library!\n";
+        var main = PlainIndices + "import { Shape } from \"lib\"\n"
+            + "class Square implements Shape\n    size: number = 3\nend\nlocal square = new Square()\nprint(square:area(), square:hidden())    --> 6	8\n"
+            + $"local function sum(value: number): number\n    return {string.Join(" + ", Enumerable.Range(0, 210).Select(i => $"value:plus{i}()"))}\nend\nprint(sum(1))    --> 22155\n";
+
+        Assert.Empty(LuaProgram.Of(("lib.neb", library), ("main.neb", main)).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void AFileMayImportSeveralNamesOfHundredsOfModules(string target)
+    {
+        var modules = Enumerable.Range(0, 100).Select(i => ($"part{i}.neb", $"export local a: number = {i}\nexport local b: number = {i} * 2\n"));
+        var main = Repeat(100, i => $"import {{ a as a{i}, b as b{i} }} from \"part{i}\"\n")
+            + Repeat(100, i => $"local mut c{i} = a{i} + b{i}\n") + "c1++\n"
+            + $"print({string.Join(" + ", Enumerable.Range(0, 100).Select(i => $"c{i}"))})    --> 14851\n";
+
+        Assert.Empty(LuaProgram.Of([.. modules, ("main.neb", main)]).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void StatementsOfAFileMayNeedHundredsOfTemporaryVariables(string target)
+    {
+        var main = PlainIndices + "local mut steps = 0\nlocal nothing: number? = nil\nlocal function none(): number? return nothing end\n"
+            + Repeat(100, i => $"local a{i} = steps++\n")
+            + Repeat(100, i => $"local b{i}, c{i} = nothing ?? none() ?? {i}, steps++\n")
+            + Repeat(100, i => $"local d{i} = match steps case 1 then 1 case 2 when nothing == nil then 2 case _ then {i} end\n")
+            + "print(steps, a99, b99, c99, d99)    --> 200	99	99	199	99\n";
+
+        Assert.Empty(LuaProgram.Of(("main.neb", main)).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void ReflectionFindsWhatACrowdedFileDeclares(string target)
+    {
+        var main = Repeat(80, i => $"export function f{i}(a: number): number return a + {i} end\nexport function f{i}(a: string): number return #a end\n")
+            + "export class Point\n    x: number = 1\nend\nlocal point: any = new Point()\nlocal info = reflect.get(\"main::f3\")\nprint(reflect.typeOf(point).name, reflect.invoke(info, 1), reflect.invoke(info, \"abc\"), #reflect.functions() > 79)    --> Point	4	3	true\n";
+
+        Assert.Empty(LuaProgram.Of(("main.neb", main)).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void ATableMayHaveHundredsOfFieldsThatNeedStatements(string target)
+    {
+        var main = PlainIndices + $"local mut a = 0\nlocal steps = {{ {List(250, _ => "a++")} }}\nprint(#steps, steps[250], a)    --> 250	249	250\n"
+            + $"local function named(): {{ [string]: number }}\n    local mut b = 1\n    return {{ {List(120, i => $"[\"k\" .. b] = b++, n{i} = b")} }}\nend\n"
+            + "local fields = named()\nprint(fields.k1, fields.k120, fields.n0, fields.n119)    --> 1	120	2	121\n";
+
+        Assert.Empty(LuaProgram.Of(("main.neb", main)).Check(target));
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public void ACallWithMoreValuesThanLuaCanHoldIsReported(string target)
+    {
+        var most = target is "5.3" or "5.4" ? 254 : 249;
+        var count = "local function count(...: any): number return select(\"#\", ...) end\n";
+        var steps = "local function f(): nil\n    local mut a = 1\n    print(count(" + List(130, _ => "a++") + "))    --!! E4090\nend\nf()\n";
+        Assert.Empty(LuaProgram.Of(("main.neb", count + steps)).Check(target));
+
+        Assert.Empty(LuaProgram.Of(("main.neb", count + Call(most - 192 - 4, $"    --> {most - 192 - 4}"))).Check(target));
+        Assert.Empty(LuaProgram.Of(("main.neb", count + Call(most - 192 - 1, "    --!! E4090"))).Check(target));
+
+        string Call(int arguments, string marker) =>
+            FunctionWith(192, $"    print(count({List(arguments, i => $"v{i}")})){marker}\n    print({Sum(192)}){(marker.Contains("-->") ? "    --> 192" : "")}\n");
+    }
 }

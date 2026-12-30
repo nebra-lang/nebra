@@ -77,6 +77,9 @@ internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, Ty
 
     public bool IsVararg => function.IsVararg;
 
+    /// <summary>The type of the arguments behind the parameters, or <c>null</c> where the overload takes no such.</summary>
+    public Type? VarargType => IsVararg ? function.VarargType ?? types.PrimAny : null;
+
     public bool IsAsync => function.IsAsync;
 
     /// <summary>Whether the overload takes a callback behind its parameters, as an async function does.</summary>
@@ -93,7 +96,7 @@ internal sealed class DispatchedOverload(FunctionType function, bool hasSelf, Ty
 
     /// <summary>The type of the argument this overload is given at <paramref name="position"/>, or <c>null</c> where it has no parameter for one.</summary>
     public Type? TypeAt(int position) =>
-        position < Parameters.Count ? Parameters[position] : IsVararg ? function.VarargType ?? types.PrimAny : null;
+        position < Parameters.Count ? Parameters[position] : VarargType;
 
     /// <summary>Whether <c>nil</c> can be given for the parameter at <paramref name="position"/>, which asks for its default.</summary>
     public bool MayLeaveOut(int position) => function.DefaultParams.Contains(position + (hasSelf ? 1 : 0));

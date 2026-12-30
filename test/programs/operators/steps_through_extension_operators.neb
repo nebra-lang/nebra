@@ -1,0 +1,67 @@
+class Cells
+    items: { [string]: number } = {}
+    log: string = ""
+end
+extend Cells
+    operator [](key: string): number
+        self.log = self.log .. "r" .. key
+        return self.items[key] ?? 0
+    end
+    operator []=(key: string, value: number)
+        self.log = self.log .. "w" .. key .. value
+        self.items[key] = value
+    end
+    operator [](key: number): number return self.items["n" .. key] ?? 10 end
+    operator []=(key: number, value: number) self.items["n" .. key] = value end
+end
+local cells = new Cells()
+cells["a"]++
+print(cells.items["a"], cells.log)    --> 1	rawa1
+++cells["a"]
+cells["a"]++
+cells["a"]~~
+~~cells["a"]
+print(cells.items["a"])    --> 1
+print(cells["a"]++, cells["a"], ++cells["a"], cells["a"]~~, ~~cells["a"], cells.items["a"])    --> 1	2	3	3	1	1
+cells[4]++
+print(cells[4], cells[5]++, cells[5], cells.items["n4"])    --> 11	10	11	11
+
+local calls = 0
+local function find(): Cells
+    calls++
+    return cells
+end
+local mut key = 4
+find()[key++]++
+print(cells[4], key, calls)    --> 12	5	1
+local value = find()[key]++ + ++find()[key]
+print(value, calls)    --> 24	3
+
+local before = cells["b"]++
+local after = ++cells["b"]
+print(before, after, `{cells["b"]++} {cells["b"]}`)    --> 0	2	2 3
+print(cells["b"] > 2 and cells["b"]++ or 0, cells["b"])    --> 3	4
+local missing: Cells? = nil
+print(missing == nil and cells["c"]++ == 0, cells.items["c"])    --> true	1
+while cells["c"]++ < 3 do end
+print(cells["c"])    --> 4
+
+cells["b"] = cells["b"] ?? 5
+cells["b"], cells["c"] = cells["c"], cells["b"]
+print(cells["b"], cells["c"])    --> 4	4
+
+class Amount
+    n: number
+    constructor(n: number) self.n = n end
+    operator +(other: number): Amount return new Amount(self.n + other) end
+end
+class Wallet
+    amount: Amount = new Amount(3)
+end
+extend Wallet
+    operator [](name: string): Amount return self.amount end
+    operator []=(name: string, amount: Amount) self.amount = amount end
+end
+local wallet = new Wallet()
+local old = wallet["x"]++
+print(old.n, wallet.amount.n, (++wallet["x"]).n)    --> 3	4	5

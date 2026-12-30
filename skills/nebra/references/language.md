@@ -135,7 +135,7 @@ print(greet("Ann"), sum(1, 2), quotient, remainder, isText("x"))
 - Every declared return value must be written: `return true, nil` for `(boolean, string?)`. After 0.5.25 a returned call may not give more values than declared: `return (pair())`.
 - Checking one returned value does not narrow another. Return `(Result?, string?)` with the related values in one struct.
 - `string.match` captures are `string?`, and `tonumber` accepts them.
-- Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Lua code calls the plain name, never `name__number`.
+- Functions may be overloaded by parameter types, not by return type alone. After 0.5.25 types that are the same at runtime, such as two function or struct types, are E4078, and literal types and enums are told apart by value also for arguments typed `any`. Of several overloads with `...` the one with more fitting parameters in front of it is taken. Lua code calls the plain name, never `name__number`.
 - A function returning `never` must not reach its end.
 - Top-level functions and classes are hoisted, but code that runs while the file loads must come after the definitions it reaches. After 0.5.25 this also holds for enums, imports and the definitions of blocks and functions, and types can be declared in blocks.
 - A local is known from the statement after its declaration on. Functions written above it cannot use it.
@@ -252,7 +252,7 @@ print(box:describe(), box.square, Rectangle.unit():area())
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
 - Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods. An operator belongs to its left operand, takes no `override`, and `>`, `>=` and `~=` follow from `<`, `<=` and `==`.
 - After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, nothing before 5.3 has `//` and bitwise metamethods, `==` with a value that is no table is always false, and a number given to `operator []` is shifted by `index_base`. `__gc` never runs on 5.1 and LuaJIT.
-- After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number.
+- After 0.5.25 operators also work on `V?` (with `strict_nil` after a nil check, except `==`), on a union whose types all have the operator, and in `match` arms; `x++` works where `operator +` takes a number. Elements behind an `operator []` of an extension need an `operator []=` to be assigned or stepped (E2024 without one).
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
 - A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 - After 0.5.25 an extension applies to every value that fits the type it names: `{ x: number }` to tables and objects with more fields, `(number) -> number` whatever the parameter is called, `"left" | "right"` to those literals, `table` to every table. The most specific one wins, whatever the order of files and imports. On a map with string keys `map.name` always reads the key, so extend such a map with methods, not getters (`W4098`).
@@ -584,6 +584,8 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4065 | two imported modules extend the type with the same name | import only one of them |
 | E4067 (warning) | `__gc` method on Lua 5.1 or LuaJIT, which never call it | a method the program calls itself |
 | E4069 | name of an interface, contract or type parameter used as a value | a class or table, or `is` for a test |
+| E4059, E4068 | more local variables, or variables of the code around it, than a function of Lua can hold | split the function, or keep the values in a table |
+| E4090 | a call with more values than a function of Lua can hold | pass them in a table |
 | E406A | assignment to an enum or a member of it | a table for values that change |
 | E406B | interface extending a class, an enum or a contract | extend an interface |
 | E406C | `declare type` with a name of your own; there are no type aliases | `declare interface`, or write the type out |

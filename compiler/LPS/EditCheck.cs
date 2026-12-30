@@ -114,7 +114,7 @@ public static class EditCheck
                     _operators.Add($".{access.FieldName.Name} {access.Extension?.LuaName} {access.OverloadName}");
                     break;
                 case IndexAccessExpr access when access.Extension != null || access.UsesIndexOperator:
-                    _operators.Add($"[] {access.Extension?.LuaName}");
+                    _operators.Add($"[] {access.Extension?.LuaName} {access.Setter?.LuaName}");
                     break;
                 case NameExpr { EnumMember: { } member } name:
                     _operators.Add($"{name.Enum?.Name}.{member.Name}");

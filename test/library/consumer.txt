@@ -24,7 +24,7 @@ HEY!	HEY!!	3	7200	ababab	hi rob
 1	b	true	1	a	true
 -2	16	3	a"b	b	1	1	two	5	2	root
 1	1	1	2
-1a	3	3	a	2	2	2	2
+1a	3	false	a	2	2	2	2
 3	2	5	2	3	5	1	1-a
 5	3	2	a?b	10	ab	cd
 5	true	0

@@ -304,8 +304,7 @@ internal sealed partial class ModuleEmitter
     /// <summary>Whether <paramref name="statement"/> declares a <c>&lt;close&gt;</c> variable on a target that does not close it by itself.</summary>
     private bool ClosesByHand(Stmt statement) => ClosedVariable(statement) != null && !_gen.Features.HasCloseLocal;
 
-    private static AttribVar? ClosedVariable(Stmt statement) =>
-        (statement is ExportStmt export ? export.Declaration : statement) is LocalDecl local ? local.Variables.FirstOrDefault(variable => variable.IsClosed) : null;
+    private static AttribVar? ClosedVariable(Stmt statement) => ClosedAtJump.ClosedVariable(statement);
 
     /// <summary>
     /// Writes what follows a <c>&lt;close&gt;</c> variable in its block as a function called by a
@@ -322,7 +321,9 @@ internal sealed partial class ModuleEmitter
         var result = _gen.InternalName("__closed");
         var enclosing = _function;
         var jumps = new List<Stmt>();
-        var endsLoopBody = enclosing.Loops.TryPeek(out var loop) ? loop.BodyDepth == _blockDepth : enclosing.EndsLoopBody;
+        var endsLoopBody = enclosing.Loops.TryPeek(out var loop) ? loop.BodyDepth == _blockDepth : enclosing.DepthAtLoopEnd == _blockDepth;
+
+        int? depthAtLoopEnd = endsLoopBody ? _blockDepth + 1 : null;
 
         var call = _gen.Capture(() =>
         {
@@ -336,7 +337,7 @@ internal sealed partial class ModuleEmitter
                     ReturnsSelf = enclosing.ReturnsSelf,
                     DeferList = enclosing.DeferList,
                     Jumps = jumps,
-                    EndsLoopBody = endsLoopBody,
+                    DepthAtLoopEnd = depthAtLoopEnd,
                 };
                 EmitBlockStatements(rest, returnStatement, exports);
                 if (exports) EmitExports();
@@ -401,7 +402,7 @@ internal sealed partial class ModuleEmitter
         var variables = declaration.Variables.Select(variable => variable.Name).ToList();
         var outer = variables.Select(ResolveName).ToList();
         _declaredByLoop.ExceptWith(variables.Select(name => name.Sym));
-        for (var i = 0; i < variables.Count; i++) _renamed[variables[i].Sym] = _gen.FreshTemp(outer[i] + "_");
+        for (var i = 0; i < variables.Count; i++) _renamed[variables[i].Sym] = _gen.FreshName(outer[i] + "_");
         EmitLocal(declaration);
         _gen.WriteStatement($"{string.Join(", ", outer)} = {string.Join(", ", variables.Select(EmittedName))}");
         for (var i = 0; i < variables.Count; i++) _renamed[variables[i].Sym] = outer[i];
@@ -448,7 +449,7 @@ internal sealed partial class ModuleEmitter
 
             _gen.Write(header + " = ");
             WriteList(values);
-        }, keepsScope: true);
+        }, keepsScope: !declaration.Variables.TrueForAll(variable => _table.Contains(variable.Name)));
     }
 
     private bool IsFrozen(NameRef variable) => pkg.Syms.GetByID(variable.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.DeepFreeze);

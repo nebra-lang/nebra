@@ -1,0 +1,29 @@
+--! [code]
+--! index_base = 1
+local mut i = 0
+class C
+    get x(): number return i end
+    set x(v: number) i = v end
+end
+local p: { x: number } = new C()
+print(p.x, i++)    --> 0	0
+print(p["x"], ++i, p.x)    --> 1	2	2
+print(p.x + i++ + p.x)    --> 7
+local both = { p.x, i++, p.x }
+print(both[1], both[2], both[3])    --> 3	3	4
+
+local log = ""
+local hidden: { [string]: number } = setmetatable({}, { __index = function(t: any, key: string): number
+    log = log .. key
+    return i
+end })
+print(hidden.a, i++, hidden["b"], log)    --> 4	4	5	ab
+local list: number[] = setmetatable({}, { __index = function(): number return i end, __len = function(): number return i * 100 end })
+print(list[3], i++, list[4])    --> 5	5	6
+
+local function unshared(): number
+    local mut n = 0
+    local point: { x: number } = { x = 7 }
+    return point.x * 100 + n++ + n
+end
+print(unshared())    --> 701

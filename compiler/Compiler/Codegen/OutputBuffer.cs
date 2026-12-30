@@ -18,7 +18,10 @@ public sealed class OutputBuffer
     public int Line { get; private set; }
 
     /// <summary>Whether the text holds statements that declare variables for the statement after them.</summary>
-    public bool DeclaresLocals { get; set; }
+    public bool DeclaresLocals => DeclaredLocals > 0;
+
+    /// <summary>How many local variables the statements declare for the expression they belong to.</summary>
+    public int DeclaredLocals { get; set; }
 
     public IReadOnlyList<(int GeneratedLine, int SourceLine)> SourceLines => _sourceLines;
 

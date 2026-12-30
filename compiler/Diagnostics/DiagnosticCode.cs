@@ -809,6 +809,12 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
+    [Format("this call needs more than {0} values at once, with the local variables around it, the most a function of Lua can hold")]
+    [Help("pass some of the arguments in a table")]
+    ErrTooManyValues = 0x4090,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
     [Format("'{0}' is {1}, which only exists as a type and has no value")]
     [Help("a type is written where one is expected, such as after ':' or 'is'; use a class or a table for something that exists while the program runs")]
     ErrTypeUsedAsValue = 0x4069,
