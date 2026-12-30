@@ -1317,40 +1317,4 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
     {
         _server?.Window.ShowMessage(new ShowMessageParams { Type = type, Message = message });
     }
-
-    /// <summary>
-    /// Whether <paramref name="symbol"/> is declared in <paramref name="scope"/>; the package's
-    /// root scope also holds what the shared libraries declare at their top level.
-    /// </summary>
-    private static bool IsDeclaredIn(AnalysisResult result, Symbol symbol, ScopeID scope)
-    {
-        if (symbol.Owner == scope) return true;
-        return scope == result.Package.Root && result.Scopes.Library is { } library && symbol.Owner == library.Root;
-    }
-
-    /// <summary>
-    /// The symbols a name in the scope <paramref name="scopeId"/> can stand for, those of the inner
-    /// scopes first. A symbol <paramref name="isVisible"/> rules out does not hide the ones around it.
-    /// </summary>
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId, Func<Symbol, bool> isVisible)
-    {
-        var symbols = new List<Symbol>();
-        var seen = new HashSet<string>();
-        var currentScope = scopeId;
-
-        while (currentScope != ScopeID.Invalid)
-        {
-            foreach (var (id, sym) in result.Syms.Visible)
-            {
-                if (IsDeclaredIn(result, sym, currentScope) && isVisible(sym) && seen.Add(sym.Name))
-                    symbols.Add(sym);
-            }
-
-            if (!result.Scopes.ParentScope(currentScope, out var parent))
-                break;
-            currentScope = parent;
-        }
-
-        return symbols;
-    }
 }

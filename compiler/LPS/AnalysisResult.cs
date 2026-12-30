@@ -44,6 +44,32 @@ public sealed class AnalysisResult
         .Select(written => (WrittenName?)written)
         .FirstOrDefault();
 
+    /// <summary>
+    /// The symbols the names written at <paramref name="node"/> can stand for, one for each name,
+    /// those of the inner scopes first.
+    /// </summary>
+    public List<Symbol> VisibleAt(NodeID node)
+    {
+        var scope = Scopes.EnclosingScope(node, out var enclosing) ? enclosing : Package.Root;
+        var names = Syms.Visible.ToLookup(entry => entry.Value.Owner, entry => entry.Value.Name);
+        var visible = new List<string>();
+        while (scope != ScopeID.Invalid)
+        {
+            visible.AddRange(names[scope]);
+            Scopes.ParentScope(scope, out scope);
+        }
+
+        if (Scopes.Library is { } library) visible.AddRange(names[library.Root]);
+
+        var symbols = new List<Symbol>();
+        foreach (var name in visible.Distinct(StringComparer.Ordinal))
+        {
+            if (Scopes.LookupAt(node, name, Syms) is [var id, ..] && Syms.GetByID(id, out var symbol)) symbols.Add(symbol);
+        }
+
+        return symbols;
+    }
+
     /// <summary>The expressions assignments of this file write to.</summary>
     public IReadOnlySet<Expr> AssignedExpressions => _assigned ??= NodeTree.Index(Hir).Values.OfType<AssignStmt>()
         .SelectMany(assignment => assignment.Targets)

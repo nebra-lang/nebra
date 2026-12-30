@@ -139,6 +139,18 @@ public sealed class CodeAtCursor
     }
 
     /// <summary>
+    /// The texts with a type written at the cursor: in the declaration as it is, as the type of the
+    /// last parameter of a function without its end, and as that of a variable on a line of its own.
+    /// </summary>
+    public IEnumerable<CompletedSource> WithType()
+    {
+        yield return Completed(WordStart, WordStart, WordEnd, Placeholder);
+        yield return Completed(WordStart, WordStart, WordEnd, Placeholder + ")");
+        yield return Completed(WordStart, WordStart, WordEnd, Placeholder + ") end");
+        yield return OnItsOwnLine(WordStart, WordStart, "", "local _: ");
+    }
+
+    /// <summary>
     /// The texts in which the cursor names a member of the value before it: in the statement as it
     /// is, and with the value on a line of its own for a statement too unfinished to hold it.
     /// </summary>
@@ -223,10 +235,10 @@ public sealed class CodeAtCursor
     /// The text with the lines from <paramref name="start"/> to the cursor holding nothing but the
     /// code from there to <paramref name="end"/> and the placeholder.
     /// </summary>
-    private CompletedSource OnItsOwnLine(int start, int end, string after)
+    private CompletedSource OnItsOwnLine(int start, int end, string after, string before = "")
     {
         var lineStart = start == 0 ? 0 : _text.LastIndexOf('\n', start - 1) + 1;
-        return new CompletedSource(Before(start)[..lineStart] + _text[start..end] + Placeholder + after + _text[LineEnd(WordEnd)..], LineAt(start), LineAt(end));
+        return new CompletedSource(Before(start)[..lineStart] + before + _text[start..end] + Placeholder + after + _text[LineEnd(WordEnd)..], LineAt(start), LineAt(end));
     }
 
     /// <summary>
@@ -340,13 +352,29 @@ public sealed class CodeAtCursor
     /// <summary>Whether the parenthesis at <paramref name="open"/> starts the parameters of a function being declared.</summary>
     private bool OpensParameters(int open)
     {
-        var last = open - 1;
+        var last = BeforeTypeParameters(open);
+        if (last < 0) return false;
         if (_before[last].Type is NebraLexer.FUNCTION or NebraLexer.CONSTRUCTOR or NebraLexer.CATCH && !IsMemberName(last)) return true;
         if (_before[last].Type == NebraLexer.COLON) return true;
         if (!EndsValue(last)) return false;
 
         var start = ReceiverStart(last);
         return start > 0 && !IsValueStart(start);
+    }
+
+    /// <summary>The token before the parenthesis at <paramref name="open"/>, looking past type parameters such as <c>&lt;Item extends Shape&gt;</c>.</summary>
+    private int BeforeTypeParameters(int open)
+    {
+        if (_before[open - 1].Type != NebraLexer.GT) return open - 1;
+
+        var depth = 0;
+        for (var i = open - 1; i >= 0; i--)
+        {
+            if (_before[i].Type == NebraLexer.GT) depth++;
+            else if (_before[i].Type == NebraLexer.LT && --depth == 0) return i - 1;
+        }
+
+        return -1;
     }
 
     /// <summary>Whether the parenthesis at <paramref name="open"/> stands around a value instead of holding what is given to one.</summary>

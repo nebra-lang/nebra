@@ -47,7 +47,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
 
         var lineText = LineText(result, request.Position.Line);
         var typePosition = TypePositionAtCursor.Find(lineText, request.Position.Character);
-        if (typePosition != null) return new CompletionList(TypeItems(result, typePosition, lineText, request.Position));
+        if (typePosition != null) return new CompletionList(await TypeItemsAsync(uri, result, code, typePosition, lineText, request.Position, ct));
 
         return new CompletionList(await ValueItemsAsync(uri, result, code, lineText, request.Position, ct));
     }
@@ -72,9 +72,10 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         return analysis?.Placeholder is { Role: NameRole.MemberAccess } placeholder ? MemberCompletion.Items(analysis, placeholder, code.IsAssigned) : [];
     }
 
-    private List<CompletionItem> TypeItems(AnalysisResult result, TypePositionAtCursor typePosition, string lineText, Position position)
+    private async Task<List<CompletionItem>> TypeItemsAsync(string uri, AnalysisResult written, CodeAtCursor code, TypePositionAtCursor typePosition, string lineText, Position position, CancellationToken cancellationToken)
     {
-        var symbols = VisibleSymbols(result, NodeFinder.Find(result.Hir, position.Line + 1, position.Character + 1), position);
+        var analysis = await workspace.AnalyzeAsync(uri, code.WithType(), cancellationToken);
+        var (result, symbols) = VisibleSymbols(written, analysis, position);
         if (typePosition.KeysOf is { } keysOf && FieldNameItems(result, symbols, keysOf, lineText, position) is { Count: > 0 } keyItems) return keyItems;
         if (StringAtCursor.OpenStringStart(lineText, position.Character) != null) return [];
 
@@ -83,7 +84,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         items.AddRange(symbols.Where(symbol => IsTypeKind(DeclaredKind(result, symbol))).Select(symbol => SymbolItem(result, symbol)));
 
         var visible = symbols.Select(symbol => symbol.Name).ToHashSet(StringComparer.Ordinal);
-        items.AddRange(AutoImportCompletion.Items(result, workspace.LatestSnapshotFor(result.FilePath), true, visible));
+        items.AddRange(AutoImportCompletion.Items(written, workspace.LatestSnapshotFor(written.FilePath), true, visible));
         return WithTypeArguments(items, result, symbols, lineText, position);
     }
 
@@ -98,9 +99,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
         if (isInString && (StringAtCursor.OpenStringStart(lineText, position.Character) is not { } quote || lineText[quote] == '`')) return [];
 
         var analysis = await workspace.AnalyzeAsync(uri, code.WithValue(), cancellationToken);
-        var placed = analysis?.Placeholder?.Owner as Node;
-        var result = placed != null ? analysis! : written;
-        var symbols = VisibleSymbols(result, placed ?? NodeFinder.Find(result.Hir, position.Line + 1, position.Character + 1), position);
+        var (result, symbols) = VisibleSymbols(written, analysis, position);
 
         var column = code.WordStart - SourceText.Offset(written.SourceText, position.Line + 1, 1) + 1;
         var isInterpolation = StringAtCursor.Find(lineText, position.Character).InInterpolation;
@@ -130,22 +129,16 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
     }
 
     /// <summary>
-    /// The symbols in scope at <paramref name="node"/>, without the local variables that are
-    /// declared after <paramref name="position"/> or by the statement it is in.
+    /// The symbols a name at the cursor can stand for, and the program they belong to:
+    /// <paramref name="analysis"/>, in which the code at the cursor is completed, or
+    /// <paramref name="written"/> when that did not succeed.
     /// </summary>
-    private List<Symbol> VisibleSymbols(AnalysisResult result, Node? node, Position position)
+    private static (AnalysisResult Program, List<Symbol> Symbols) VisibleSymbols(AnalysisResult written, AnalysisResult? analysis, Position position)
     {
-        var scope = result.Package.Root;
-        if (node != null) result.Scopes.EnclosingScope(node.ID, out scope);
-
-        return workspace.CollectVisibleSymbols(result, scope, symbol => !IsDeclaredLater(result, symbol, position.Line + 1, position.Character + 1));
-    }
-
-    private static bool IsDeclaredLater(AnalysisResult result, Symbol symbol, int line, int col)
-    {
-        if (!result.NodeRegistry.TryGetValue(symbol.DeclaringNode, out var node) || node is not LocalDecl local) return false;
-        if (result.FileMap.GetValueOrDefault(local.ID) != result.FilePath) return false;
-        return local.Span.EndLn > line || local.Span.EndLn == line && local.Span.EndCol > col;
+        var (program, line, col) = analysis?.Placeholder is { } placeholder
+            ? (analysis, placeholder.Name.Span.StartLn, placeholder.Name.Span.StartCol)
+            : (written, position.Line + 1, position.Character + 1);
+        return (program, program.VisibleAt(NodeFinder.Find(program.Hir, line, col)?.ID ?? program.Hir.ID));
     }
 
     private static Dictionary<string, NebraType> ValueTypes(AnalysisResult result, IEnumerable<Symbol> symbols)

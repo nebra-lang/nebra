@@ -167,9 +167,6 @@ public sealed class NebraWorkspace
 
     public bool CompileFile(string filePath, out string message) => ProjectFor(filePath).CompileFile(filePath, out message);
 
-    public List<Symbol> CollectVisibleSymbols(AnalysisResult result, ScopeID scopeId, Func<Symbol, bool> isVisible)
-        => ProjectFor(result.FilePath).CollectVisibleSymbols(result, scopeId, isVisible);
-
     public void ShowMessage(MessageType type, string message)
     {
         _server?.Window.ShowMessage(new ShowMessageParams { Type = type, Message = message });
