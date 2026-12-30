@@ -558,8 +558,8 @@ internal static class Program
 
         if (declarations && compiler.Cache.TryGetValue("GeneratedDeclarations", out var declObj) && declObj is string declContent)
         {
-            var declPath = Path.Combine(outDir, (PackageName.IsValid(config.Name) ? config.Name : "index") + ".d.neb");
-            Directory.CreateDirectory(Path.GetDirectoryName(declPath)!);
+            var declName = string.IsNullOrWhiteSpace(config.Name) ? "index" : config.Name[(config.Name.LastIndexOf('/') + 1)..];
+            var declPath = Path.Combine(outDir, declName + ".d.neb");
             await File.WriteAllTextAsync(declPath, declContent);
         }
 

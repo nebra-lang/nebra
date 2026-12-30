@@ -124,7 +124,7 @@ public static class InstalledPackages
     {
         try
         {
-            return Directory.GetDirectories(directory).Where(child => !Path.GetFileName(child).StartsWith('.'));
+            return Directory.GetDirectories(directory).Where(child => !Path.GetFileName(child).StartsWith('.')).Order(StringComparer.Ordinal);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

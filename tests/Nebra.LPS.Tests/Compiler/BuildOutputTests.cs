@@ -12,9 +12,9 @@ public sealed class BuildOutputTests : IDisposable
     public void Dispose() => _workspace.Dispose();
 
     [Theory]
-    [InlineData("@my-org/core", "@my-org/core.d.neb")]
+    [InlineData("@my-org/core", "core.d.neb")]
     [InlineData("core", "core.d.neb")]
-    [InlineData("../core", "index.d.neb")]
+    [InlineData("../core", "core.d.neb")]
     public void DeclarationsAreNamedLikeThePackage(string name, string file)
     {
         _workspace.Write("app/nebra.toml", $"name = \"{name}\"");
