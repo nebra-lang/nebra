@@ -1,0 +1,21 @@
+local function two(): (number, number) return 1, 2 end
+local function three(): (number, number, number) return 1, 2, 3 end
+local function clean(text: string): string
+    return string.gsub(text, "a", "b")    --!! E2001
+end
+local function guarded(is_ready: boolean): number
+    guard is_ready else two()    --!! E2001
+    return 5
+end
+local function first_two(): (number, number)
+    return three()    --!! E2001
+end
+local plain = function(): number return two() end    --!! E2001
+async function load(): number
+    return two()    --!! E2001
+end
+local function first(): number return (two()) end
+local function all(): (number, number) return two() end
+local function untold() return two() end
+print(first(), all())
+print(clean, guarded, first_two, plain, load, untold)

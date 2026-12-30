@@ -6,12 +6,12 @@ for at in ("abab"):gmatch("()b") do print(at * 2) end    --> 4
 --> 8
 
 local function gone(name: string): boolean?
-    return os.remove(name)
+    return (os.remove(name))
 end
-print(gone("/nonexistent/y"))    --> nil	/nonexistent/y: No such file or directory	2
+print(gone("/nonexistent/y"))    --> nil
 
 local function trimmed(text: string): string
-    return text:gsub("^%s+", "")
+    return (text:gsub("^%s+", ""))
 end
 local clean: string = trimmed("  a")
 print(clean)    --> a

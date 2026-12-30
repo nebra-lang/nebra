@@ -3905,8 +3905,13 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     private void CheckReturned(PassContext pc, TypID declared, List<Expr> values, TextSpan span)
     {
         var type = ComputeReturnType(pc, values);
-        if (values is [FunctionCallExpr or MethodCallExpr]) type = WithoutSurplus(pc, declared, type);
         if (IsTypeAssignable(pc, declared, type)) return;
+
+        if (values is [var call] && SurplusAdvice(pc, declared, type) is { } advice)
+        {
+            pc.Diag.ReportWithHelp(call.Span, DiagnosticCode.ErrTypeMismatch, advice, null, TypeName(pc, declared), TypeName(pc, type));
+            return;
+        }
 
         if (values.Count == 1 || !pc.Pkg!.Types.GetByID(declared, out var expected) || expected is not (TupleType or VariadicType))
         {
@@ -3928,13 +3933,26 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     }
 
     /// <summary>
-    /// The results <paramref name="returned"/> of a call without those that go beyond what a
-    /// function is <paramref name="declared"/> to return, which its caller does not see:
-    /// <c>return text:gsub("a", "b")</c> gives a <c>string</c> where one is declared.
+    /// What to do about a call that returns more than the function handing its results on is
+    /// <paramref name="declared"/> to return, as <c>return text:gsub("a", "b")</c> does where one
+    /// <c>string</c> is declared; <c>null</c> when that is not all that is wrong. A caller gets every
+    /// one of these values, so <c>tonumber(clean(text))</c> would take the second for its base.
     /// </summary>
+    private string? SurplusAdvice(PassContext pc, TypID declared, TypID returned)
+    {
+        var kept = WithoutSurplus(pc, declared, returned);
+        if (kept == returned || !IsTypeAssignable(pc, declared, kept)) return null;
+
+        return GetType(pc, declared) is TupleType { Fields.Count: var count }
+            ? $"this call returns more than {count} values; store them in locals and return the first {count}"
+            : "this call returns more than one value; write it in parentheses to return only the first";
+    }
+
+    /// <summary>The values of <paramref name="returned"/> without those beyond what <paramref name="declared"/> has a place for.</summary>
     private TypID WithoutSurplus(PassContext pc, TypID declared, TypID returned)
     {
-        if (!pc.Pkg!.Types.GetByID(returned, out var type) || type is not TupleType given || !pc.Pkg.Types.GetByID(declared, out var expected)) return returned;
+        var expected = GetType(pc, declared);
+        if (GetType(pc, returned) is not TupleType given) return returned;
         if (expected is VariadicType or TupleType { Fields: [.., { Type: VariadicType }] } || expected.Kind == TypeKind.PrimitiveAny) return returned;
 
         var count = expected is TupleType tuple ? tuple.Fields.Count : 1;
@@ -4281,7 +4299,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// <summary>
     /// Whether a function fits where <paramref name="dst"/> is expected: it accepts every argument
     /// a caller passes, so each of its parameters takes the matching parameter type, and what it
-    /// returns fits the expected return type. It may declare fewer parameters, as a Lua callback
+    /// returns fits the expected return type, apart from further values, which a callback may hand
+    /// back as well. It may declare fewer parameters, as a Lua callback
     /// that ignores trailing arguments does, or more when those may be left out. What it declares
     /// beyond the parameters of a vararg type takes the type of the varargs. Of an overloaded
     /// function one overload has to fit.
