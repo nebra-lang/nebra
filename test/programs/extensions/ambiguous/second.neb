@@ -1,0 +1,4 @@
+export extend string
+    function trim(): string return self end
+    function own(): string return self end
+end

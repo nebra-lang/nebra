@@ -35,7 +35,7 @@ public sealed partial class InferTypesPass
         return shape.Fields.Where(field => !field.IsMeta).All(field =>
         {
             var name = field.Name.Name;
-            var isHidden = source is ClassType classType && (FindPrivateOwner(classType, name) ?? FindProtectedOwner(classType, name)) != null;
+            var isHidden = source is ClassType classType && classType.MembersNamed(name).FirstOrDefault() is { Visibility: not MemberVisibility.Public };
             return !isHidden && MemberOf(pc, source, name) is { } member ? IsTypeAssignable(pc, field.Type.ID, member.ID) : TakesNil(pc, field.Type.ID);
         });
     }

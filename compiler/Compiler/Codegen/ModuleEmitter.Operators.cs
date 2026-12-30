@@ -8,7 +8,7 @@ internal sealed partial class ModuleEmitter
     {
         var (left, right) = (binary.Left, binary.Right);
         if (binary.IsRange) return Call(_gen.GetRangeHelper(), LowerInOrder(new Operand(left), new Operand(right)));
-        if (binary.Extension != null) return Call(ResolveExtension(binary.Extension), LowerInOrder(new Operand(left), new Operand(right)));
+        if (binary.Extension != null) return LowerOperatorCall(binary, ResolveExtension(binary.Extension));
 
         switch (binary.Op)
         {
@@ -19,7 +19,8 @@ internal sealed partial class ModuleEmitter
         }
 
         if (IsConcatenation(binary)) return LowerConcatenation(binary);
-        if (OperatorTheTargetIgnores(binary) is { } metamethod) return LowerClassOperator(binary, metamethod);
+        if (binary.CallsOperatorDirectly) return LowerOperatorCall(binary, _gen.GetEqualityOperatorHelper());
+        if (OperatorTheTargetIgnores(binary) is { } metamethod) return LowerOperatorCall(binary, _gen.GetBinaryOperatorHelper(metamethod));
 
         if (binary.Op == BinaryOp.FloorDiv && !_gen.Features.HasFloorDiv)
         {
@@ -65,7 +66,7 @@ internal sealed partial class ModuleEmitter
         var metamethod = unary.Op switch
         {
             UnaryOp.Length when !_gen.Features.HasLengthMetamethod => "__len",
-            UnaryOp.BitwiseNot when _gen.Features.BitwiseStyle == BitwiseStyle.BitLib => "__bnot",
+            UnaryOp.BitwiseNot when _gen.Features.BitwiseStyle != BitwiseStyle.Operator => "__bnot",
             _ => null,
         };
         if (metamethod != null && DeclaresOperator(unary.Operand, metamethod))
@@ -258,11 +259,11 @@ internal sealed partial class ModuleEmitter
         var metamethod = binary.Op switch
         {
             BinaryOp.FloorDiv when !features.HasFloorDiv => "__idiv",
-            BinaryOp.BitwiseAnd when features.BitwiseStyle == BitwiseStyle.BitLib => "__band",
-            BinaryOp.BitwiseOr when features.BitwiseStyle == BitwiseStyle.BitLib => "__bor",
-            BinaryOp.BitwiseXor when features.BitwiseStyle == BitwiseStyle.BitLib => "__bxor",
-            BinaryOp.LShift when features.BitwiseStyle == BitwiseStyle.BitLib => "__shl",
-            BinaryOp.RShift when features.BitwiseStyle == BitwiseStyle.BitLib => "__shr",
+            BinaryOp.BitwiseAnd when features.BitwiseStyle != BitwiseStyle.Operator => "__band",
+            BinaryOp.BitwiseOr when features.BitwiseStyle != BitwiseStyle.Operator => "__bor",
+            BinaryOp.BitwiseXor when features.BitwiseStyle != BitwiseStyle.Operator => "__bxor",
+            BinaryOp.LShift when features.BitwiseStyle != BitwiseStyle.Operator => "__shl",
+            BinaryOp.RShift when features.BitwiseStyle != BitwiseStyle.Operator => "__shr",
             BinaryOp.Eq or BinaryOp.Neq when !features.EqualityCallsAnyOperand => "__eq",
             BinaryOp.Lt or BinaryOp.Gt when !features.OrderCallsAnyOperand => "__lt",
             BinaryOp.Lte or BinaryOp.Gte when !features.OrderCallsAnyOperand => "__le",
@@ -281,22 +282,26 @@ internal sealed partial class ModuleEmitter
         {
             UnionType union => union.Types.Any(Declares),
             ClassType classType => HasClassOperator(classType, metamethod),
+            TypeParameterType { ExtendsBound: { } bound } => ctx.Types.GetByID(bound, out var boundType) && Declares(boundType),
             _ => false,
         };
     }
 
-    private LuaCode LowerClassOperator(BinaryExpr binary, string metamethod)
+    /// <summary>
+    /// Writes an operator as a call of <paramref name="function"/> with its operands, which change
+    /// places for <c>&gt;</c> and <c>&gt;=</c>.
+    /// </summary>
+    private LuaCode LowerOperatorCall(BinaryExpr binary, string function)
     {
-        var helper = _gen.GetBinaryOperatorHelper(metamethod);
         var codes = LowerInOrder(new Operand(binary.Left), new Operand(binary.Right));
         if (binary.Op is not (BinaryOp.Gt or BinaryOp.Gte))
         {
-            var call = Call(helper, codes);
+            var call = Call(function, codes);
             return binary.Op == BinaryOp.Neq ? Negated(call) : call;
         }
 
         if (EffectsOf([binary.Left]).ConflictsWith(EffectsOf([binary.Right]))) codes = [Spill(codes[0]), Spill(codes[1])];
-        return Call(helper, codes[1], codes[0]);
+        return Call(function, codes[1], codes[0]);
     }
 
     /// <summary>
@@ -353,7 +358,7 @@ internal sealed partial class ModuleEmitter
             {
                 var codes = LowerInOrder([new Operand(call.Object, Precedence.Prefix), .. ArgumentsBeforeCallback(wait, call.Arguments)]);
                 var arguments = codes[1..];
-                if (call.ExtensionTargetType != null) return write([ExtensionFunction(call), codes[0], .. arguments]);
+                if (call.Extension != null) return write([ResolveExtension(call.Extension), codes[0], .. arguments]);
                 if (call.IsSuper && !CallsHostMethod(call)) return write([$"{_superClassName}.{CalledMethod(call)}", codes[0], .. arguments]);
 
                 var receiver = Repeatable(call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0]);

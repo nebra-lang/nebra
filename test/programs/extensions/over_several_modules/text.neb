@@ -1,0 +1,16 @@
+export class Shape
+    name: string = "text"
+end
+export extend string
+    function mark(): string return "<" .. self .. ">" end
+    get half(): number return #self / 2 end
+    operator //(size: number): string return string.sub(self, 1, size) end
+end
+extend string
+    function secret(): string return "text " .. self end
+    get level(): number return 1 end
+end
+export extend Shape
+    function title(): string return "text " .. self.name end
+end
+export function first(value: string): string return value:secret() .. value.level end

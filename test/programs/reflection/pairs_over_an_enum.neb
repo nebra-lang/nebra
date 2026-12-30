@@ -1,0 +1,7 @@
+--! [reflection]
+--! mode = "all"
+enum Color
+    Red
+end
+for name, value in pairs(Color) do print(name, value) end    --> Red	0
+print(reflect.Of(Color).name)    --> Color

@@ -241,13 +241,15 @@ print(box:describe(), box.square, Rectangle.unit():area())
 ```
 
 - Fields are declared as `name: type` without `local`. A `local` member is private, `protected` reaches subclasses.
-- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version.
+- `super(...)` must be the first statement of a derived constructor. `super:method(...)` calls the base version. `super` is no value, so accessors and fields are read through `self`, and a static function calls `Base.f()`.
+- One name per class stands for one kind of member, private and inherited ones included; after 0.5.25 anything else is an error. A method the base constructor calls is the overridden one, and runs before the fields of the subclass are set.
 - `override` is required to avoid a warning, and an error if the base has no method of that name. Up to 0.5.24 the types are not compared (verified): other parameter types add an overload next to the base method, and another return type breaks callers at runtime. Later versions report both, and `async` on only one of the two. If a subclass needs another signature, use another method name or composition.
 - Constructors may be overloaded. `sealed class` cannot be extended. `local constructor` allows creation only inside the class.
 - Under `strict_nil` every non-nullable field needs a default or an assignment on each constructor path.
-- Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods.
+- Declare metamethods with `operator`: `+ - * / // % ^ .. == < <= # & | ~ << >> [] []= ()`. Unary `-` and `~` take no parameter. Only `__tostring`, `__close`, `__gc`, `__pairs` and `__call` are written as methods. An operator belongs to its left operand, takes no `override`, and `>`, `>=` and `~=` follow from `<`, `<=` and `==`.
+- After 0.5.25 operators work on every target where the class of the operands is known. On `any`, Lua decides: 5.1 and LuaJIT ignore `#` and `__pairs` there, and nothing before 5.3 has `//` and bitwise metamethods. `__gc` never runs on 5.1 and LuaJIT.
 - Known bug up to 0.5.24, fixed in later versions (verified): `is`, `instanceof` and `match` type patterns return false for instances of a class that declares, or inherits from a class that declares, a getter or setter. Use a method such as `isSquare()` where the type is tested.
-- A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them.
+- A class and its methods cannot be replaced from outside. Use `extend` to add methods, getters or operators, and `export extend` to share them. After 0.5.25 `extend` may also name `string?`, `any[]`, `Box<any>` or `any`, and several modules may declare extensions of the same name.
 
 ## 7. Interfaces, contracts, enums, match
 
@@ -303,9 +305,10 @@ print(new Person():shout(), describe(State.Idle))
 ```
 
 - In interfaces `method` members are called with `:`, `function` members with `.`. Do not write `self` in the signature.
+- A class has to declare every field of its interfaces. After 0.5.25 one typed `T?` may be left out, as it may in a table.
 - A contract rejects additional fields, and `is` or `match` checks its rules at runtime. Classes cannot implement it. Rules: `@range @integer @length @nonEmpty @pattern`.
 - Enum members without values count from 0. Where the enum type is expected, `Idle` stands for `State.Idle`.
-- String enums also map values back to names, so `pairs` can yield additional entries.
+- An enum maps names to values only. For the other direction, fill a table with `pairs`, which yields each member once.
 - A match arm is `case pattern then`, ends at the next `case`, and the whole match has one `end`.
 
 ## 8. Generics and utility types
@@ -516,7 +519,9 @@ nanos world needs `import_statement = 'Package.Require(%s)'` and `import_extensi
 
 `[sides]` maps globs to `client`, `server` and `shared`. A shared file may only use shared symbols and modules. `import type` is allowed across sides. Mark declarations with `@side(server)`.
 
-Annotations such as `@name(args)` rewrite code at compile time. A custom one is a file `annotations/name.neb` exporting `annotation` (targets and params) and `apply(target, args)`. Annotation files are always 1-based. Prefer a function when it does the job.
+Annotations such as `@name(args)` rewrite code at compile time. A custom one is a file `annotations/name.neb` exporting `annotation` (targets and params) and `apply(target, args)`. `apply` returns the target, a list that takes its place, or `{}` to remove it; returning nothing is an error. Arguments are literals and tables of literals, never names. Annotation files are always 1-based and run on Lua 5.4 inside of the compiler. After 0.5.25 they are type-checked and know neither the `globals` of the project nor its packages. Prefer a function when it does the job.
+
+`@overrideIs("template")` on a `declare class` gives `is` and `instanceof` a test of the host; after 0.5.25 it also works on a `declare interface`, for that interface alone.
 
 ## 16. Diagnostics and fixes
 
@@ -549,6 +554,15 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E403B | field never initialized | default, constructor assignment or `T?` |
 | E403D | field not declared on the type | declare it, assign it in the same file, or use a map |
 | E4052 | member declared twice in an interface or struct type | remove one |
+| E4060 | member clashes with an inherited one of another kind, or is private there | rename it |
+| E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |
+| E4062 | interface `function` implemented by an instance method | write `method` in the interface |
+| E4063 | instance member read on the class itself | use an instance, or make it `static` |
+| E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
+| E4065 | two imported modules extend the type with the same name | import only one of them |
+| E4067 (warning) | `__gc` method on Lua 5.1 or LuaJIT, which never call it | a method the program calls itself |
+| E5008 | annotation argument is a name or a calculation | write a literal |
+| E500B, E500C | an annotation raised an error, or returned no valid node | the message names the line or the field |
 | E6002, E6003 | symbol or module of another side | move the code, or `import type` |
 
 One syntax error can cause several follow-up errors. Fix the one naming the actual token first and rebuild.

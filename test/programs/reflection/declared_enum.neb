@@ -1,0 +1,10 @@
+--! [reflection]
+--! mode = "all"
+declare enum HostE
+    A
+    B
+end
+declare class HostC
+    x: number
+end
+print("loaded")    --> loaded

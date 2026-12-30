@@ -98,14 +98,22 @@ public sealed class PassManager
     ];
 
     /// <summary>
-    /// Pipeline used by <see cref="ResolveAnnotationsPass"/> to sub-compile annotation definition files.
-    /// Skips <see cref="ResolveAnnotationsPass"/> and <see cref="ApplyAnnotationsPass"/> to prevent
-    /// recursive loading. Imports are resolved, so an annotation can share helper modules.
+    /// Pipeline used by <see cref="ResolveAnnotationsPass"/> to compile an annotation file and the
+    /// modules it imports. Such a file uses no annotations itself, and is checked like any other.
     /// </summary>
     public static readonly string[] AnnotationFilePipeline = [
         ResolveLibsPass.PassName,
+        CheckAnnotationFilePass.PassName,
         BindDeclarePass.PassName,
         ResolveImportsPass.PassName,
+        ResolveNamesPass.PassName,
+        ResolveTypeRefsPass.PassName,
+        CheckImmutabilityPass.PassName,
+        InferTypesPass.PassName,
+        CheckLabelsPass.PassName,
+        CheckDefinitionOrderPass.PassName,
+        ValidateGenericConstraintsPass.PassName,
+        DetectUnusedPass.PassName,
         CodegenPass.PassName
     ];
     

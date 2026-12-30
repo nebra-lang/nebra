@@ -1,0 +1,34 @@
+enum State
+    Idle
+    Running
+    Done
+end
+class Machine
+    protected state: State = State.Idle
+    static transitions: { [State]: State } = { [State.Idle] = State.Running, [State.Running] = State.Done }
+    get current(): State return self.state end
+    function advance(): boolean
+        local next = Machine.transitions[self.state]
+        if next == nil then return false end
+        self:leave(self.state)
+        self.state = next
+        return true
+    end
+    protected function leave(state: State): nil end
+end
+class Traced extends Machine
+    trace: State[] = {}
+    protected override function leave(state: State): nil
+        table.insert(self.trace, state)
+        super:leave(state)
+    end
+end
+local machine = new Traced()
+while machine:advance() do end
+print(machine.current == Done, #machine.trace, machine.trace[1] == State.Running)    --> true	2	true
+local label = match machine.current
+    case Idle then "idle"
+    case Running then "running"
+    case Done then "done"
+end
+print(label)    --> done

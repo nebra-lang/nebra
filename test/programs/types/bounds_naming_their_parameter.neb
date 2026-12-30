@@ -1,0 +1,45 @@
+interface Comparable<T>
+    method compare(other: T): number
+end
+class Version implements Comparable<Version>
+    n: number = 1
+    function compare(other: Version): number return self.n - other.n end
+end
+class Other implements Comparable<Version>
+    function compare(other: Version): number return other.n end
+end
+class Plain end
+class Ordered<T extends Comparable<T>>
+    items: T[] = {}
+    function add(item: T): Ordered<T>
+        table.insert(self.items, item)
+        table.sort(self.items, function(a, b) return a:compare(b) < 0 end)
+        return self
+    end
+end
+local function largest<T extends Comparable<T>>(first: T, second: T): T
+    return first:compare(second) > 0 and first or second
+end
+print(largest(new Version(), new Version()).n)    --> 1
+local list: Ordered<Version> = new Ordered()
+print(#list:add(new Version()).items)    --> 1
+abstract class Entity<Self extends Entity<Self>>
+    abstract function me(): Self
+end
+class Player extends Entity<Player>
+    override function me(): Player return self end
+end
+local function id<E extends Entity<E>>(entity: E): E return entity:me() end
+print(id(new Player()) is Player)    --> true
+class Link<T>
+    target: T?
+end
+class Left extends Link<Right> end
+class Right extends Link<Left> end
+local function connect<A extends Link<B>, B extends Link<A>>(a: A, b: B): nil
+    a.target = b
+    b.target = a
+end
+local left, right = new Left(), new Right()
+connect(left, right)
+print(left.target == right, right.target == left)    --> true	true

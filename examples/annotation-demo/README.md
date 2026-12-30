@@ -28,9 +28,8 @@ index_base = 1
 `annotations = […]` tells the compiler which directories to scan for
 annotation definitions. Every `.neb` file in there that exports
 `annotation = { … }` and an `apply` function becomes available as `@name`
-project-wide. `index_base = 1` aligns Nebra array indexing with Lua's
-native 1-based indexing so the `apply` hook can write `target.namePath[1]`
-without surprises (the IR helpers run inside a stock Lua sandbox).
+project-wide. Annotation files always count from 1, whatever `index_base` the
+project uses, so the `apply` hook writes `target.namePath[1]` for the first name.
 
 ## How `@log` works
 

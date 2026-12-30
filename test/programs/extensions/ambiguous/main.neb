@@ -1,0 +1,15 @@
+--! [rules]
+--! strict_nil = true
+import "./first"
+import "./second"
+extend string
+    function own(): string return "own " .. self end
+    function own(): string return self end           --!! E200F
+end
+extend any
+    operator +(other: any): any return other end     --!! E2022
+end
+print(("x"):own())
+print(("x"):trim())                                  --!! E4065
+local text: string? = nil
+print(text:own())                                    --!! E2006

@@ -45,7 +45,8 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private List<string> _declaredFirst = [];
     private readonly HashSet<SymID> _declaredByLoop = [];
     private readonly Dictionary<SymID, string> _renamed = [];
-    private readonly HashSet<string> _boundExtensions = [];
+    private readonly HashSet<ExtensionMethodNode> _boundExtensions = [];
+    private readonly Dictionary<ExtensionMethodNode, string> _extensionNames = [];
     private FunctionContext _function = new();
     private int _blockDepth;
     private bool _isLast;
@@ -185,7 +186,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
 
     private string Binding(ExtensionMethodNode extension, string keyword = "")
     {
-        return Binding(extension.LuaName, keyword, _mentionedExtensions.Contains(extension), isDeclared: false);
+        return Binding(EmittedName(extension), keyword, _mentionedExtensions.Contains(extension), isDeclared: false);
     }
 
     private string Binding(string name, string keyword, bool isMentioned, bool isDeclared)
@@ -539,7 +540,22 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     private string ResolveExtension(ExtensionMethodNode extension)
     {
         _mentionedExtensions.Add(extension);
-        return extension.LuaName;
+        return EmittedName(extension);
+    }
+
+    /// <summary>
+    /// The name of the function holding <paramref name="extension"/> in this file. Two modules may
+    /// have members of the same name, one of which is then bound to another one here.
+    /// </summary>
+    private string EmittedName(ExtensionMethodNode extension)
+    {
+        if (_extensionNames.Count == 0)
+        {
+            foreach (var own in file.Hir.Body.OfType<ExtendDecl>().SelectMany(extend => extend.Methods)) _extensionNames[own] = own.LuaName;
+        }
+
+        if (_extensionNames.TryGetValue(extension, out var name)) return name;
+        return _extensionNames[extension] = extension.IsGlobal || !_extensionNames.ContainsValue(extension.LuaName) ? extension.LuaName : _gen.FreshTemp(extension.LuaName + "_");
     }
 
     /// <summary>The name <paramref name="name"/> carries in the generated code.</summary>

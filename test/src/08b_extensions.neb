@@ -25,6 +25,11 @@ export extend number
     end
 end
 
+--- The Lua behind the module `08_interfaces` declares, there to be imported and never called.
+package.preload["generated-shape"] = function(): any
+    return {}
+end
+
 export function extensionsLoaded(): boolean
     return true
 end

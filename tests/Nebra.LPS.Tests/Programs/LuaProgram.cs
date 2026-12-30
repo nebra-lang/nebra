@@ -106,12 +106,12 @@ internal sealed partial class LuaProgram
         Directory.CreateDirectory(sources);
         foreach (var (name, source) in _files)
         {
-            var path = Path.Combine(sources, name);
+            var path = Path.Combine(IsAnnotation(name) ? root : sources, name);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, source);
         }
 
-        foreach (var (name, source) in _files.Where(entry => !entry.Name.EndsWith(".d.neb", StringComparison.Ordinal)))
+        foreach (var (name, source) in _files.Where(entry => !entry.Name.EndsWith(".d.neb", StringComparison.Ordinal) && !IsAnnotation(entry.Name)))
             compiler.AddSource(Path.Combine(sources, name), source);
         if (!compiler.Compile()) return compiler;
 
@@ -124,6 +124,9 @@ internal sealed partial class LuaProgram
 
         return compiler;
     }
+
+    /// <summary>Whether the file defines an annotation, which belongs beside the sources: the compiler runs it.</summary>
+    private static bool IsAnnotation(string name) => name.StartsWith("annotations" + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
     private IEnumerable<string> ExpectedOutput()
     {

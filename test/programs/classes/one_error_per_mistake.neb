@@ -1,0 +1,16 @@
+class A
+    static function s(): nil end
+end
+A:s()    --!! E4064
+local a = new A()
+a:s()    --!! E4064
+A.new = nil    --!! E4035
+A.new = function(x) return x.y end    --!! E4035
+local x = new Missing()    --!! E1002
+class B
+    operator +<T>(other: T): T return other end    --!! E4032
+    constructor<T>(value: T) end    --!! E4032
+end
+extend A
+    operator -<T>(other: T): T return other end    --!! E4032
+end

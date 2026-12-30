@@ -11,9 +11,14 @@ internal sealed partial class ModuleEmitter
 
     /// <summary>
     /// The name a module exports the default <paramref name="method"/> of an interface by, for
-    /// classes elsewhere that cannot hold a copy of its body.
+    /// classes elsewhere that cannot hold a copy of its body. Overloads after the first are
+    /// numbered in the order the interface declares <paramref name="methods"/> in.
     /// </summary>
-    public static string DefaultExportName(string interfaceName, string method) => $"__default_{interfaceName}_{method}";
+    public static string DefaultExportName(string interfaceName, IEnumerable<InterfaceMethodNode> methods, InterfaceMethodNode method)
+    {
+        var position = methods.Where(candidate => candidate.Name.Name == method.Name.Name).ToList().IndexOf(method);
+        return $"__default_{interfaceName}_{method.Name.Name}" + (position > 0 ? $"_{position + 1}" : "");
+    }
 
     /// <summary>
     /// The default methods the module exports beside the names the source does: those of its
@@ -35,7 +40,7 @@ internal sealed partial class ModuleEmitter
         return declared.Where(declaration => offered.Contains(declaration.Name))
             .SelectMany(declaration => declaration.Methods
                 .Where(method => method.IsDefault && (ctx.Config.GenerateDeclarations || !StandsAlone(file, method)))
-                .Select(method => new DefaultExport(DefaultExportName(declaration.Name.Name, method.Name.Name), method)))
+                .Select(method => new DefaultExport(DefaultExportName(declaration.Name.Name, declaration.Methods, method), method)))
             .DistinctBy(export => export.Name)
             .ToList();
     }
@@ -45,31 +50,35 @@ internal sealed partial class ModuleEmitter
         foreach (var export in _defaultExports)
         {
             EmitFunction($"local function {_gen.InternalName(export.Name)}", export.Method.Parameters, export.Method.Body!, export.Method.ReturnStmt,
-                export.Method.IsAsync, hasSelf: true);
+                export.Method.IsAsync, hasSelf: export.Method.IsMethod);
         }
     }
 
     /// <summary>
-    /// Gives a class a default method of an interface: a copy of its body, or, when the body needs
-    /// something of the file it stands in or is compiled elsewhere, a call of the function the
-    /// module of the interface exports. The module is loaded with the first call, as the two may
-    /// import one another.
+    /// Gives a class a default method of an interface under <paramref name="name"/>: a copy of its
+    /// body, or, when the body needs something of the file it stands in or is compiled elsewhere, a
+    /// call of the function the module of the interface exports. The module is loaded with the
+    /// first call, as the two may import one another.
     /// </summary>
-    private void EmitDefaultMethod(EmittedClass current, string method, InterfaceMethodNode node)
+    private void EmitDefaultMethod(EmittedClass current, InheritedDefault inherited, string name)
     {
-        if (ExportedDefaultOf(current, method, node) is not var (module, name))
+        var node = inherited.Method;
+        var separator = inherited.IsStatic ? "." : ":";
+        if (ExportedDefaultOf(inherited) is not var (module, exported))
         {
-            EmitFunction($"function {current.Name}:{method}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync);
+            EmitFunction($"function {current.Name}{separator}{name}", node.Parameters, node.Body ?? [], node.ReturnStmt, node.IsAsync);
             return;
         }
 
-        _gen.WriteStatement($"function {current.Name}:{method}(...) return {_gen.ImportExpression(module)}.{name}(self, ...) end");
+        var arguments = inherited.IsStatic ? "..." : "self, ...";
+        _gen.WriteStatement($"function {current.Name}{separator}{name}(...) return {_gen.ImportExpression(module)}.{exported}({arguments}) end");
     }
 
-    private (string Module, string Name)? ExportedDefaultOf(EmittedClass current, string method, InterfaceMethodNode node)
+    private (string Module, string Name)? ExportedDefaultOf(InheritedDefault inherited)
     {
+        var node = inherited.Method;
         var declaringFile = node.Name.Span.File;
-        if (declaringFile == file.Filename) return null;
+        if (declaringFile == null || declaringFile == file.Filename) return null;
 
         if (BuiltinAnnotations.ExtractCompiled(node.Annotations) is { } compiled)
         {
@@ -82,8 +91,7 @@ internal sealed partial class ModuleEmitter
         if (ctx.Pkgs.SelectMany(package => package.Files).FirstOrDefault(candidate => candidate.Filename == declaringFile) is not { } source) return null;
         if (StandsAlone(source, node) || new ModuleNames(ctx).PathOf(declaringFile, file.Filename!) is not { } path) return null;
 
-        var owner = IR.Type.ImplementedInterfaces(current.Type!).FirstOrDefault(implemented => implemented.DefaultMethodNodes.GetValueOrDefault(method) == node);
-        return owner == null ? null : (path, DefaultExportName(owner.Name, method));
+        return (path, DefaultExportName(inherited.Contract.Name, inherited.Contract.MethodOverloadNodes[node.Name.Name], node));
     }
 
     /// <summary>

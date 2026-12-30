@@ -6,6 +6,9 @@ namespace Nebra.Compiler.Passes;
 
 public sealed partial class InferTypesPass
 {
+    /// <summary>The names given to the Lua functions of extension members, each with the module holding it.</summary>
+    private readonly HashSet<(string Module, string Name)> _extensionNames = [];
+
     private static readonly Dictionary<string, string> OperatorSymbols = new(StringComparer.Ordinal)
     {
         ["__add"] = "+", ["__sub"] = "-", ["__mul"] = "*", ["__div"] = "/", ["__idiv"] = "//",
@@ -35,10 +38,13 @@ public sealed partial class InferTypesPass
         var target = ResolveExtendTarget(pc, ed);
         if (target == null) return;
 
+        if (!pc.Types.ExtendedTypes.Contains(target)) pc.Types.ExtendedTypes.Add(target);
+        var scope = module?.ModuleName.Name ?? pc.File?.Filename ?? "";
         foreach (var member in ed.Methods)
         {
             member.Signature = ExtensionSignature(pc, target, member);
-            member.LuaName = ExtensionLuaName(target, member);
+            member.Target = target;
+            member.LuaName = UniqueExtensionName(scope, ExtensionLuaName(target, member));
             member.DeclaringFile = pc.File?.Filename;
             member.DeclaringModule = module;
             member.IsExported = ed.IsExported || module != null;
@@ -46,63 +52,108 @@ public sealed partial class InferTypesPass
 
             if (member.Kind != ExtensionMemberKind.Operator && target is not TableMapType && HasOwnMember(target, member.Name.Name))
                 pc.Diag.Report(member.Name.Span, DiagnosticCode.WarnShadowedExtension, member.Name.Name, TypeName(pc, target.ID));
+            if (member.Kind == ExtensionMemberKind.Getter)
+                ReportAccessorParameters(pc, AccessorKind.Getter, member.Name, member.Parameters);
+            if (member.Kind == ExtensionMemberKind.Operator && !IsAllowedOperator(pc, target, member)) continue;
 
-            switch (member.Kind)
-            {
-                case ExtensionMemberKind.Method:
-                    if (!IsNewExtension(pc, target, member, target.ExtensionMethods.ContainsKey(member.Name.Name))) break;
-                    target.ExtensionMethods[member.Name.Name] = member.Signature;
-                    target.ExtensionMethodNodes[member.Name.Name] = member;
-                    break;
-                case ExtensionMemberKind.Getter:
-                    ReportAccessorParameters(pc, AccessorKind.Getter, member.Name, member.Parameters);
-                    if (!IsNewExtension(pc, target, member, target.ExtensionGetters.ContainsKey(member.Name.Name))) break;
-                    target.ExtensionGetters[member.Name.Name] = member;
-                    break;
-                case ExtensionMemberKind.Operator:
-                    RegisterExtensionOperator(pc, target, member);
-                    break;
-            }
+            if (target.Extensions.Any(other => IsSameExtension(other, member) && SharesScope(other, member)))
+                pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateExtension, ExtensionLabel(member), TypeName(pc, target.ID));
+            else
+                target.Extensions.Add(member);
         }
     }
 
-    private bool IsNewExtension(PassContext pc, Type target, ExtensionMethodNode member, bool exists)
+    /// <summary>
+    /// <paramref name="name"/>, or with a number behind it when another extension member of the same
+    /// module has it already: the getter <c>hour</c> and the method <c>get_hour</c> read alike.
+    /// </summary>
+    private string UniqueExtensionName(string scope, string name)
     {
-        if (!exists) return true;
-
-        pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateExtension, member.Name.Name, TypeName(pc, target.ID));
-        return false;
+        var unique = name;
+        for (var number = 2; !_extensionNames.Add((scope, unique)); number++) unique = $"{name}_{number}";
+        return unique;
     }
 
-    private void RegisterExtensionOperator(PassContext pc, Type target, ExtensionMethodNode member)
+    /// <summary>Whether two extension members of one type are the same to a use: of one name, or an operator with the same operands.</summary>
+    private static bool IsSameExtension(ExtensionMethodNode first, ExtensionMethodNode second)
+    {
+        return first.Name.Name == second.Name.Name
+            && first.Kind == ExtensionMemberKind.Operator == (second.Kind == ExtensionMemberKind.Operator)
+            && (first.Kind != ExtensionMemberKind.Operator
+                || OverloadSignature.Suffix(first.Signature!, true) == OverloadSignature.Suffix(second.Signature!, true));
+    }
+
+    /// <summary>
+    /// Whether two extension members are declared for the same uses, by one module or both for
+    /// everyone. Those of different modules may be the same, since each only counts in its own
+    /// module and those importing it.
+    /// </summary>
+    private static bool SharesScope(ExtensionMethodNode first, ExtensionMethodNode second)
+    {
+        if (first.IsGlobal || second.IsGlobal) return first.IsGlobal && second.IsGlobal;
+        if (first.DeclaringModule != second.DeclaringModule) return false;
+        return first.DeclaringFile == null || second.DeclaringFile == null || IsSameFile(first.DeclaringFile, second.DeclaringFile);
+    }
+
+    private static string ExtensionLabel(ExtensionMethodNode member) =>
+        member.Kind == ExtensionMemberKind.Operator ? "operator " + OperatorSymbol(member.Name.Name) : member.Name.Name;
+
+    /// <summary>Reports an operator Lua or the class itself already has for the extended type.</summary>
+    private bool IsAllowedOperator(PassContext pc, Type target, ExtensionMethodNode member)
     {
         var metamethod = member.Name.Name;
         if (!member.IsGlobal && member.DeclaringModule == null)
             ReportOperatorReturns(pc, metamethod, member.ReturnType, member.Signature!.ReturnType);
         var operand = member.Signature!.ParamTypes.Count > 1 ? member.Signature.ParamTypes[1] : null;
-        var symbol = OperatorSymbols.GetValueOrDefault(metamethod, metamethod);
-        if (ReplacesBuiltInOperator(target, metamethod, operand))
-        {
-            pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrExtensionReplacesOperator,
-                TypeName(pc, target.ID), symbol, operand == null ? "no operand" : TypeName(pc, operand.ID));
-            return;
-        }
+        if (!ReplacesBuiltInOperator(target, metamethod, operand)) return true;
 
-        if (!target.ExtensionOperators.TryGetValue(metamethod, out var overloads))
-        {
-            overloads = [];
-            target.ExtensionOperators[metamethod] = overloads;
-        }
-
-        var suffix = OverloadSignature.Suffix(member.Signature, true);
-        if (overloads.Any(overload => OverloadSignature.Suffix(overload.Signature!, true) == suffix))
-        {
-            pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrDuplicateExtension, "operator " + symbol, TypeName(pc, target.ID));
-            return;
-        }
-
-        overloads.Add(member);
+        pc.Diag.Report(member.Name.Span, DiagnosticCode.ErrExtensionReplacesOperator,
+            TypeName(pc, target.ID), OperatorSymbol(metamethod), operand == null ? "no operand" : TypeName(pc, operand.ID));
+        return false;
     }
+
+    /// <summary>
+    /// The extension member <paramref name="name"/> a value of type <paramref name="receiver"/> has
+    /// in the current file: the nearest one the file declares or imports, its own first, else one it
+    /// cannot use, which <see cref="UseExtension"/> reports.
+    /// </summary>
+    private static ExtensionMethodNode? FindExtension(PassContext pc, Type receiver, ExtensionMemberKind kind, string name,
+        Func<ExtensionMethodNode, bool>? fits = null)
+    {
+        ExtensionMethodNode? imported = null, hidden = null;
+        foreach (var member in TypeExtensions.Of(receiver, pc.Types))
+        {
+            if (member.Kind != kind || member.Name.Name != name || (fits != null && !fits(member))) continue;
+            if (imported != null && imported.Target != member.Target) break;
+            if (IsOwnExtension(pc, member)) return member;
+            if (IsUsableHere(pc, member)) imported ??= member;
+            else hidden ??= member;
+        }
+
+        return imported ?? hidden;
+    }
+
+    /// <summary>
+    /// The extension member of a value that may be <c>nil</c>, when the extended type takes
+    /// <c>nil</c> and the type without it has no member of that name.
+    /// </summary>
+    private ExtensionMethodNode? FindNullableExtension(PassContext pc, TypID receiver, ExtensionMemberKind kind, string name)
+    {
+        if (pc.Types.ExtendedTypes.Count == 0 || !IsNullable(pc, receiver)) return null;
+        if (!pc.Types.GetByID(receiver, out var type) || type is not UnionType) return null;
+        if (pc.Types.GetByID(MemberTypeOf(pc, StripNil(pc, receiver)), out var present) && HasOwnMember(present, name)) return null;
+
+        return FindExtension(pc, type, kind, name);
+    }
+
+    private static bool IsUsableHere(PassContext pc, ExtensionMethodNode member)
+    {
+        if (IsOwnExtension(pc, member) || member.IsGlobal) return true;
+        return member.IsExported && ImportsExtension(pc, member);
+    }
+
+    private static bool IsOwnExtension(PassContext pc, ExtensionMethodNode member) =>
+        member.DeclaringFile == null || pc.File?.Filename == null || (member.DeclaringModule == null && IsSameFile(member.DeclaringFile, pc.File.Filename));
 
     /// <summary>The signature of an extension member, with the extended type as its first parameter <c>self</c>.</summary>
     private FunctionType ExtensionSignature(PassContext pc, Type target, ExtensionMethodNode member)
@@ -154,6 +205,9 @@ public sealed partial class InferTypesPass
             return false;
         }
 
+        if (target.Kind == TypeKind.PrimitiveAny) return true;
+        if (target is UnionType union) return union.Types.Any(member => member.Kind != TypeKind.PrimitiveNil && ReplacesBuiltInOperator(member, metamethod, operand));
+
         var number = target.Kind == TypeKind.PrimitiveNumber;
         var text = target.Kind == TypeKind.PrimitiveString;
         var table = target.Kind is TypeKind.TableArray or TypeKind.TableMap or TypeKind.Struct or TypeKind.Tuple;
@@ -202,15 +256,15 @@ public sealed partial class InferTypesPass
     {
         if (pc.File?.Filename is not { } filename) return;
 
-        var display = member.Kind == ExtensionMemberKind.Operator
-            ? "operator " + OperatorSymbols.GetValueOrDefault(member.Name.Name, member.Name.Name)
-            : member.Name.Name;
-        if (!member.IsGlobal && member.DeclaringFile != null && !IsSameFile(member.DeclaringFile, filename))
+        if (!IsUsableHere(pc, member))
         {
-            if (!member.IsExported)
-                pc.Diag.Report(span, DiagnosticCode.ErrExtensionNotExported, display, TypeName(pc, target.ID), ModuleLabel(pc, member));
-            else if (!ImportsExtension(pc, member))
-                pc.Diag.Report(span, DiagnosticCode.ErrExtensionNotImported, display, TypeName(pc, target.ID), ModuleLabel(pc, member));
+            pc.Diag.Report(span, member.IsExported ? DiagnosticCode.ErrExtensionNotImported : DiagnosticCode.ErrExtensionNotExported,
+                ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member));
+        }
+        else if (!IsOwnExtension(pc, member) && !member.IsGlobal
+            && member.Target!.Extensions.Find(other => other != member && IsSameExtension(other, member) && IsUsableHere(pc, other)) is { } other)
+        {
+            pc.Diag.Report(span, DiagnosticCode.ErrAmbiguousExtension, ExtensionLabel(member), TypeName(pc, target.ID), ModuleLabel(pc, member), ModuleLabel(pc, other));
         }
 
         var key = UsedExtensionsKey(filename);
@@ -264,15 +318,26 @@ public sealed partial class InferTypesPass
     private bool TryExtensionGetter(PassContext pc, DotAccessExpr dot, Type baseType, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
-        if (baseType.Kind == TypeKind.PrimitiveAny || HasOwnMember(baseType, dot.FieldName.Name)) return false;
+        if (pc.Types.ExtendedTypes.Count == 0 || HasOwnMember(baseType, dot.FieldName.Name)) return false;
+        if (FindExtension(pc, baseType, ExtensionMemberKind.Getter, dot.FieldName.Name) is not { } getter) return false;
 
-        var getter = Type.ResolveExtensionGetter(baseType, dot.FieldName.Name, pc.Types.PrimFunction);
-        if (getter?.Signature == null) return false;
-
-        UseExtension(pc, getter, dot.FieldName.Span, baseType);
-        dot.Extension = getter;
-        result = getter.Signature.ReturnType.ID;
+        result = UseGetter(pc, dot, getter, baseType);
         return true;
+    }
+
+    private TypID UseGetter(PassContext pc, DotAccessExpr dot, ExtensionMethodNode getter, Type receiver)
+    {
+        UseExtension(pc, getter, dot.FieldName.Span, receiver);
+        dot.Extension = getter;
+        return getter.Signature!.ReturnType.ID;
+    }
+
+    /// <summary>Types <paramref name="call"/> as a call of <paramref name="extension"/>, which lowers to a plain call with the receiver first.</summary>
+    private TypID InferExtensionCall(PassContext pc, MethodCallExpr call, ExtensionMethodNode extension, TypID receiver, CallArguments arguments, bool isAwaited, out CheckedCall? called)
+    {
+        call.Extension = extension;
+        UseExtension(pc, extension, call.MethodName.Span, GetType(pc, receiver));
+        return CompleteCall(pc, extension.Signature!, arguments.WithReceiver(receiver), isAwaited, out called);
     }
 
     private static bool HasOwnMember(Type type, string name)
@@ -303,22 +368,23 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types <paramref name="bin"/> as a call of an extension operator of the left operand's type
-    /// whose operand takes the right one.
+    /// whose operand takes the right one. <c>a &gt; b</c> is <c>b &lt; a</c>, so there the operands
+    /// change places.
     /// </summary>
     private bool TryExtensionOperator(PassContext pc, BinaryExpr bin, TypID left, TypID right, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
+        if (bin.Op is BinaryOp.Gt or BinaryOp.Gte) (left, right) = (right, left);
         var metamethod = BinaryOpToMetamethod(bin.Op);
         if (metamethod == null || !pc.Types.GetByID(left, out var leftType) || leftType.Kind == TypeKind.PrimitiveAny) return false;
 
-        var extension = Type.ResolveExtensionOperators(leftType, metamethod, pc.Types.PrimFunction)
-            .FirstOrDefault(candidate => candidate.Signature!.ParamTypes.Count == 2
-                && IsTypeAssignable(pc, candidate.Signature.ParamTypes[1].ID, right));
+        var extension = FindExtension(pc, leftType, ExtensionMemberKind.Operator, metamethod,
+            candidate => candidate.Signature!.ParamTypes.Count == 2 && IsTypeAssignable(pc, candidate.Signature.ParamTypes[1].ID, right));
         if (extension == null) return false;
 
         UseExtension(pc, extension, bin.Span, leftType);
         bin.Extension = extension;
-        result = extension.Signature!.ReturnType.ID;
+        result = bin.Op == BinaryOp.Neq ? pc.Types.PrimBool.ID : extension.Signature!.ReturnType.ID;
         return true;
     }
 
@@ -329,8 +395,7 @@ public sealed partial class InferTypesPass
         var metamethod = UnaryOpToMetamethod(un.Op);
         if (metamethod == null || !pc.Types.GetByID(operand, out var operandType) || operandType.Kind == TypeKind.PrimitiveAny) return false;
 
-        var extension = Type.ResolveExtensionOperators(operandType, metamethod, pc.Types.PrimFunction)
-            .FirstOrDefault(candidate => candidate.Signature!.ParamTypes.Count == 1);
+        var extension = FindExtension(pc, operandType, ExtensionMemberKind.Operator, metamethod, candidate => candidate.Signature!.ParamTypes.Count == 1);
         if (extension == null) return false;
 
         UseExtension(pc, extension, un.Span, operandType);

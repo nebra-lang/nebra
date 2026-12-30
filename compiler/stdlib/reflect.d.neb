@@ -21,6 +21,8 @@
 ---   "variadic"   element
 ---   "tuple"      elements
 ---   "function"   params, returns
+---   "struct"     fields         (a table type such as `{ x: number }`)
+---   "literal"    literal        (the value a type such as `"left"` stands for)
 declare interface TypeDesc
     kind: string
     name: string?
@@ -32,6 +34,8 @@ declare interface TypeDesc
     elements: TypeDesc[]?
     params: TypeDesc[]?
     returns: TypeDesc?
+    fields: FieldInfo[]?
+    literal: any
 end
 
 --- An annotation preserved for runtime inspection. `args` is a plain table that
@@ -41,7 +45,8 @@ declare interface AnnotationInfo
     args: any
 end
 
---- A parameter of a reflected function or method.
+--- A parameter of a reflected function or method. What a function takes with `...` is
+--- its last parameter, named `...` and of the kind `variadic`.
 declare interface ParamInfo
     name: string
     type: TypeDesc
@@ -69,7 +74,9 @@ declare interface MethodInfo
 end
 
 --- Registry entry for a class. `ref` is the live class table (call `.new` on it,
---- or use reflect.create). `base` and `interfaces` hold registry ids.
+--- or use reflect.create). `base` and `interfaces` hold registry ids. `fields` lists
+--- the fields of an instance, without the private and the static ones, and `methods`
+--- all methods that are not private.
 declare interface ClassInfo
     kind: string
     name: string
@@ -109,7 +116,8 @@ declare interface EnumInfo
 end
 
 --- Registry entry for a top-level function. `ref` is the live function; call it
---- directly or via reflect.invoke.
+--- directly or via reflect.invoke. Overloads share one entry: it describes the first
+--- of them, and `ref` picks the one that fits its arguments.
 declare interface FunctionInfo
     kind: string
     name: string

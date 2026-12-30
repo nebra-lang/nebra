@@ -21,6 +21,8 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
     /// </summary>
     private string? _selfUnavailableIn;
 
+    private const string DefaultOfField = "the default value of a field";
+
     public override bool Run(PassContext context)
     {
         if (context.Pkg == null || context.File == null) return false;
@@ -53,13 +55,21 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
                 break;
             case InterfaceDecl declaration:
                 foreach (var extended in declaration.BaseInterfaces) ResolveName(extended, declaration.ID);
-                break;
+                ResolveMembers(declaration, "a 'function' member, which is called with '.'",
+                    declaration.Methods.Where(method => !method.IsMethod).Select(method => (method.Body ?? [], method.ReturnStmt)));
+                return;
             case ClassDecl declaration:
                 ResolveClass(declaration);
                 return;
             case NameExpr use:
                 ResolveValue(use);
                 break;
+            case MethodCallExpr { IsSuper: true, Object: NameExpr receiver } call when Lookup(receiver.Name, call.ID).Count == 0:
+                _context.Diag.ReportWithHelp(call.Span, DiagnosticCode.ErrSuperMethodWithoutBase,
+                    _selfUnavailableIn == null ? null : $"there is no instance in {_selfUnavailableIn}; call a function of the base class by its name, such as `Base.{call.MethodName.Name}()`",
+                    null, call.MethodName.Name);
+                foreach (var argument in call.Arguments) Resolve(argument);
+                return;
             case NewExpr creation:
                 ResolveName(creation.ClassName, creation.ID);
                 RejectTypeImport(creation.ClassName);
@@ -78,13 +88,22 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         if (declaration.BaseClass != null) ResolveName(declaration.BaseClass, declaration.ID);
         foreach (var implemented in declaration.Interfaces) ResolveName(implemented, declaration.ID);
 
-        var staticBodies = declaration.Methods.Where(method => method.IsStatic)
-            .SelectMany(method => method.ReturnStmt == null ? method.Body : method.Body.Append(method.ReturnStmt))
-            .ToHashSet<Node>();
+        ResolveMembers(declaration, "a static function", declaration.Methods.Where(method => method.IsStatic).Select(method => (method.Body, method.ReturnStmt)));
+    }
+
+    /// <summary>
+    /// Resolves the members of a class or interface. Those with <paramref name="bodiesWithoutSelf"/>
+    /// have no instance, and <paramref name="kind"/> says what they are when one uses <c>self</c>.
+    /// The default value of a field has none either, as it is evaluated before there is one.
+    /// </summary>
+    private void ResolveMembers(Decl declaration, string kind, IEnumerable<(List<Stmt> Body, ReturnStmt? Return)> bodiesWithoutSelf)
+    {
+        var withoutSelf = bodiesWithoutSelf.SelectMany(function => function.Return == null ? function.Body : function.Body.Append(function.Return)).ToHashSet<Node>();
+        var defaults = declaration is ClassDecl classDecl ? classDecl.Fields.Select(field => field.DefaultValue).ToHashSet<Node?>() : [];
         var enclosing = _selfUnavailableIn;
         foreach (var child in NodeTree.Children(declaration))
         {
-            _selfUnavailableIn = staticBodies.Contains(child) ? "a static function" : null;
+            _selfUnavailableIn = withoutSelf.Contains(child) ? kind : defaults.Contains(child) ? DefaultOfField : null;
             Resolve(child);
         }
 
@@ -124,7 +143,8 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         }
         else if (name.Name == "self" && _selfUnavailableIn != null)
         {
-            _context.Diag.Report(name.Span, DiagnosticCode.ErrSelfOutsideInstance, _selfUnavailableIn);
+            _context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrSelfOutsideInstance,
+                _selfUnavailableIn == DefaultOfField ? "give the field its value in the constructor" : null, null, _selfUnavailableIn);
         }
         else
         {
@@ -142,6 +162,12 @@ public sealed class ResolveNamesPass() : Pass(PassName, PassScope.PerFile)
         {
             context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol,
                 $"the local '{name.Name}' of line {local.Span.StartLn} can only be used after its declaration", null, name.Name);
+            return;
+        }
+
+        if (name.Name == "this")
+        {
+            context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrUndeclaredSymbol, "a method reaches its instance through 'self'", null, name.Name);
             return;
         }
 

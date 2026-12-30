@@ -93,7 +93,8 @@ public sealed class DiagnosticsBag
         Add(new Diagnostic(data.Level, data.Category, code, message, span, help, notes));
     }
 
-    private void Add(Diagnostic diagnostic)
+    /// <summary>Adds a diagnostic another bag collected.</summary>
+    public void Add(Diagnostic diagnostic)
     {
         var span = diagnostic.Span;
         if (!_reported.TryAdd((diagnostic.Code, span.File, span.StartLn, span.StartCol, diagnostic.Message), diagnostic)) return;

@@ -1,0 +1,30 @@
+--! annotations = ["annotations"]
+--! [reflection]
+--! mode = "all"
+import { Property, Signal } from "core/signal"
+import { Behaviour, Component, registry } from "core/registry"
+import { Spin, Jump, reset } from "parts/movement"
+
+for id, priority in pairs(registry) do print(id, priority) end
+--> spin	5
+--> jump	0
+
+local parts = registry:build()
+print(#parts, Behaviour.count())    --> 2	2
+for _, part in ipairs(parts) do part:update(1) end
+--> angle	90
+--> jump: tick	3
+--> angle	180
+for _, part in ipairs(parts) do print(part:describe()) end
+--> spin!
+--> jumping SPIN
+
+local jump = parts[1]
+if jump is Jump then
+    print(jump.age, jump.angle.value, reset(jump), jump.angle.value)
+end
+--> call reset	0
+--> angle	0
+--> 1	180	3	0
+
+local signal: Signal<string> = new Signal()

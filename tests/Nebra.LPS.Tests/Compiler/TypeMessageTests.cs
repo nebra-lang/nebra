@@ -26,7 +26,7 @@ public sealed class TypeMessageTests
     }
 
     [Theory]
-    [InlineData("print(counter:create())\n", "type 'Counter' has no method 'create'", "'create' is static, call it as 'Counter.create()'")]
+    [InlineData("print(counter:create())\n", "'create' of 'Counter' is declared with 'static' and receives no 'self', so it is called with '.'", "write 'counter.create(...)'")]
     [InlineData("print(counter:setp())\n", "type 'Counter' has no method 'setp'", "check the method name for a typo, or add it to 'Counter' with an 'extend Counter ... end' block")]
     [InlineData("print(Counter.step(), counter)\n", "'step' is a method of the objects of 'Counter', not of the class", "call it on an object, as in 'object:step()', or declare it 'static function step()'")]
     public void AWrongCallOfAMethodIsExplained(string source, string message, string help)

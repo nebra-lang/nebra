@@ -152,8 +152,8 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
             DotAccessExpr access when TypeOf(file, access.Object) is { } receiver => MemberType(receiver, access.FieldName.Name) ?? type,
             FunctionCallExpr call when TypeOf(file, call.Callee) is FunctionType function => function.ReturnType,
             FunctionCallExpr { Callee: DotAccessExpr access } when TypeOf(file, access.Object) is { } receiver =>
-                MemberResolver.FindMethod(receiver, access.FieldName.Name)?.ReturnType ?? type,
-            MethodCallExpr call when TypeOf(file, call.Object) is { } receiver => MemberResolver.FindMethod(receiver, call.MethodName.Name)?.ReturnType ?? type,
+                MemberResolver.FindMethod(receiver, access.FieldName.Name, snapshot.Types)?.ReturnType ?? type,
+            MethodCallExpr call when TypeOf(file, call.Object) is { } receiver => MemberResolver.FindMethod(receiver, call.MethodName.Name, snapshot.Types)?.ReturnType ?? type,
             ParenExpr paren => TypeOf(file, paren.Inner),
             _ => type,
         };
@@ -396,14 +396,9 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
                 yield break;
         }
 
-        var functions = snapshot.Types.PrimFunction;
-        if (Type.ResolveExtensionGetter(type, name, functions) is { } getter)
+        if ((TypeExtensions.Find(type, name, snapshot.Types, ExtensionMemberKind.Getter) ?? TypeExtensions.Find(type, name, snapshot.Types)) is { } extension)
         {
-            yield return new ExtensionTarget(getter);
-        }
-        else if (Type.ResolveExtension(type, name, functions).Target?.ExtensionMethodNodes.GetValueOrDefault(name) is { } method)
-        {
-            yield return new ExtensionTarget(method);
+            yield return new ExtensionTarget(extension);
         }
         else if (Type.MethodLibraryOf(type) is { } library)
         {
@@ -412,12 +407,12 @@ public sealed class NameResolver(WorkspaceSnapshot snapshot)
     }
 
     /// <summary>The type of the member <paramref name="name"/> of <paramref name="type"/>, or null when it has none.</summary>
-    private static Type? MemberType(Type type, string name)
+    private Type? MemberType(Type type, string name)
     {
         return type switch
         {
             StructType structType => structType.Fields.Find(field => field.Name.Name == name)?.Type,
-            _ => MemberResolver.FindType(type, name),
+            _ => MemberResolver.FindType(type, name, snapshot.Types),
         };
     }
 

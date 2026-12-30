@@ -77,31 +77,7 @@ public static class AnnotationCatalog
     public static string TargetsText(AnnotationEntry entry)
     {
         if (entry.Targets == null) return "any declaration";
-        return string.Join(", ", entry.Targets.Select(Describe));
-    }
-
-    public static string Describe(AnnotationTargetKind target)
-    {
-        return target switch
-        {
-            AnnotationTargetKind.Function => "functions",
-            AnnotationTargetKind.LocalFunction => "local functions",
-            AnnotationTargetKind.Variable => "variables",
-            AnnotationTargetKind.Parameter => "parameters",
-            AnnotationTargetKind.Enum => "enums",
-            AnnotationTargetKind.EnumMember => "enum members",
-            AnnotationTargetKind.Class => "classes",
-            AnnotationTargetKind.ClassMethod => "class methods",
-            AnnotationTargetKind.ClassField => "class fields",
-            AnnotationTargetKind.ClassConstructor => "constructors",
-            AnnotationTargetKind.ClassAccessor => "getters and setters",
-            AnnotationTargetKind.Interface => "interfaces",
-            AnnotationTargetKind.InterfaceMethod => "interface methods",
-            AnnotationTargetKind.InterfaceField => "interface fields",
-            AnnotationTargetKind.Extend => "extend blocks",
-            AnnotationTargetKind.ExtensionMethod => "extension methods",
-            _ => target.ToString()
-        };
+        return string.Join(", ", entry.Targets.Select(target => AnnotationTargets.Describe(target)));
     }
 
     public static bool AppliesTo(AnnotationEntry entry, AnnotationTargetKind? target)

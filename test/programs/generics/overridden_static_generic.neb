@@ -18,7 +18,7 @@ end
 class Character extends Entity
     health: number = 10
 
-    static function Subscribe<K extends keyof CharacterEvents>(event: K, callback: CharacterEvents[K]): string
+    static override function Subscribe<K extends keyof CharacterEvents>(event: K, callback: CharacterEvents[K]): string
         if event == "HealthChange" then (callback as any)(new Character(), 1, 2) end
         return "character " .. event
     end

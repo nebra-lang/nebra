@@ -15,7 +15,7 @@ public sealed record ReflectionEntry(string Id, string Kind, string Name, Decl D
 /// <summary>
 /// The declarations a build describes to runtime reflection, with the ids <c>reflect.get</c>
 /// finds them under. Collected the way the code generator registers them: top-level classes,
-/// interfaces, enums, global functions and variables of the project's own files. What a
+/// interfaces, enums, functions and variables of the project's own files, overloads once. What a
 /// dependency registers is up to its own build, so of those only the modules are known.
 /// </summary>
 public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, IReadOnlySet<string>? dependencyModules = null)
@@ -57,7 +57,7 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
             }
         }
 
-        return new ReflectionRegistry(entries, DependencyModules(context));
+        return new ReflectionRegistry(entries.DistinctBy(entry => entry.Id).ToList(), DependencyModules(context));
     }
 
     /// <summary>The namespaces the installed packages register their declarations under, whether they come as sources or as generated declarations.</summary>
@@ -164,11 +164,14 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
             case InterfaceDecl { IsDeclare: false } interfaceDecl:
                 yield return Entry(prefix, "interface", interfaceDecl.Name.Name, interfaceDecl, file, interfaceDecl.Annotations, config);
                 break;
-            case EnumDecl enumDecl:
+            case EnumDecl { IsDeclare: false } enumDecl:
                 yield return Entry(prefix, "enum", enumDecl.Name.Name, enumDecl, file, enumDecl.Annotations, config);
                 break;
             case FunctionDecl { NamePath.Count: 1, MethodName: null } function:
                 yield return Entry(prefix, "function", function.NamePath[0].Name, function, file, function.Annotations, config);
+                break;
+            case LocalFunctionDecl function:
+                yield return Entry(prefix, "function", function.Name.Name, function, file, function.Annotations, config);
                 break;
             case LocalDecl local:
                 foreach (var variable in local.Variables)

@@ -1,0 +1,14 @@
+interface P
+    method f(): string return "P" end
+end
+interface Q extends P
+    method f(): string return "Q" end
+end
+class A implements P
+end
+class B extends A implements Q
+end
+print((new B()):f())    --> Q
+class C extends B implements P
+end
+print((new C()):f())    --> Q

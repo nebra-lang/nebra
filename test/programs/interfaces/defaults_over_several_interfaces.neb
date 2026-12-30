@@ -1,0 +1,42 @@
+interface Reader
+    method read(): string?
+end
+interface Writer
+    method write(text: string): nil
+end
+interface Stream extends Reader, Writer
+    closed: boolean
+    method copy(target: Writer): number
+        local mut count = 0
+        while true do
+            local text = self:read()
+            if text == nil then break end
+            target:write(text)
+            count++
+        end
+        return count
+    end
+end
+class Memory implements Stream
+    closed: boolean = false
+    protected parts: string[] = {}
+    constructor(...parts: string)
+        for _, part in ipairs(parts) do self:write(part) end
+    end
+    function read(): string? return table.remove(self.parts, 1) end
+    function write(text: string): nil table.insert(self.parts, text) end
+    get text(): string return table.concat(self.parts, "|") end
+end
+class Upper extends Memory
+    override function write(text: string): nil super:write(string.upper(text)) end
+end
+local source, target = new Memory("a", "b", "c"), new Upper("x")
+print(source:copy(target), target.text, source.text == "")    --> 3	X|A|B|C	true
+local writer: Writer = { write = function(self: Writer, text: string): nil print("w", text) end }
+print(target:copy(writer))
+--> w	X
+--> w	A
+--> w	B
+--> w	C
+--> 4
+print(target is Reader, target is Stream, writer is Writer)    --> true	true	false

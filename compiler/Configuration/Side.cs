@@ -3,15 +3,15 @@ namespace Nebra.Configuration;
 /// <summary>
 /// Execution-context flags for symbols and source files (Garry's-Mod / FiveM /
 /// nanos-style multiplayer split). A symbol annotated with <c>@side(...)</c>
-/// carries one or more of these bits — typically just one of
+/// carries one or more of these bits - typically just one of
 /// <see cref="Client"/>, <see cref="Server"/>, or <see cref="Shared"/>. A file
-/// in <c>nebra.toml</c>'s <c>[sides]</c> mapping carries its accepted bits — a
+/// in <c>nebra.toml</c>'s <c>[sides]</c> mapping carries its accepted bits - a
 /// server file usually accepts <c>server | shared</c>.
 /// </summary>
 /// <remarks>
 /// <c>shared</c> is its own bit (NOT the union of client+server) because
 /// "shared code" is a separate notion from "code that runs on both client and
-/// server" — shared code is typically pure data / types that you want to
+/// server" - shared code is typically pure data / types that you want to
 /// reach from both sides without forking. Unannotated symbols default to
 /// <see cref="All"/> (wildcard) so they remain reachable from any file,
 /// preserving the pre-sides default.
@@ -60,17 +60,29 @@ public static class SideExtensions
     }
 
     /// <summary>
-    /// Returns true when a symbol carrying <paramref name="symbolSide"/> is
-    /// reachable from a file whose accepted mask is <paramref name="fileMask"/>.
-    /// Unannotated symbols carry <see cref="Side.All"/> (wildcard) and are
-    /// always accessible. For annotated symbols, every bit in the symbol's
-    /// mask must be present in the file's accepted mask — a server-only
-    /// symbol is only reachable from files that accept <c>server</c>.
+    /// Whether a symbol annotated with <paramref name="symbolSide"/> can be used in a file accepting
+    /// <paramref name="fileMask"/>: the file accepts one of the sides the symbol is available on. A
+    /// symbol available on the client and on the server is available everywhere.
     /// </summary>
     public static bool IsAccessibleFrom(this Side symbolSide, Side fileMask)
     {
-        if (fileMask == Side.None) return true;
-        if (symbolSide == Side.All) return true;
-        return (symbolSide & fileMask) == symbolSide;
+        const Side both = Side.Client | Side.Server;
+        return fileMask == Side.None || symbolSide == Side.None || (symbolSide & both) == both || (symbolSide & fileMask) != 0;
+    }
+
+    /// <summary>
+    /// Whether a module whose file accepts <paramref name="moduleMask"/> exists on every side a file
+    /// accepting <paramref name="fileMask"/> runs on, so that importing it cannot fail at runtime.
+    /// </summary>
+    public static bool IsLoadableFrom(this Side moduleMask, Side fileMask)
+    {
+        return moduleMask == Side.All || (moduleMask & fileMask) == moduleMask || (RunsOn(fileMask) & ~RunsOn(moduleMask)) == 0;
+    }
+
+    /// <summary>The client, the server or both: a file accepting only shared symbols runs on both.</summary>
+    private static Side RunsOn(Side fileMask)
+    {
+        var sides = fileMask & (Side.Client | Side.Server);
+        return sides == Side.None ? Side.Client | Side.Server : sides;
     }
 }

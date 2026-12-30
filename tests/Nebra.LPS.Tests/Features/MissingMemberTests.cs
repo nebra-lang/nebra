@@ -6,7 +6,7 @@ namespace Nebra.LPS.Tests.Features;
 /// <summary>"Implement missing members" leaves a class that compiles, wherever it is declared and however it is laid out.</summary>
 public sealed class MissingMemberTests
 {
-    private const string Named = "interface Named\n    function name(): string\nend\n";
+    private const string Named = "interface Named\n    method name(): string\nend\n";
 
     [Theory]
     [InlineData(Named + "class {|cursor|}Person implements Named end\n",
@@ -23,6 +23,10 @@ public sealed class MissingMemberTests
         "interface Loader\n    async method load(path: string): string\nend\nclass Files implements Loader\n    async function load(path: string): string\n        error(\"load is not implemented\")\n    end\nend\n")]
     [InlineData("interface Check\n    method isText(value: any): value is string\nend\nclass {|cursor|}Checks implements Check\nend\n",
         "interface Check\n    method isText(value: any): value is string\nend\nclass Checks implements Check\n    function isText(value: any): value is string\n        error(\"isText is not implemented\")\n    end\nend\n")]
+    [InlineData("interface Factory\n    function create(name: string): any\n    async function load(): string\nend\nclass {|cursor|}Shop implements Factory\nend\n",
+        "interface Factory\n    function create(name: string): any\n    async function load(): string\nend\nclass Shop implements Factory\n    static function create(name: string): any\n        error(\"create is not implemented\")\n    end\n\n    static async function load(): string\n        error(\"load is not implemented\")\n    end\nend\n")]
+    [InlineData("interface Sink\n    method put(value: number): nil\n    method put(value: string): nil\nend\nclass {|cursor|}Log implements Sink\nend\n",
+        "interface Sink\n    method put(value: number): nil\n    method put(value: string): nil\nend\nclass Log implements Sink\n    function put(value: number)\n        -- TODO: implement\n    end\n\n    function put(value: string)\n        -- TODO: implement\n    end\nend\n")]
     [InlineData("abstract class Shape\n    abstract function area(scale: number): number\n    abstract function name(): string\n    function kind(): string return \"shape\" end\nend\nclass {|cursor|}Square extends Shape\n    override function name(): string return \"square\" end\nend\n",
         "abstract class Shape\n    abstract function area(scale: number): number\n    abstract function name(): string\n    function kind(): string return \"shape\" end\nend\nclass Square extends Shape\n    override function name(): string return \"square\" end\n\n    override function area(scale: number): number\n        error(\"area is not implemented\")\n    end\nend\n")]
     [InlineData("interface Base\n    method first(): number\nend\ninterface More extends Base\n    method second(): number\nend\nclass {|cursor|}Both implements More\n    function second(): number return 2 end\nend\n",

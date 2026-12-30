@@ -3,7 +3,7 @@ class Animal
 end
 class Dog extends Animal end
 interface Named
-    function label(): string
+    method label(): string
 end
 class Cage<T extends Animal>
     x: T?

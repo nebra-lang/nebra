@@ -147,7 +147,7 @@ public sealed class SourceFormTests
         var lua = build.Lua("src/main.neb");
         Assert.Contains("Grid.__nebra_fields = { [\"cells\"] = true }", lua);
         Assert.Contains("return Grid.__op_index(t, k)", lua);
-        Assert.Contains("Grid.__call = function(self, ...) return self:__op_call(...) end", lua);
+        Assert.Contains("Grid.__call = function(self, ...) return Grid.__op_call(self, ...) end", lua);
         Assert.Contains("print(grid[0], grid(1))", lua);
         Assert.Equal(DiagnosticCode.ErrIndexWithoutAssignment, Assert.Single(Build("class Grid\n    operator [](i: number): string\n        return \"\"\n    end\nend\n\nlocal grid = new Grid()\ngrid[0] = \"x\"\n").Errors).Code);
     }

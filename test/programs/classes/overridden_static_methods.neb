@@ -1,0 +1,15 @@
+class A
+    static function f(): string return "A" end
+    static function g(): string return "A" end
+    static function h(x: number): string return "A" end
+end
+class B extends A
+    static function f(): string return "B" end    --!! W4012
+    static override function g(): string return "B" end
+    static function h(x: string): string return "B" end
+    static override function k(): string return "B" end    --!! E4010
+end
+class C extends A
+    static override function g(): number return 1 end    --!! E404E
+    static override function h(x: string): string return "B" end    --!! E404D
+end

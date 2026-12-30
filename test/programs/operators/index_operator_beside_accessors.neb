@@ -1,0 +1,25 @@
+class Store
+    data: { [string]: number } = {}
+    get size(): number return 42 end
+    operator [](key: string): number return self.data[key] ?? 0 end
+    operator []=(key: string, value: number) self.data[key] = value end
+    function __tostring(): string return "store" end
+end
+class Sub extends Store
+    function extra(): number return self["new"] + self["size"] end
+end
+local s = new Store()
+local sub = new Sub()
+for _, key in ipairs({ "new", "__index", "__name", "__nebra_fields", "__nebra_proxy", "extra" }) do
+    s[key] = #key
+    print(key, s[key], sub[key] == 0)
+end
+sub["new"] = 7
+print(s.size, s["size"], sub:extra(), tostring(s), s:__tostring(), tostring(sub))
+--> new	3	true
+--> __index	7	true
+--> __name	6	true
+--> __nebra_fields	14	true
+--> __nebra_proxy	13	true
+--> extra	5	false
+--> 42	42	49	store	store	store

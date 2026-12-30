@@ -38,6 +38,8 @@ public sealed partial class InferTypesPass
         var objectType = StripNil(pc, container);
         if (!pc.Pkg!.Types.GetByID(objectType, out var type)) return false;
 
+        if (target.Index is StringLiteralExpr member && type is ClassType owner && owner.MembersNamed(member.Value).Any()) return false;
+
         if (TryClassOperator(pc, type, NewIndexOperator, new CallArguments(target.Span, [], [key, value]), out _))
         {
             target.UsesIndexOperator = true;
@@ -59,14 +61,15 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types calling a value through <c>operator ()</c>, declared by its class or by an extension
-    /// of its type. Calling a class itself stays an error; instances are created with <c>new</c>.
+    /// of its type, or through a method <c>__call</c>, which Lua calls the same way. Calling a class itself stays an error; instances are created with <c>new</c>.
     /// </summary>
     private bool TryCallOperator(PassContext pc, FunctionCallExpr call, Type calleeType, CallArguments arguments, out TypID result)
     {
         result = pc.Types.PrimAny.ID;
-        if (ClassReference.IsClass(pc.Pkg!, call.Callee)) return false;
+        if (IsClassName(pc, call.Callee)) return false;
 
         if (TryClassOperator(pc, calleeType, CallOperator, arguments, out result)) return true;
+        if (TryClassOperator(pc, calleeType, "__call", arguments, out result)) return true;
         if (!TryExtensionCallOperator(pc, calleeType, CallOperator, arguments, out var extension, out result)) return false;
 
         call.Extension = extension;
@@ -83,14 +86,14 @@ public sealed partial class InferTypesPass
         result = pc.Types.PrimAny.ID;
         if (type is not ClassType classType) return false;
 
-        var (overloads, sides) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
+        var (overloads, _) = CollectMethodOverloads(pc, classType, name, staticOnly: false);
         if (overloads.Count == 0) return false;
 
         var passed = arguments.WithReceiver(classType.ID);
-        if (overloads.Count == 1)
+        if (PickOperator(pc, classType, name, passed) is { } picked)
+            result = CompleteCall(pc, picked, passed);
+        else if (overloads.Count == 1)
             result = CompleteCall(pc, overloads[0], passed);
-        else if (PickOverload(pc, overloads, sides, passed) is { } picked)
-            result = CompleteCall(pc, picked.Function, passed);
         else
             ReportNoMatchingOverload(pc, $"operator {OperatorSymbol(name)}", overloads, passed, skipSelf: true);
         return true;
@@ -108,8 +111,7 @@ public sealed partial class InferTypesPass
         if (type.Kind == TypeKind.PrimitiveAny) return false;
 
         var passed = arguments.WithReceiver(type.ID);
-        extension = Type.ResolveExtensionOperators(type, name, pc.Types.PrimFunction)
-            .FirstOrDefault(candidate => Takes(pc, candidate.Signature!, passed));
+        extension = FindExtension(pc, type, ExtensionMemberKind.Operator, name, candidate => Takes(pc, candidate.Signature!, passed));
         if (extension == null) return false;
 
         UseExtension(pc, extension, arguments.Span, type);

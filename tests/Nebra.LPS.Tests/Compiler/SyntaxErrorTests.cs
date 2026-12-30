@@ -4,6 +4,8 @@ namespace Nebra.LPS.Tests.Compiler;
 
 public sealed class SyntaxErrorTests
 {
+    private const string SuperHelp = "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`";
+
     private static Diagnostic Error(string source) => Assert.Single(ProjectBuild.Run(null, ("src/main.neb", source)).Errors);
 
     /// <summary>
@@ -59,6 +61,22 @@ public sealed class SyntaxErrorTests
     [InlineData("declare module Foo end\n", 1, "unexpected `Foo`", "expected a string here")]
     [InlineData("import type { x } \"lib\"\nprint(1)\n", 1, "missing `from`", "insert `from` before `\"lib\"`")]
     [InlineData("import { a from \"x\"\nprint(1)\n", 1, "unexpected `from`", "expected `}` or `,` here")]
+    [InlineData("class B extends A\n    get x(): number return super.x end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    function f(): any return super end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    function f(): nil super.x = 5 end\nend\n", 2, "`super` is not a value", SuperHelp)]
+    [InlineData("class B extends A\n    override operator ==(o: A): boolean return true end\nend\n", 2, "an operator takes no `override`", "declaring the operator again is enough to override the one of the base class")]
+    [InlineData("class B\n    override operator <(o: B): boolean return true end\nend\n", 2, "an operator takes no `override`", "declaring the operator again is enough to override the one of the base class")]
+    [InlineData("class B\n    static operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `static`", "an operator always belongs to the instances of its class and is public")]
+    [InlineData("class B\n    local operator ==(o: B): boolean return true end\nend\n", 2, "an operator takes no `local`", "an operator always belongs to the instances of its class and is public")]
+    [InlineData("class B\n    static get x(): number return 1 end\nend\n", 2, "a getter or setter takes no `static`", "a property always belongs to the instances of its class and is public; write a method instead")]
+    [InlineData("class B\n    protected set x(v: number) end\nend\n", 2, "a getter or setter takes no `protected`", "a property always belongs to the instances of its class and is public; write a method instead")]
+    [InlineData("abstract class B\n    abstract get x(): number\nend\n", 2, "a getter or setter takes no `abstract`", "declare an abstract method, or a getter with a body that subclasses override")]
+    [InlineData("local x = new Box<number>(1)\n", 1, "`new` takes no type arguments", "they follow from the arguments, or from the type the object is written for: `local value: Box<...> = new Box()`")]
+    [InlineData("abstract class B\n    abstract function f(): number return 1 end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("abstract class B\n    abstract function f(): number\n        print(\"x\")\n        return 1\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("abstract class B\n    abstract function f(): number\n        local x = 1\n        return x\n    end\nend\n", 2, "an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`")]
+    [InlineData("extend string\n    x: number = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
+    [InlineData("extend string\n    x = 1\nend\n", 2, "an extension cannot add a field", "it adds methods, getters and operators, such as `get x(): type`")]
     public void ACommonMistakeIsExplained(string source, int line, string message, string help)
     {
         var error = Error(source);

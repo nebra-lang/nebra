@@ -574,7 +574,7 @@ public sealed class CompletionHandler(NebraWorkspace workspace) : CompletionHand
             {
                 Label = target.ToString(),
                 Kind = CompletionItemKind.EnumMember,
-                Detail = AnnotationCatalog.Describe(target)
+                Detail = Nebra.Compiler.Annotations.AnnotationTargets.Describe(target)
             })
             .ToList();
     }

@@ -1,0 +1,57 @@
+class A
+    x: number = 1
+    static s: number = 2
+    get p(): number return 1 end
+    static function st(a: number): number return a end
+    function m(): nil end
+    local function hidden(): nil end
+    local static key: string = "k"
+end
+print(A.x)               --!! E4063
+print(A.p)               --!! E4063
+A.x = 5                  --!! E4063
+print(A.key)             --!! E402F
+print(A["key"])          --!! E402F
+local a = new A()
+a:st(1)                  --!! E4064
+a.m()                    --!! E4029
+a:hidden()               --!! E402F
+a.p = 5                  --!! E4008
+a["p"] = 5               --!! E4008
+a.p++                    --!! E4008
+class B extends A
+    p: number = 1                                  --!! E4060
+    get x(): number return 1 end                   --!! E4060
+    function st(a: number): number return a end    --!! E4060
+    static function m(): nil end                   --!! E4060
+    static x2: number = 1
+    s: number = 1                                  --!! E4060
+    function hidden(): nil end                     --!! E4060
+end
+interface F
+    function make(x: number): number
+    method use(): nil
+end
+local function g(f: F): nil
+    f:make(1)            --!! E4064
+    f.use()              --!! E402E
+end
+class C implements F
+    function make(x: number): number return x end   --!! E4062
+    static function use(): nil end                  --!! E4062
+end
+interface Bigger extends F
+    async method later(x: number): number
+    label: string
+end
+class D implements Bigger                           --!! E4001
+    label: string = ""
+    static function make(x: string): number return 1 end   --!! E4014
+    function later(x: number): number return 1 end         --!! E404F
+end
+class E1 implements Bigger                           --!! E4001
+    make: (number) -> number = function(x: number): number return x end
+    function use(): nil end
+    async function later(x: number): number return 1 end
+    get label(): string return "a" end
+end

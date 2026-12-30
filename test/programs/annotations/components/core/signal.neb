@@ -1,0 +1,75 @@
+export interface Subscription
+    readonly: boolean
+    method cancel(): nil
+end
+
+class Handle<T> implements Subscription
+    readonly: boolean = false
+    local owner: Signal<T>
+    listener: (T) -> nil
+
+    constructor(owner: Signal<T>, listener: (T) -> nil)
+        self.owner = owner
+        self.listener = listener
+    end
+
+    function cancel(): nil
+        self.owner:remove(self)
+    end
+end
+
+export class Signal<T>
+    protected handles: Handle<T>[] = {}
+
+    function connect(listener: (T) -> nil): Subscription
+        local handle = new Handle(self, listener)
+        table.insert(self.handles, handle)
+        return handle
+    end
+
+    function remove(handle: Handle<T>): nil
+        for index, known in ipairs(self.handles) do
+            if known == handle then
+                table.remove(self.handles, index + 1)
+                return
+            end
+        end
+    end
+
+    function fire(value: T): number
+        for _, handle in ipairs(self.handles) do handle.listener(value) end
+        return #self.handles
+    end
+
+    operator ()(value: T): number
+        return self:fire(value)
+    end
+
+    operator #(): number
+        return #self.handles
+    end
+end
+
+export class Property<T> extends Signal<T>
+    local current: T
+    local static changes: number = 0
+
+    constructor(initial: T)
+        self.current = initial
+    end
+
+    static function total(): number
+        return Property.changes
+    end
+
+    get value(): T
+        return self.current
+    end
+
+    set value(next: T)
+        if next == self.current then return end
+        self.current = next
+        Property.changes = Property.changes + 1
+        self(next)
+    end
+end

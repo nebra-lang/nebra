@@ -1,0 +1,3 @@
+import { first } from "a"
+import { second } from "b"
+print(first(), second())    --> ax	bx

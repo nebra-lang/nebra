@@ -10,7 +10,7 @@ class A
 end
 print(new A(1, 2).sum, new A():count(1, 2, 3), A.first(7, 8), new A()("a", "b"))    --> 2	3	7	2
 interface Counter
-    function count(...rest: number): number return #rest end
+    method count(...rest: number): number return #rest end
 end
 class C implements Counter end
 print(new C():count(1, 2))    --> 2

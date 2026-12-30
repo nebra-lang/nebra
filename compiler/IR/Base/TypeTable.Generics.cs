@@ -91,6 +91,7 @@ public sealed partial class TypeTable
             instance.NewIndexHook = definition.NewIndexHook;
             instance.IsTemplate = definition.IsTemplate;
             instance.ReflectionId = definition.ReflectionId;
+            instance.SharesName = definition.SharesName;
             instance.DeclaredAt = definition.DeclaredAt;
             instance.ConstructorSide = definition.ConstructorSide;
             instance.BaseClass = definition.BaseClass == null ? null : Substitute(definition.BaseClass, map) as ClassType;
@@ -109,13 +110,15 @@ public sealed partial class TypeTable
             Replace(instance.MethodOverloadSides, definition.MethodOverloadSides, sides => sides.ToList());
             Replace(instance.StaticMethodOverloadSides, definition.StaticMethodOverloadSides, sides => sides.ToList());
             Replace(instance.MemberDeclarations, definition.MemberDeclarations, declaration => declaration);
-            Replace(instance.DefaultsToEmit, definition.DefaultsToEmit, node => node);
+            Replace(instance.InheritedDefaults, definition.InheritedDefaults.Select(inherited => inherited with { Signature = (FunctionType)Substitute(inherited.Signature, map) }));
             Replace(instance.FieldSides, definition.FieldSides, side => side);
             Replace(instance.MethodSides, definition.MethodSides, side => side);
             Replace(instance.StaticMethodSides, definition.StaticMethodSides, side => side);
             Replace(instance.GetterSides, definition.GetterSides, side => side);
             Replace(instance.SetterSides, definition.SetterSides, side => side);
+            Replace(instance.StaticFields, definition.StaticFields);
             Replace(instance.AbstractMethods, definition.AbstractMethods);
+            Replace(instance.AbstractOverloads, definition.AbstractOverloads, overloads => overloads.Select(method => (FunctionType)Substitute(method, map)).ToList());
             Replace(instance.ProtectedMembers, definition.ProtectedMembers);
             Replace(instance.PrivateMembers, definition.PrivateMembers);
             instance.MembersDeclared = definition.MembersDeclared;
@@ -136,6 +139,9 @@ public sealed partial class TypeTable
             var map = Substitution(definition.TypeParams, instance.TypeArguments, definition.ID, instance);
 
             instance.ReflectionId = definition.ReflectionId;
+            instance.SharesName = definition.SharesName;
+            instance.RuntimeName = definition.RuntimeName;
+            instance.IsTemplate = definition.IsTemplate;
             instance.DeclaredAt = definition.DeclaredAt;
             Replace(instance.BaseInterfaces, definition.BaseInterfaces.Select(iface => Substitute(iface, map)).OfType<InterfaceType>());
             Replace(instance.Fields, definition.Fields, field => new StructType.Field(field.Name, Substitute(field.Type, map), field.IsMeta));
@@ -143,8 +149,8 @@ public sealed partial class TypeTable
             Replace(instance.MethodOverloads, definition.MethodOverloads, overloads => overloads.Select(method => (FunctionType)Substitute(method, map)).ToList());
             Replace(instance.MethodOverloadSides, definition.MethodOverloadSides, sides => sides.ToList());
             Replace(instance.MemberDeclarations, definition.MemberDeclarations, declaration => declaration);
-            Replace(instance.DefaultMethodNodes, definition.DefaultMethodNodes, node => node);
             Replace(instance.MethodNodes, definition.MethodNodes, node => node);
+            Replace(instance.MethodOverloadNodes, definition.MethodOverloadNodes, nodes => nodes.ToList());
             Replace(instance.FieldSides, definition.FieldSides, side => side);
             Replace(instance.MethodSides, definition.MethodSides, side => side);
             Replace(instance.DefaultMethods, definition.DefaultMethods);

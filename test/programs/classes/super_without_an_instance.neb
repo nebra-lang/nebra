@@ -1,0 +1,18 @@
+class A
+    static function g(): string return "A" end
+    function m(): string return "A" end
+end
+class B extends A
+    static override function g(): string return "B" .. super:g() end    --!! E100F
+    override function m(): string return "B" .. super:m() end
+end
+class C extends A
+    static override function g(): string return "C" .. A.g() end
+end
+local function plain(): any
+    return super:g()    --!! E100F
+end
+class D
+    function f(): any return super:f(undeclared) end    --!! E1002 E100F
+    static function g(): any return super:f(undeclared) end    --!! E1002 E100F
+end

@@ -1,0 +1,1 @@
+export { Shape, Rule as Check, Color } from "types"

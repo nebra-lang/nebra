@@ -1,0 +1,33 @@
+interface Handler
+    method handle(event: string, times: number): string
+    method done(): nil
+    function plain(x: number): number
+end
+local a: Handler = {
+    handle = function(self, event, times) return event .. times end,
+    done = function() end,
+    plain = function(x: number): number return x end,
+}
+local b: Handler = {
+    handle = function(this: any, event: string): string return event end,
+    done = function(self): nil end,
+    plain = function(x) return x * 2 end,
+}
+print(a:handle("a", 1), b:handle("b", 2), a.plain(1), b.plain(2))    --> a1	b	1	4
+local c: Handler = {
+    handle = function(event: string, times: number): string return event end,  --!! E2001
+    done = function() end,
+    plain = function(x: number): number return x end,
+}
+local d: Handler = {
+    handle = function(self, event: string): string return event end,
+    done = function() end,
+    plain = function(x: string): number return 1 end,  --!! E2001
+}
+local anything: any = nil
+local e: Handler = { handle = anything, done = anything, plain = anything }
+interface Overloaded
+    method put(x: number): nil
+    method put(x: string): nil
+end
+local f: Overloaded = { put = function(self, x: number | string): nil end }

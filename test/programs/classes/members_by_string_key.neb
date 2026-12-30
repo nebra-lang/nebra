@@ -1,0 +1,14 @@
+class A
+    n: number = 1
+    _s: number = 0
+    get g(): number return 2 end
+    set g(v: number) self._s = v end
+    function m(): number return 3 end
+    static function st(): number return 4 end
+end
+local a = new A()
+print(a["n"], a["g"], a["m"](a), A["st"]())    --> 1	2	3	4
+a["g"] = 9
+print(a._s)    --> 9
+a["n"] = 5
+print(a["n"] + 1)    --> 6

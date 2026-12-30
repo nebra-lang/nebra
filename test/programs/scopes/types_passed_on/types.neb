@@ -1,0 +1,9 @@
+export interface Shape
+    x: number
+end
+export contract Rule
+    n: number
+end
+export enum Color
+    Red
+end

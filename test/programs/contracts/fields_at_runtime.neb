@@ -1,0 +1,30 @@
+class K
+    x: number = 1
+    function m(): number return self.x end
+end
+interface I
+    name: string
+end
+class J implements I
+    name: string = "j"
+end
+enum E
+    A
+    B
+end
+contract T
+    k: K
+    p: { x: number }
+    i: I
+    e: E
+end
+local function test(k: any, p: any, i: any, e: any): boolean
+    local v: any = { k = k, p = p, i = i, e = e }
+    return v is T
+end
+print(test({}, { x = 1 }, new J(), 0))    --> false
+print(test(new K(), {}, new J(), 0))    --> false
+print(test(new K(), { x = 1 }, {}, 0))    --> false
+print(test(new K(), { x = 1 }, new J(), 7))    --> false
+print(test(new K(), { x = 1 }, new J(), 1))    --> true
+print(test(new K(), { x = 1, y = 2 }, new J(), 1))    --> true

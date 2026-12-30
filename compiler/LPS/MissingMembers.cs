@@ -66,19 +66,21 @@ public static class MissingMembers
         var required = RequiredInterfaces(classType).ToList();
         var defaults = required.SelectMany(member => member.DefaultMethods).ToHashSet(StringComparer.Ordinal);
         var ofInterfaces = required
-            .SelectMany(member => member.Methods)
-            .Where(method => !defaults.Contains(method.Key) && !Chain(classType).Any(owner => owner.Methods.ContainsKey(method.Key)))
-            .Select(method => (method.Key, Type: method.Value, IsOverride: false));
+            .SelectMany(member => member.MethodOverloads, (member, methods) => (Name: methods.Key, Types: methods.Value, IsStatic: member.IsFunctionMember(methods.Key)))
+            .Where(method => !defaults.Contains(method.Name) && !Chain(classType).Any(owner => (method.IsStatic ? owner.StaticMethods : owner.Methods).ContainsKey(method.Name)))
+            .SelectMany(method => method.Types, (method, type) => new RequiredMethod(method.Name, type, method.IsStatic ? "static " : ""));
 
-        return ofInterfaces.Concat(declaration.IsAbstract ? [] : AbstractMethods(classType))
-            .Where(method => !own.Contains(method.Key))
-            .GroupBy(method => method.Key)
-            .Select(methods => methods.MaxBy(method => method.IsOverride))
-            .Select(method => Stub(context, classType, method.Key, method.Type, method.IsOverride));
+        return (declaration.IsAbstract ? [] : AbstractMethods(classType)).Concat(ofInterfaces)
+            .Where(method => !own.Contains(method.Name))
+            .DistinctBy(method => (method.Name, OverloadSignature.Suffix(method.Type, method.Type.ParamNames is ["self", ..])))
+            .Select(method => Stub(context, classType, method));
     }
 
+    /// <summary>A method to write, with the keywords in front of <c>function</c>.</summary>
+    private sealed record RequiredMethod(string Name, FunctionType Type, string Modifiers);
+
     /// <summary>The abstract methods of the classes above that no class in between implements.</summary>
-    private static IEnumerable<(string Key, FunctionType Type, bool IsOverride)> AbstractMethods(ClassType classType)
+    private static IEnumerable<RequiredMethod> AbstractMethods(ClassType classType)
     {
         var implemented = new HashSet<string>(StringComparer.Ordinal);
         foreach (var owner in Chain(classType).Skip(1))
@@ -86,21 +88,22 @@ public static class MissingMembers
             foreach (var (name, method) in owner.Methods)
             {
                 if (!owner.AbstractMethods.Contains(name)) implemented.Add(name);
-                else if (!implemented.Contains(name)) yield return (name, method, true);
+                else if (!implemented.Contains(name)) yield return new RequiredMethod(name, method, "override ");
             }
         }
     }
 
-    private static Member Stub(RefactoringContext context, ClassType owner, string name, FunctionType method, bool isOverride)
+    private static Member Stub(RefactoringContext context, ClassType owner, RequiredMethod required)
     {
+        var (name, method, modifiers) = required;
         var parameters = method.ParamNames.Zip(method.ParamTypes)
-            .Where((parameter, index) => index > 0 || !isOverride || parameter.First != "self")
+            .Where((parameter, index) => index > 0 || parameter.First != "self")
             .Select(parameter => $"{parameter.First}: {Written(parameter.Second)}");
         if (method.IsVararg) parameters = parameters.Append(method.VarargType == null ? "..." : $"...: {Written(method.VarargType)}");
 
         var returnsNil = method.Predicate == null && method.ReturnType.Kind == TypeKind.PrimitiveNil;
         var result = method.Predicate is { } predicate ? $"{predicate.ParamName} is {Written(predicate.TargetType)}" : Written(method.ReturnType);
-        var keywords = (isOverride ? "override " : "") + (method.IsAsync ? "async " : "");
+        var keywords = modifiers + (method.IsAsync ? "async " : "");
 
         return new Member(name,
         [

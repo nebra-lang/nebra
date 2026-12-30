@@ -1,0 +1,73 @@
+export contract Address
+    @nonEmpty
+    street: string
+    @range(1, 99999)
+    @integer
+    zip: number
+end
+
+export contract CustomerRecord
+    @nonEmpty
+    name: string
+    address: Address
+    tags: string[]
+end
+
+export abstract class Entity
+    static created: number = 0
+    id: number
+
+    constructor()
+        Entity.created++
+        self.id = Entity.created
+        self:validate()
+    end
+
+    protected function validate(): nil end
+    abstract function key(): string
+
+    function __tostring(): string
+        return `{self:key()}#{self.id}`
+    end
+end
+
+export class Customer extends Entity
+    name: string
+    address: Address?
+    local score: number = 0
+
+    constructor(name: string, address: Address? = nil)
+        super()
+        self.name = name
+        self.address = address
+    end
+
+    static function from(record: CustomerRecord): Customer
+        local customer = new Customer(record.name, record.address)
+        customer.points = #record.tags * 10
+        return customer
+    end
+
+    get points(): number return self.score end
+    set points(value: number)
+        if value < 0 then error("points below zero") end
+        self.score = value
+    end
+
+    override function key(): string return string.lower(self.name) end
+
+    operator ==(other: Customer): boolean return self.name == other.name end
+    operator <(other: Customer): boolean return self.points < other.points end
+    operator <=(other: Customer): boolean return self.points <= other.points end
+    operator +(points: number): Customer
+        self.points = self.points + points
+        return self
+    end
+end
+
+export sealed class Company extends Customer
+    employees: Customer[] = {}
+    override function key(): string return "company:" .. super:key() end
+    operator #(): number return #self.employees end
+    operator [](index: number): Customer? return self.employees[index] end
+end

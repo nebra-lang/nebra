@@ -74,27 +74,10 @@ public class Type(TypeKind kind)
     public TypeKind Kind { get; } = kind;
 
     /// <summary>
-    /// Extension methods registered on this type via an <c>extend Type</c> block (name →
-    /// signature, self-prefixed). Consulted when a <c>receiver:method(...)</c> call finds no
-    /// real member; the call then lowers to a plain function invocation at codegen.
+    /// The members <c>extend</c> blocks naming this type add to it, in the order they are declared.
+    /// <see cref="TypeExtensions"/> finds those that apply to a value.
     /// </summary>
-    public Dictionary<string, FunctionType> ExtensionMethods { get; } = new();
-
-    /// <summary>The declaring AST node for each extension method (for go-to-definition / hover).</summary>
-    public Dictionary<string, ExtensionMethodNode> ExtensionMethodNodes { get; } = new();
-
-    /// <summary>
-    /// Extension getters registered on this type, by property name. Reading such a property lowers
-    /// to a call of the getter with the receiver as <c>self</c>.
-    /// </summary>
-    public Dictionary<string, ExtensionMethodNode> ExtensionGetters { get; } = new();
-
-    /// <summary>
-    /// Extension operators registered on this type, by metamethod name, each with every overload
-    /// declared for it. Applying the operator to a value of this type lowers to a call of the one
-    /// whose operand fits.
-    /// </summary>
-    public Dictionary<string, List<ExtensionMethodNode>> ExtensionOperators { get; } = new();
+    public List<ExtensionMethodNode> Extensions { get; } = [];
 
     /// <summary>
     /// The library whose functions every value of this type has as methods, as strings have those of
@@ -108,6 +91,19 @@ public class Type(TypeKind kind)
     /// emission and cross-references read this so ids stay consistent across files and packages.
     /// </summary>
     public string? ReflectionId { get; set; }
+
+    /// <summary>
+    /// Whether another class, interface or enum of the build has the name of this one, so generated
+    /// code tells the two apart by their <see cref="ReflectionId"/>. A type of a library keeps what
+    /// the library's own build used.
+    /// </summary>
+    public bool SharesName { get; set; }
+
+    /// <summary>
+    /// The name an interface is recorded under on the classes implementing it: its
+    /// <see cref="ReflectionId"/>, or its plain name when it describes code Nebra did not compile.
+    /// </summary>
+    public string? RuntimeName { get; set; }
 
     /// <summary>
     /// The name a class, interface or enum was declared under, carrying its span and file; null
@@ -166,135 +162,6 @@ public class Type(TypeKind kind)
     /// </summary>
     public static string Grouped(Type type, string text) =>
         type is UnionType or FunctionType ? $"({text})" : text;
-
-    /// <summary>
-    /// Resolves an extension method named <paramref name="name"/> visible on
-    /// <paramref name="objType"/> — checking the type itself, its base classes, and its
-    /// implemented/extended interfaces. Returns the self-prefixed signature and the type the
-    /// extension was declared on. Shared by type inference and the language server.
-    /// </summary>
-    public static (FunctionType? Fn, Type? Target) ResolveExtension(Type objType, string name, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionMethods.TryGetValue(name, out var function)) return (function, target);
-        }
-
-        return (null, null);
-    }
-
-    /// <summary>
-    /// The extension getter <paramref name="name"/> visible on <paramref name="objType"/>, looked up
-    /// the way <see cref="ResolveExtension"/> looks up methods.
-    /// </summary>
-    public static ExtensionMethodNode? ResolveExtensionGetter(Type objType, string name, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionGetters.TryGetValue(name, out var getter)) return getter;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Every extension getter visible on <paramref name="objType"/>, nearest first; a name may
-    /// appear more than once. Used by editor completion.
-    /// </summary>
-    public static IEnumerable<ExtensionMethodNode> EnumerateExtensionGetters(Type objType, Type? functionCategory = null) =>
-        ExtensionTargets(objType, functionCategory).SelectMany(target => target.ExtensionGetters.Values);
-
-    /// <summary>
-    /// The overloads of the extension operator <paramref name="metamethod"/> visible on
-    /// <paramref name="objType"/>: those of the nearest type declaring any.
-    /// </summary>
-    public static List<ExtensionMethodNode> ResolveExtensionOperators(Type objType, string metamethod, Type? functionCategory = null)
-    {
-        foreach (var target in ExtensionTargets(objType, functionCategory))
-        {
-            if (target.ExtensionOperators.TryGetValue(metamethod, out var overloads)) return overloads;
-        }
-
-        return [];
-    }
-
-    /// <summary>
-    /// The types whose extensions apply to <paramref name="objType"/>, nearest first: the type
-    /// itself, the <c>function</c> category for a function signature, its base classes and the
-    /// interfaces it implements or extends.
-    /// </summary>
-    private static IEnumerable<Type> ExtensionTargets(Type objType, Type? functionCategory)
-    {
-        yield return objType;
-
-        if (objType is FunctionType && functionCategory != null)
-            yield return functionCategory;
-
-        switch (objType)
-        {
-            case ClassType ct:
-                if (ct.GenericDefinition != null) yield return ct.GenericDefinition;
-                for (var cur = ct.BaseClass; cur != null; cur = cur.BaseClass)
-                {
-                    yield return cur;
-                    if (cur.GenericDefinition != null) yield return cur.GenericDefinition;
-                }
-
-                foreach (var iface in ImplementedInterfaces(ct))
-                {
-                    yield return iface;
-                    if (iface.GenericDefinition != null) yield return iface.GenericDefinition;
-                }
-                break;
-            case InterfaceType it:
-                if (it.GenericDefinition != null) yield return it.GenericDefinition;
-                foreach (var b in BaseInterfacesOf(it))
-                {
-                    yield return b;
-                    if (b.GenericDefinition != null) yield return b.GenericDefinition;
-                }
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Enumerates every extension method visible on <paramref name="objType"/> — its own, plus
-    /// those on base classes and implemented/extended interfaces. Used by editor completion.
-    /// May yield the same name more than once (nearest-first); callers dedupe.
-    /// </summary>
-    public static IEnumerable<KeyValuePair<string, FunctionType>> EnumerateExtensions(Type objType, Type? functionCategory = null)
-    {
-        foreach (var kv in objType.ExtensionMethods) yield return kv;
-
-        if (objType is FunctionType && functionCategory != null)
-            foreach (var kv in functionCategory.ExtensionMethods) yield return kv;
-
-        switch (objType)
-        {
-            case ClassType ct:
-                for (var cur = ct.BaseClass; cur != null; cur = cur.BaseClass)
-                {
-                    foreach (var kv in cur.ExtensionMethods)
-                    {
-                        yield return kv;
-                    }
-                }
-
-                foreach (var iface in ImplementedInterfaces(ct))
-                {
-                    foreach (var kv in iface.ExtensionMethods)
-                    {
-                        yield return kv;
-                    }
-                }
-
-                break;
-            case InterfaceType it:
-                foreach (var b in BaseInterfacesOf(it))
-                    foreach (var kv in b.ExtensionMethods) yield return kv;
-                break;
-        }
-    }
 
     /// <summary>
     /// Enumerates every interface visible on <paramref name="classType"/>: the ones it
@@ -854,6 +721,12 @@ public sealed class ClassType(
     /// <summary>Declared <c>sealed</c>: no class may extend it.</summary>
     public bool IsSealed { get; set; }
 
+    /// <summary>
+    /// Whether the table of the class has a function constructing an instance it is given, next to
+    /// <c>new</c>, which creates one. A class extending this one calls it with an instance of its own.
+    /// </summary>
+    public bool HasInitializer { get; set; }
+
     /// <summary>Every constructor is <c>local</c>: instances are created only inside the class itself.</summary>
     public bool HasLocalConstructor { get; set; }
 
@@ -865,7 +738,11 @@ public sealed class ClassType(
 
     /// <summary>The constructors of <see cref="ConstructorOverloads"/> written <c>local constructor</c>.</summary>
     public HashSet<FunctionType> LocalConstructors { get; } = [];
+    /// <summary>The fields of the class, static ones included.</summary>
     public Dictionary<string, StructType.Field> InstanceFields { get; } = new();
+
+    /// <summary>The names among <see cref="InstanceFields"/> that belong to the class instead of its instances.</summary>
+    public HashSet<string> StaticFields { get; } = new();
     public Dictionary<string, FunctionType> Methods { get; } = new();
     /// <summary>
     /// The name each member was declared under, keyed by member name. The name carries its span,
@@ -877,6 +754,9 @@ public sealed class ClassType(
     public Dictionary<string, FunctionType> Setters { get; } = new();
     public FunctionType? ConstructorType { get; set; }
     public HashSet<string> AbstractMethods { get; } = new();
+
+    /// <summary>The signatures declared <c>abstract</c> for each name in <see cref="AbstractMethods"/>.</summary>
+    public Dictionary<string, List<FunctionType>> AbstractOverloads { get; } = new();
     public HashSet<string> ProtectedMembers { get; } = new();
 
     /// <summary>
@@ -887,12 +767,12 @@ public sealed class ClassType(
     public List<TypeParameterType> TypeParams { get; } = new();
 
     /// <summary>
-    /// Interface default methods this class inherits and that codegen must materialise on
-    /// the class table (name → the interface method node whose body is copied). Populated
-    /// when the class implements an interface with a default it neither overrides nor
-    /// inherits a concrete implementation of from a base class.
+    /// The interface default methods this class takes over, which codegen writes on the class
+    /// table: those it neither overrides nor inherits an implementation of from a base class. They
+    /// follow the overloads the class declares itself in <see cref="MethodOverloads"/> and
+    /// <see cref="StaticMethodOverloads"/>.
     /// </summary>
-    public Dictionary<string, InterfaceMethodNode> DefaultsToEmit { get; } = new();
+    public List<InheritedDefault> InheritedDefaults { get; } = [];
 
     /// <summary>
     /// All overloads for each method name (instance + static). Insertion-ordered;
@@ -1035,6 +915,12 @@ public sealed class InterfaceType(
     /// <summary>Written <c>contract</c>: a table with any other field does not fit.</summary>
     public bool IsContract { get; set; }
 
+    /// <summary>
+    /// The test <c>@overrideIs</c> gives this interface in place of the one for classes that
+    /// implement it. It says nothing about the interfaces extending this one.
+    /// </summary>
+    public string? IsTemplate { get; set; }
+
     /// <summary>The rules written on the fields of a contract, by field name.</summary>
     public Dictionary<string, List<Nebra.Compiler.Annotations.ContractRule>> FieldRules { get; init; } = [];
 
@@ -1068,18 +954,20 @@ public sealed class InterfaceType(
     public HashSet<string> DefaultMethods { get; } = new();
 
     /// <summary>
-    /// The AST node for each default method, keyed by name — the source of the body that
-    /// codegen copies into implementing classes that do not override it.
-    /// </summary>
-    public Dictionary<string, InterfaceMethodNode> DefaultMethodNodes { get; } = new();
-
-    /// <summary>
     /// The AST node for every method, keyed by name (the last overload wins, mirroring
     /// <see cref="Methods"/>). Implementing classes read it to adopt the parameter defaults this
-    /// interface promises, which <see cref="DefaultMethodNodes"/> cannot cover because it only
-    /// holds the methods that carry a body.
+    /// interface promises.
     /// </summary>
     public Dictionary<string, InterfaceMethodNode> MethodNodes { get; } = new();
+
+    /// <summary>The AST node of every overload, in the order of <see cref="MethodOverloads"/>.</summary>
+    public Dictionary<string, List<InterfaceMethodNode>> MethodOverloadNodes { get; } = new();
+
+    /// <summary>
+    /// Whether the member <paramref name="name"/> is written with <c>function</c>: it receives no
+    /// <c>self</c>, is called with a dot, and a class implements it with a static method.
+    /// </summary>
+    public bool IsFunctionMember(string name) => MethodNodes.TryGetValue(name, out var node) && !node.IsMethod;
 
     /// <summary>
     /// All overloads per method name; the entry in <see cref="Methods"/> mirrors
@@ -1119,6 +1007,16 @@ public sealed class InterfaceType(
             ? $"interface<{QualifiedName}>"
             : $"interface<{QualifiedName}<{string.Join(", ", TypeArguments.Select(argument => argument.Key.Value))}>>";
     }
+}
+
+/// <summary>
+/// The default method <paramref name="Name"/> a class takes over from <paramref name="Contract"/>,
+/// with the signature it has on the class.
+/// </summary>
+public sealed record InheritedDefault(string Name, InterfaceMethodNode Method, FunctionType Signature, InterfaceType Contract)
+{
+    /// <summary>Whether the method has no receiver, as one written with <c>function</c>.</summary>
+    public bool IsStatic => !Method.IsMethod;
 }
 
 /// <summary>
@@ -1295,6 +1193,10 @@ public sealed partial class TypeTable
     /// The ID of the primitive any.
     /// </summary>
     public Type PrimAny { get; }
+
+    /// <summary>Every type an <c>extend</c> block of the build names, in the order they are first extended.</summary>
+    public List<Type> ExtendedTypes { get; } = [];
+
     
     /// <summary>
     /// The ID of the primitive number.

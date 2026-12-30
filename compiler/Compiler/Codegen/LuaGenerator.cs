@@ -793,14 +793,15 @@ public sealed class LuaGenerator(Config config)
 
     /// <summary>
     /// A helper building the metatable the instances of a class with getters or setters share:
-    /// accessors and operators of the class and the classes it extends, the nearest one first.
+    /// accessors and operators of the class and the classes it extends, the nearest one first. A
+    /// class with <c>operator []</c> passes the set of <see cref="GetInternalNamesHelper"/> as well.
     /// </summary>
     public string GetClassProxyHelper()
     {
         var operators = RequireHelper("operators", name =>
             $"local {name} = {{ {string.Join(", ", MetamethodNames.Select(metamethod => metamethod + " = true"))} }}");
         return RequireHelper("class_proxy", name => string.Join("\n",
-            $"local function {name}(cls)",
+            $"local function {name}(cls, internal)",
             "  local getters, setters, meta, current = {}, {}, { __class = cls }, cls",
             "  while type(current) == \"table\" do",
             "    for key, value in pairs(current) do",
@@ -819,7 +820,7 @@ public sealed class LuaGenerator(Config config)
             "    local getter = getters[key]",
             "    if getter ~= nil then return getter(object) end",
             "    local value = cls[key]",
-            "    if value == nil and index ~= nil and not fields[key] then return index(object, key) end",
+            "    if index ~= nil and (value == nil or internal and internal[key]) and not fields[key] then return index(object, key) end",
             "    return value",
             "  end",
             "  function meta.__newindex(object, key, value)",
@@ -830,6 +831,17 @@ public sealed class LuaGenerator(Config config)
             "  end",
             "  return meta",
             "end"));
+    }
+
+    /// <summary>
+    /// A set of the names every class table holds beside the members its source declares. As keys of
+    /// an object with <c>operator []</c> they are keys like any other.
+    /// </summary>
+    public string GetInternalNamesHelper()
+    {
+        var names = MetamethodNames.Except(["__call", "__tostring", "__close", "__gc", "__pairs", "__ipairs"])
+            .Concat(["new", "__index", "__newindex", "__name", "__interfaces", "__op_index", "__op_newindex", "__op_call", "__nebra", "__nebra_fields", "__nebra_proxy", "__nebra_init", "__nebra_id"]);
+        return RequireHelper("internal", name => $"local {name} = {{ {string.Join(", ", names.Select(internalName => internalName + " = true"))} }}");
     }
 
     /// <summary>
@@ -855,6 +867,23 @@ public sealed class LuaGenerator(Config config)
             $"if rawget(cls, key) == nil then cls[key] = rawget(base, key) end end end");
     }
 
+    /// <summary>A helper standing in for <c>pairs</c> where that does not call the <c>__pairs</c> of its argument.</summary>
+    public string GetPairsHelper()
+    {
+        var lookup = GetMetamethodHelper();
+        return RequireHelper("pairs", name =>
+            $"local function {name}(v) local iterate = {lookup}(v, \"__pairs\") or pairs return iterate(v) end");
+    }
+
+    /// <summary>A helper moving the fields of an object that nothing else has seen yet to another one.</summary>
+    public string GetAdoptFieldsHelper()
+    {
+        return RequireHelper("adopt_fields", name =>
+            $"local function {name}(self, created) for key, value in next, created do rawset(self, key, value) end end");
+    }
+
+    private const string NoBitwiseOperators = "error(\"numbers have no bitwise operators before Lua 5.3\", 2)";
+
     /// <summary>
     /// A helper applying a class operator the target does not call by itself: it looks the
     /// metamethod up on the first operand, then on the second, as newer versions of Lua do.
@@ -864,10 +893,11 @@ public sealed class LuaGenerator(Config config)
         var lookup = GetMetamethodHelper();
         var (before, otherwise) = metamethod switch
         {
-            "__eq" => ("if rawequal(a, b) then return true end ", "a == b"),
+            "__eq" => ("if type(a) ~= \"table\" or type(b) ~= \"table\" or rawequal(a, b) then return a == b end ", "false"),
             "__lt" => ("", "a < b"),
             "__le" => ("", "a <= b"),
             "__idiv" => ("", "math.floor(a / b)"),
+            _ when Features.BitwiseStyle == BitwiseStyle.None => ("", NoBitwiseOperators),
             "__band" => ("", "bit.band(a, b)"),
             "__bor" => ("", "bit.bor(a, b)"),
             "__bxor" => ("", "bit.bxor(a, b)"),
@@ -881,11 +911,22 @@ public sealed class LuaGenerator(Config config)
             $"if operator then return {result} end return {otherwise} end");
     }
 
+    /// <summary>
+    /// A helper calling the <c>operator ==</c> of <c>a</c> for a right operand of any type. As in
+    /// Lua, a value equals itself, and <c>nil</c> equals no object.
+    /// </summary>
+    public string GetEqualityOperatorHelper()
+    {
+        var lookup = GetMetamethodHelper();
+        return RequireHelper("equals", name =>
+            $"local function {name}(a, b) if a == nil or b == nil or rawequal(a, b) then return rawequal(a, b) end return not not {lookup}(a, \"__eq\")(a, b) end");
+    }
+
     /// <summary>The counterpart of <see cref="GetBinaryOperatorHelper"/> for an operator with one operand.</summary>
     public string GetUnaryOperatorHelper(string metamethod)
     {
         var lookup = GetMetamethodHelper();
-        var otherwise = metamethod == "__len" ? "#v" : "bit.bnot(v)";
+        var otherwise = metamethod == "__len" ? "#v" : Features.BitwiseStyle == BitwiseStyle.None ? NoBitwiseOperators : "bit.bnot(v)";
         return RequireHelper(metamethod[2..], name =>
             $"local function {name}(v) local operator = {lookup}(v, \"{metamethod}\") if operator then return operator(v) end return {otherwise} end");
     }
@@ -947,10 +988,10 @@ public sealed class LuaGenerator(Config config)
     /// <summary>
     /// A helper telling whether a value is an instance of the class named by its second argument
     /// or of a class extending it, comparing the <c>__name</c> each class table carries so the
-    /// class itself need not be in scope.
+    /// class itself need not be in scope. Classes of the same name carry an id as well.
     /// </summary>
     public string GetClassCheckHelper() =>
-        RequireClassWalk("is_class", ", className", "if rawget(c, \"__name\") == className then return true end", "false");
+        RequireClassWalk("is_class", ", className, id", "if rawget(c, \"__name\") == className and rawget(c, \"__nebra_id\") == id then return true end", "false");
 
     /// <summary>A helper telling whether a value is an instance of a class or of a class extending it.</summary>
     public string GetInstanceOfHelper() =>
@@ -1016,7 +1057,7 @@ public sealed class LuaGenerator(Config config)
         var implements = GetImplementsHelper();
         var arguments = GetGenericArgumentsHelper();
         return RequireHelper("implements_args", name =>
-            $"local function {name}(v, key, args) return {implements}(v, key) and {arguments}(v, key, args) end");
+            $"local function {name}(v, interface, key, args) return {implements}(v, interface) and {arguments}(v, key, args) end");
     }
 
     /// <summary>

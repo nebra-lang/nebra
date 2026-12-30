@@ -94,7 +94,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
         }
 
         var owner = MemberResolver.FindOwner(receiver, name);
-        if (owner == null || owner == Type.MethodLibraryOf(receiver) && Type.ResolveExtension(receiver, name, result.Types.PrimFunction).Item1 != null)
+        if (owner == null || owner == Type.MethodLibraryOf(receiver) && TypeExtensions.Find(receiver, name, result.Types) != null)
         {
             return ForExtension(receiver, name);
         }
@@ -224,8 +224,7 @@ public sealed class HoverRenderer(AnalysisResult result, NebraWorkspace workspac
 
     private string? ForExtension(Type receiver, string name)
     {
-        var (extension, target) = Type.ResolveExtension(receiver, name, result.Types.PrimFunction);
-        if (extension == null || target == null) return null;
+        if (TypeExtensions.Find(receiver, name, result.Types) is not { Target: { } target, Signature: { } extension }) return null;
 
         var code = Signature("function", $"{NameOf(target)}:{name}", extension, null, skipSelf: true);
         return Render(new HoverText($"{code}\n-- extension", Doc: MemberDoc(target, name), Mentions: extension.ReturnType));

@@ -42,7 +42,7 @@ public sealed class TypeDefinitionHandler(NebraWorkspace workspace) : TypeDefini
     private static Type? MemberType(AnalysisResult result, CursorTarget target)
     {
         var receiver = result.Snapshot.Names.ReceiverOf(result, target.Written);
-        return receiver == null ? null : MemberResolver.FindType(receiver, target.Name.Name);
+        return receiver == null ? null : MemberResolver.FindType(receiver, target.Name.Name, result.Types);
     }
 
     /// <summary>

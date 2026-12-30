@@ -55,13 +55,13 @@ public sealed class MethodReturnInferenceTests
     [Fact]
     public void AnImplementationWithoutAReturnTypeMayReturnAValue()
     {
-        Assert.Empty(Errors("interface Runner\n    function run()\nend\n\nclass Fast implements Runner\n    function run()\n        return 1\n    end\nend\n\nprint(new Fast():run())\n"));
+        Assert.Empty(Errors("interface Runner\n    method run()\nend\n\nclass Fast implements Runner\n    function run()\n        return 1\n    end\nend\n\nprint(new Fast():run())\n"));
     }
 
     [Fact]
     public void AnImplementationAnnotatedAgainstItsInterfaceIsStillReported()
     {
-        Assert.Equal([DiagnosticCode.ErrInterfaceMethodReturnType], Errors("interface Runner\n    function run()\nend\n\nclass Fast implements Runner\n    function run(): number\n        return 1\n    end\nend\n\nprint(new Fast():run())\n"));
+        Assert.Equal([DiagnosticCode.ErrInterfaceMethodReturnType], Errors("interface Runner\n    method run()\nend\n\nclass Fast implements Runner\n    function run(): number\n        return 1\n    end\nend\n\nprint(new Fast():run())\n"));
     }
 
     [Theory]

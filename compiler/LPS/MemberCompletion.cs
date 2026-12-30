@@ -195,9 +195,10 @@ public sealed class MemberCompletion
 
     private IEnumerable<CompletionItem> Extensions(NebraType type)
     {
-        foreach (var (name, method) in NebraType.EnumerateExtensions(type, _result.Types.PrimFunction).Where(entry => IsNamed(entry.Key)))
+        var extensions = TypeExtensions.Of(type, _result.Types).Where(member => member.Signature != null).DistinctBy(member => (member.Kind, member.Name.Name)).ToList();
+        foreach (var method in extensions.Where(member => member.Kind == ExtensionMemberKind.Method && IsNamed(member.Name.Name)))
         {
-            yield return Method(name, method, "(extension) ");
+            yield return Method(method.Name.Name, method.Signature!, "(extension) ");
         }
 
         foreach (var (name, method) in NebraType.LibraryMethodsOf(type))
@@ -207,10 +208,9 @@ public sealed class MemberCompletion
 
         if (_isMethodCall) yield break;
 
-        foreach (var getter in NebraType.EnumerateExtensionGetters(type, _result.Types.PrimFunction))
+        foreach (var getter in extensions.Where(member => member.Kind == ExtensionMemberKind.Getter))
         {
-            if (getter.Signature == null) continue;
-            yield return Item(getter.Name.Name, CompletionItemKind.Property, getter.Signature.ReturnType, "(extension) ");
+            yield return Item(getter.Name.Name, CompletionItemKind.Property, getter.Signature!.ReturnType, "(extension) ");
         }
     }
 

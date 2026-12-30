@@ -1,0 +1,9 @@
+class F
+    n: number = 3
+    function __call(x: number): number return self.n * x end
+end
+class G extends F
+end
+local f = new F()
+local g = new G()
+print(f(2), g(3))    --> 6	9

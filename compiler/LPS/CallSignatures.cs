@@ -163,7 +163,7 @@ public static class CallSignatures
             TypeParameterType parameter when types.GetByID(parameter.ExtendsBound ?? parameter.ImplementsBounds.FirstOrDefault(TypID.Invalid), out var bound) => Methods(result, bound, name, isStatic),
             ClassType classType when isStatic => ClassesOf(classType).SelectMany(current => Declared(result, current, name, current.StaticMethodOverloads.GetValueOrDefault(name) ?? [])),
             ClassType classType => FirstOf(
-                OverloadSignature.InstanceOverloads(classType, name).SelectMany(overload => Declared(result, overload.Owner, name, [overload.Function])),
+                OverloadSignature.VisibleOverloads(classType, name, isStatic: false).SelectMany(overload => Declared(result, overload.Owner, name, [overload.Function])),
                 InterfaceMethods(result, NebraType.ImplementedInterfaces(classType), name),
                 Extensions(result, classType, name)),
             InterfaceType interfaceType => FirstOf(
@@ -190,8 +190,7 @@ public static class CallSignatures
 
     private static IEnumerable<CallSignature> Extensions(AnalysisResult result, NebraType receiver, string name)
     {
-        var (method, target) = NebraType.ResolveExtension(receiver, name, result.Types.PrimFunction);
-        return method == null ? [] : [new CallSignature(method, name, target?.ExtensionMethodNodes.GetValueOrDefault(name)?.Doc, false)];
+        return TypeExtensions.Find(receiver, name, result.Types) is { Signature: { } signature } method ? [new CallSignature(signature, name, method.Doc, false)] : [];
     }
 
     /// <summary>The <paramref name="overloads"/> <paramref name="owner"/> declares as <paramref name="name"/>, each with the documentation of the declaration that has its parameters.</summary>

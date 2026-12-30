@@ -34,7 +34,7 @@ public sealed class ModulePathTests : IDisposable
     public void ADefaultMethodIsLoadedByTheSamePathAsItsInterface(string importPath, string loaded)
     {
         var build = ProjectBuild.Run(config => (config.Name, config.Code.ImportPath) = ("app", importPath),
-            ("src/parts/shape.neb", "local unit = \"cm\"\nexport interface Shape\n    function size(): number\n    function text(): string\n        return tostring(self:size()) .. unit\n    end\nend"),
+            ("src/parts/shape.neb", "local unit = \"cm\"\nexport interface Shape\n    method size(): number\n    method text(): string\n        return tostring(self:size()) .. unit\n    end\nend"),
             ("src/models/square.neb", "import { Shape } from \"../parts/shape\"\nexport class Square implements Shape\n    function size(): number\n        return 4\n    end\nend"));
 
         Assert.Empty(build.Errors);

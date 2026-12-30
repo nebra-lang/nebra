@@ -10,7 +10,7 @@ public sealed class CodeActionTests
     {
         await using var session = await LspSession.StartAsync(
             ("src/main.neb",
-                "interface Named\n    function name(): string\nend\n\nclass Person implements Named\nend\n"));
+                "interface Named\n    method name(): string\nend\n\nclass Person implements Named\nend\n"));
 
         var diagnostics = await session.OpenAsync("src/main.neb");
         var actions = await session.CodeActionsAsync("src/main.neb", diagnostics);

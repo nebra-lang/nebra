@@ -11,6 +11,6 @@ class Counter
     end
 end
 
-local counter = Counter:create() --!! E2011
+local counter = Counter:create() --!! E4064
 print(Counter.step()) --!! E2033
-print(Counter.create():create()) --!! E2011
+print(Counter.create():create()) --!! E4064

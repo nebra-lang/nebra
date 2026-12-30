@@ -1,0 +1,8 @@
+interface P
+    async method h(): number
+    method s(): number
+end
+class W implements P
+    function h(): number return 1 end    --!! E404F
+    async function s(): number return 1 end    --!! E404F
+end

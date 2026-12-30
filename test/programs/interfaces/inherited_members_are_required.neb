@@ -1,0 +1,15 @@
+interface A
+    method a(): string
+    x: number
+end
+interface B extends A
+    method b(): string
+end
+class Y implements B    --!! E4001 E4001
+    function b(): string return "b" end
+end
+class Z implements B
+    function b(): string return "b" end
+    function a(): number return 1 end    --!! E4015
+    x: string = ""    --!! E4017
+end

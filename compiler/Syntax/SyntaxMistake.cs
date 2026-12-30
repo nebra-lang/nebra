@@ -76,7 +76,8 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     public static SyntaxMistake Find(Parser parser, IToken token, RecognitionException? error, string message, string? end)
     {
         var previous = PreviousToken(parser, token);
-        if ((ExportList(parser.Context) ?? TypeAlias(parser, token)) is { } mistake) return mistake;
+        if ((ExportList(parser.Context) ?? TypeAlias(parser, token) ?? SuperAsValue(token, previous) ?? TypeArgumentsOfNew(parser, token, previous)
+            ?? OperatorModifier(parser, token) ?? AccessorModifier(parser, token) ?? AbstractBody(parser, token) ?? ExtensionField(parser.Context, token, previous)) is { } mistake) return mistake;
         if (token.Type == TokenConstants.EOF) return AtTheEnd(parser, previous, error as NoViableAltException, end);
 
         var found = $"`{token.Text}`";
@@ -135,6 +136,84 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
         }
 
         return null;
+    }
+
+    /// <summary>A <c>super</c> that is neither <c>super(...)</c> nor <c>super:method()</c>.</summary>
+    private static SyntaxMistake? SuperAsValue(IToken token, IToken? previous)
+    {
+        if (previous?.Type != NebraParser.SUPER || token.Type is NebraParser.LPAREN or NebraParser.COLON) return null;
+
+        return Unexpected("`super` is not a value",
+            "it calls the constructor of the base class with `super(...)` and a method of it with `super:method()`; fields and accessors are reached through `self`") with { Token = previous };
+    }
+
+    /// <summary>An operator declared with a word that belongs to methods, such as <c>override operator +</c>.</summary>
+    private static SyntaxMistake? OperatorModifier(Parser parser, IToken token)
+    {
+        for (var keyword = PreviousToken(parser, token); keyword?.Line == token.Line; keyword = PreviousToken(parser, keyword))
+        {
+            if (keyword.Text != "operator") continue;
+            if (PreviousToken(parser, keyword) is not { Type: NebraParser.OVERRIDE or NebraParser.STATIC or NebraParser.LOCAL or NebraParser.PROTECTED } modifier) return null;
+
+            var help = modifier.Type == NebraParser.OVERRIDE
+                ? "declaring the operator again is enough to override the one of the base class"
+                : "an operator always belongs to the instances of its class and is public";
+            return Unexpected($"an operator takes no `{modifier.Text}`", help) with { Token = modifier };
+        }
+
+        return null;
+    }
+
+    /// <summary>A getter or setter declared with a word that belongs to methods, such as <c>static get count()</c>.</summary>
+    private static SyntaxMistake? AccessorModifier(Parser parser, IToken token)
+    {
+        for (var keyword = token; keyword?.Line == token.Line; keyword = PreviousToken(parser, keyword))
+        {
+            if (keyword.Text is not ("get" or "set") || !Regex.IsMatch(TextBehind(keyword), @"^[ \t]+[A-Za-z_]\w*[ \t]*\(")) continue;
+            if (PreviousToken(parser, keyword) is not { Type: NebraParser.STATIC or NebraParser.LOCAL or NebraParser.PROTECTED or NebraParser.ABSTRACT } modifier) return null;
+
+            var help = modifier.Type == NebraParser.ABSTRACT
+                ? "declare an abstract method, or a getter with a body that subclasses override"
+                : "a property always belongs to the instances of its class and is public; write a method instead";
+            return Unexpected($"a getter or setter takes no `{modifier.Text}`", help) with { Token = modifier };
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A body behind the signature of an abstract method, on the same line or further in. Parts of
+    /// it read as fields and operators, so the error can be in its middle.
+    /// </summary>
+    private static SyntaxMistake? AbstractBody(Parser parser, IToken token)
+    {
+        RuleContext? context = parser.Context;
+        while (context is not (null or NebraParser.ClassDeclContext or NebraParser.BlockContext)) context = context.Parent;
+        if ((context as NebraParser.ClassDeclContext)?.classMember().OfType<NebraParser.ClassAbstractMethodMemberContext>().LastOrDefault() is not { exception: null, Stop: { } end } method) return null;
+
+        var first = NextToken(parser, end);
+        var isBody = first.Line == end.Line ? first == token : first.Column > method.Start.Column;
+        return isBody && first.TokenIndex <= token.TokenIndex
+            ? Unexpected("an abstract method has no body", "leave the body to the subclasses, or declare the method without `abstract`") with { Token = method.ABSTRACT().Symbol }
+            : null;
+    }
+
+    /// <summary>A field declared in an <c>extend</c> block, which only adds functions.</summary>
+    private static SyntaxMistake? ExtensionField(ParserRuleContext? context, IToken token, IToken? previous)
+    {
+        if (token.Type is not (NebraParser.COLON or NebraParser.ASSIGN) || previous is not { Type: NebraParser.NAME }) return null;
+        if (context is not NebraParser.ExtendDeclContext && context?.Parent is not NebraParser.ExtendDeclContext) return null;
+
+        return Unexpected("an extension cannot add a field", $"it adds methods, getters and operators, such as `get {previous.Text}(): type`") with { Token = previous };
+    }
+
+    /// <summary>Type arguments written behind the class of a <c>new</c>, as in other languages.</summary>
+    private static SyntaxMistake? TypeArgumentsOfNew(Parser parser, IToken token, IToken? previous)
+    {
+        if (token.Type != NebraParser.LT || previous == null || PreviousToken(parser, previous)?.Type != NebraParser.NEW) return null;
+
+        return Unexpected("`new` takes no type arguments",
+            $"they follow from the arguments, or from the type the object is written for: `local value: {previous.Text}<...> = new {previous.Text}()`");
     }
 
     /// <summary>
@@ -320,6 +399,13 @@ internal sealed record SyntaxMistake(DiagnosticCode Code, string Message, string
     {
         var (start, size) = (token.StopIndex + 1, token.InputStream.Size);
         return start < size ? token.InputStream.GetText(new Interval(start, size - 1)).Split('\n')[0] : "";
+    }
+
+    private static IToken NextToken(Parser parser, IToken token)
+    {
+        var index = token.TokenIndex + 1;
+        while (parser.TokenStream.Get(index).Channel != TokenConstants.DefaultChannel) index++;
+        return parser.TokenStream.Get(index);
     }
 
     private static IToken? PreviousToken(Parser parser, IToken token)

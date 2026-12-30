@@ -144,11 +144,16 @@ public class NebraCompiler
     /// Runs the analysis passes only - binding, name and type resolution and every check - without
     /// generating code. For callers that want the diagnostics and the typed program, not the output.
     /// </summary>
-    public bool Check() => Run(PassManager.CheckPipeline);
+    public bool Check()
+    {
+        Cache[PassContext.IsAnalysisKey] = true;
+        return Run(PassManager.CheckPipeline);
+    }
 
     /// <summary>
     /// Compiles the added source files into the final output. A syntax error ends the compilation
     /// before the passes: what they would find in a program known only in part are consequences of it.
+    /// So does an annotation or declaration file with errors, once it is loaded.
     /// </summary>
     /// <returns>true if the compilation was successful, false otherwise.</returns>
     public bool Compile() => !HasSyntaxErrors && Run(PassManager.CompilerPipeline);

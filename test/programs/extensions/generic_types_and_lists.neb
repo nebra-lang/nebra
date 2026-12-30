@@ -1,0 +1,14 @@
+class Box<T>
+    value: T
+    constructor(value: T) self.value = value end
+end
+extend Box<any>
+    function show(): string return tostring(self.value) end
+end
+extend any[]
+    function last(): any return self[#self - 1] end
+end
+print((new Box(5)):show())    --> 5
+print(({ 1, 2 }):last())    --> 2
+local names: string[] = { "a", "b" }
+print(names:last())    --> b

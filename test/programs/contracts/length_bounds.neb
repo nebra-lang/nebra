@@ -1,0 +1,10 @@
+contract C
+    @length(-1)    --!! E404B
+    c: string
+    @length(1.5)    --!! E404B
+    d: string
+    @length(5, 1)    --!! E404B
+    e: string
+    @length(min = -2)    --!! E404B
+    f: string
+end

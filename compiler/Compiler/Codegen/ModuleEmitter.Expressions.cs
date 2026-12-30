@@ -274,6 +274,10 @@ internal sealed partial class ModuleEmitter
         if (call.Extension != null)
             return Call(ResolveExtension(call.Extension), LowerInOrder([new Operand(call.Callee), .. OpenList(call.Arguments)]));
 
+        if (call is { Callee: NameExpr { Name: { Name: "pairs" } name }, Arguments: [var iterated] }
+            && !_gen.Features.HasPairsMetamethod && IsExternal(name) && DeclaresOperator(iterated, "__pairs"))
+            return Call(_gen.GetPairsHelper(), LowerInOrder(new Operand(iterated)));
+
         var callee = CalleeOf(call.Callee);
         var codes = LowerInOrder([.. callee.Operands, .. OpenList(call.Arguments)]);
         var receivers = callee.Operands.Length;
@@ -332,9 +336,8 @@ internal sealed partial class ModuleEmitter
 
     private LuaCode LowerMethodCall(MethodCallExpr call)
     {
-        var isExtension = call.ExtensionTargetType != null;
-        var codes = LowerInOrder([new Operand(call.Object, isExtension ? Precedence.Or : Precedence.Prefix), .. OpenList(call.Arguments)]);
-        if (isExtension) return Call(ExtensionFunction(call), codes);
+        var codes = LowerInOrder([new Operand(call.Object, call.Extension != null ? Precedence.Or : Precedence.Prefix), .. OpenList(call.Arguments)]);
+        if (call.Extension != null) return Call(ResolveExtension(call.Extension), codes);
         if (call.IsSuper && !CallsHostMethod(call)) return Call($"{_superClassName}.{CalledMethod(call)}", codes);
 
         var receiver = call.IsSuper ? LuaCode.Join(Precedence.Prefix, codes[0], ".Super") : codes[0];

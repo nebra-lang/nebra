@@ -205,11 +205,11 @@ public sealed class ExportStmt(NodeID id, TextSpan span, Decl declaration) : Stm
 /// runs the catch clause, if any, and the finally block runs either way. Without a catch clause
 /// an error is raised again after the finally block, and without both it is ignored.
 /// </summary>
-public sealed class TryStmt(NodeID id, TextSpan span, List<Stmt> body, CatchClause? catchClause, List<Stmt>? finallyBody) : Stmt(id, span)
+public sealed class TryStmt(NodeID id, TextSpan span, List<Stmt> body, CatchClause? @catch, List<Stmt>? @finally) : Stmt(id, span)
 {
     public List<Stmt> Body { get; } = body;
-    public CatchClause? Catch { get; } = catchClause;
-    public List<Stmt>? Finally { get; } = finallyBody;
+    public CatchClause? Catch { get; } = @catch;
+    public List<Stmt>? Finally { get; } = @finally;
 
     /// <summary>The body, the catch body and the finally block, those that are written.</summary>
     public IEnumerable<List<Stmt>> Blocks

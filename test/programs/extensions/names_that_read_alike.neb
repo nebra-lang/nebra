@@ -1,0 +1,14 @@
+extend number
+    get hour(): number return self * 3600 end
+    function get_hour(): number return 5 end
+end
+print(1.hour, (1):get_hour())    --> 3600	5
+extend { a_b: number }
+    function f(): number return 1 end
+end
+extend { a: number }
+    function f(): number return 2 end
+end
+local p: { a_b: number } = { a_b = 1 }
+local q: { a: number } = { a = 1 }
+print(p:f(), q:f())    --> 1	2

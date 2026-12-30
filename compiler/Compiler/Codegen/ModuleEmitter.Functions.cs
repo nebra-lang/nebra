@@ -193,8 +193,8 @@ internal sealed partial class ModuleEmitter
                 case FunctionCallExpr call:
                     WriteDeferral(list, null, [new Operand(call.Callee)], call.Arguments, codes => codes);
                     break;
-                case MethodCallExpr { ExtensionTargetType: not null } call:
-                    WriteDeferral(list, ExtensionFunction(call), [new Operand(call.Object)], call.Arguments, codes => codes);
+                case MethodCallExpr { Extension: { } extension } call:
+                    WriteDeferral(list, ResolveExtension(extension), [new Operand(call.Object)], call.Arguments, codes => codes);
                     break;
                 case MethodCallExpr { IsSuper: true } call when !CallsHostMethod(call):
                     WriteDeferral(list, $"{_superClassName}.{CalledMethod(call)}", [new Operand(call.Object)], call.Arguments, codes => codes);

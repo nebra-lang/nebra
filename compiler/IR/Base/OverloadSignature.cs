@@ -32,34 +32,34 @@ public static class OverloadSignature
     /// followed by optional ones, which makes a dispatcher prefer it wherever both fit. A variadic
     /// tail or an extra parameter without a type makes the dispatcher try the inherited one first.
     /// </summary>
-    public static bool AddsOptionalParameters(FunctionType method, FunctionType inherited)
+    public static bool AddsOptionalParameters(FunctionType method, FunctionType inherited, bool hasSelf)
     {
         var shared = inherited.ParamTypes.Count;
         if (method.IsVararg || inherited.IsVararg || method.ParamTypes.Count <= shared || method.MinParamCount > shared) return false;
         if (method.ParamTypes.Skip(shared).Any(IsUntyped)) return false;
 
-        return method.ParamTypes.Skip(1).Zip(inherited.ParamTypes.Skip(1)).All(pair => TypeName(pair.First) == TypeName(pair.Second));
+        return method.ParamTypes.Zip(inherited.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => TypeName(pair.First) == TypeName(pair.Second));
     }
 
     private static bool IsUntyped(Type type) =>
         type.Kind == TypeKind.PrimitiveAny || type is UnionType union && union.Types.Any(IsUntyped);
 
     /// <summary>
-    /// The overloads of the instance method <paramref name="name"/> that <paramref name="classType"/>
-    /// declares or inherits, each with the class declaring it. An overload a class declares hides
-    /// the one of the same parameter types it inherits.
+    /// The overloads of the instance or static method <paramref name="name"/> that
+    /// <paramref name="classType"/> declares or inherits, each with the class declaring it. An
+    /// overload a class declares hides the one of the same parameter types it inherits.
     /// </summary>
-    public static List<(ClassType Owner, FunctionType Function)> InstanceOverloads(ClassType classType, string name)
+    public static List<(ClassType Owner, FunctionType Function)> VisibleOverloads(ClassType classType, string name, bool isStatic)
     {
         var overloads = new List<(ClassType Owner, FunctionType Function)>();
         var suffixes = new HashSet<string>(StringComparer.Ordinal);
         for (var current = classType; current != null; current = current.BaseClass)
         {
-            if (!current.MethodOverloads.TryGetValue(name, out var functions)) continue;
+            if (!DeclaredOverloads(current, isStatic).TryGetValue(name, out var functions)) continue;
 
             foreach (var function in functions)
             {
-                if (suffixes.Add(Suffix(function, true))) overloads.Add((current, function));
+                if (suffixes.Add(Suffix(function, !isStatic))) overloads.Add((current, function));
             }
         }
 
@@ -73,13 +73,14 @@ public static class OverloadSignature
     /// </summary>
     public static bool IsSplit(ClassType owner, string name, bool isStatic)
     {
-        if (!owner.IsCompiledFromSource) return false;
-
-        var own = isStatic ? owner.StaticMethodOverloads : owner.MethodOverloads;
-        if (!own.TryGetValue(name, out var declared) || !AreDistinct(declared, !isStatic)) return false;
-
-        return isStatic ? declared.Count > 1 : InstanceOverloads(owner, name).Count > 1;
+        return owner.IsCompiledFromSource
+            && DeclaredOverloads(owner, isStatic).TryGetValue(name, out var declared)
+            && AreDistinct(declared, !isStatic)
+            && VisibleOverloads(owner, name, isStatic).Count > 1;
     }
+
+    private static Dictionary<string, List<FunctionType>> DeclaredOverloads(ClassType classType, bool isStatic) =>
+        isStatic ? classType.StaticMethodOverloads : classType.MethodOverloads;
 
     /// <summary>Whether no two of <paramref name="functions"/> share their parameter types.</summary>
     public static bool AreDistinct(IEnumerable<FunctionType> functions, bool hasSelf)
@@ -92,6 +93,7 @@ public static class OverloadSignature
     {
         var name = type switch
         {
+            { SharesName: true, ReflectionId: { } id } => id,
             ClassType classType => classType.Name,
             InterfaceType interfaceType => interfaceType.Name,
             EnumType enumType => enumType.Name,

@@ -1,0 +1,23 @@
+interface Component
+    name: string
+    note: string?
+end
+class Label implements Component
+    name: string = "label"
+end
+class Panel implements Component
+    local title: string = "panel"
+    get name(): string return self.title end
+    set name(value: string) self.title = value end
+end
+for _, component in ipairs({ new Label(), new Panel() } as Component[]) do
+    print(component.name, component.note)
+    component.note = "set"
+    print(component.note)
+end
+--> label	nil
+--> set
+--> panel	nil
+--> set
+local label = new Label()
+print(label.note ?? "none")    --> none

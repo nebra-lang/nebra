@@ -56,14 +56,9 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
-    [Format("Invalid operator '{0}'")]
+    [Format("Invalid operator: {0}")]
     ErrInvalidOperator = 0x0003,
     
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Syntax)]
-    [Format("Invalid literal '{0}', expected {1}")]
-    ErrInvalidLiteral = 0x0004,
-
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Syntax)]
     [Format("this {0} is not closed")]
@@ -274,20 +269,10 @@ public enum DiagnosticCode
     
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Unknown type '{0}'")]
-    ErrUnknownType = 0x2003,
-    
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Type)]
     [Format("this function takes {0} argument(s), but {1} were supplied")]
     [Help("pass {0} argument(s), or make trailing parameters optional with '?' or a default value")]
     ErrFuncParamMismatch = 0x2004,
     
-    [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Type)]
-    [Format("Type inference failed for expression of type '{0}'")]
-    ErrTypeInferenceFailed = 0x2005,
-
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Expression of type '{0}' is possibly nil")]
@@ -338,7 +323,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
-    [Format("Extension method '{0}' is already defined on type '{1}'")]
+    [Format("Extension '{0}' is already defined on type '{1}'")]
     ErrDuplicateExtension = 0x200F,
 
     [Level(DiagnosticLevel.Error)]
@@ -626,7 +611,7 @@ public enum DiagnosticCode
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("Method '{0}' on class '{1}' is marked 'override' but takes ({2}), while class '{3}' declares it with ({4})")]
-    [Help("an override takes the same parameter types and may only add optional ones; remove 'override' to add an overload instead")]
+    [Help("an override takes the same parameter types, keeps optional ones optional and may only add optional ones; remove 'override' to add an overload instead")]
     ErrOverrideParameters = 0x404D,
 
     [Level(DiagnosticLevel.Error)]
@@ -637,7 +622,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("The override of '{0}' on class '{1}' and the method of class '{2}' have to be both 'async' or neither")]
+    [Format("Method '{0}' on class '{1}' and the {2} have to be both 'async' or neither")]
     [Help("a caller either awaits the method or does not, whichever class it gets")]
     ErrOverrideAsync = 0x404F,
 
@@ -697,6 +682,53 @@ public enum DiagnosticCode
     [Format("'{0}' is one local variable too many: Lua allows 200 at once in a function")]
     [Help("move a part of the function into another one, or keep the values in a table")]
     ErrTooManyLocals = 0x4059,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is a {1} of '{2}', so '{3}' cannot declare a {4} of that name")]
+    [Help("choose another name; an instance has one place for each name, whichever class declares it")]
+    ErrInheritedMemberClash = 0x4060,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Type)]
+    [Format("Field '{0}' on class '{1}' is '{2}', but class '{3}' declares '{4}'")]
+    [Help("code using a '{3}' relies on '{4}'; a field declared again can only narrow the type")]
+    ErrFieldRedeclaredWithOtherType = 0x4061,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is declared with '{1}' in the interface '{2}', so '{3}' has to implement it as {4}")]
+    [Help("a 'method' is called with ':' and receives 'self', a 'function' is called with '.' and does not; change the interface if it uses the wrong one")]
+    ErrInterfaceMemberKind = 0x4062,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is a {1} of the instances of '{2}', the class itself does not have it")]
+    [Help("use it on an instance, or declare it 'static'")]
+    ErrInstanceMemberOfClass = 0x4063,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' of '{1}' is declared with '{2}' and receives no 'self', so it is called with '.'")]
+    [Help("write '{3}.{0}(...)'")]
+    ErrFunctionCalledWithColon = 0x4064,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("the extension '{0}' of '{1}' is exported by both '{2}' and '{3}', which this file imports")]
+    [Help("import only one of them, or declare '{0}' in an 'extend' block of this file")]
+    ErrAmbiguousExtension = 0x4065,
+
+    [Level(DiagnosticLevel.Error)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("Annotation '@{0}' is given the argument '{1}' twice")]
+    ErrAnnotationArgRepeated = 0x4066,
+
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("Lua 5.1 and LuaJIT do not call '__gc' of a table, so this method never runs by itself")]
+    [Help("release what the object holds with a `<close>` local, with `defer`, or with a method the caller runs")]
+    WarnFinalizerNeverRuns = 0x4067,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
@@ -838,11 +870,6 @@ public enum DiagnosticCode
     ErrTypeParamBoundViolation = 0x4022,
 
     [Level(DiagnosticLevel.Error)]
-    [Category(DiagnosticCategory.Semantic)]
-    [Format("Type parameter '{0}' is not in scope")]
-    ErrTypeParamOutOfScope = 0x4023,
-
-    [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Type)]
     [Format("'?' is not allowed as a type argument of '{0}' here, since a class or interface extends or implements one definite type")]
     [Help("name the type, or 'any' if it is to take every type")]
@@ -913,8 +940,8 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Failed to compile annotation definition '{0}'")]
-    ErrAnnotationCompileFailed = 0x5002,
+    [Format("Cannot read the annotation file '{0}': {1}")]
+    ErrAnnotationFileUnreadable = 0x5002,
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
@@ -928,7 +955,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Duplicate annotation '{0}' — two definition files share the same name")]
+    [Format("The annotation '{0}' is defined in '{1}' and in '{2}'")]
     ErrAnnotationDuplicateName = 0x5005,
 
     [Level(DiagnosticLevel.Error)]
@@ -968,7 +995,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Annotations are not allowed inside annotation definition files")]
+    [Format("'@{0}' is not allowed here: an annotation file cannot use annotations itself")]
     ErrAnnotationInAnnotationFile = 0x500D,
 
     [Level(DiagnosticLevel.Error)]
@@ -982,7 +1009,7 @@ public enum DiagnosticCode
 
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
-    [Format("Unknown side '{0}' — expected one of: client, server, shared")]
+    [Format("Unknown side '{0}', expected one of: client, server, shared")]
     ErrUnknownSideName = 0x6001,
 
     [Level(DiagnosticLevel.Error)]

@@ -14,8 +14,11 @@ public static class MemberResolver
     /// <paramref name="receiverType"/> produces: a field's type, a getter's result, a method's
     /// return type. Null when the type has no such member.
     /// </summary>
-    public static Type? FindType(Type receiverType, string memberName)
+    public static Type? FindType(Type receiverType, string memberName, TypeTable types)
     {
+        var extension = FindExtension(receiverType, memberName, types)?.ReturnType;
+        if (extension != null && Type.MethodLibraryOf(WithoutNil(receiverType)) != null) return extension;
+
         foreach (var owner in MemberOwners(receiverType))
         {
             switch (owner)
@@ -33,22 +36,20 @@ public static class MemberResolver
                 case InterfaceType interfaceType when interfaceType.Methods.TryGetValue(memberName, out var interfaceMethod):
                     return interfaceMethod.ReturnType;
             }
-
-            if (owner.ExtensionMethods.TryGetValue(memberName, out var extension))
-            {
-                return extension.ReturnType;
-            }
         }
 
-        return null;
+        return extension;
     }
 
     /// <summary>
     /// Returns the signature of the method <paramref name="memberName"/> of
     /// <paramref name="receiverType"/> as a call of it is written, or null when it has no such method.
     /// </summary>
-    public static FunctionType? FindMethod(Type receiverType, string memberName)
+    public static FunctionType? FindMethod(Type receiverType, string memberName, TypeTable types)
     {
+        var extension = FindExtension(receiverType, memberName, types);
+        if (extension != null && Type.MethodLibraryOf(WithoutNil(receiverType)) != null) return extension;
+
         foreach (var owner in MemberOwners(receiverType))
         {
             switch (owner)
@@ -60,14 +61,19 @@ public static class MemberResolver
                 case InterfaceType interfaceType when interfaceType.Methods.TryGetValue(memberName, out var interfaceMethod):
                     return owner == Type.MethodLibraryOf(WithoutNil(receiverType)) ? interfaceMethod.WithoutReceiver() : interfaceMethod;
             }
-
-            if (owner.ExtensionMethods.TryGetValue(memberName, out var extension))
-            {
-                return extension;
-            }
         }
 
-        return null;
+        return extension;
+    }
+
+    /// <summary>
+    /// The signature of a method or getter an <c>extend</c> block adds. A type has its own members
+    /// before those, but the functions of the string library only after them.
+    /// </summary>
+    private static FunctionType? FindExtension(Type receiverType, string memberName, TypeTable types)
+    {
+        var receiver = WithoutNil(receiverType);
+        return (TypeExtensions.Find(receiver, memberName, types) ?? TypeExtensions.Find(receiver, memberName, types, ExtensionMemberKind.Getter))?.Signature;
     }
 
     /// <summary>

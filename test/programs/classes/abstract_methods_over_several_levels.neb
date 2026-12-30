@@ -1,0 +1,19 @@
+abstract class Shape
+    abstract function area(): number
+    abstract function perimeter(): number
+end
+abstract class Mid extends Shape
+    override function perimeter(): number return 7 end
+end
+class Square extends Mid
+    override function area(): number return 5 end
+end
+class Tile extends Square
+end
+local s: Shape = new Tile()
+print(s:perimeter(), s:area())    --> 7	5
+abstract class Half extends Square
+    abstract function area(): number
+end
+class Bad extends Half    --!! E400E
+end

@@ -24,10 +24,16 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// <summary>How many blocks and functions enclose the statements being resolved.</summary>
     private int _depth;
 
+    /// <summary>The classes, interfaces and enums written in source, and the names of all there are.</summary>
+    private readonly HashSet<Type> _sourceTypes = [];
+    private readonly Dictionary<string, HashSet<Type>> _typesByName = new(StringComparer.Ordinal);
+
     public override bool Run(PassContext context)
     {
         _ctx = context;
         _declaringModule.Clear();
+        _sourceTypes.Clear();
+        _typesByName.Clear();
         foreach (var module in context.Pkgs.SelectMany(package => package.Files).SelectMany(file => file.Hir.Body).OfType<DeclareModuleDecl>())
         {
             foreach (var member in module.Members)
@@ -71,7 +77,24 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
             }
         }
 
+        foreach (var type in _typesByName.Values.Where(types => types.Count > 1).SelectMany(types => types).Where(_sourceTypes.Contains)) type.SharesName = true;
         return true;
+    }
+
+    /// <summary>
+    /// Gives a class, interface or enum the names generated code knows it by. A declaration only
+    /// shares its name when the library it describes was built that way.
+    /// </summary>
+    private void NameType(PackageContext pkg, Type type, Decl declaration, NameRef name, List<Annotation> annotations, bool isDeclared)
+    {
+        var describesLua = isDeclared && Annotations.BuiltinAnnotations.ExtractCompiled(annotations) == null;
+        type.ReflectionId = ReflectionIdOf(pkg, declaration, name, annotations);
+        type.RuntimeName = describesLua ? name.Name : type.ReflectionId;
+        type.DeclaredAt ??= name;
+        type.SharesName = isDeclared && Annotations.BuiltinAnnotations.IsCompiledWith(annotations, Annotations.BuiltinAnnotations.Qualified);
+        if (!isDeclared) _sourceTypes.Add(type);
+        if (!_typesByName.TryGetValue(name.Name, out var types)) _typesByName[name.Name] = types = [];
+        types.Add(type);
     }
 
     private ScopeID ScopeOfDecl(NodeID id)
@@ -175,7 +198,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     {
         var rest = paramTypes.LastOrDefault() as VariadicType;
         var parameters = paramTypes.Take(rest != null ? paramTypes.Count - 1 : paramTypes.Count)
-            .Select((type, index) => Tuple.Create(written.ParamNames[index] ?? $"arg{index}", type));
+            .Select((type, index) => Tuple.Create(written.ParamNames.ElementAtOrDefault(index) ?? $"arg{index}", type));
         return new FunctionType(parameters, returnType, rest != null, rest?.ElementType.Kind == TypeKind.PrimitiveAny ? null : rest?.ElementType);
     }
 
@@ -189,8 +212,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var classType = pkg.Types.ClassOf(decl.Name.Name, isAbstract: decl.IsAbstract, origin: origin);
         classType.IsSealed = decl.IsSealed;
         classType.HasLocalConstructor = decl.Constructors.Count > 0 && decl.Constructors.All(constructor => constructor.IsLocal);
-        classType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name, decl.Annotations);
-        classType.DeclaredAt ??= decl.Name;
+        NameType(pkg, classType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
         pkg.Syms.SetType(decl.Name.Sym, classType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"class:{decl.Name.Name}@{origin}", classType.TypeParams, ScopeOfDecl(decl.ID));
     }
@@ -204,8 +226,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         var interfaceType = pkg.Types.InterfaceOf(decl.Name.Name, isIntrinsic: decl.IsIntrinsic, origin: origin);
         interfaceType.IsContract = decl.IsContract;
-        interfaceType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name, decl.Annotations);
-        interfaceType.DeclaredAt ??= decl.Name;
+        NameType(pkg, interfaceType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
         pkg.Syms.SetType(decl.Name.Sym, interfaceType.ID);
         MaterializeTypeParams(pkg, decl.TypeParams, $"iface:{decl.Name.Name}@{origin}", interfaceType.TypeParams, ScopeOfDecl(decl.ID));
     }
@@ -395,8 +416,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         pkg.Types.GetByID(pkg.Types.UnionOf([pkg.Types.PrimNumber, pkg.Types.PrimString]), out var either);
         var baseType = !hasText ? pkg.Types.PrimNumber : hasNumbers ? either : pkg.Types.PrimString;
         var enumType = pkg.Types.EnumOf(decl.Name.Name, members, baseType, OriginOf(decl, decl.Name, decl.IsDeclare));
-        enumType.ReflectionId = ReflectionIdOf(pkg, decl, decl.Name, decl.Annotations);
-        enumType.DeclaredAt ??= decl.Name;
+        NameType(pkg, enumType, decl, decl.Name, decl.Annotations, decl.IsDeclare);
         enumType.IsDeclared = decl.IsDeclare && members.Any(member => member.Value == null);
         pkg.Syms.SetType(decl.Name.Sym, enumType.ID);
     }
@@ -708,14 +728,13 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 }
                 foreach (var classConstructor in classDecl.Constructors)
                 {
-                    ResolveParameterTypes(tt, classConstructor.Parameters);
-                    ResolveStmtListTypes(tt, classConstructor.Body, classConstructor.ReturnStmt);
+                    ResolveMethodTypes(tt, $"constructor:{classDecl.Name.Name}", classConstructor.TypeParams,
+                        classConstructor.Parameters, null, classConstructor.Body, classConstructor.ReturnStmt);
                 }
                 foreach (var accessor in classDecl.Accessors)
                 {
-                    ResolveParameterTypes(tt, accessor.Parameters);
-                    if (accessor.ReturnType != null) ResolveTypeRef(tt, accessor.ReturnType);
-                    ResolveStmtListTypes(tt, accessor.Body, accessor.ReturnStmt);
+                    ResolveMethodTypes(tt, $"accessor:{classDecl.Name.Name}.{accessor.Name.Name}", accessor.TypeParams,
+                        accessor.Parameters, accessor.ReturnType, accessor.Body, accessor.ReturnStmt);
                 }
                 _currentScope = prev;
                 break;
@@ -846,7 +865,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 break;
             case InstanceOfExpr instOf:
                 ResolveExprTypes(tt, instOf.Inner);
-                if (instOf.TargetType != null) ResolveTestedType(tt, instOf.TargetType);
+                if (instOf.TargetType != null) ResolveInstanceOfTarget(tt, instOf.TargetType, instOf.ClassName);
                 break;
             case TableConstructorExpr tableConstructorExpr:
                 foreach (var field in tableConstructorExpr.Fields)
@@ -936,6 +955,21 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     /// resolved. There a generic class named without type arguments asks for the class alone.
     /// </summary>
     private bool _resolvingTestedType;
+
+    /// <summary>Resolves the class or interface an <c>instanceof</c> names, reporting a name that stands for something else.</summary>
+    private void ResolveInstanceOfTarget(TypeTable tt, TypeRef target, NameRef name)
+    {
+        if (target is not (NamedTypeRef or GenericTypeRef)) return;
+
+        var scope = _currentScope != ScopeID.Invalid ? _currentScope : _pkg.Root;
+        var isKnown = LookupTypeName(scope, name.Name, out var found);
+        var isValue = isKnown && _pkg.Syms.GetByID(found, out var symbol) && symbol.Type == TypID.Invalid;
+        if (isKnown && !isValue) ResolveTestedType(tt, target);
+        else target.ResolvedType = tt.PrimAny.ID;
+
+        if (isValue || (tt.GetByID(target.ResolvedType, out var type) && type is not (ClassType or InterfaceType) && type.Kind != TypeKind.PrimitiveAny))
+            _ctx.Diag.Report(target.Span, Nebra.Diagnostics.DiagnosticCode.ErrInstanceOfNonClass, name.Name);
+    }
 
     private void ResolveTestedType(TypeTable tt, TypeRef type)
     {

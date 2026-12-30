@@ -1,0 +1,36 @@
+class Money
+    amount: number
+    constructor(amount: number) self.amount = amount end
+    operator ==(o: number): boolean return self.amount == o end
+    operator ==(o: Money): boolean return self.amount == o.amount end
+    operator <(o: number): boolean return self.amount < o end
+    operator <=(o: number): boolean return self.amount <= o end
+    operator *(o: number): Money return new Money(self.amount * o) end
+    operator &(o: number): string return "and" .. o end
+    operator //(o: number): number return 7 end
+end
+class Name
+    text: string = "a"
+    operator ==(o: any): boolean return self.text == o end
+end
+local m = new Money(5)
+print(m == 5, m ~= 5, m == 6, m == new Money(5), m ~= new Money(6))
+print(m < 6, m <= 5, 6 > m, 4 >= m)
+print((m * 2).amount, m & 3, m // 2)
+local n = new Name()
+local text: any = "a"
+print(n == "a", n == text, n == nil, n ~= "b", n == n)
+local maybe: number? = nil
+print(m == maybe, m ~= maybe)
+class Caller
+    n: number = 3
+    function __call(x: number): number return self.n * x end
+end
+class SubCaller extends Caller end
+print(new Caller()(2), new SubCaller()(3))
+--> true	false	false	true	true
+--> true	true	true	false
+--> 10	and3	7
+--> true	true	false	true	true
+--> false	true
+--> 6	9

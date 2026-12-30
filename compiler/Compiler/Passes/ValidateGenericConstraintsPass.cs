@@ -66,7 +66,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
         ReportRepeated(declaration.Fields.Select(field => field.Name), field => field.Name, declaration.Name.Name);
 
         var signatures = declaration.Methods.ToDictionary(method => method.Name, method =>
-            $"{method.Name.Name}({string.Join(", ", method.Parameters.Select(ParameterKey))}) @{Annotations.BuiltinAnnotations.ExtractSide(method.Annotations, (_, _) => { })}",
+            $"{method.Name.Name}({string.Join(", ", method.Parameters.Select(ParameterKey))}) @{Annotations.BuiltinAnnotations.ExtractSide(method.Annotations)}",
             ReferenceEqualityComparer.Instance);
         ReportRepeated(declaration.Methods.Select(method => method.Name), method => signatures[method], declaration.Name.Name);
 

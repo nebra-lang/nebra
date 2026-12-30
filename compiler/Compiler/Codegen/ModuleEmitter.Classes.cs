@@ -21,6 +21,11 @@ internal sealed partial class ModuleEmitter
         /// <summary>What the instances of the class have as their metatable.</summary>
         public string Metatable => HasAccessors ? $"{Name}.{ProxyField}" : Name;
 
+        /// <summary>Whether the class has an <see cref="Initializer"/> that classes extending it call.</summary>
+        public bool HasInitializer => Type is { HasInitializer: true };
+
+        public bool InheritsInitializer => BaseName != null && Type?.BaseClass?.Definition is { HasInitializer: true };
+
         public bool Declares(string metamethod) => Type != null && HasClassOperator(Type, metamethod);
 
         /// <summary>
@@ -49,6 +54,12 @@ internal sealed partial class ModuleEmitter
 
     private const string ProxyField = "__nebra_proxy";
     private const string FieldSet = "__nebra_fields";
+
+    /// <summary>
+    /// The function of a class that constructs an instance it is given. See
+    /// <see cref="ClassType.HasInitializer"/>.
+    /// </summary>
+    private const string Initializer = "__nebra_init";
 
     private EmittedClass? _class;
     private string? _superClassName;
@@ -83,13 +94,13 @@ internal sealed partial class ModuleEmitter
         EmitConstructors(current);
         EmitMethods(current, isStatic: false);
         if (current.IsCreatedByHost) EmitHostOperatorHooks(current);
-        foreach (var (method, node) in (current.Type?.DefaultsToEmit ?? []).OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            EmitDefaultMethod(current, method, node);
-
         EmitMethods(current, isStatic: true);
         if (!current.IsCreatedByHost) EmitInheritedOperators(current);
         if (current is { HasAccessors: true, IsCreatedByHost: false })
-            _gen.WriteStatement($"{name}.{ProxyField} = {_gen.GetClassProxyHelper()}({name})");
+        {
+            var internalNames = current.Declares("__op_index") ? ", " + _gen.GetInternalNamesHelper() : "";
+            _gen.WriteStatement($"{name}.{ProxyField} = {_gen.GetClassProxyHelper()}({name}{internalNames})");
+        }
 
         foreach (var field in declaration.Fields.Where(field => field is { IsStatic: true, DefaultValue: not null }))
         {
@@ -133,7 +144,7 @@ internal sealed partial class ModuleEmitter
         {
             EmitHelperMethod($"{name}.__index = function", "t, k",
                 $"local v = {name}[k]",
-                $"if v ~= nil or {name}.{FieldSet}[k] then return v end",
+                $"if {name}.{FieldSet}[k] or (v ~= nil and not {_gen.GetInternalNamesHelper()}[k]) then return v end",
                 $"return {name}.__op_index(t, k)");
         }
         else
@@ -147,8 +158,9 @@ internal sealed partial class ModuleEmitter
                 $"if {name}.{FieldSet}[k] then rawset(t, k, v) else {name}.__op_newindex(t, k, v) end");
         }
 
-        if (current.Declares("__op_call")) _gen.WriteStatement($"{name}.__call = function(self, ...) return self:__op_call(...) end");
+        if (current.Declares("__op_call")) _gen.WriteStatement($"{name}.__call = function(self, ...) return {name}.__op_call(self, ...) end");
         _gen.WriteStatement($"{name}.__name = {LuaString.Quote(current.Declaration.Name.Name)}");
+        if (current.Type is { SharesName: true, ReflectionId: { } id }) _gen.WriteStatement($"{name}.__nebra_id = {LuaString.Quote(id)}");
     }
 
     private void EmitHelperMethod(string header, string parameters, params string[] lines)
@@ -169,27 +181,43 @@ internal sealed partial class ModuleEmitter
     {
         if (current.Type == null) return;
 
-        var names = IR.Type.ImplementedInterfaces(current.Type).Select(implemented => implemented.Name)
+        var names = IR.Type.ImplementedInterfaces(current.Type).Select(implemented => implemented.RuntimeName ?? implemented.Name)
             .Distinct().Order(StringComparer.Ordinal)
             .Select(name => $"[{LuaString.Quote(name)}] = true")
             .ToList();
         if (names.Count > 0) _gen.WriteStatement($"{current.Name}.__interfaces = {{ {string.Join(", ", names)} }}");
     }
 
+    /// <summary>
+    /// Writes the instance or static methods of a class: the ones it declares, then the defaults it
+    /// takes over from its interfaces. Overloads of one name are written together.
+    /// </summary>
     private void EmitMethods(EmittedClass current, bool isStatic)
     {
+        var separator = isStatic ? "." : ":";
         var split = new HashSet<string>(StringComparer.Ordinal);
         foreach (var method in current.Declaration.Methods.Where(method => method.IsStatic == isStatic))
         {
-            var name = method.Name.Name;
-            if (current.Type != null && OverloadSignature.IsSplit(current.Type, name, isStatic))
-            {
-                if (split.Add(name)) EmitSplitMethods(current.Declaration, current.Type, current.Name, current.BaseName, name, isStatic);
-                continue;
-            }
-
-            EmitMethod($"function {current.Name}{(isStatic ? "." : ":")}{name}", method);
+            if (!EmitSplit(method.Name.Name)) EmitMethod($"function {current.Name}{separator}{method.Name.Name}", method);
         }
+
+        foreach (var inherited in DefaultsOf(current, isStatic))
+        {
+            if (!EmitSplit(inherited.Name)) EmitDefaultMethod(current, inherited, inherited.Name);
+        }
+
+        bool EmitSplit(string name)
+        {
+            if (current.Type == null || !OverloadSignature.IsSplit(current.Type, name, isStatic)) return false;
+            if (split.Add(name)) EmitSplitMethods(current, current.Type, name, isStatic);
+            return true;
+        }
+    }
+
+    private static List<InheritedDefault> DefaultsOf(EmittedClass current, bool isStatic)
+    {
+        return (current.Type?.InheritedDefaults ?? []).Where(inherited => inherited.IsStatic == isStatic)
+            .OrderBy(inherited => inherited.Name, StringComparer.Ordinal).ToList();
     }
 
     private void EmitMethod(string header, ClassMethodNode method)
@@ -234,13 +262,15 @@ internal sealed partial class ModuleEmitter
     /// Writes the constructors of a class: one <c>new</c>, or for overloaded constructors each one
     /// under its variant name, such as <c>new__string</c>, and a <c>new</c> that dispatches to the
     /// one whose parameters fit the arguments. The host calls those of a class it creates as
-    /// methods named <c>Constructor</c> on the instance it spawned.
+    /// methods named <c>Constructor</c> on the instance it spawned. With an initializer, that one
+    /// takes the constructors, and each <c>new</c> calls it with a new instance.
     /// </summary>
     private void EmitConstructors(EmittedClass current)
     {
         var constructors = current.Declaration.Constructors;
         var overloads = current.Type?.ConstructorOverloads ?? [];
-        var (name, separator) = current.IsCreatedByHost ? ("Constructor", ":") : ("new", ".");
+        var (name, separator) = current.IsCreatedByHost ? ("Constructor", ":") : current.HasInitializer ? (Initializer, ":") : ("new", ".");
+        var variants = new List<string>();
         _fieldDefaultNames = NamesReadByFieldDefaults(current.Declaration);
 
         if (constructors.Count < 2 || overloads.Count != constructors.Count || !OverloadSignature.AreDistinct(overloads, false))
@@ -253,15 +283,30 @@ internal sealed partial class ModuleEmitter
             for (var i = 0; i < constructors.Count; i++)
             {
                 var variant = OverloadSignature.VariantName(name, overloads[i], false);
+                variants.Add(variant);
                 EmitConstructor(current, constructors[i], variant);
-                branches.Add(new OverloadBranch(overloads[i], false, $"{current.Name}.{variant}({(current.IsCreatedByHost ? "self, " : "")}...)"));
+                branches.Add(new OverloadBranch(overloads[i], false, $"{current.Name}.{variant}({(separator == ":" ? "self, " : "")}...)"));
             }
 
-            EmitOverloadDispatcher($"function {current.Name}{separator}{name}", name, branches);
+            EmitOverloadDispatcher($"function {current.Name}{separator}{name}", current.HasInitializer ? "new" : name, branches);
         }
 
+        if (current.HasInitializer) foreach (var variant in variants.Append(name)) EmitCreation(current, variant);
         _fieldDefaultNames = null;
     }
+
+    /// <summary>Writes the <c>new</c> that belongs to <paramref name="initializer"/>.</summary>
+    private void EmitCreation(EmittedClass current, string initializer)
+    {
+        EmitHelperMethod($"function {current.Name}.{CreatorOf(initializer)}", "...",
+            $"local self = {_gen.Global("setmetatable")}({{}}, {current.Metatable})",
+            $"{current.Name}.{initializer}(self, ...)",
+            "return self");
+    }
+
+    private static string CreatorOf(string initializer) => "new" + initializer[Initializer.Length..];
+
+    private static string InitializerOf(string creator) => Initializer + creator["new".Length..];
 
     private Dictionary<string, SymID>? NamesReadByFieldDefaults(ClassDecl declaration)
     {
@@ -283,7 +328,7 @@ internal sealed partial class ModuleEmitter
     private void EmitConstructor(EmittedClass current, ClassConstructorNode? constructor, string name)
     {
         _gen.MarkSourceLine((constructor?.Span ?? current.Declaration.Span).StartLn);
-        _gen.Write($"function {current.Name}{(current.IsCreatedByHost ? ":" : ".")}{name}");
+        _gen.Write($"function {current.Name}{(current.IsCreatedByHost || current.HasInitializer ? ":" : ".")}{name}");
         if (constructor == null)
         {
             var forwards = current.IsCreatedByHost || (current.BaseName != null && current.InheritsConstructorArguments);
@@ -310,6 +355,16 @@ internal sealed partial class ModuleEmitter
             _function = new FunctionContext();
             if (!callsSuper) EmitHostSuperCall(current, [], forwards);
             EmitStatements(body, constructor?.ReturnStmt);
+            return;
+        }
+
+        if (current.HasInitializer || current.InheritsInitializer)
+        {
+            _function = new FunctionContext { ReturnsSelf = !current.HasInitializer };
+            if (!current.HasInitializer) _gen.WriteStatement($"local self = {_gen.Global("setmetatable")}({{}}, {current.Metatable})");
+            if (!callsSuper) EmitBaseInitializer(current, "new", [], forwards);
+            EmitStatements(body, constructor?.ReturnStmt, isFollowed: !current.HasInitializer && constructor?.ReturnStmt == null);
+            if (!current.HasInitializer && constructor?.ReturnStmt == null) _gen.WriteStatement("return self");
             return;
         }
 
@@ -358,12 +413,39 @@ internal sealed partial class ModuleEmitter
             return;
         }
 
+        if (current.HasInitializer || current.InheritsInitializer)
+        {
+            EmitBaseInitializer(current, call.OverloadName ?? "new", call.Arguments, false);
+            return;
+        }
+
         _gen.Statement(() =>
         {
             var arguments = LowerInOrder(OpenList(call.Arguments));
             var instance = Call($"{current.BaseName}.{call.OverloadName ?? "new"}", arguments);
             _gen.Write(LuaCode.Join(Precedence.Or, "local self = ", Call(_gen.Global("setmetatable"), instance, current.Metatable)));
         }, keepsScope: true);
+        EmitFieldDefaults(current.Declaration);
+    }
+
+    /// <summary>
+    /// Lets the base class construct <c>self</c>, then sets the defaults of the class's own fields. A
+    /// base class of a library without an initializer never shows its instance to other code, so
+    /// the fields of one it creates are taken over.
+    /// </summary>
+    private void EmitBaseInitializer(EmittedClass current, string creator, List<Expr> arguments, bool forwards)
+    {
+        if (current.BaseName != null)
+        {
+            _gen.Statement(() =>
+            {
+                LuaCode[] codes = forwards ? ["..."] : LowerInOrder(OpenList(arguments));
+                _gen.Write(current.InheritsInitializer
+                    ? Call($"{current.BaseName}.{InitializerOf(creator)}", ["self", .. codes])
+                    : Call(_gen.GetAdoptFieldsHelper(), "self", Call($"{current.BaseName}.{creator}", codes)));
+            }, keepsScope: true);
+        }
+
         EmitFieldDefaults(current.Declaration);
     }
 
@@ -532,23 +614,11 @@ internal sealed partial class ModuleEmitter
     /// </summary>
     private void EmitExtend(ExtendDecl extend)
     {
-        if (extend.TargetType == null || extend.TargetType.ResolvedType == TypID.Invalid || extend.TargetType.ResolvedType == ctx.Types.PrimAny.ID) return;
-
         foreach (var member in extend.Methods.Where(member => member.LuaName.Length > 0))
         {
             _gen.MarkSourceLine(member.Span.StartLn);
             EmitFunction(Binding(member, "function "), member.Parameters, member.Body, member.ReturnStmt, member.IsAsync, hasSelf: true);
         }
-    }
-
-    /// <summary>The function holding the extension method a call reaches.</summary>
-    private string ExtensionFunction(MethodCallExpr call)
-    {
-        if (call.Extension != null) return ResolveExtension(call.Extension);
-
-        var target = call.ExtensionTargetType!.Value;
-        var key = ctx.Types.GetByID(target, out var type) ? type.PortableKey : target.ToString();
-        return $"__ext_{new string(key.Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray())}_{call.MethodName.Name}";
     }
 
     /// <summary>
@@ -563,9 +633,9 @@ internal sealed partial class ModuleEmitter
         var resolved = ResolvedImport(import);
         return used
             .Where(member => !member.IsGlobal && member.DeclaringFile != null
-                && !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal)
+                && (member.DeclaringModule != null || !string.Equals(Path.GetFullPath(member.DeclaringFile), Path.GetFullPath(file.Filename), StringComparison.Ordinal))
                 && Passes.InferTypesPass.ExtensionComesFrom(member, import, resolved)
-                && _boundExtensions.Add(member.LuaName))
+                && _boundExtensions.Add(member))
             .OrderBy(member => member.LuaName, StringComparer.Ordinal)
             .ToList();
     }

@@ -1,4 +1,7 @@
-﻿namespace Nebra.Compiler.Annotations;
+﻿using System.Text.RegularExpressions;
+using Nebra.Runtime;
+
+namespace Nebra.Compiler.Annotations;
 
 /// <summary>
 /// Target kinds an annotation can be applied to. Must match the <c>AnnotationTarget</c>
@@ -24,50 +27,74 @@ public enum AnnotationTargetKind
     ExtensionMethod,
 }
 
-/// <summary>
-/// Parameter specification for a single annotation argument as declared by the annotation's
-/// <c>meta.params</c> field.
-/// </summary>
+/// <summary>One parameter an annotation declares in its <c>params</c>.</summary>
 public sealed class AnnotationParamSpec(string name, string typeName, object? defaultValue, bool required)
 {
     public string Name { get; } = name;
-    /// <summary>One of <c>"string"</c>, <c>"number"</c>, <c>"boolean"</c>, <c>"table"</c> or an enum type name.</summary>
+
+    /// <summary>One of <see cref="AnnotationArguments.TypeNames"/>.</summary>
     public string TypeName { get; } = typeName;
+
     public object? DefaultValue { get; } = defaultValue;
     public bool Required { get; } = required;
 }
 
+/// <summary>The Lua an annotation file, or a module it imports, was compiled to, with the source line of each of its lines.</summary>
+public sealed record AnnotationModule(string Path, string Lua, int[] LineSources);
+
 /// <summary>
-/// Fully resolved metadata of one registered annotation. Produced by the
-/// <c>ResolveAnnotationsPass</c> and consumed by <c>ApplyAnnotationsPass</c>.
+/// An annotation as its file defines it. Made by <see cref="Passes.ResolveAnnotationsPass"/> and
+/// run by <see cref="Passes.ApplyAnnotationsPass"/>.
 /// </summary>
-public sealed class AnnotationDefinition(
+/// <param name="modules">The modules the file imports, directly or through others.</param>
+/// <param name="imports">For each file, the path every module name it imports resolves to.</param>
+public sealed partial class AnnotationDefinition(
     string name,
     HashSet<AnnotationTargetKind> targets,
     List<AnnotationParamSpec> parameters,
-    string compiledLua,
-    string sourcePath,
-    IReadOnlyDictionary<string, string>? modules = null,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? imports = null)
+    AnnotationModule file,
+    IReadOnlyList<AnnotationModule> modules,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> imports)
 {
+    private const string ChunkName = "=annotation-";
+
     public string Name { get; } = name;
-    /// <summary>
-    /// All target kinds this annotation accepts. A marker that works on both
-    /// top-level functions and class methods (typical for nanos-style event
-    /// hooks) has both <see cref="AnnotationTargetKind.Function"/> and
-    /// <see cref="AnnotationTargetKind.ClassMethod"/> in this set.
-    /// </summary>
+
+    /// <summary>Everything the annotation may be written on.</summary>
     public HashSet<AnnotationTargetKind> Targets { get; } = targets;
-    /// <summary>The first declared target; preserved for diagnostics and IDE labels.</summary>
-    public AnnotationTargetKind PrimaryTarget => Targets.FirstOrDefault();
+
     public List<AnnotationParamSpec> Parameters { get; } = parameters;
-    /// <summary>The transpiled Lua code for this annotation's definition file.</summary>
-    public string CompiledLua { get; } = compiledLua;
-    public string SourcePath { get; } = sourcePath;
-    /// <summary>The transpiled Lua of every module the definition file imports, by file path.</summary>
-    public IReadOnlyDictionary<string, string> Modules { get; } = modules ?? new Dictionary<string, string>();
-    /// <summary>For each file, the file every module name it imports resolves to.</summary>
-    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Imports { get; } = imports ?? new Dictionary<string, IReadOnlyDictionary<string, string>>();
+
+    public string SourcePath { get; } = file.Path;
+
+    /// <summary>
+    /// Calls <c>apply</c> in a Lua state of its own and returns its answer. An <paramref name="error"/>
+    /// names the line of the annotation file it was raised in.
+    /// </summary>
+    public object? Apply(object target, object arguments, string projectRoot, out string? error)
+    {
+        using var runtime = NebraRuntime.CreateSandboxed();
+        List<AnnotationModule> files = [file, .. modules];
+        var chunks = files.Select((_, index) => ChunkName + index).ToList();
+        var sources = modules.Select((module, index) => (module.Path, module.Lua, chunks[index + 1]));
+
+        error = runtime.InstallModules(file.Path, sources, imports) ?? runtime.LoadExport(file.Lua, chunks[0], "apply");
+        var answer = error == null ? runtime.CallGlobalFunction("__nebra_apply", [target, arguments], out error) : null;
+        if (error != null) error = Position().Replace(error, match => PlaceOf(match, files, projectRoot));
+        return answer;
+    }
+
+    private static string PlaceOf(Match position, List<AnnotationModule> files, string projectRoot)
+    {
+        var module = files[int.Parse(position.Groups["file"].Value)];
+        var line = int.Parse(position.Groups["line"].Value);
+        var source = line <= module.LineSources.Length ? module.LineSources[line - 1] : 0;
+        var path = System.IO.Path.GetRelativePath(projectRoot, module.Path).Replace('\\', '/');
+        return source > 0 ? $"{path}:{source}:" : $"{path}:";
+    }
+
+    [GeneratedRegex("annotation-(?<file>[0-9]+):(?<line>[0-9]+):")]
+    private static partial Regex Position();
 }
 
 /// <summary>
@@ -89,6 +116,9 @@ public sealed class AnnotationRegistry
     public const string CacheKey = "Annotations";
 
     private readonly Dictionary<string, AnnotationDefinition> _byName = new(StringComparer.Ordinal);
+
+    /// <summary>The names of the annotation files with errors, whose uses are not reported as well.</summary>
+    public HashSet<string> Unusable { get; } = [];
 
     public bool TryAdd(AnnotationDefinition def) => _byName.TryAdd(def.Name, def);
 

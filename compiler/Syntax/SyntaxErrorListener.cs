@@ -10,6 +10,7 @@ namespace Nebra.Syntax;
 internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? filename) : BaseErrorListener, IAntlrErrorListener<int>, IUnclosedTextListener
 {
     private int _lastLine;
+    private IToken? _lastMistaken;
     private bool _isInsideUnclosed;
     private ParserRuleContext? _lastImport;
 
@@ -40,6 +41,9 @@ internal sealed class SyntaxErrorListener(DiagnosticsBag? diagnostics, string? f
         _lastLine = line;
         var mistake = SyntaxMistake.Find((Parser)recognizer, offendingSymbol, e, msg, End);
         var token = mistake.Token ?? offendingSymbol;
+        if (token == _lastMistaken) return;
+
+        _lastMistaken = token;
         var length = token.Type == TokenConstants.EOF ? 1 : Math.Max(token.Text.Length, 1);
         var span = new TextSpan(filename, token.Line, token.Column + 1, token.Line, token.Column + 1 + length);
         diagnostics?.ReportWithHelp(span, mistake.Code, mistake.Help, null, mistake.Message);

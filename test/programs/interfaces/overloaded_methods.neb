@@ -1,0 +1,25 @@
+interface O
+    method f(x: number): string return "n" .. x end
+    method f(x: string): string return "s" .. x end
+end
+class X implements O end
+local x = new X()
+print(x:f(1), x:f("a"))    --> n1	sa
+local o: O = x
+print(o:f(1), o:f("a"))    --> n1	sa
+class Y implements O
+    override function f(x: number): string return "Y" .. x end
+end
+local y: O = new Y()
+print(y:f(1), y:f("a"))    --> Y1	sa
+interface P
+    method g(x: number): string
+    method g(x: string): string
+end
+class Q implements P    --!! E4001
+    function g(x: number): string return "q" end
+end
+class R implements P
+    function g(x: number): string return "rn" end
+    function g(x: string): string return "rs" end
+end

@@ -1,0 +1,9 @@
+import { Shape, Drawable } from "./a"
+import { Shape as ShapeB, Drawable as DrawableB } from "./b"
+local x: any = new Shape()
+print(x is Shape, x is ShapeB)    --> true	false
+print(x is Drawable, x is DrawableB)    --> true	false
+function f(s: Shape): string return "a" end
+function f(s: ShapeB): string return "b" end
+local y: any = new ShapeB()
+print(f(x), f(y), f(new Shape()), f(new ShapeB()))    --> a	b	a	b

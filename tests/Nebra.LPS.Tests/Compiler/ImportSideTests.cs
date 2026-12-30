@@ -13,6 +13,7 @@ public sealed class ImportSideTests
             config.Sides["src/logic/**"] = ["shared"];
             config.Sides["src/client/**"] = ["client", "shared"];
             config.Sides["src/server/**"] = ["server", "shared"];
+            config.Sides["src/host/**"] = ["client", "server"];
         }, files);
         return build.Errors.Select(error => error.Code).ToList();
     }
@@ -60,6 +61,15 @@ public sealed class ImportSideTests
     public void ASideCanImportItsOwnModules()
     {
         Assert.Empty(Errors(("src/server/secret.neb", Value), ("src/server/main.neb", "import { value } from \"server/secret\"\nprint(value)\n")));
+    }
+
+    [Theory]
+    [InlineData("src/client/ui.neb")]
+    [InlineData("src/server/main.neb")]
+    [InlineData("src/logic/recipes.neb")]
+    public void AModuleRunningOnBothSidesCanBeImportedFromAnywhere(string importer)
+    {
+        Assert.Empty(Errors(("src/host/start.neb", Value), (importer, "import { value } from \"host/start\"\nprint(value)\n")));
     }
 
     [Fact]

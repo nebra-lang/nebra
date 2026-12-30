@@ -1,0 +1,34 @@
+export class Node
+    path: string = "root"
+end
+export abstract class Widget extends Node
+    label: string
+    log: string[] = {}
+    size: number = 1
+    constructor(prefix: string, ...rest: number)
+        self.label = prefix .. self:text() .. select("#", ...)
+        self:note("widget")
+        self.size = 7
+        if prefix == "" then return end
+        self:note("done")
+    end
+    abstract function text(): string
+    function note(message: string): nil self.log[#self.log] = message end
+    static function describe(widget: Widget): string return widget.label .. "/" .. table.concat(widget.log, ",") end
+end
+export class Box<T>
+    value: T
+    constructor(value: T)
+        self.value = self:accept(value)
+    end
+    constructor(value: T, times: number)
+        self.value = self:accept(value)
+        self.value = self:accept(value)
+    end
+    function accept(value: T): T return value end
+end
+export class Plain
+    x: number
+    constructor(x: number) self.x = x end
+    function show(): string return "plain" .. tostring(self.x) end
+end

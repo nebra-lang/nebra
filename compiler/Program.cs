@@ -136,7 +136,7 @@ internal static class Program
     /// <summary>
     /// Compiles the current project (every <c>*.neb</c> file under <c>config.Source</c>)
     /// and writes the generated Lua to <c>config.Output</c>. Shared by <c>nebra build</c>
-    /// (with pre/post-build scripts) and <c>nebra watch</c> (scripts skipped — a watch loop
+    /// (with pre/post-build scripts) and <c>nebra watch</c> (scripts skipped, a watch loop
     /// should only recompile, not re-run side-effecting build hooks on every save).
     /// </summary>
     private static async Task CleanOutputAsync(Config config, DateTime buildStart)
@@ -212,7 +212,7 @@ internal static class Program
         Directory.CreateDirectory(outDir);
         await WriteOutputFilesAsync(compiler, outDir, config);
 
-        Console.WriteLine($"Build SUCCESS — {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
+        Console.WriteLine($"Build SUCCESS: {sourceFiles.Length} file(s) compiled to '{config.Output}/'.");
 
         if (runScripts && !await WriteConfiguredDocsAsync(config)) return 1;
 
@@ -256,7 +256,7 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine($"Types-only project — {declarationFiles.Length} declaration file(s) checked.");
+        Console.WriteLine($"Types-only project: {declarationFiles.Length} declaration file(s) checked.");
         return await WriteConfiguredDocsAsync(config) ? 0 : 1;
     }
 
@@ -297,7 +297,7 @@ internal static class Program
         if (!TryLoadProjectConfig(configPath, out var initialConfig)) return 1;
         if (initialConfig.TypesOnly)
         {
-            Console.WriteLine("Types-only project — nothing to watch.");
+            Console.WriteLine("Types-only project: nothing to watch.");
             return 0;
         }
 
@@ -314,7 +314,7 @@ internal static class Program
         async Task RebuildAsync(string reason)
         {
             var stamp = DateTime.Now.ToString("HH:mm:ss");
-            Console.WriteLine($"\n[{stamp}] {reason} — rebuilding…");
+            Console.WriteLine($"\n[{stamp}] {reason}, rebuilding...");
             try
             {
                 if (TryLoadProjectConfig(configPath, out var config))
@@ -337,7 +337,7 @@ internal static class Program
             await RebuildAsync(changes);
         }
 
-        Console.WriteLine($"nebra watch — watching '{initialConfig.Source}/' for *.neb changes.");
+        Console.WriteLine($"nebra watch: watching '{initialConfig.Source}/' for *.neb changes.");
         await RebuildAsync("initial build");
 
         using var debouncer = new Debouncer(TimeSpan.FromMilliseconds(debounceMs), RebuildWhenChangedAsync);
@@ -488,7 +488,7 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine($"Build SUCCESS — {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
+        Console.WriteLine($"Build SUCCESS: {nebraFiles.Count} file(s) compiled to '{config.Output}/'.");
         return 0;
     }
 
@@ -841,7 +841,7 @@ internal static class Program
 
         if (config.TypesOnly && explicitFiles.Count == 0)
         {
-            Console.WriteLine("Types-only project — no tests to run.");
+            Console.WriteLine("Types-only project: no tests to run.");
             return 0;
         }
 

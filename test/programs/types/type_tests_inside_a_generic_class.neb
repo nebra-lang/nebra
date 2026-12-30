@@ -1,0 +1,16 @@
+class Box<T>
+    value: T? = nil
+    function same(v: any): boolean
+        return v is Box<T>    --!! W4025
+    end
+    function other(v: any): boolean
+        return v instanceof Box<T>    --!! W4025
+    end
+end
+interface Holder<T>
+    method same(v: any): boolean
+        return v is Holder<T>    --!! W4025
+    end
+end
+local box: Box<number> = new Box()
+print(box:same(new Box()), box:other(5))    --> true	false

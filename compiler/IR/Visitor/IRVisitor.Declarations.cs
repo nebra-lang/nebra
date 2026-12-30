@@ -8,15 +8,25 @@ internal partial class IRVisitor
     /// <summary>
     /// Maps an accessor keyword to its kind. The grammar accepts any identifier in that position,
     /// so anything other than <c>get</c> or <c>set</c> is reported rather than silently treated as
-    /// a setter, which is what a mistyped <c>get</c> used to become.
+    /// a setter, which is what a mistyped <c>get</c> used to become. For <c>override operator +</c>
+    /// the syntax error says what is wrong. A mistaken word counts as the kind that takes
+    /// <paramref name="parameters"/>, so nothing else is reported for the member.
     /// </summary>
-    private AccessorKind ResolveAccessorKind(string kindName, Antlr4.Runtime.Tree.ITerminalNode token)
+    private AccessorKind ResolveAccessorKind(string kindName, Antlr4.Runtime.Tree.ITerminalNode token, List<Parameter> parameters)
     {
         if (kindName == "get") return AccessorKind.Getter;
         if (kindName == "set") return AccessorKind.Setter;
 
-        diag.Report(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor, kindName);
-        return AccessorKind.Getter;
+        if (kindName == "operator" && HasSyntaxError((Antlr4.Runtime.ParserRuleContext)token.Parent)) return AccessorKind.Getter;
+        diag.ReportWithHelp(SpanFromTerm(token), Diagnostics.DiagnosticCode.ErrInvalidAccessor,
+            kindName == "method" ? "a method of a class is declared with `function`; the word `method` belongs to interfaces" : null, null, kindName);
+        return parameters.Count == 0 ? AccessorKind.Getter : AccessorKind.Setter;
+    }
+
+    private static bool HasSyntaxError(Antlr4.Runtime.ParserRuleContext context)
+    {
+        return context.exception != null
+            || context.children?.Any(child => child is Antlr4.Runtime.Tree.IErrorNode || child is Antlr4.Runtime.ParserRuleContext inner && HasSyntaxError(inner)) == true;
     }
 
     /// <summary>
@@ -38,12 +48,14 @@ internal partial class IRVisitor
     /// </summary>
     /// <summary>
     /// Reports a type parameter list on <paramref name="what"/>, a member that is never called
-    /// with type arguments, so its type parameters could not be filled in.
+    /// with type arguments, so its type parameters could not be filled in. They are returned for
+    /// the types that name them.
     /// </summary>
-    private void RejectTypeParams(NebraParser.TypeParamListContext? typeParams, string what)
+    private List<TypeParamDef> RejectTypeParams(NebraParser.TypeParamListContext? typeParams, string what)
     {
-        if (typeParams == null) return;
-        diag.Report(SpanFromCtx(typeParams), Diagnostics.DiagnosticCode.ErrTypeParamsNotAllowed, what);
+        if (typeParams is { Parent.Parent: Antlr4.Runtime.ParserRuleContext member } && !HasSyntaxError(member))
+            diag.Report(SpanFromCtx(typeParams), Diagnostics.DiagnosticCode.ErrTypeParamsNotAllowed, what);
+        return VisitTypeParamListContent(typeParams);
     }
 
     /// <summary>
@@ -68,6 +80,7 @@ internal partial class IRVisitor
     private bool IsOperatorKeyword(NebraParser.OperatorKeywordContext keyword)
     {
         if (keyword.NAME().GetText() == "operator") return true;
+        if (HasSyntaxError((Antlr4.Runtime.ParserRuleContext)keyword.Parent)) return false;
 
         diag.Report(SpanFromTerm(keyword.NAME()), Diagnostics.DiagnosticCode.ErrUnexpectedToken,
             $"unexpected `{keyword.NAME().GetText()}`; an operator is declared with `operator`");
@@ -360,8 +373,8 @@ internal partial class IRVisitor
                 case NebraParser.DeclareClassConstructorMemberContext ctor:
                 {
                     var (parameters, _) = VisitFuncSignatureContent(ctor.funcSignature());
-                    RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null };
+                    var rejected = RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
+                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;
@@ -370,7 +383,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, returnType) = VisitFuncSignatureContent(opMember.funcSignature());
                     if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
-                    RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
+                    var rejected = RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
                     if (metaName == null)
@@ -383,7 +396,7 @@ internal partial class IRVisitor
                         opNameRef, parameters, returnType, [], null,
                         isLocal: false, isStatic: false, isAsync: false,
                         isProtected: false, isOverride: false, isAbstract: false,
-                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText);
+                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText) { TypeParams = rejected };
                     opMethodNode.Annotations = VisitAnnotationListContent(opMember.annotationList());
                     methods.Add(opMethodNode);
                     break;
@@ -392,10 +405,10 @@ internal partial class IRVisitor
                 {
                     var kindName = accessor.NAME().GetText();
                     var propName = NameRefFromMember(accessor.memberName());
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
-                    RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
-                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor));
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(), parameters);
+                    var rejected = RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
+                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor)) { TypeParams = rejected };
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
                     accessors.Add(anode);
                     break;
@@ -522,8 +535,8 @@ internal partial class IRVisitor
                 case NebraParser.DeclareClassConstructorMemberContext ctor:
                 {
                     var (parameters, _) = VisitFuncSignatureContent(ctor.funcSignature());
-                    RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null };
+                    var rejected = RejectTypeParams(ctor.funcSignature().typeParamList(), "a constructor");
+                    var constructor = new ClassConstructorNode(parameters, [], null, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;
@@ -532,7 +545,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, returnType) = VisitFuncSignatureContent(opMember.funcSignature());
                     if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
-                    RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
+                    var rejected = RejectTypeParams(opMember.funcSignature().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
                     if (metaName == null)
@@ -545,7 +558,7 @@ internal partial class IRVisitor
                         opNameRef, parameters, returnType, [], null,
                         isLocal: false, isStatic: false, isAsync: false,
                         isProtected: false, isOverride: false, isAbstract: false,
-                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText);
+                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText) { TypeParams = rejected };
                     opMethodNode.Annotations = VisitAnnotationListContent(opMember.annotationList());
                     methods.Add(opMethodNode);
                     break;
@@ -554,10 +567,10 @@ internal partial class IRVisitor
                 {
                     var kindName = accessor.NAME().GetText();
                     var propName = NameRefFromMember(accessor.memberName());
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME());
                     var (parameters, returnType) = VisitFuncSignatureContent(accessor.funcSignature());
-                    RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
-                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor));
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(), parameters);
+                    var rejected = RejectTypeParams(accessor.funcSignature().typeParamList(), "a getter or setter");
+                    var anode = new ClassAccessorNode(kind, propName, parameters, returnType, [], null, accessor.OVERRIDE() != null, SpanFromCtx(accessor)) { TypeParams = rejected };
                     anode.Annotations = VisitAnnotationListContent(accessor.annotationList());
                     accessors.Add(anode);
                     break;
@@ -734,8 +747,8 @@ internal partial class IRVisitor
                 case NebraParser.ClassConstructorMemberContext ctor:
                 {
                     var (parameters, _, body, ret) = VisitFuncBodyContent(ctor.funcBody());
-                    RejectTypeParams(ctor.funcBody().typeParamList(), "a constructor");
-                    var constructor = new ClassConstructorNode(parameters, body, ret, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null };
+                    var rejected = RejectTypeParams(ctor.funcBody().typeParamList(), "a constructor");
+                    var constructor = new ClassConstructorNode(parameters, body, ret, SpanFromCtx(ctor)) { IsLocal = ctor.LOCAL() != null, TypeParams = rejected };
                     constructor.Annotations = VisitAnnotationListContent(ctor.annotationList());
                     constructors.Add(constructor);
                     break;
@@ -745,10 +758,10 @@ internal partial class IRVisitor
                     var isOverride = accessor.OVERRIDE() != null;
                     var kindName = accessor.NAME(0).GetText();
                     var propName = NameRefFromTerm(accessor.NAME(1));
-                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0));
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(accessor.funcBody());
-                    RejectTypeParams(accessor.funcBody().typeParamList(), "a getter or setter");
-                    var accNode = new ClassAccessorNode(kind, propName, parameters, returnType, body, ret, isOverride, SpanFromCtx(accessor));
+                    var kind = ResolveAccessorKind(kindName, accessor.NAME(0), parameters);
+                    var rejected = RejectTypeParams(accessor.funcBody().typeParamList(), "a getter or setter");
+                    var accNode = new ClassAccessorNode(kind, propName, parameters, returnType, body, ret, isOverride, SpanFromCtx(accessor)) { TypeParams = rejected };
                     accNode.Annotations = VisitAnnotationListContent(accessor.annotationList());
                     accessors.Add(accNode);
                     break;
@@ -757,7 +770,7 @@ internal partial class IRVisitor
                 {
                     var (parameters, returnType, body, ret) = VisitFuncBodyContent(opMember.funcBody());
                     if (!IsOperatorKeyword(opMember.operatorKeyword())) break;
-                    RejectTypeParams(opMember.funcBody().typeParamList(), "an operator");
+                    var rejected = RejectTypeParams(opMember.funcBody().typeParamList(), "an operator");
                     var symText = opMember.operatorSymbol().GetText();
                     var metaName = OperatorSymbolToMetamethod(symText, parameters.Count, out var diagMsg);
                     if (metaName == null)
@@ -770,7 +783,7 @@ internal partial class IRVisitor
                         opNameRef, parameters, returnType, body, ret,
                         isLocal: false, isStatic: false, isAsync: false,
                         isProtected: false, isOverride: false, isAbstract: false,
-                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText);
+                        SpanFromCtx(opMember), isOperator: true, operatorSymbol: symText) { TypeParams = rejected };
                     opMethodNode.Annotations = VisitAnnotationListContent(opMember.annotationList());
                     methods.Add(opMethodNode);
                     break;
@@ -863,8 +876,8 @@ internal partial class IRVisitor
         (List<Parameter> Parameters, TypeRef? ReturnType, List<Stmt> Body, ReturnStmt? Return) getter,
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
-        RejectTypeParams(typeParams, "a getter");
-        if (ResolveAccessorKind(kind.GetText(), kind) == AccessorKind.Setter)
+        var rejected = RejectTypeParams(typeParams, "a getter");
+        if (ResolveAccessorKind(kind.GetText(), kind, getter.Parameters) == AccessorKind.Setter)
         {
             diag.Report(SpanFromTerm(kind), Diagnostics.DiagnosticCode.ErrExtensionSetter, name.GetText());
             return null;
@@ -873,6 +886,7 @@ internal partial class IRVisitor
         return new ExtensionMethodNode(NameRefFromTerm(name), getter.Parameters, getter.ReturnType, getter.Body,
             getter.Return, false, SpanFromCtx(context))
         {
+            TypeParams = rejected,
             Annotations = VisitAnnotationListContent(annotations),
             Kind = ExtensionMemberKind.Getter,
         };
@@ -884,7 +898,7 @@ internal partial class IRVisitor
         NebraParser.TypeParamListContext? typeParams, ParserRuleContext context)
     {
         if (!IsOperatorKeyword(keyword)) return null;
-        RejectTypeParams(typeParams, "an operator");
+        var rejected = RejectTypeParams(typeParams, "an operator");
 
         var metamethod = OperatorSymbolToMetamethod(symbol.GetText(), op.Parameters.Count, out var message);
         if (metamethod == null)
@@ -896,6 +910,7 @@ internal partial class IRVisitor
         return new ExtensionMethodNode(NameRefFromText(metamethod, SpanFromCtx(symbol)), op.Parameters, op.ReturnType,
             op.Body, op.Return, false, SpanFromCtx(context))
         {
+            TypeParams = rejected,
             Annotations = VisitAnnotationListContent(annotations),
             Kind = ExtensionMemberKind.Operator,
         };

@@ -1,0 +1,16 @@
+export local annotation = {
+    target = { "ClassMethod", "Function" },
+    params = {
+        prefix = { type = "string", default = "call" },
+        levels = { type = "table", required = false }
+    }
+}
+
+export function apply(target, args)
+    local name = target.name and target.name.name or target.namePath[1].name
+    local count = args.levels and #args.levels or 0
+    table.insert(target.body, 1, ir.exprStmt(ir.call("print", {
+        ir.stringLiteral(args.prefix .. " " .. name), ir.numberLiteral(count)
+    })))
+    return target
+end

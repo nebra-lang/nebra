@@ -1,0 +1,13 @@
+interface A
+    name: string
+    function make(): string return "made" end
+    function wrong(): string
+        return self.name           --!! E2013
+    end
+    method right(): string return self.name end
+end
+class B implements A
+    name: string = "b"
+end
+local b = new B()
+b:make()                           --!! E4064

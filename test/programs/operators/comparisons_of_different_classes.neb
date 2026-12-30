@@ -1,0 +1,18 @@
+class A
+    operator ==(o: A): boolean return true end
+    operator <(o: A): boolean return true end
+    operator <=(o: A): boolean return true end
+end
+class B extends A
+    operator ==(o: A): boolean return true end
+    operator <(o: A): boolean return true end
+    operator <=(o: A): boolean return true end
+end
+print(new A() == new B(), new A() ~= new B())    --> true	false
+print(new A() < new B(), new B() <= new A())    --> true	true
+class C
+    n: number = 3
+    operator <(o: number): boolean return self.n < o end
+    operator <=(o: number): boolean return self.n <= o end
+end
+print(new C() < 5, new C() <= 2)    --> true	false

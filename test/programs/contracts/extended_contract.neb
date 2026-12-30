@@ -1,0 +1,9 @@
+contract Named
+    name: string
+end
+contract Employee extends Named
+    salary: number
+end
+local e: Employee = { name = "Ann", salary = 1 }
+local n: Named = e    --!! E2001
+print(n is Named)

@@ -35,10 +35,12 @@ internal sealed partial class ModuleEmitter
                 return TestClass(classType, ClassReference(classType, written), value);
             case InterfaceType { IsContract: true } contract:
                 return Call(ContractValidator(contract), value);
+            case InterfaceType { IsTemplate: { } template } templated:
+                return ExpandIsTemplate(template, Repeatable(value), templated.Name);
             case InterfaceType { GenericDefinition: not null } instance when TestedArguments(instance.TypeArguments) is { } arguments:
-                return Call(_gen.GetGenericInterfaceCheckHelper(), value, LuaString.Quote(instance.Name), arguments);
+                return Call(_gen.GetGenericInterfaceCheckHelper(), value, InterfaceName(instance), LuaString.Quote(instance.Name), arguments);
             case InterfaceType interfaceType:
-                return Call(_gen.GetImplementsHelper(), value, LuaString.Quote(interfaceType.Name));
+                return Call(_gen.GetImplementsHelper(), value, InterfaceName(interfaceType));
             case EnumType enumeration:
                 return Call(_gen.GetEnumCheckHelper(), value, EnumTable(enumeration, written));
             case TypeParameterType { ExtendsBound: { } bound } when pkg.Types.GetByID(bound, out var boundType):
@@ -82,9 +84,15 @@ internal sealed partial class ModuleEmitter
         _ => null,
     };
 
+    private static string InterfaceName(InterfaceType type) => LuaString.Quote(type.RuntimeName ?? type.Name);
+
+    /// <summary>What tells a class apart where the class itself is not in scope: its name, and its id when it is not the only one of that name.</summary>
+    private static string ClassNames(ClassType type) =>
+        type is { SharesName: true, ReflectionId: { } id } ? $"{LuaString.Quote(type.Name)}, {LuaString.Quote(id)}" : LuaString.Quote(type.Name);
+
     private LuaCode TestClass(ClassType classType, string? reference, LuaCode value)
     {
-        if (reference == null) return Call(_gen.GetClassCheckHelper(), value, LuaString.Quote(classType.Name));
+        if (reference == null) return Call(_gen.GetClassCheckHelper(), value, ClassNames(classType));
         if (classType.GenericDefinition != null && TestedArguments(classType.TypeArguments) is { } arguments)
             return Call(_gen.GetGenericClassCheckHelper(), value, reference, LuaString.Quote(classType.Name), arguments);
 
@@ -118,7 +126,7 @@ internal sealed partial class ModuleEmitter
         return $"{{ {string.Join(", ", enumeration.Members.Select(member => ConstantText(member.Value)))} }}";
     }
 
-    /// <summary>Fills in the test a class declares with <c>@overrideIs</c>.</summary>
+    /// <summary>Fills in the test a class or interface declares with <c>@overrideIs</c>.</summary>
     private static LuaCode ExpandIsTemplate(string template, LuaCode value, string className) =>
         "(" + template.Replace("$value", value.ToString()).Replace("$class", className) + ")";
 
@@ -156,58 +164,6 @@ internal sealed partial class ModuleEmitter
         return new LuaCode(LuaString.Quote(name), Precedence.Literal);
     }
 
-    #region Contracts
-
-    /// <summary>
-    /// The Lua function testing a value against <paramref name="contract"/>. Each lives in one
-    /// table of the chunk, so contracts may refer to each other in any order, themselves included.
-    /// </summary>
-    private string ContractValidator(InterfaceType contract)
-    {
-        var validators = _gen.RequireHelper("contracts", name => $"local {name} = {{}}");
-        var validator = _gen.RequireHelper($"contract_{contract.ID.Value}", name => ContractValidatorBody(validators, name, contract));
-        return $"{validators}.{validator}";
-    }
-
-    private string ContractValidatorBody(string validators, string name, InterfaceType contract)
-    {
-        var members = Type.BaseInterfacesOf(contract).Prepend(contract).ToList();
-        var fields = members.SelectMany(member => member.Fields).GroupBy(field => field.Key).Select(group => group.First()).ToList();
-        var methods = members.SelectMany(member => member.Methods.Keys).Distinct().ToList();
-        var keys = fields.Select(field => field.Key).Concat(methods).Select(key => $"k ~= {LiteralValue.Of(key).Text}").ToList();
-
-        var body = new StringBuilder();
-        body.Append($"{validators}.{name} = function(v)\n");
-        body.Append($"  if {_gen.Global("type")}(v) ~= \"table\" then return false end\n");
-        body.Append(keys.Count > 0
-            ? $"  for k in {_gen.Global("pairs")}(v) do if {string.Join(" and ", keys)} then return false end end\n"
-            : "  if next(v) ~= nil then return false end\n");
-
-        foreach (var field in fields) AppendContractField(body, field.Key, field.Value.Type, contract.RulesOf(field.Key));
-        foreach (var method in methods)
-            body.Append($"  if {_gen.Global("type")}(v[{LiteralValue.Of(method).Text}]) ~= \"function\" then return false end\n");
-
-        body.Append("  return true\n");
-        body.Append("end");
-        return body.ToString();
-    }
-
-    private void AppendContractField(StringBuilder body, string name, Type type, IReadOnlyList<ContractRule> rules)
-    {
-        var typeCheck = RuntimeCheck(type, "f", precise: false, testsLiterals: true);
-        if (typeCheck == null && rules.Count == 0) return;
-
-        body.Append("  do\n");
-        body.Append($"    local f = v[{LiteralValue.Of(name).Text}]\n");
-        if (typeCheck != null) body.Append($"    if not ({typeCheck}) then return false end\n");
-        if (rules.Count > 0)
-        {
-            var conditions = string.Join(" and ", rules.Select(rule => $"({rule.LuaCondition("f")})"));
-            body.Append($"    if f ~= nil and not ({conditions}) then return false end\n");
-        }
-        body.Append("  end\n");
-    }
-
     /// <summary>
     /// A Lua condition for code at the top of the chunk, testing that <paramref name="value"/>
     /// holds a <paramref name="type"/>, or <c>null</c> when nothing can be tested at runtime.
@@ -230,13 +186,14 @@ internal sealed partial class ModuleEmitter
             case KeyOfType:
                 return $"{_gen.Global("type")}({value}) == \"string\"";
             case ClassType { NearestIsTemplate: not null }:
+            case InterfaceType { IsTemplate: not null }:
                 return null;
             case ClassType classType when precise:
-                return $"{_gen.GetClassCheckHelper()}({value}, {LuaString.Quote(classType.Name)})";
+                return $"{_gen.GetClassCheckHelper()}({value}, {ClassNames(classType)})";
             case InterfaceType { IsContract: true } contract:
                 return $"{ContractValidator(contract)}({value})";
             case InterfaceType interfaceType when precise:
-                return $"{_gen.GetImplementsHelper()}({value}, {LuaString.Quote(interfaceType.Name)})";
+                return $"{_gen.GetImplementsHelper()}({value}, {InterfaceName(interfaceType)})";
             case EnumType enumeration:
                 return RuntimeCheck(enumeration.BaseType, value, precise);
         }
@@ -244,8 +201,6 @@ internal sealed partial class ModuleEmitter
         if (type.Kind == TypeKind.PrimitiveNil) return $"{value} == nil";
         return LuaTypeName(type) is { } name ? $"{_gen.Global("type")}({value}) == \"{name}\"" : null;
     }
-
-    #endregion
 
     #region Type Arguments
 

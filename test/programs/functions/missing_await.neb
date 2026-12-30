@@ -6,7 +6,7 @@ class A
     static async function s(): string return "" end
 end
 interface Loader
-    async function load(): number
+    async method load(): number
 end
 local function use(l: Loader): nil
     l:load()

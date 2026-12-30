@@ -1,0 +1,10 @@
+interface O
+    w: number
+end
+class Y implements O    --!! E4001
+    get w(): number return 1 end
+end
+class Z implements O
+    get w(): string return "" end    --!! E4017
+    set w(v: string) end
+end

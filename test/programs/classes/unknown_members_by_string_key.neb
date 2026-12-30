@@ -1,0 +1,7 @@
+class A
+    n: number = 1
+    get g(): number return 2 end
+end
+local a = new A()
+print(a["q"])    --!! E403D
+a["g"] = 1    --!! E4008

@@ -1,0 +1,15 @@
+interface Component
+    name: string
+    note: string?
+    order: number | nil
+end
+class Label implements Component
+    name: string = "label"
+end
+class Button extends Label
+    note: string? = "ok"
+end
+class Wrong implements Component    --!! E4001
+    name: string = "a"
+    function note(): string return "a" end
+end

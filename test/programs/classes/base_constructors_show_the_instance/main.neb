@@ -1,0 +1,62 @@
+import { Widget, Box, Plain, Node } from "./widgets"
+class Button extends Widget
+    kind: string = "round"
+    constructor(prefix: string)
+        super(prefix, 1, 2)
+        self:note(self.kind)
+    end
+    override function text(): string return "button " .. tostring(self.kind) .. " " end
+    override function note(message: string): nil super:note(message .. "!") end
+end
+class Fancy extends Button
+    override function text(): string return "fancy " end
+end
+local button = new Button("a ")
+print(Widget.describe(button), button.size, button.path)
+print(Widget.describe(new Fancy("b ")), Widget.describe(new Fancy("")))
+class Counting extends Box<number>
+    calls: number = 0
+    override function accept(value: number): number return value + 1 end
+end
+class Twice extends Box<number>
+    constructor(value: number) super(value, 2) end
+    override function accept(value: number): number return (self.value ?? value) * 2 end
+end
+print((new Counting(1)).value, (new Counting(1, 2)).value, (new Twice(5)).value, (new Box("x")).value)
+class Shown extends Plain
+    text: string
+    constructor()
+        super(3)
+        self.text = self:show()
+    end
+end
+class More extends Shown
+    override function show(): string return "more" .. tostring(self.x) end
+end
+print((new Shown()).text, (new More()).text, (new More()).x, new More() instanceof Plain, typeof(new More()))
+class Property
+    stored: number = 0
+    get level(): number return self.stored end
+    set level(value: number) self.stored = value end
+    constructor() self.level = 5 end
+end
+class Doubled extends Property
+    override set level(value: number) self.stored = value * 2 end
+end
+print((new Property()).level, (new Doubled()).level)
+local registry: Registered[] = {}
+class Registered
+    name: string = "registered"
+    constructor() registry[#registry] = self end
+end
+class Special extends Registered
+    function special(): string return "special" end
+end
+local special = new Special()
+print(registry[0] == special, typeof(registry[0]), #registry)
+--> a button nil 2/widget!,done!,round!	7	root
+--> b fancy 2/widget!,done!,round!	fancy 2/widget!,round!
+--> 2	2	20	x
+--> plain3	more3	3	true	More
+--> 5	10
+--> true	Special	1

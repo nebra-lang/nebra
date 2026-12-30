@@ -1,0 +1,19 @@
+export interface Named
+    method title(): string return "title of " .. self:name() end
+    method name(): string
+    function join(a: string, b: string): string return a .. "+" .. b end
+    method show(x: number): string return "n" .. x end
+    method show(x: string): string return "s" .. x .. helper() end
+end
+local function helper(): string return "!" end
+export abstract class Base implements Named
+    local secret: number = 1
+    protected static function make(): string return "made" end
+    static count: number = 3
+    static function twice(x: number): number return x * 2 end
+    function name(): string return "base" end
+    get id(): number return self.secret end
+end
+export class Leaf extends Base
+    override function name(): string return "leaf " .. Leaf.make() .. " " .. Base.make() end
+end

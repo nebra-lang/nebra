@@ -1,8 +1,8 @@
 interface Named
-    function label(): string
+    method label(): string
 end
 interface Counted
-    function count(): number
+    method count(): number
 end
 class Base
     size: number = 7

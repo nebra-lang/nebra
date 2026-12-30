@@ -228,7 +228,7 @@ internal sealed class RenameHazards
     {
         if (TypeOf(call.Object.Type) is not { } receiver) return null;
 
-        var signature = call.Extension?.Signature ?? MemberResolver.FindMethod(receiver, call.MethodName.Name);
+        var signature = call.Extension?.Signature ?? MemberResolver.FindMethod(receiver, call.MethodName.Name, _snapshot.Types);
         var offset = signature is { ParamNames: ["self", ..] } ? 1 : 0;
         return InCall(call.Arguments, signature, _snapshot.Names.MembersOf(receiver, call.MethodName.Name).FirstOrDefault(), offset);
     }

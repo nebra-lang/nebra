@@ -1,0 +1,13 @@
+class A
+    operator &(o: A): string return "and" end
+    operator |(o: A): string return "or" end
+    operator ~(o: A): string return "xor" end
+    operator ~(): string return "not" end
+    operator <<(o: number): string return "shl" .. o end
+    operator >>(o: number): string return "shr" .. o end
+end
+class B extends A
+end
+local a = new A()
+print(a & a, a | a, a ~ a, ~a, a << 1, a >> 2)    --> and	or	xor	not	shl1	shr2
+print("x", new B() & a)    --> x	and

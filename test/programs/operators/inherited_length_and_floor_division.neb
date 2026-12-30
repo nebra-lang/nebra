@@ -1,0 +1,10 @@
+class A
+    operator //(o: A): number return 7 end
+    operator #(): number return 42 end
+end
+class B extends A
+end
+local a = new A()
+local b = new B()
+print(#a, #b)    --> 42	42
+print(a // a, b // a)    --> 7	7

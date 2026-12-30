@@ -1,0 +1,15 @@
+class P
+    get v(): number return 5 end
+end
+local p = new P()
+p.v++    --!! E4008
+++p.v    --!! E4008
+p.v~~    --!! E4008
+~~p.v    --!! E4008
+local z = p.v++    --!! E4008
+class I
+    operator [](k: string): number return 1 end
+end
+local c = new I()
+c["x"]++    --!! E2024
+c["x"] = 5    --!! E2024

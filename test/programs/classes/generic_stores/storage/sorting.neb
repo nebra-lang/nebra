@@ -1,0 +1,17 @@
+import { Customer } from "../model"
+
+export extend Customer[]
+    function best(): Customer?
+        local mut found: Customer? = nil
+        for _, customer in ipairs(self) do
+            if found == nil or customer > found then found = customer end
+        end
+        return found
+    end
+end
+
+export function names(customers: Customer[]): string
+    local list: string[] = {}
+    for _, customer in ipairs(customers) do table.insert(list, customer.name) end
+    return table.concat(list, ",")
+end

@@ -1,0 +1,12 @@
+extend string
+    async function slow(): string return self .. "!" end
+    async function later(n: number, ...: any): string return self .. n .. select("#", ...) end
+end
+async function main()
+    print(await ("q"):slow())
+    local s = "r"
+    print(await s:slow(), await s:later(1, 2, 3))
+end
+main()
+--> q!
+--> r!	r12

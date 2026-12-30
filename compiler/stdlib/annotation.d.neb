@@ -40,72 +40,74 @@ end
 
 --- How one parameter of an annotation is declared.
 declare interface AnnotationParamSpec
-    --- The type the argument must have.
-    type: string
+    --- The type the argument must have: "string", "number", "boolean", "table" or "any", which is the default.
+    type: string?
     --- The value used when the argument is left out.
     default: any
-    --- Whether the argument has to be given.
-    required: boolean
+    --- Whether the argument has to be given. It does unless this is `false` or there is a default.
+    required: boolean?
 end
 
 --- What an annotation file declares about itself: where it may be used and which parameters it takes.
 declare interface AnnotationMeta
-    --- The kind of declaration the annotation applies to.
-    target: AnnotationTarget
+    --- The kind of declaration the annotation applies to. Without any it is one for global functions.
+    target: AnnotationTarget | string | nil
+    --- The kinds of declaration the annotation applies to.
+    targets: (AnnotationTarget | string)[]?
     --- The parameters, by name.
-    params: { [string]: AnnotationParamSpec }
+    params: { [string]: AnnotationParamSpec }?
 end
 
---- A node of the program an annotation receives and returns.
+--- What every node of the program has. Its other fields depend on its kind.
 declare interface IRNode
-    --- The node kind, such as `"FunctionCallExpr"`.
-    kind: string
-    --- The node's identifier.
-    id: number
+    --- The kind of the node, such as `"FunctionCallExpr"`.
+    __kind: string
+    --- What identifies a node of the source. A new node has none.
+    __id: number?
     --- Where the node is written: start line, start column, end line, end column.
-    span: number[]
+    __span: number[]?
 end
 
---- Builds new program nodes for an annotation to return.
+--- Builds new program nodes for an annotation to return. A node is a table with the fields of its kind.
 declare interface IRBuilder
     --- A string literal.
-    function stringLiteral(value: string): IRNode
-    --- A number literal, written as in source.
-    function numberLiteral(raw: string): IRNode
+    function stringLiteral(value: string): any
+    --- A number literal, given as a number or as it is written in source.
+    function numberLiteral(raw: number | string): any
     --- A `true` or `false` literal.
-    function boolLiteral(value: boolean): IRNode
+    function boolLiteral(value: boolean): any
     --- A `nil` literal.
-    function nilLiteral(): IRNode
+    function nilLiteral(): any
     --- A reference to a name.
-    function nameExpr(name: string): IRNode
+    function nameExpr(name: string): any
     --- A call of `callee` with `args`.
-    --- @param callee any the node or name to call
-    function call(callee: any, args: IRNode[]): IRNode
+    --- @param callee IRNode | string the node or name to call
+    function call(callee: IRNode | string, args: IRNode[]?): any
     --- A method call, `object:method(args)`.
-    function methodCall(object: IRNode, method: string, args: IRNode[]): IRNode
+    function methodCall(object: IRNode, method: string, args: IRNode[]?): any
     --- A field access, `object.field`.
-    function dotAccess(object: IRNode, field: string): IRNode
+    function dotAccess(object: IRNode, field: string): any
     --- An expression used as a statement.
-    function exprStmt(expr: IRNode): IRNode
+    function exprStmt(expr: IRNode): any
     --- A `return` of `values`.
-    function returnStmt(values: IRNode[]): IRNode
+    function returnStmt(values: IRNode[]?): any
     --- A `local` declaration, optionally with a value.
-    function localDecl(name: string, value: IRNode?): IRNode
+    function localDecl(name: string, value: IRNode?): any
     --- A `new` expression constructing `className`.
-    function newExpr(className: string, args: IRNode[]?): IRNode
+    function newExpr(className: string, args: IRNode[]?): any
     --- A table constructor. Each entry is a bare node for a positional value, `{ key = "name", value = node }` for a named field or `{ key = node, value = node }` for a bracketed key.
-    function table(fields: any[]): IRNode
+    function table(fields: any[]?): any
     --- The vararg expression `...`.
-    function varargExpr(): IRNode
+    function varargExpr(): any
     --- A function parameter.
     --- @param opts { isVararg: boolean? }? whether it is the `...` parameter
-    function param(name: string, opts: { isVararg: boolean? }?): IRNode
-    --- An anonymous function.
-    function functionDef(params: IRNode[], body: IRNode[], returnStmt: IRNode?): IRNode
+    function param(name: string, opts: { isVararg: boolean? }?): any
+    --- An anonymous function. Without `params` it takes `...`.
+    function functionDef(params: IRNode[]?, body: IRNode[]?, returnStmt: IRNode?): any
     --- A function forwarding all its arguments to `instExpr:methodName(...)`.
-    function varargMethodCallClosure(instExpr: IRNode, methodName: string): IRNode
-    --- An annotation, `@name(args)`.
-    function annotation(name: string, args: any[]): IRNode
+    function varargMethodCallClosure(instExpr: IRNode, methodName: string): any
+    --- An annotation, `@name(args)`. An entry of `args` is a node, or `{ name = "key", value = node }` for a named argument.
+    function annotation(name: string, args: any[]?): any
 end
 
 --- Builds new program nodes for an annotation to return.

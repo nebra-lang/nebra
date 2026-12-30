@@ -1,0 +1,14 @@
+--! [code]
+--! concat_operator = "+"
+class V
+    operator +(o: number): string return "n" .. o end
+    operator +(o: string): string return "s" .. o end
+end
+print(new V() + "x", new V() + 2)    --> sx	n2
+class W
+    operator +(o: string): string return "s" .. o end
+    operator +(o: number): string return "n" .. o end
+end
+class X extends W
+end
+print(new W() + "x", new X() + "y")    --> sx	sy

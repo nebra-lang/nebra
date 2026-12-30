@@ -1,0 +1,36 @@
+class A
+    function m(a: number): string return "instance" end
+    static function m(a: number): string return "static" end    --!! E4009
+end
+class B
+    x: number = 1
+    function x(): number return 1 end    --!! E4009
+end
+class C
+    m: number = 1
+    get m(): number return 2 end    --!! E4009
+end
+class C2
+    static m: number = 1
+    m: number = 1    --!! E4009
+end
+class C3
+    get m(): number return 2 end
+    set m(v: number) end
+    function m(): number return 2 end    --!! E4009
+end
+class D
+    x: number = 1
+    function y(): number return 1 end
+    get z(): number return 1 end
+end
+class E extends D
+    x: string = "s"    --!! E4061
+    y: number = 2    --!! E4060
+    z: number = 3    --!! E4060
+end
+class F extends D
+    function x(): number return 1 end    --!! E4060
+    get y(): number return 2 end    --!! E4060
+    function z(): number return 1 end    --!! E4060
+end
