@@ -11,16 +11,17 @@ public static class SourceEncoding
     /// <summary>
     /// The text of the file at <paramref name="path"/>. A byte that is no UTF-8 becomes the character
     /// <see cref="LuaString.Byte"/> gives it, as if it had been written as an escape such as <c>\xff</c>.
+    /// The lines are those Lua counts, see <see cref="LineEnds"/>.
     /// </summary>
     public static string Read(string path)
     {
         var bytes = File.ReadAllBytes(path);
-        if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble) || bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return File.ReadAllText(path);
+        if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble) || bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return LineEnds.AsLuaCounts(File.ReadAllText(path));
 
         return Decode(bytes);
     }
 
-    internal static string Decode(ReadOnlySpan<byte> bytes) => DecodeText(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
+    internal static string Decode(ReadOnlySpan<byte> bytes) => LineEnds.AsLuaCounts(DecodeText(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes));
 
     /// <summary>The text of <paramref name="bytes"/>, which may be any string of Lua.</summary>
     internal static string DecodeText(ReadOnlySpan<byte> bytes)

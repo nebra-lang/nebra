@@ -383,7 +383,7 @@ public sealed class NebraProject(Func<ServerSettings>? settings = null)
         var path = PathOf(uri);
         if (path == null) return;
 
-        _openDocuments[path] = new OpenDocument(uri, text);
+        _openDocuments[path] = new OpenDocument(uri, LineEnds.AsEditorsCount(text));
         Invalidate(path);
     }
 

@@ -670,9 +670,9 @@ public sealed class LspSession : IAsyncDisposable
         var offset = 0;
         for (var line = 0; line < position.Line; line++)
         {
-            var next = text.IndexOf('\n', offset);
+            var next = text.AsSpan(offset).IndexOfAny('\r', '\n');
             if (next < 0) return text.Length;
-            offset = next + 1;
+            offset += next + (text.AsSpan(offset + next).StartsWith("\r\n") ? 2 : 1);
         }
 
         return Math.Min(offset + position.Character, text.Length);

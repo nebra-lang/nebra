@@ -117,7 +117,7 @@ public class NebraCompiler
     /// <param name="source">The source code content of the source file.</param>
     public void AddSource(string filename, string source)
     {
-        var file = SourceLoader.Load(filename, source, NodeAlloc, Diagnostics, PackageSettings.Of(Cache, Config).For(filename));
+        var file = SourceLoader.Load(filename, LineEnds.AsLuaCounts(source), NodeAlloc, Diagnostics, PackageSettings.Of(Cache, Config).For(filename));
         HasSyntaxErrors |= file is not { HasSyntaxErrors: false };
         if (file == null) return;
 

@@ -54,7 +54,7 @@ public sealed class MarkedSource
             text.Append(current);
             index++;
 
-            if (current == '\n')
+            if (current == '\n' || current == '\r' && (index == marked.Length || marked[index] != '\n'))
             {
                 line++;
                 character = 0;
