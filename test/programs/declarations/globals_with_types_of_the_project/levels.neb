@@ -1,0 +1,10 @@
+local function first(): Level return Low end
+
+export enum Level Low = 1 High end
+
+export function describe(level: Level): string
+    return match level
+        case Low then "low"
+        case High then level == first() and "first" or "high"
+    end
+end

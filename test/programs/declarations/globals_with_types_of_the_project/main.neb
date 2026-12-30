@@ -1,0 +1,10 @@
+--! globals = ["src/host.d.neb"]
+import { describe } from "./levels"
+import { Level } from "./own_level"
+
+rawset(_G, "current", 2)
+rawset(_G, "raise", function(level) return level + 1 end)
+
+local own: Level = new Level()
+print(describe(current), own.name)    --> high	own
+print(describe(raise(Low)))    --> high

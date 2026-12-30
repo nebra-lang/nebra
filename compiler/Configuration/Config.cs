@@ -183,6 +183,12 @@ public sealed class Config
     [JsonIgnore] public bool ReplMode { get; set; } = false;
 
     /// <summary>
+    /// The names in each input of the REPL, by its path, that were globals with a value when it ran.
+    /// They mean that global even where a member of an enum could be written.
+    /// </summary>
+    [JsonIgnore] public IReadOnlyDictionary<string, IReadOnlySet<string>> SessionGlobals { get; set; } = new Dictionary<string, IReadOnlySet<string>>();
+
+    /// <summary>
     /// Runtime dependencies. Values are either a string specifier (e.g. <c>"github:owner/repo@v1"</c>)
     /// or an inline table (e.g. <c>{ git = "...", tag = "v1" }</c>). Consumers should feed each
     /// value through <see cref="PackageManager.PackageSpec.FromValue"/> to normalize.

@@ -252,11 +252,18 @@ public sealed class ScopeGraph
     {
         if (symbol.Flags.HasFlag(SymbolFlags.Intrinsic)) return false;
         if (symbol.Kind == SymbolKind.Function && other.Kind == SymbolKind.Function) return false;
+        if (!symbol.Flags.HasFlag(SymbolFlags.External) && IsTypeOfDeclarationFile(other)) return false;
 
         var isValue = symbol.Kind is SymbolKind.Variable or SymbolKind.Function && !symbol.Flags.HasFlag(SymbolFlags.External);
         var isInBody = isValue && !symbol.Flags.HasFlag(SymbolFlags.Parameter);
         return !(isValue && other.Flags.HasFlag(SymbolFlags.External)) && !(isInBody && other.Flags.HasFlag(SymbolFlags.Parameter));
     }
+
+    /// <summary>
+    /// Whether <paramref name="symbol"/> is a type a declaration file of globals imports to write its declarations
+    /// with. The module it comes from, and any other file, may declare that name itself.
+    /// </summary>
+    private static bool IsTypeOfDeclarationFile(Symbol symbol) => symbol.Flags.HasFlag(SymbolFlags.External | SymbolFlags.TypeImport);
 
     private static string? WhereDeclared(Symbol first, TextSpan second)
     {
@@ -324,7 +331,10 @@ public sealed class ScopeGraph
     private static List<Symbol> DeclaredAbove(List<Symbol> symbols, int position)
     {
         var last = symbols.LastOrDefault(symbol => !symbol.Flags.HasFlag(SymbolFlags.External) && symbol.Position <= position);
-        return last == null ? symbols.FindAll(symbol => symbol.Flags.HasFlag(SymbolFlags.External)) : OverloadsOf(last, symbols);
+        if (last != null) return OverloadsOf(last, symbols);
+
+        var provided = symbols.FindAll(symbol => symbol.Flags.HasFlag(SymbolFlags.External));
+        return provided.TrueForAll(IsTypeOfDeclarationFile) && DeclaredBelow(symbols).Count > 0 ? [] : provided;
     }
 
     private static List<Symbol> DeclaredBelow(List<Symbol> symbols)

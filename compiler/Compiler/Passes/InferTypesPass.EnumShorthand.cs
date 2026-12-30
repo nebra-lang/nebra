@@ -20,11 +20,13 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// The type of a name without a declaration in scope: the enum it was read as a member of, or
-    /// <c>any</c> until one is expected for it.
+    /// <c>any</c> until one is expected for it. In the REPL it is a global as long as none is.
     /// </summary>
     private TypID SynthesizeUnresolvedName(PassContext pc, NameExpr name)
     {
         if (name.Enum != null) return name.Enum.ID;
+        if (pc.Config.ReplMode) return LookupSymbolType(pc, name.Name.Sym);
+
         _unresolvedNames[name] = pc;
         return pc.Types.PrimAny.ID;
     }
@@ -48,6 +50,7 @@ public sealed partial class InferTypesPass
 
         name.Enum = candidates[0].Enum;
         name.EnumMember = candidates[0].Member;
+        name.Name.Sym = SymID.Invalid;
         name.Type = name.Enum.ID;
         return name.Enum.ID;
     }

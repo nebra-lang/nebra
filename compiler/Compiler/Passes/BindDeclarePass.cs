@@ -252,7 +252,8 @@ public sealed class BindDeclarePass() : Pass(PassName, PassScope.PerFile)
             return;
         }
 
-        Declare(scope, name, SymbolKind.Variable, import.ID, import.IsTypeImport ? SymbolFlags.TypeImport : ImmutableByDefault);
+        var isShared = _package.IsLibrary && scope == _package.Root;
+        Declare(scope, name, SymbolKind.Variable, import.ID, (import.IsTypeImport ? SymbolFlags.TypeImport : ImmutableByDefault) | (isShared ? SymbolFlags.External : SymbolFlags.None));
     }
 
     #endregion

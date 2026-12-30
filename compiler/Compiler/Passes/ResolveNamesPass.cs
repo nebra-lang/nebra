@@ -33,6 +33,7 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
 
         _context = context;
         _package = context.Pkg;
+        if (context.Config.ReplMode) FindSessionGlobals(context.File);
         foreach (var statement in context.File.Hir.Body) Resolve(statement);
         if (context.File.Hir.Return != null) Resolve(context.File.Hir.Return);
         return true;
@@ -43,7 +44,7 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
         switch (node)
         {
             case FunctionDecl function when function.NamePath.Count > 1 || function.MethodName != null:
-                ResolveName(function.NamePath[0], function.ID);
+                ResolveName(function.NamePath[0], function.ID, isValue: true);
                 RejectTypeImport(function.NamePath[0]);
                 break;
             case ImportStmt import:
@@ -128,17 +129,19 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
 
     /// <summary>
     /// Resolves a name used as a value. One without a declaration in scope is left for type
-    /// inference, which reads it as a member of the enum expected there or reports it.
+    /// inference, which reads it as a member of the enum expected there or reports it. In the REPL
+    /// it is a global when no enum is expected, and always once an input gave that global a value.
     /// </summary>
     private void ResolveValue(NameExpr use)
     {
-        if (!_context.Config.ReplMode && use.Name.Name != "self" && Lookup(use.Name, use.ID).Count == 0)
+        if (use.Name.Name != "self" && !_sessionGlobals.Contains(use.Name.Name) && Lookup(use.Name, use.ID).Count == 0)
         {
             use.IsUnresolved = true;
+            if (_context.Config.ReplMode) use.Name.Sym = SessionGlobal(use.Name.Name);
             return;
         }
 
-        ResolveName(use.Name, use.ID);
+        ResolveName(use.Name, use.ID, isValue: true);
         RejectTypeImport(use.Name);
     }
 
@@ -150,8 +153,11 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
         return _hiddenSelf != SymID.Invalid && symbols.Count > 0 && symbols[0] == _hiddenSelf ? [] : symbols;
     }
 
-    /// <summary>Points <paramref name="name"/>, written in <paramref name="place"/>, at what it means there.</summary>
-    private void ResolveName(NameRef name, NodeID place)
+    /// <summary>
+    /// Points <paramref name="name"/>, written in <paramref name="place"/>, at what it means there. In the REPL a value
+    /// may be a global that gets one later, while a type has to exist.
+    /// </summary>
+    private void ResolveName(NameRef name, NodeID place, bool isValue = false)
     {
         var symbols = Meanings(name, place);
         if (symbols.Count > 0)
@@ -159,15 +165,15 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
             name.Sym = symbols[0];
             if (symbols.Count > 1) name.Overloads = symbols;
         }
-        else if (_context.Config.ReplMode && (name.Name != "self" || _selfUnavailableIn == null))
-        {
-            name.Sym = DeclareReplGlobal(name.Name);
-        }
-        else if (name.Name == "self" && _selfUnavailableIn != null)
+        else if (name.Name == "self" && _selfUnavailableIn != null && !_sessionGlobals.Contains(name.Name))
         {
             _context.Diag.ReportWithHelp(name.Span, DiagnosticCode.ErrSelfOutsideInstance,
                 _hiddenSelf != SymID.Invalid ? "keep it in a local variable in front of the class"
                 : _selfUnavailableIn == DefaultOfField ? "give the field its value in the constructor" : null, null, _selfUnavailableIn);
+        }
+        else if (_context.Config.ReplMode && (isValue || _sessionGlobals.Contains(name.Name)))
+        {
+            name.Sym = SessionGlobal(name.Name);
         }
         else
         {
@@ -241,20 +247,5 @@ public sealed partial class ResolveNamesPass() : Pass(PassName, PassScope.PerFil
     {
         if (!_package.Syms.GetByID(name.Sym, out var symbol) || !symbol.Flags.HasFlag(SymbolFlags.TypeImport)) return;
         _context.Diag.Report(name.Span, DiagnosticCode.ErrTypeImportUsedAsValue, name.Name);
-    }
-
-    /// <summary>
-    /// In REPL mode, undeclared names are treated as <c>any</c>-typed globals so each
-    /// chunk can reference state set up by a previous chunk (whose locals/declarations
-    /// did not survive the fresh per-input compile). Creates a synthetic
-    /// <see cref="SymbolKind.Variable"/> in the package root, types it as
-    /// <see cref="TypeTable.PrimAny"/>, and registers it so subsequent passes
-    /// (TypeRefs / Inference / Codegen) see a normal symbol.
-    /// </summary>
-    private SymID DeclareReplGlobal(string name)
-    {
-        var symbol = _package.Syms.NewSymbol(SymbolKind.Variable, name, _package.Root, _package.Types.PrimAny.ID, NodeID.Invalid);
-        _package.Scopes.DeclareSymbol(_package.Root, name, symbol, _package.Syms);
-        return symbol;
     }
 }

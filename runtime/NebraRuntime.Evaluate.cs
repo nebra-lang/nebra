@@ -12,6 +12,8 @@ public sealed record Evaluation(IReadOnlyList<string> Values, bool IsNil, string
 
 public sealed partial class NebraRuntime
 {
+    private const long GlobalTable = 2;
+
     private int? _tostring;
 
     /// <summary>
@@ -52,6 +54,16 @@ public sealed partial class NebraRuntime
         {
             State.SetTop(top);
         }
+    }
+
+    /// <summary>Whether the global <paramref name="name"/> has a value, whatever a metatable of the globals says.</summary>
+    public bool HasGlobal(string name)
+    {
+        State.RawGetInteger(LuaRegistry.Index, GlobalTable);
+        State.PushString(name);
+        var type = State.RawGet(-2);
+        State.Pop(2);
+        return type != LuaType.Nil;
     }
 
     /// <summary>

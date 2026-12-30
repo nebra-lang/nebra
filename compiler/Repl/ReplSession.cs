@@ -30,12 +30,17 @@ internal sealed partial class ReplSession : IDisposable
     /// <param name="Text">The source as it is compiled.</param>
     /// <param name="Imports">The inputs it imports names from itself.</param>
     /// <param name="Label">How errors name it.</param>
-    private sealed record DeclaringInput(string Path, string Text, IReadOnlyList<NameImport> Imports, string Label)
+    /// <param name="Globals">The names in it that were globals with a value when it was compiled.</param>
+    private sealed record DeclaringInput(string Path, string Text, IReadOnlyList<NameImport> Imports, string Label, IReadOnlySet<string> Globals)
     {
         public bool HasExtensions { get; init; }
     }
 
     private sealed record NameImport(string Path, IReadOnlyList<string> Names);
+
+    /// <summary>A <c>declare</c> of an input, which every later one sees.</summary>
+    /// <param name="Uses">The names of the session in it, such as the class a variable is declared with.</param>
+    private sealed record SessionDeclaration(string Text, IReadOnlyList<string> Uses);
 
     private sealed record CompiledInput(NebraCompiler Compiler, PreparsedFile? File, DeclaringInput Input, bool Succeeded);
 
@@ -45,7 +50,7 @@ internal sealed partial class ReplSession : IDisposable
     private readonly Action<string> _reportModuleError;
     private OrderedDictionary<string, DeclaringInput> _inputs = new(StringComparer.Ordinal);
     private Dictionary<string, string> _declaredIn = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _declarations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SessionDeclaration> _declarations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _requiredAs = new(StringComparer.Ordinal);
     private readonly List<string> _searchDirectories = [];
     private SourceLocations _locations = new();
@@ -130,22 +135,26 @@ internal sealed partial class ReplSession : IDisposable
         var compiler = new NebraCompiler { Config = config, Layout = OutputLayout.InPlace(config) };
 
         var file = AddSource(compiler, path, text);
-        if (file == null) return new CompiledInput(compiler, null, new DeclaringInput(path, text, [], label), false);
+        if (file == null) return new CompiledInput(compiler, null, new DeclaringInput(path, text, [], label, new HashSet<string>()), false);
 
         KeepReturnedCalls(file, compiler);
         var declared = DeclaredNames(file).ToHashSet(StringComparer.Ordinal);
-        var input = new DeclaringInput(path, text, ImportsFor(text, path, declared), label)
+        var names = NamesIn(text);
+        var input = new DeclaringInput(path, text, ImportsFor(names, path, declared), label, names.Where(_runtime.HasGlobal).ToHashSet(StringComparer.Ordinal))
         {
             HasExtensions = file.Hir.Body.OfType<ExtendDecl>().Any(),
         };
         AddImports(file, input.Imports, compiler);
         ExportDeclarations(file, compiler);
-        foreach (var earlier in Reachable(input)) AddEarlierInput(compiler, earlier, overrides);
+        var declarations = DeclarationsBeside(declared);
+        var declarationImports = ImportsOf(declarations.SelectMany(declaration => declaration.Uses).Distinct());
+        var earlierInputs = Reachable(input, declarationImports).ToList();
+        foreach (var earlier in earlierInputs) AddEarlierInput(compiler, earlier, overrides);
+        config.SessionGlobals = earlierInputs.Append(input).ToDictionary(used => used.Path, used => used.Globals, StringComparer.Ordinal);
 
-        var declarations = _declarations.Where(entry => !declared.Contains(entry.Key)).Select(entry => entry.Value).ToList();
         if (declarations.Count > 0)
         {
-            overrides[_declarationsPath] = string.Join('\n', declarations);
+            overrides[_declarationsPath] = string.Join('\n', declarationImports.Select(ImportText).Concat(declarations.Select(declaration => declaration.Text)));
             config.Globals.Add(_declarationsPath);
         }
 
@@ -191,11 +200,11 @@ internal sealed partial class ReplSession : IDisposable
         ExportDeclarations(file, compiler);
     }
 
-    /// <summary>The inputs <paramref name="input"/> imports from, directly or through others.</summary>
-    private IEnumerable<DeclaringInput> Reachable(DeclaringInput input)
+    /// <summary>The inputs <paramref name="input"/> and <paramref name="shared"/> import from, directly or through others.</summary>
+    private IEnumerable<DeclaringInput> Reachable(DeclaringInput input, IReadOnlyList<NameImport> shared)
     {
         var found = new Dictionary<string, DeclaringInput>(StringComparer.Ordinal);
-        var pending = new Queue<DeclaringInput>([input]);
+        var pending = new Queue<DeclaringInput>([input with { Imports = [.. input.Imports, .. shared] }]);
         while (pending.TryDequeue(out var current))
         {
             foreach (var import in current.Imports)
@@ -209,13 +218,13 @@ internal sealed partial class ReplSession : IDisposable
     }
 
     /// <summary>
-    /// The earlier inputs <paramref name="text"/> needs: those declaring a name that stands in it
-    /// and that it does not declare itself, and all with extensions, which are used without being named. They are in
+    /// The earlier inputs an input with <paramref name="used"/> needs: those declaring one of these
+    /// names that it does not declare itself, and all with extensions, which are used without being named. They are in
     /// the order they ran in, since the later one of two extension members that are the same counts.
     /// </summary>
-    private List<NameImport> ImportsFor(string text, string path, HashSet<string> declared)
+    private List<NameImport> ImportsFor(IReadOnlyList<string> used, string path, HashSet<string> declared)
     {
-        var names = Identifier().Matches(text).Select(match => match.Value).Distinct()
+        var names = used
             .Where(name => _declaredIn.ContainsKey(name) && !declared.Contains(name))
             .ToLookup(name => _declaredIn[name]);
 
@@ -224,6 +233,32 @@ internal sealed partial class ReplSession : IDisposable
             .Select(input => new NameImport(input.Path, names[input.Path].ToList()))
             .ToList();
     }
+
+    /// <summary>
+    /// The declarations of the session for an input that declares <paramref name="declared"/> itself. One is left out
+    /// once a name it is written with means nothing any more, as a class a function took the place of.
+    /// </summary>
+    private List<SessionDeclaration> DeclarationsBeside(HashSet<string> declared)
+    {
+        var usable = _declarations.Where(entry => !declared.Contains(entry.Key)).ToDictionary(StringComparer.Ordinal);
+        while (usable.Where(entry => !entry.Value.Uses.All(name => usable.ContainsKey(name) || _declaredIn.ContainsKey(name))).Select(entry => entry.Key).ToList() is { Count: > 0 } broken)
+            broken.ForEach(name => usable.Remove(name));
+        return [.. usable.Values];
+    }
+
+    /// <summary>The imports that give <paramref name="names"/> the types they have in the session.</summary>
+    private List<NameImport> ImportsOf(IEnumerable<string> names) => names
+        .Where(_declaredIn.ContainsKey)
+        .GroupBy(name => _declaredIn[name])
+        .Select(input => new NameImport(input.Key, input.ToList()))
+        .ToList();
+
+    private static string ImportText(NameImport import) =>
+        $"import type {{ {string.Join(", ", import.Names)} }} from {LuaText(Path.ChangeExtension(import.Path, null))}";
+
+    private bool IsKnown(string name) => _declaredIn.ContainsKey(name) || _declarations.ContainsKey(name);
+
+    private static List<string> NamesIn(string text) => Identifier().Matches(text).Select(match => match.Value).Distinct().ToList();
 
     [GeneratedRegex("[A-Za-z_][A-Za-z0-9_]*")]
     private static partial Regex Identifier();
@@ -327,6 +362,7 @@ internal sealed partial class ReplSession : IDisposable
         foreach (var name in _declaredIn.Where(entry => entry.Value == input.Path).Select(entry => entry.Key).ToList())
             _declaredIn.Remove(name);
 
+        var declaredHere = new HashSet<string>(StringComparer.Ordinal);
         Stmt? previous = null;
         foreach (var statement in file.Hir.Body)
         {
@@ -337,12 +373,19 @@ internal sealed partial class ReplSession : IDisposable
                 else if (statement is FunctionDecl or ExportStmt || IsDeclarationOnly(statement))
                     _declaredIn.Remove(name);
 
-                if (IsDeclarationOnly(statement)) _declarations[name] = TextOf(statement, previous, input.Text);
+                if (IsDeclarationOnly(statement))
+                {
+                    var text = TextOf(statement, previous, input.Text);
+                    _declarations[name] = new SessionDeclaration(declaredHere.Add(name) ? text : _declarations[name].Text + text, []);
+                }
                 else if (statement is not (LocalDecl or LocalFunctionDecl or ImportStmt)) _declarations.Remove(name);
             }
 
             previous = statement;
         }
+
+        foreach (var name in declaredHere.Where(_declarations.ContainsKey))
+            _declarations[name] = _declarations[name] with { Uses = NamesIn(_declarations[name].Text).Where(IsKnown).ToList() };
 
         if (!file.Hir.Body.Any(IsExportable)) return;
 
