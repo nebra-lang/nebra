@@ -89,20 +89,4 @@ public sealed class CodeSection
     /// working.
     /// </summary>
     public bool AutoImportsEmit { get; set; } = true;
-
-    internal void Merge(CodeSection section)
-    {
-        IndexBase = Config.MergeVal(IndexBase, section.IndexBase, 0);
-        ConcatOperator = Config.MergeVal(ConcatOperator, section.ConcatOperator, "+");
-        StringInterpolation = Config.MergeVal(StringInterpolation, section.StringInterpolation, true);
-        AltBooleanOperators = Config.MergeVal(AltBooleanOperators, section.AltBooleanOperators, false);
-        Semicolons = Config.MergeVal(Semicolons, section.Semicolons, Policy.Optional);
-        ImportStatement = Config.MergeVal(ImportStatement, section.ImportStatement, "require(%s)");
-        ImportExtension = Config.MergeVal(ImportExtension, section.ImportExtension, "");
-        ImportPath = Config.MergeVal(ImportPath, section.ImportPath, "relative");
-        StripUnused = Config.MergeVal(StripUnused, section.StripUnused, true);
-        if (section.Libs.Count > 0) Libs = section.Libs;
-        if (section.AutoImports.Count > 0) AutoImports = section.AutoImports;
-        AutoImportsEmit = Config.MergeVal(AutoImportsEmit, section.AutoImportsEmit, true);
-    }
 }

@@ -142,7 +142,7 @@ public static class InstalledPackages
         var result = new List<InstalledPackage>();
         foreach (var (installedName, directory) in PackageDirectories(Path.Combine(projectDir, ModulesDirName)))
         {
-            var manifest = PackageManifest.Load(directory);
+            var manifest = PackageManifest.TryLoad(directory);
             var name = string.IsNullOrWhiteSpace(manifest?.Name) ? installedName : manifest.Name;
             result.Add(new InstalledPackage(name, directory, manifest) { InstalledName = installedName });
         }

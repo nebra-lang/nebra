@@ -130,6 +130,13 @@ public sealed record PackageSpec
         throw new PackageManagerException("expected a specifier such as \"github:owner/repo@v1\" or a table such as { git = \"...\", tag = \"v1\" }");
     }
 
+    /// <summary>Every field the table form of a dependency understands.</summary>
+    internal static readonly IReadOnlySet<string> TableFields = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "path", "file", "git", "url", "repository", "tag", "branch", "commit", "rev", "ref", "version", "range",
+        "subdir", "directory", "path_in_repo", "name", "alias",
+    };
+
     private static PackageSpec FromDict(IDictionary<string, object?> dict)
     {
         string? Get(params string[] keys)
