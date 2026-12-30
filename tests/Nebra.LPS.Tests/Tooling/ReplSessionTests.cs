@@ -45,6 +45,12 @@ public sealed class ReplSessionTests : IDisposable
 
     private string Error(string input) => string.Join("\n", Session().Evaluate(input).Errors);
 
+    [Fact]
+    public void ALaterInputCanAskForATypeOfABlock()
+    {
+        Assert.Equal("Inner\ttrue", Values("do class Inner end inner = new Inner() end", "reflect.typeOf(inner).name, reflect.create(reflect.typeOf(inner)) ~= nil"));
+    }
+
     [Theory]
     [InlineData("2 + 2", "4")]
     [InlineData("1, 2, 3", "1\t2\t3")]

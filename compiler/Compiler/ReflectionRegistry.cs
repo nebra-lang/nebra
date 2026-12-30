@@ -37,7 +37,8 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
 
     /// <summary>
     /// Whether the types of blocks and functions are recorded without being marked. Each run of the block
-    /// records them anew, which a program that never asks for them is spared.
+    /// records them anew, which a program that never asks for them is spared. In the REPL the next
+    /// input may ask.
     /// </summary>
     public bool IsUsed { get; } = isUsed;
 
@@ -61,7 +62,7 @@ public sealed class ReflectionRegistry(IReadOnlyList<ReflectionEntry> entries, I
         var entries = new List<ReflectionEntry>();
         var blockEntries = new List<ReflectionEntry>();
         var config = context.Config;
-        var isUsed = false;
+        var isUsed = config.ReplMode;
 
         foreach (var (package, file) in context.Pkgs.SelectMany(package => package.Files.Where(file => !file.IsDeclarationFile).Select(file => (package, file))).DistinctBy(source => source.file))
         {

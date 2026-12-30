@@ -21,6 +21,7 @@ public sealed class CheckReflectionPass() : Pass(PassName, PassScope.PerBuild, n
     {
         var registry = ReflectionRegistry.Collect(context);
         context.Cache[ReflectionRegistry.CacheKey] = registry;
+        if (!registry.IsUsed) return true;
 
         foreach (var package in context.Pkgs.Where(package => !package.IsLibrary))
         {
