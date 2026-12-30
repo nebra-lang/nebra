@@ -1,0 +1,9 @@
+export local limit = 5
+export class Box
+    value: number = 1
+end
+export enum Color
+    Red
+    Green
+end
+export function show(): string return "shown" end

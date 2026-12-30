@@ -1,0 +1,4 @@
+import { limit, Box, Colour, display } from "./shared"
+import { limit as early, Box as EarlyBox } from "./early"
+print(limit, new Box().value, Colour.Green, display())    --> 5	1	1	shown
+print(early, new EarlyBox().value)    --> 5	1

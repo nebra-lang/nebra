@@ -43,7 +43,7 @@ public sealed partial class InferTypesPass
     private Type EvaluateKeyOf(PassContext pc, KeyOfType keyOf)
     {
         var target = Evaluate(pc, keyOf.Target);
-        var names = Type.FieldNamesOf(target);
+        var names = Type.PublicFieldNamesOf(target);
         if (names == null) return ContainsTypeParameter(target) ? keyOf : pc.Types.PrimAny;
 
         var literals = names.Select(name => (Type)pc.Types.LiteralOf(LiteralValue.Of(name))).ToList();
@@ -63,7 +63,7 @@ public sealed partial class InferTypesPass
     private Type EvaluateUtility(PassContext pc, UtilityType utility)
     {
         var target = FieldsOfBound(pc, Evaluate(pc, utility.Target));
-        var names = Type.FieldNamesOf(target);
+        var names = Type.PublicFieldNamesOf(target);
         if (names == null) return ContainsTypeParameter(target) ? utility : pc.Types.PrimAny;
 
         IEnumerable<string> selected = names;
@@ -372,7 +372,7 @@ public sealed partial class InferTypesPass
     {
         if (destination is UnionType || source is UnionType) return null;
         if (destination is KeyOfType { Target: TypeParameterType } keyOf && source is LiteralType { Value.StringValue: { } key })
-            return Type.FieldNamesOf(FieldsOfBound(pc, keyOf.Target))?.Contains(key) == true;
+            return Type.PublicFieldNamesOf(FieldsOfBound(pc, keyOf.Target))?.Contains(key) == true;
         if (source is LiteralType sourceLiteral)
             return destination is LiteralType ? destination.ID == source.ID : IsTypeAssignable(pc, destination.ID, sourceLiteral.BaseType.ID);
         if (destination is LiteralType) return false;

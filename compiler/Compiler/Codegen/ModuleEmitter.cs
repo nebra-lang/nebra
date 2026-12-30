@@ -410,10 +410,14 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
     /// <summary>The names bound by the imports written so far. An import and a re-export of the same thing share one.</summary>
     private readonly HashSet<SymID> _importedNames = [];
 
+    /// <summary>The names a re-export hands on, which keep the import binding them.</summary>
+    private readonly HashSet<SymID> _reExported = [];
+
     private void PlanImport(ImportStmt import)
     {
         if (import.IsTypeOnly || import.IsTypeImport) return;
 
+        if (import.IsReExport) _reExported.UnionWith(import.Specifiers.Select(specifier => (specifier.Alias ?? specifier.Name).Sym));
         var specifiers = import.Specifiers.Where(specifier => _importedNames.Add((specifier.Alias ?? specifier.Name).Sym)).ToList();
         if (specifiers.Count == 0 && import.Specifiers.Count > 0) return;
 
@@ -436,7 +440,7 @@ internal sealed partial class ModuleEmitter(PassContext ctx, PackageContext pkg,
             Temporary = whole == null && members.Count > 1 || !IsCall(module) ? _gen.FreshTemp("_mod") : null,
         });
 
-        bool IsUsed(NameRef name) => keepsAll || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
+        bool IsUsed(NameRef name) => keepsAll || _reExported.Contains(name.Sym) || _mentioned.Contains(name.Sym) || _readByCondition.Contains(name.Sym) || _mentioned.Contains(SymID.Invalid);
     }
 
     /// <summary>Writes the imports of a block in front of the code that followed them, from the last to the first so each still finds its place.</summary>

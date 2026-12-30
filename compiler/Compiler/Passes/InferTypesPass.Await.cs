@@ -148,7 +148,7 @@ public sealed partial class InferTypesPass
         }
 
         awaitExpr.CallbackPosition = function.ParamTypes.Count - 1 - arguments.Receivers;
-        var received = Specialized(pc, function, ValuesPassedTo(pc, callback), arguments);
+        var received = SpecializedResult(pc, function, ValuesPassedTo(pc, callback), arguments);
         return inner is FunctionCallExpr { IsOptional: true } ? NullableResults(pc, received) : received;
     }
 

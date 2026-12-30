@@ -1,0 +1,7 @@
+local missing: { size: number } = { 1, 2, name = 3 }    --!! E2001
+local wrong: { size: number } = { 1, 2, size = "3" }    --!! E2001
+local list: number[] = { 1, 2, size = 3 }    --!! E2001
+contract Options size: number end
+local closed: Options = { 1, size = 3 }    --!! E2001
+local shape: { size: number } = { 1, size = 3 }
+print(shape.nope)    --!! E403D

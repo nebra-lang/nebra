@@ -33,7 +33,8 @@ public sealed partial class InferTypesPass
                 return InferEntries(pc, table, pc.Types.PrimNumber.ID, list.ElementType.ID, list);
             case TableMapType map:
                 return InferEntries(pc, table, map.KeyType.ID, map.ValueType.ID, map);
-            case not null when table.Fields.All(field => TableFieldName(field) != null):
+            case not null when table.Fields.All(field => TableFieldName(field) != null)
+                || shape is not InterfaceType { IsContract: true } && table.Fields.Exists(field => TableFieldName(field) != null):
                 return InferFields(pc, table, shape);
             default:
                 return InferEntries(pc, table, TypID.Invalid, TypID.Invalid, null);
@@ -123,9 +124,11 @@ public sealed partial class InferTypesPass
         var written = new Dictionary<string, Expr>();
         foreach (var field in table.Fields)
         {
-            if (TableFieldName(field) is not { } name) return false;
-            written[name] = field.Value;
+            if (TableFieldName(field) is { } name) written[name] = field.Value;
+            else if (isClosed) return false;
         }
+
+        if (written.Count == 0) return false;
 
         var declared = expected.DistinctBy(field => field.Name).ToList();
         if (isClosed && written.Keys.Any(name => declared.All(field => field.Name != name))) return false;
@@ -134,7 +137,7 @@ public sealed partial class InferTypesPass
 
     /// <summary>
     /// Types a table literal written for the fields of <paramref name="shape"/>: its string keys name
-    /// fields as well, and each value is typed for the field it fills.
+    /// fields as well, and each value is typed for the field it fills. What it holds under other keys fills none of them.
     /// </summary>
     private TypID InferFields(PassContext pc, TableConstructorExpr table, Type shape)
     {
@@ -142,7 +145,13 @@ public sealed partial class InferTypesPass
         foreach (var field in table.Fields)
         {
             if (field.Key != null) SynthesizeExpr(pc, field.Key);
-            var name = field.Name ?? new NameRef(TableFieldName(field)!, field.Key!.Span);
+            if (TableFieldName(field) is not { } key)
+            {
+                SynthesizeExpr(pc, field.Value);
+                continue;
+            }
+
+            var name = field.Name ?? new NameRef(key, field.Key!.Span);
             var type = SynthesizeFor(pc, field.Value, MemberExpected(pc, shape, name.Name)?.ID ?? TypID.Invalid);
             fields.Add(new StructType.Field(name, GetType(pc, FirstValue(pc, type))));
         }

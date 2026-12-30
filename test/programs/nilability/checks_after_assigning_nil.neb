@@ -1,0 +1,25 @@
+--! [rules]
+--! strict_nil = true
+local y: string? = "a"
+local function set() y = "b" end
+y = nil
+set()
+if y ~= nil then print(#y) end    --> 1
+class Player
+    current: string? = "x"
+    function load() self.current = "loaded" end
+    function show(): number
+        self.current = nil
+        self:load()
+        if self.current ~= nil then return #self.current end
+        return 0
+    end
+end
+print(new Player():show())    --> 6
+local z: string? = "a"
+z = nil
+print(z ?? "none")    --> none
+if z then print(#z) end
+local w: number? = nil
+w = 5
+print(w + 1)    --> 6

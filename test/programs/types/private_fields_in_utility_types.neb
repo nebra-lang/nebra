@@ -1,0 +1,33 @@
+class User
+    name: string = "ann"
+    protected mail: string = "m"
+    local token: string = "t"
+end
+class Admin extends User level: number = 1 local secret: string = "" end
+local function required(user: Required<User>) print(user.name) end
+local function patch(user: Partial<User>) print(user.name) end
+local function pick(user: Pick<User, "name">) print(user.name) end
+local function omit(user: Omit<Admin, "level">) print(user.name) end
+required(new User())
+required(new Admin())
+patch(new User())
+patch({ name = "b" })
+pick(new User())
+omit(new Admin())
+required({ name = "c" })
+local function read(user: Partial<User>) print(user.token) end    --!! E403D
+local key: keyof User = "token"    --!! E2001
+local function get<K extends keyof User>(user: User, key: K): User[K] return user[key] end
+print(get(new User(), "name"))
+print(get(new User(), "token"))    --!! E2001
+interface Token token: string end
+local t: Token = new User()    --!! E2001
+local shaped: { token: string } = new User()    --!! E2001
+local function without(user: Omit<User, "token">) print(user.name) end
+without(new User())
+local part: Pick<User, "token"> = { token = "a" }    --!! E403D
+class Vault
+    local pin: number = 1
+    function pinType(): Vault["pin"] return self.pin end
+end
+print(new Vault():pinType())

@@ -1,0 +1,68 @@
+class Numbers
+    last: number
+    constructor(last: number) self.last = last end
+    function iterator(): () -> number?
+        local i = 0
+        return function(): number?
+            i++
+            if i <= self.last then return i end
+            return nil
+        end
+    end
+end
+class Letters
+    function iterator(): () -> string?
+        local i = 0
+        return function(): string?
+            i++
+            if i < 3 then return ("ab"):sub(i, i) end
+            return nil
+        end
+    end
+end
+interface Counted
+    method iterator(): () -> number?
+end
+local function nullable(values: Numbers?) for value in values do print("nullable", value + 1) end end
+local function either(values: Numbers | Letters) for value in values do print("either", value) end end
+local function mixed(values: Numbers | (() -> number?)) for value in values do print("mixed", value) end end
+local function bounded<T extends Numbers>(values: T) for value in values do print("bounded", value + 1) end end
+local function open<T>(values: T) for value in values do print("open", value) end end
+local function unknown(values: any) for value in values do print("unknown", value) end end
+local function someTable(values: table) for value in values do print("table", value) end end
+nullable(new Numbers(2))
+either(new Numbers(1))
+either(new Letters())
+mixed(new Numbers(1))
+mixed(new Numbers(1):iterator())
+bounded(new Numbers(1))
+open(new Numbers(1))
+open(new Letters():iterator())
+unknown(new Letters())
+someTable(new Numbers(1))
+local literal = {
+    function iterator(self): () -> string?
+        local done = false
+        return function(): string?
+            if done then return nil end
+            done = true
+            return "literal"
+        end
+    end
+}
+for value in literal do print(value) end
+--> nullable	2
+--> nullable	3
+--> either	1
+--> either	a
+--> either	b
+--> mixed	1
+--> mixed	1
+--> bounded	2
+--> open	1
+--> open	a
+--> open	b
+--> unknown	a
+--> unknown	b
+--> table	1
+--> literal

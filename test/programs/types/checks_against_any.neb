@@ -1,0 +1,13 @@
+class Dog end
+enum Colors Red Blue end
+local nothing: any = nil
+local something: any = false
+print(nothing is any, something is any)    --> false	true
+local kind = match something
+    case value: any then "a value"
+    case _ then "nothing"
+end
+print(kind)    --> a value
+local function fits<T>(sample: T, value: any): boolean return value is T end
+print(fits(1, "a"), fits(1, nil))    --> true	false
+print(typeof Dog, typeof Colors, typeof new Dog(), typeof Colors.Red)    --> table	Colors	Dog	Colors

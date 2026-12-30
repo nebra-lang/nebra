@@ -209,6 +209,18 @@ public class Type(TypeKind kind)
     }
 
     /// <summary>
+    /// The names among <see cref="FieldNamesOf"/> that every piece of code may use: those <c>keyof</c> and the utility
+    /// types see, without the <c>local</c> and <c>protected</c> fields of a class.
+    /// </summary>
+    public static List<string>? PublicFieldNamesOf(Type shape)
+    {
+        var names = FieldNamesOf(shape);
+        return shape is ClassType classType
+            ? names?.Where(name => !ClassChain(classType).Any(candidate => candidate.PrivateMembers.Contains(name) || candidate.ProtectedMembers.Contains(name))).ToList()
+            : names;
+    }
+
+    /// <summary>
     /// The functions values of <paramref name="type"/> have as methods because a library declares
     /// them, by name; see <see cref="MethodLibrary"/>.
     /// </summary>

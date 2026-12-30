@@ -576,6 +576,7 @@ Annotations such as `@name(args)` rewrite code at compile time. A custom one is 
 | E4061 | subclass declares an inherited field with another type | drop the declaration, or widen the base |
 | E4062 | interface `function` implemented by an instance method | write `method` in the interface |
 | E4063 | instance member read on the class itself | use an instance, or make it `static` |
+| E407A | static field assigned through an object (warning) | assign it through the class: `Counter.total = 1` |
 | E4064 | `:` on an interface `function`, which gets no `self` | `.`, or declare it as `method` |
 | E4065 | two imported modules extend the type with the same name | import only one of them |
 | E4067 (warning) | `__gc` method on Lua 5.1 or LuaJIT, which never call it | a method the program calls itself |

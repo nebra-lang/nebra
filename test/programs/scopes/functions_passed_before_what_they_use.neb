@@ -1,0 +1,29 @@
+local handlers: (() -> any)[] = {}
+local function register(handler: () -> any) table.insert(handlers, handler) end
+local function handler(): any return new Later() end
+register(handler)
+register(function(): any return new Later() end)
+local alias = handler
+local list = { handler, alias }
+class Base
+    function make(): any return new Later() end
+    function twice(): any return self:make() end
+end
+class Other extends Base
+    override function make(): any return "other" end
+end
+print(new Other():twice())
+local resume: () -> nil = function() end
+local function pause(done: () -> nil) resume = done end
+local async function waits()
+    await pause()
+    print(new Later() is Later)
+end
+waits()
+class Later
+end
+print(handlers[0]() is Later, handlers[1]() is Later, alias() is Later, list[0]() is Later)
+resume()
+--> other
+--> true	true	true	true
+--> true

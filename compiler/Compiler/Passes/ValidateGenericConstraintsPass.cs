@@ -134,7 +134,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
 
         var target = utility.Target;
         if (target is TypeParameterType or KeyOfType or IndexedAccessType or UtilityType || target.Kind == TypeKind.PrimitiveAny) return;
-        if (IR.Type.FieldNamesOf(target) is not { } names)
+        if (IR.Type.PublicFieldNamesOf(target) is not { } names)
         {
             _context.Diag.Report(reference.Span, DiagnosticCode.ErrUtilityNonShape, reference.Name.Name, TypeName(target.ID));
             return;
@@ -145,6 +145,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
         foreach (var key in keys)
         {
             if (key is not LiteralType { Value.StringValue: { } name } literal || names.Contains(name)) continue;
+            if (utility.Utility == UtilityKind.Omit && IR.Type.FieldNamesOf(target)!.Contains(name)) continue;
 
             _context.Diag.Report(reference.Arguments[1].Span, DiagnosticCode.ErrNoSuchKey, TypeName(target.ID), literal.Value.Text,
                 string.Join(", ", names.Select(field => LiteralValue.Of(field).Text)));
@@ -156,7 +157,7 @@ public sealed class ValidateGenericConstraintsPass() : Pass(PassName, PassScope.
     {
         if (!_context.Types.GetByID(keyOf.Target.ResolvedType, out var target)) return;
         if (target is TypeParameterType or KeyOfType or IndexedAccessType || target.Kind == TypeKind.PrimitiveAny) return;
-        if (IR.Type.FieldNamesOf(target) == null)
+        if (IR.Type.PublicFieldNamesOf(target) == null)
             _context.Diag.Report(keyOf.Target.Span, DiagnosticCode.ErrKeyOfNonShape, TypeName(target.ID));
     }
 

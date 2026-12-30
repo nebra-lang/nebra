@@ -812,6 +812,12 @@ public enum DiagnosticCode
     [Format("'{0}' is no type the compiler builds itself, so it cannot be declared with 'declare type'")]
     ErrUnknownIntrinsicType = 0x406C,
 
+    [Level(DiagnosticLevel.Warning)]
+    [Category(DiagnosticCategory.Semantic)]
+    [Format("'{0}' is a static field of '{1}', and assigning it here gives this one object a field of its own")]
+    [Help("assign it through the class, as in '{1}.{0} = ...'")]
+    WarnStaticFieldOfInstance = 0x407A,
+
     [Level(DiagnosticLevel.Error)]
     [Category(DiagnosticCategory.Semantic)]
     [Format("{0}")]

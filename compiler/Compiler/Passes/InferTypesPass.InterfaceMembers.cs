@@ -134,9 +134,13 @@ public sealed partial class InferTypesPass
         if (HasRequiredParamsBeyond(implementation, offset, declared.Count) || (method.Signature.IsVararg && !implementation.IsVararg)) return false;
         if (!OverloadSignature.TakesCallbackOf(implementation, method.Signature, offset)) return false;
 
-        return declared.Select((type, index) => (type, index)).All(parameter =>
+        return TakesVarargsOf(pc, implementation, method.Signature) && declared.Select((type, index) => (type, index)).All(parameter =>
             ParameterAt(pc, implementation, parameter.index + offset) is { } own && IsTypeAssignable(pc, own.ID, parameter.type.ID));
     }
+
+    /// <summary>Whether the varargs of <paramref name="implementation"/> take those a caller of <paramref name="declared"/> may pass, where both have some.</summary>
+    private bool TakesVarargsOf(PassContext pc, FunctionType implementation, FunctionType declared) =>
+        !declared.IsVararg || implementation.VarargType is not { } taken || IsTypeAssignable(pc, taken.ID, (declared.VarargType ?? pc.Types.PrimAny).ID);
 
     /// <summary>The type of the argument at <paramref name="index"/>, the one of the varargs behind the last parameter; <c>null</c> when the function takes no such argument.</summary>
     private static Type? ParameterAt(PassContext pc, FunctionType function, int index)
@@ -273,6 +277,10 @@ public sealed partial class InferTypesPass
                 i + offset < implementation.ParamNames.Count ? implementation.ParamNames[i + offset] : "...", method.Name, cd.Name.Name, TypeName(pc, own.ID),
                 method.Contract.Name, TypeName(pc, declared[i].ID));
         }
+
+        if (!TakesVarargsOf(pc, implementation, method.Signature))
+            pc.Diag.Report(span, DiagnosticCode.ErrInterfaceMethodParamType, implementation.ParamNames.ElementAtOrDefault(implementation.ParamTypes.Count) ?? "...", method.Name, cd.Name.Name,
+                TypeName(pc, implementation.VarargType!.ID), method.Contract.Name, TypeName(pc, (method.Signature.VarargType ?? pc.Types.PrimAny).ID));
 
         if (method.Signature.IsVararg && !implementation.IsVararg)
             pc.Diag.Report(span, DiagnosticCode.ErrInterfaceMethodVararg, method.Name, cd.Name.Name, method.Contract.Name);

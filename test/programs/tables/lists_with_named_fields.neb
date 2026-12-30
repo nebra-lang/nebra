@@ -1,0 +1,12 @@
+local open = { 1, 2, function greet(name: string) print(name) end, size = 3 }
+open.greet("x")    --> x
+print(open.size + open[0])    --> 4
+open.other = 5
+print(open.other, #open)    --> 5	2
+local shape: { size: number, visit: (number) -> nil } = { 1, 2, size = 3, visit = function(value) print(value + 1) end }
+shape.visit(shape.size)    --> 4
+local either: number[] | { name: string } = { name = "n", 7 }
+print(type(either))    --> table
+local computed = "k"
+local keyed: { size: number } = { [computed] = true, size = 2 }
+print(keyed.size)    --> 2

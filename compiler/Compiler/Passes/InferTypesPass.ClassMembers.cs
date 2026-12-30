@@ -184,8 +184,8 @@ public sealed partial class InferTypesPass
         if (!sameParameters && !(only && OverloadSignature.AddsOptionalParameters(method, inherited, hasSelf))) return false;
         if (inherited.DefaultParams.Any(index => index < method.ParamTypes.Count && NeedsArgument(pc, method, index))) return false;
 
-        return inherited.ParamTypes.Zip(method.ParamTypes).Skip(hasSelf ? 1 : 0)
-            .All(pair => IsTypeAssignable(pc, pair.Second.ID, pair.First.ID));
+        return inherited.ParamTypes.Zip(method.ParamTypes).Skip(hasSelf ? 1 : 0).All(pair => IsTypeAssignable(pc, pair.Second.ID, pair.First.ID))
+            && TakesVarargsOf(pc, method, inherited);
     }
 
     /// <summary>Whether a call has to pass the parameter at <paramref name="index"/>, which has neither a default nor a type that allows nil.</summary>

@@ -1,0 +1,24 @@
+class Counter
+    static total: number = 0
+    static names: string[] = {}
+    own: number = 0
+
+    function count()
+        self.total = self.total + 1    --!! W407A
+        self.total++    --!! W407A
+        Counter.total++
+        self.own = self.total
+        self.names[0] = "a"
+    end
+end
+
+class Loud extends Counter
+end
+
+local counter = new Counter()
+counter:count()
+counter.total = 5    --!! W407A
+counter["total"] = 6    --!! W407A
+Loud.total = 7
+new Loud().total = 8    --!! W407A
+print(Counter.total, counter.total, Loud.total, Counter.names[0])    --> 1	6	7	a

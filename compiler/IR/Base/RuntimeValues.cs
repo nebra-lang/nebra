@@ -67,7 +67,7 @@ public static class RuntimeValues
     };
 
     /// <summary>The names <paramref name="keys"/> stands for, or <c>null</c> where they are not known.</summary>
-    public static List<string>? NamesOf(KeyOfType keys) => Type.FieldNamesOf(keys.Target);
+    public static List<string>? NamesOf(KeyOfType keys) => Type.PublicFieldNamesOf(keys.Target);
 
     private static bool MayBeSame(Type first, Type second)
     {

@@ -1,0 +1,6 @@
+--! [rules]
+--! strict_nil = true
+local q: string? = nil
+print(#q)    --!! E2006
+q = nil
+print(#q)    --!! E2006

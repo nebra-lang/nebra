@@ -38,6 +38,8 @@ internal sealed partial class ModuleEmitter
                 return LowerParentheses(paren, destination);
             case NonNilAssertExpr assertion:
                 return LowerAsOneValue(assertion.Inner, destination, isOpen);
+            case TypeCastExpr cast when ctx.Types.GetByID(cast.TargetType.ResolvedType, out var type) && type is TupleType or VariadicType:
+                return Lower(cast.Inner, destination, isOpen);
             case TypeCastExpr cast:
                 return LowerAsOneValue(cast.Inner, destination, isOpen);
             case BinaryExpr binary:

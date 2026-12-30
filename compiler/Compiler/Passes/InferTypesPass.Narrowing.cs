@@ -225,7 +225,8 @@ public sealed partial class InferTypesPass
     /// <summary>
     /// What is known once <paramref name="test"/> was made on <paramref name="subject"/>. A test of
     /// a field also tells which members of a union the value holding it can be:
-    /// <c>shape.kind == "circle"</c> leaves those whose <c>kind</c> may be <c>"circle"</c>.
+    /// <c>shape.kind == "circle"</c> leaves those whose <c>kind</c> may be <c>"circle"</c>. An outcome that what is
+    /// known rules out means that the place was changed elsewhere, such as by a call, so its declared type counts there.
     /// </summary>
     private Outcome Ask(PassContext pc, Expr subject, ValueTest test)
     {
@@ -234,6 +235,12 @@ public sealed partial class InferTypesPass
         {
             var current = ResolveAccessPathType(pc, path);
             var (passing, failing) = Split(pc, current, test);
+            if ((passing == null || failing == null) && _narrowed.ContainsKey(path))
+            {
+                var declared = Split(pc, Knowing(_narrowed.Remove(path), () => ResolveAccessPathType(pc, path)), test);
+                (passing, failing) = (passing ?? declared.Passing, failing ?? declared.Failing);
+            }
+
             outcome = new Outcome(With(outcome.True, path, current, passing), With(outcome.False, path, current, failing));
             if (path is not FieldPath field || !pc.Pkg!.Types.GetByID(ResolveAccessPathType(pc, field.Base), out var owner) || owner is not UnionType) break;
 

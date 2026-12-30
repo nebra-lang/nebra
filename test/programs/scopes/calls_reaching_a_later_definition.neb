@@ -1,0 +1,40 @@
+class Creates
+    constructor() local value = new Later() end
+end
+class Below extends Creates
+end
+class Default
+    value: any = new Later()
+end
+class Static
+    static function make(): any return new Later() end
+    function method(): any return new Later() end
+    get value(): any return new Later() end
+    set value(given: any) local value = new Later() end
+    operator +(other: number): any return new Later() end
+    operator #(): number return new Later().size end
+    operator [](key: number): any return new Later() end
+    operator ()(): any return new Later() end
+end
+extend number
+    function later(): any return new Later() end
+end
+new Creates()    --!! E403A
+new Below()    --!! E403A
+new Default()    --!! E403A
+Static.make()    --!! E403A
+local object = new Static()
+object:method()    --!! E403A
+print(object.value)    --!! E403A
+object.value = 1    --!! E403A
+print(object + 1)    --!! E403A
+print(#object)    --!! E403A
+print(object[1])    --!! E403A
+print(object())    --!! E403A
+print((1):later())    --!! E403A
+;(function() print(new Later()) end)()    --!! E403A
+local async function waits() print(new Later()) end
+waits()    --!! E403A
+class Later
+    size: number = 1
+end

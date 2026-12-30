@@ -22,7 +22,7 @@ public static class LiteralCompletion
     public static List<LiteralValue> FieldNamesOf(NebraType shape)
     {
         var target = shape is ParameterizedType parameterized ? parameterized.Definition : shape;
-        return (NebraType.FieldNamesOf(target) ?? []).Select(LiteralValue.Of).ToList();
+        return (NebraType.PublicFieldNamesOf(target) ?? []).Select(LiteralValue.Of).ToList();
     }
 
     /// <summary>

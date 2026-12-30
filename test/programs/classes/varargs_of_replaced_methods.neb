@@ -1,0 +1,24 @@
+class Base
+    function fits(...: number): number return select("#", ...) end
+    function wrong(...: number) end
+    function untyped(...) end
+    function wider(...: number) end
+end
+class Child extends Base
+    override function fits(...: number): number return 10 + select("#", ...) end
+    override function wrong(...: string) end    --!! E404D
+    override function untyped(...: string) end
+    override function wider(...: number | string) end
+end
+interface Logger
+    method log(...: number): nil
+    method each(prefix: string, ...: number): nil
+end
+class Console implements Logger
+    function log(...: string): nil end    --!! E4014
+    function each(prefix: string, ...values: string): nil end    --!! E4014
+end
+class Any implements Logger
+    function log(...): nil end
+    function each(prefix: string, ...values: number | string): nil end
+end

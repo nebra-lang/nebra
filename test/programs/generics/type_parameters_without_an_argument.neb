@@ -1,0 +1,44 @@
+local function id<T>(value: T): T return value end
+local function second<A, B>(a: A, b: B): B return b end
+local function two(): (number, string) return 1, "text" end
+local function raw(): (any, any) return 1, "raw" end
+local function g(...)
+    local z = id(...)
+    print(z:upper())
+    local y = second(1, ...)
+    print(y:upper())
+end
+g("a")
+print(second(two()):upper())
+print(second(pcall(two)))
+print(second(raw()):upper())
+local function typed(...: string) print(id(...):upper()) end
+typed("b")
+local function optional<T>(value: T?): T? return value end
+local nothing = optional()
+print(nothing)
+local function make<T>(count: number, value: T?): T[] return {} end
+local list = make(1)
+table.insert(list, "x")
+print(#list)
+class Box<T>
+    value: T?
+    constructor(value: T?) self.value = value end
+    static function of<U>(value: U?): Box<U> return new Box(value) end
+end
+local box = new Box()
+box.value = 1
+print(box.value)
+local other = Box.of()
+other.value = "s"
+print(other.value)
+--> A
+--> A
+--> TEXT
+--> 1
+--> RAW
+--> B
+--> nil
+--> 1
+--> 1
+--> s

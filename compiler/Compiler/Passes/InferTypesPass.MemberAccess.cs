@@ -83,7 +83,8 @@ public sealed partial class InferTypesPass
     private static bool IsClassName(PassContext pc, Expr expression) => ClassReference.IsClass(pc.Pkg!, expression);
 
     /// <summary>
-    /// Reports an assignment, or a <c>++</c> or <c>~~</c>, to a property that only has a getter.
+    /// Reports an assignment, or a <c>++</c> or <c>~~</c>, to a property that only has a getter, and warns about
+    /// one to a static field written through an object, which the class does not see.
     /// </summary>
     private bool ReportsReadOnly(PassContext pc, Expr target)
     {
@@ -102,6 +103,9 @@ public sealed partial class InferTypesPass
         if (owner == null || GetType(pc, MemberTypeOf(pc, StripNil(pc, FirstValue(pc, owner.Type)))) is not ClassType classType) return false;
 
         var members = classType.MembersNamed(name).ToList();
+        if (classType.IsCompiledFromSource && !IsClassName(pc, owner) && members.Find(member => member is { IsStatic: true, Kind: MemberKind.Field }) is { } shared)
+            pc.Diag.Report(span, DiagnosticCode.WarnStaticFieldOfInstance, name, shared.OwnerName);
+
         if (!members.Exists(member => member.Kind == MemberKind.Getter) || members.Exists(member => member.Kind is MemberKind.Field or MemberKind.Setter)) return false;
 
         pc.Diag.Report(span, DiagnosticCode.ErrWriteToReadonly, name);

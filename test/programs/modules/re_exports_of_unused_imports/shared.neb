@@ -1,0 +1,3 @@
+import { limit, Box, Color as Colour, show } from "./values"
+export { limit, Box, Color as Colour } from "./values"
+export { show as display } from "./values"

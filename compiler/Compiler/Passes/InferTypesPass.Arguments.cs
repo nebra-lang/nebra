@@ -139,6 +139,11 @@ public sealed partial class InferTypesPass
                 Bind(pc, parameter, argument, bindings, taken);
         }
 
+        if (arguments.Rest is { } rest && counts?.Invoke(arguments.Types.Count - 1) != false)
+        {
+            foreach (var parameter in function.ParamTypes.Skip(arguments.Types.Count)) Bind(pc, parameter, GetType(pc, rest), bindings, taken);
+        }
+
         foreach (var (typeParameter, type) in taken) bindings.TryAdd(typeParameter, type);
 
         for (var position = 0; position < arguments.Types.Count; position++)
@@ -158,24 +163,32 @@ public sealed partial class InferTypesPass
     /// </summary>
     private void BindThroughUtility(PassContext pc, UtilityType utility, Type argument, Dictionary<TypID, Type> bindings)
     {
-        if (Type.FieldNamesOf(argument) is not { Count: > 0 } names) return;
+        if (Type.PublicFieldNamesOf(argument) is not { Count: > 0 } names) return;
 
         if (utility.Utility is UtilityKind.Partial or UtilityKind.Required && utility.Target is TypeParameterType target)
             bindings.TryAdd(target.ID, argument);
         if (utility.Utility is not UtilityKind.Pick || utility.Keys is not TypeParameterType keys) return;
 
-        var known = Type.FieldNamesOf(pc.Pkg!.Types.Substitute(utility.Target, bindings))?.Intersect(names).ToList();
+        var known = Type.PublicFieldNamesOf(pc.Pkg!.Types.Substitute(utility.Target, bindings))?.Intersect(names).ToList();
         if (known is { Count: > 0 }) bindings.TryAdd(keys.ID, GetType(pc, JoinTypes(pc, known.Select(name => pc.Types.LiteralOf(LiteralValue.Of(name))))));
     }
 
     /// <summary>
     /// The return type of a call with the function's type parameters filled in from the arguments:
     /// <c>first(items, "x")</c> with <c>first&lt;T&gt;(items: { [string]: T }, key: string): T?</c>
-    /// and items a map of <c>Item</c> returns an <c>Item?</c>. A type parameter no argument tells
-    /// stays as it is.
+    /// and items a map of <c>Item</c> returns an <c>Item?</c>. A type parameter no argument tells is <c>any</c>.
     /// </summary>
-    private TypID SpecializedReturn(PassContext pc, FunctionType function, CallArguments arguments) =>
-        Specialized(pc, function, function.ReturnType, arguments);
+    private TypID SpecializedReturn(PassContext pc, FunctionType function, CallArguments arguments) => SpecializedResult(pc, function, function.ReturnType, arguments);
+
+    /// <summary>What a call of <paramref name="function"/> with <paramref name="arguments"/> gives for <paramref name="result"/>, see <see cref="SpecializedReturn"/>.</summary>
+    private TypID SpecializedResult(PassContext pc, FunctionType function, Type result, CallArguments arguments)
+    {
+        var returned = Specialized(pc, function, result, arguments);
+        if (!ContainsTypeParameter(GetType(pc, returned))) return returned;
+
+        var untold = function.TypeParams.Where(typeParameter => !IsFixed(typeParameter)).ToDictionary(typeParameter => typeParameter.ID, Type (_) => pc.Types.PrimAny);
+        return untold.Count == 0 ? returned : pc.Types.Substitute(GetType(pc, returned), untold).ID;
+    }
 
     /// <summary><paramref name="type"/>, a part of the signature of <paramref name="function"/>, as a call with <paramref name="arguments"/> has it.</summary>
     private TypID Specialized(PassContext pc, FunctionType function, Type type, CallArguments arguments)
