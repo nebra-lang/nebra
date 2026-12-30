@@ -143,7 +143,7 @@ public sealed partial class InferTypesPass
         if (FindExtension(pc, classType, ExtensionMemberKind.Method, name) is { Signature: { } extension }) return extension.ID;
         if (name == "new" && ClassReference.MemberOfModule(pc.Pkg!, dot.Object as DotAccessExpr) != null) return ConstructorValue(pc, classType, dot);
 
-        if (classType.Name.Length > 0)
+        if (classType.Name.Length > 0 && !Type.HasUnknownParent(classType))
             pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchField, ConstructorHelp(pc, dot.Object, name), null, classType.Name, name);
         return pc.Types.PrimAny.ID;
     }

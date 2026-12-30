@@ -66,7 +66,7 @@ public sealed partial class InferTypesPass
         {
             var kind = accessor.Kind == AccessorKind.Getter ? MemberKind.Getter : MemberKind.Setter;
             var replaced = ReplacedMember(pc, cd, classType, accessor.Name, kind, isStatic: false);
-            if (replaced == null && accessor.IsOverride && !HasInherited(classType, accessor.Name.Name))
+            if (replaced == null && accessor.IsOverride && !HasInherited(classType, accessor.Name.Name) && !Type.HasUnknownParent(classType))
                 pc.Diag.Report(accessor.Span, DiagnosticCode.ErrOverrideNoParent, accessor.Name.Name);
             else if (replaced != null)
                 CheckAccessorOverride(pc, cd, classType, accessor, kind);
@@ -83,7 +83,7 @@ public sealed partial class InferTypesPass
             var replaced = method.IsOperator ? null : ReplacedMember(pc, cd, classType, method.Name, MemberKind.Method, isStatic);
             if (replaced != null)
                 CheckMethodOverride(pc, cd, classType.BaseClass!, method, function);
-            else if (method.IsOverride && !HasInherited(classType, name) && !IsInterfaceMethod(classType, name, isStatic))
+            else if (method.IsOverride && !HasInherited(classType, name) && !IsInterfaceMethod(classType, name, isStatic) && !Type.HasUnknownParent(classType))
                 pc.Diag.Report(method.Span, DiagnosticCode.ErrOverrideNoParent, name);
         }
     }

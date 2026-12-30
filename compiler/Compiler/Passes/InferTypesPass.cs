@@ -831,7 +831,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         for (var index = 0; index < cd.Interfaces.Count; index++)
         {
             var iface = cd.Interfaces[index];
-            if (iface.Sym == SymID.Invalid) continue;
+            if (IsUnknown(pc, iface))
+            {
+                classType.ExtendsUnknown = true;
+                continue;
+            }
+
             var ifaceTyp = LookupSymbolType(pc, iface.Sym);
             if (ifaceTyp != TypID.Invalid && pc.Types.GetByID(ifaceTyp, out var it) && it is InterfaceType ifaceType)
             {
@@ -1068,7 +1073,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void LinkBaseClass(PassContext pc, ClassDecl cd, ClassType classType, bool report)
     {
-        if (cd.BaseClass == null || cd.BaseClass.Sym == SymID.Invalid) return;
+        if (cd.BaseClass == null) return;
+        if (IsUnknown(pc, cd.BaseClass))
+        {
+            classType.ExtendsUnknown = true;
+            return;
+        }
 
         var baseTyp = LookupSymbolType(pc, cd.BaseClass.Sym);
         if (baseTyp == TypID.Invalid) return;
@@ -1107,7 +1117,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
     /// </summary>
     private void CheckSuperPosition(PassContext pc, SuperCallExpr superCall)
     {
-        if (_currentConstructor == null || _currentClass?.BaseClass == null)
+        if (_currentConstructor == null || _currentClass?.BaseClass == null && !Type.HasUnknownParent(_currentClass))
             pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperOutsideConstructor);
         else if (_currentConstructor.Body.FirstOrDefault() is not ExprStmt { Expression: SuperCallExpr first } || first != superCall)
             pc.Diag.Report(superCall.Span, DiagnosticCode.ErrSuperNotFirst);
@@ -1362,7 +1372,12 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         for (var index = 0; index < id.BaseInterfaces.Count; index++)
         {
             var baseIface = id.BaseInterfaces[index];
-            if (baseIface.Sym == SymID.Invalid) continue;
+            if (IsUnknown(pc, baseIface))
+            {
+                ifaceType.ExtendsUnknown = true;
+                continue;
+            }
+
             var bt = LookupSymbolType(pc, baseIface.Sym);
             CheckExtended(pc, id, baseIface);
             if (bt != TypID.Invalid && pc.Types.GetByID(bt, out var bit) && bit is InterfaceType baseIfaceType)
@@ -2281,7 +2296,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         if (classTypId == TypID.Invalid || !pc.Types.GetByID(classTypId, out var rawType) || rawType is not ClassType classType)
         {
-            if (newExpr.ClassName.Sym != SymID.Invalid)
+            if (!IsUnknown(pc, newExpr.ClassName))
                 pc.Diag.Report(newExpr.Span, DiagnosticCode.ErrNewNonClass, newExpr.ClassName.Name);
             return pc.Types.PrimAny.ID;
         }
@@ -2474,6 +2489,8 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             {
                 if (InterfaceMember(ift, dot.FieldName.Name) is not { } member)
                 {
+                    if (Type.HasUnknownParent(ift)) return pc.Types.PrimAny.ID;
+
                     var help = ift.Origin == null ? $"check the name for a typo; what the declarations leave out is added with `declare interface {ift.Name} ... end`" : null;
                     pc.Diag.ReportWithHelp(dot.FieldName.Span, DiagnosticCode.ErrNoSuchMember, help, null, ift.Name, dot.FieldName.Name);
                     return pc.Types.PrimAny.ID;
@@ -2499,6 +2516,10 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
 
         return dot.IsOptional ? MakeNullable(pc, resultType) : resultType;
     }
+
+    /// <summary>Whether <paramref name="name"/> stands for nothing that is known, which is reported where it is written or imported.</summary>
+    private static bool IsUnknown(PassContext pc, NameRef name) =>
+        name.Sym == SymID.Invalid || pc.Pkg!.Syms.GetByID(name.Sym, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.Missing);
 
     private static bool DerivesFrom(ClassType candidate, ClassType target)
     {
@@ -2805,7 +2826,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
             var hasInstance = mc.Object is not NameExpr { Name.Sym: var self } || self != SymID.Invalid;
             if (!hasInstance || _currentClass?.BaseClass is not { } baseClass)
             {
-                if (hasInstance) pc.Diag.Report(mc.Span, DiagnosticCode.ErrSuperMethodWithoutBase, mc.MethodName.Name);
+                if (hasInstance && !Type.HasUnknownParent(_currentClass)) pc.Diag.Report(mc.Span, DiagnosticCode.ErrSuperMethodWithoutBase, mc.MethodName.Name);
                 foreach (var arg in mc.Arguments) SynthesizeExpr(pc, arg);
                 return pc.Types.PrimAny.ID;
             }
@@ -2866,7 +2887,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
                 : MemberOf(pc, objType, mc.MethodName.Name);
             if (held is not FunctionType heldFunction)
             {
-                if (objType.Kind == TypeKind.PrimitiveAny || objType is ClassType { Name: "" } || held?.Kind == TypeKind.PrimitiveAny) return pc.Types.PrimAny.ID;
+                if (objType.Kind == TypeKind.PrimitiveAny || objType is ClassType { Name: "" } || held?.Kind == TypeKind.PrimitiveAny || Type.HasUnknownParent(objType)) return pc.Types.PrimAny.ID;
                 if (held != null && TryCallHeld(pc, held, arguments.WithReceiver(objTyp), out var result)) return result;
 
                 pc.Diag.ReportWithHelp(mc.MethodName.Span, DiagnosticCode.ErrNoSuchMethod, ConstructorHelp(pc, mc.Object, mc.MethodName.Name), null,
@@ -3300,6 +3321,7 @@ public sealed partial class InferTypesPass() : Pass(PassName, PassScope.PerBuild
         if (UnevaluatedAccessFits(pc, dst, src) is { } accessFits) return accessFits;
 
         if (FitsCategory(pc, dst, src)) return true;
+        if (wanted is ClassType or InterfaceType && Type.HasUnknownParent(given)) return true;
         return _fittingInside.Within((dst, src), () => FitsByParts(pc, dst, src));
     }
 

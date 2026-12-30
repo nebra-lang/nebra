@@ -223,6 +223,9 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
 
             if (resolved == null)
             {
+                foreach (var specifier in import.Specifiers) MarkMissing(pkg, specifier.Alias ?? specifier.Name);
+                if (import.Alias is { } alias) MarkMissing(pkg, alias);
+
                 if (import.IsAutomatic)
                     ctx.Diag.ReportWithHelp(ConfigPlaces.Of(ctx.Config, "code", "auto_imports"), Diagnostics.DiagnosticCode.ErrModuleNotFound,
                         $"the paths in auto_imports start at the source directory '{ctx.Config.Source}'", null, import.Module.Name);
@@ -246,6 +249,11 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
                     newFiles.Add(resolved.File);
             }
         }
+    }
+
+    private static void MarkMissing(PackageContext package, NameRef name)
+    {
+        if (package.Syms.GetByID(name.Sym, out var symbol)) symbol.Flags |= SymbolFlags.Missing;
     }
 
     /// <summary>
@@ -404,6 +412,7 @@ public sealed class ResolveImportsPass() : Pass(PassName, PassScope.PerBuild)
     /// </summary>
     private static void ReportMissingImportMember(PassContext ctx, ResolvedImport import, ModuleExports exports, ImportSpecifier specifier)
     {
+        MarkMissing(import.Package, specifier.Alias ?? specifier.Name);
         if (import.Module.File!.HasSyntaxErrors) return;
         if (!ctx.Cache.TryAdd($"import_member_missing:{import.File.Filename}:{specifier.Name.Span}", true)) return;
 

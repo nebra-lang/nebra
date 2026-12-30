@@ -164,6 +164,22 @@ public class Type(TypeKind kind)
         type is UnionType or FunctionType ? $"({text})" : text;
 
     /// <summary>
+    /// Whether <paramref name="type"/> extends or implements something that was not found, anywhere above it. That is reported
+    /// where it is written, and which members come from there is unknown.
+    /// </summary>
+    public static bool HasUnknownParent(Type? type) => type switch
+    {
+        ClassType classType => ParentsOf(classType).Any(parent => parent.Definition.ExtendsUnknown) || ImplementedInterfaces(classType).Any(contract => contract.Definition.ExtendsUnknown),
+        InterfaceType contract => BaseInterfacesOf(contract).Prepend(contract).Any(parent => parent.Definition.ExtendsUnknown),
+        _ => false,
+    };
+
+    private static IEnumerable<ClassType> ParentsOf(ClassType classType)
+    {
+        for (var current = classType; current != null; current = current.BaseClass) yield return current;
+    }
+
+    /// <summary>
     /// Enumerates every interface visible on <paramref name="classType"/>: the ones it
     /// implements itself, the ones its base classes implement, and every interface those extend,
     /// transitively. Each interface is yielded once, nearest declaration first. Shared by member
@@ -849,6 +865,9 @@ public sealed class ClassType(
     /// <summary>Declared <c>sealed</c>: no class may extend it.</summary>
     public bool IsSealed { get; set; }
 
+    /// <summary>Whether its base class or an interface it implements was not found.</summary>
+    public bool ExtendsUnknown { get; set; }
+
     /// <summary>
     /// Whether the table of the class has a function constructing an instance it is given, next to
     /// <c>new</c>, which creates one. A class extending this one calls it with an instance of its own.
@@ -1058,6 +1077,9 @@ public sealed class InterfaceType(
 
     /// <summary>Written <c>contract</c>: a table with any other field does not fit.</summary>
     public bool IsContract { get; set; }
+
+    /// <summary>Whether an interface it extends was not found.</summary>
+    public bool ExtendsUnknown { get; set; }
 
     /// <summary>
     /// The test <c>@overrideIs</c> gives this interface in place of the one for classes that

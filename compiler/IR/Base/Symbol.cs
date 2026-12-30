@@ -92,6 +92,11 @@ public enum SymbolFlags
     /// call by its name at runtime.
     /// </summary>
     Global = 1 << 12,
+    /// <summary>
+    /// The symbol is bound by an import that names a module or a member that does not exist. That is
+    /// reported there, and what the name stands for is unknown, so it is used without further errors.
+    /// </summary>
+    Missing = 1 << 13,
 }
 
 /// <summary>

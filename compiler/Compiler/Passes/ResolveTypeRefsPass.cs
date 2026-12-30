@@ -225,7 +225,11 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
     {
         if (decl.Name.Sym == SymID.Invalid) return;
         if (!pkg.Syms.GetByID(decl.Name.Sym, out var sym)) return;
-        if (sym.Type != TypID.Invalid) return;
+        if (sym.Type != TypID.Invalid)
+        {
+            if (sym.DeclaringNode != decl.ID && pkg.Types.GetByID(sym.Type, out var extended) && extended is InterfaceType other) AddToInterface(pkg, decl, other);
+            return;
+        }
 
         var origin = OriginOf(decl, decl.Name, decl.IsDeclare);
         if (decl.IsIntrinsic) CheckIntrinsicType(decl);
@@ -957,6 +961,9 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
         return firstValue != null;
     }
 
+    /// <summary>Whether <paramref name="name"/> is bound by an import that failed, which is reported there.</summary>
+    private bool IsReported(SymID name) => _pkg.Syms.GetByID(name, out var symbol) && symbol.Flags.HasFlag(SymbolFlags.Missing);
+
     /// <summary>
     /// Reports a generic class or interface named without its type arguments, such as <c>Box</c>
     /// for <c>Box&lt;T&gt;</c>: what its type parameters stand for would be left open.
@@ -986,7 +993,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
 
         var scope = _currentScope != ScopeID.Invalid ? _currentScope : _pkg.Root;
         var isKnown = LookupTypeName(scope, name.Name, out var found);
-        var isValue = isKnown && _pkg.Syms.GetByID(found, out var symbol) && symbol.Type == TypID.Invalid;
+        var isValue = isKnown && !IsReported(found) && _pkg.Syms.GetByID(found, out var symbol) && symbol.Type == TypID.Invalid;
         if (isKnown && !isValue) ResolveTestedType(tt, target);
         else target.ResolvedType = tt.PrimAny.ID;
 
@@ -1138,7 +1145,7 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 return resolved;
             }
 
-            if (!nrt.Name.IsMissing) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, nrt.Name.Name);
+            if (!nrt.Name.IsMissing && !IsReported(symId)) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, nrt.Name.Name);
             tr.ResolvedType = tt.PrimAny.ID;
             return tt.PrimAny;
         }
@@ -1157,7 +1164,8 @@ public class ResolveTypeRefsPass() : Pass(PassName, PassScope.PerBuild)
                 || gsym.Type == TypID.Invalid
                 || !tt.GetByID(gsym.Type, out var gDefType))
             {
-                if (!gtr.Name.IsMissing) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, gtr.Name.Name);
+                ResolveTypeArgs(tt, gtr.Arguments);
+                if (!gtr.Name.IsMissing && !IsReported(gSym)) _ctx.Diag.Report(tr.Span, Nebra.Diagnostics.DiagnosticCode.ErrUndeclaredSymbol, gtr.Name.Name);
                 tr.ResolvedType = tt.PrimAny.ID;
                 return tt.PrimAny;
             }
